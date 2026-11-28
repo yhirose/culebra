@@ -231,7 +231,19 @@ culebra test --doc --jit --jobs 8 docs  # ... を 8 プロセスで
 1つに裸で代入すると再代入になって拒否されます。スクリプトなら同じ行が
 ローカルを宣言するところです。
 
-**レポータ。** 既定は人間向けです。`--reporter json`は1行1 JSON
+**レポータ。** 既定は人間向けで、テスト1つに1行、最後に件数を出します。
+失敗はその場で出し、失敗のあった実行は、件数の前にそれをもう一度1件1行で
+並べます（ファイルとテストの名前、走らなかったファイルはそのエラーの種類）。
+長い実行でも、末尾を見れば何が落ちたかが分かります:
+
+```
+failures:
+  tests/test_math.cul: divides_correctly
+  tests/test_parse.cul: SyntaxError
+41 passed, 1 failed, 1 file(s) errored
+```
+
+`--reporter json`は1行1 JSON
 オブジェクト（NDJSON）を出力します。エージェントループやCIに向きます:
 
 ```

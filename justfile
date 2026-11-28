@@ -1328,6 +1328,12 @@ _run-tests BACKEND:
                             echo "culebra test: self suite failed (rc $vm_rc)" >&2
                             printf '%s\n' "$vm_out" | tail -20 >&2
                             exit 1
+                        fi
+                        # a passing run ends with the counts alone
+                        if [[ "$vm_out" == *$'\nfailures:\n'* ]]; then
+                            echo "culebra test: a passing run listed failures:" >&2
+                            printf '%s\n' "$vm_out" | tail -5 >&2
+                            exit 1
                         fi ;;
                     *)
                         if [[ "$vm_rc" == 0 ]]; then
@@ -1416,6 +1422,21 @@ _run-tests BACKEND:
               "$unit_par" != *'test_kills_itself.cul","kind":"child_failed"'* ||
               "$unit_par" != *'"files":1,"errored_files":1,'* ]]; then
             echo "culebra test --jobs 4: a killed child was not an errored file (rc $par_rc)" >&2
+            printf '%s\n' "$unit_par" | tail -5 >&2
+            exit 1
+        fi
+        # A failed run ends with its failures again, a test's file and name or
+        # an errored file's kind, before the counts: the end is where a long
+        # run is read. Two children, so the list keeps the files' order too.
+        unit_par=$(cul test --vm --jobs 4 tests/culebra_test_crash \
+                   tests/culebra_test_throw_self 2>&1) || true
+        local want=$'failures:\n'
+        want+=$'  tests/culebra_test_crash/test_kills_itself.cul: child_failed\n'
+        want+=$'  tests/culebra_test_throw_self/test_raw_throw.cul: raw_throw_escapes_to_runner\n'
+        want+='1 passed, 1 failed, 1 file(s) errored'
+        # (the runner names each file by its absolute path)
+        if [[ "${unit_par//"$PWD/"/}" != *$'\n'"$want" ]]; then
+            echo "culebra test --jobs 4: the run does not end with its failures:" >&2
             printf '%s\n' "$unit_par" | tail -5 >&2
             exit 1
         fi

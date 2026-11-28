@@ -234,7 +234,20 @@ matcher family before the file, so those names count as declared. A bare
 write to one from inside a function reassigns it, and is refused, where
 in a script the same line would declare a local.
 
-**Reporters.** Default is human-readable. `--reporter json` emits one
+**Reporters.** Default is human-readable: a line a test, then the
+counts. A test's failure is printed where it happens, and a run with any
+failures ends with them listed again before the counts, a line each —
+the file and the test's name, or an errored file and its error's kind —
+so the end of a long run says what went wrong:
+
+```
+failures:
+  tests/test_math.cul: divides_correctly
+  tests/test_parse.cul: SyntaxError
+41 passed, 1 failed, 1 file(s) errored
+```
+
+`--reporter json` emits one
 JSON object per line (NDJSON) — useful for agent loops and CI:
 
 ```

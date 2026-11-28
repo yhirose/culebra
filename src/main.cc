@@ -1866,9 +1866,8 @@ void run_test_children(const std::vector<std::vector<std::string>>& cmds,
     // A child that cannot vouch for its own report is an errored file, and the
     // run goes on to close its stream.
     auto child_failed = [&](std::string message) {
-      culebra::emit_file_error(reporter, labels[i],
-                               {"child_failed", std::move(message), 0, 0});
-      summary.errored_files++;
+      culebra::report_file_error(summary, reporter, labels[i],
+                                 {"child_failed", std::move(message), 0, 0});
     };
     if (!outs[i].spawned) {
       child_failed("did not start (" +
@@ -1876,8 +1875,8 @@ void run_test_children(const std::vector<std::vector<std::string>>& cmds,
       continue;
     }
     std::cout << outs[i].result.out;
-    // stderr is the child's counts plus whatever else it had to say: the
-    // counts are consumed here, the rest is passed through.
+    // stderr is the child's counts and failures plus whatever else it had to
+    // say: those are consumed here, the rest is passed through.
     std::istringstream lines(outs[i].result.err);
     std::string line;
     bool counted = false;
@@ -1893,6 +1892,8 @@ void run_test_children(const std::vector<std::vector<std::string>>& cmds,
     summary.failed += child.failed;
     summary.errored_files += child.errored_files;
     summary.files += child.files;
+    summary.failures.insert(summary.failures.end(), child.failures.begin(),
+                            child.failures.end());
     if (!counted) {
       child_failed("reported no counts (" +
                    culebra::proc::outcome_detail(outs[i]) + ")");
@@ -2168,6 +2169,13 @@ int run_test(int argc, const char** argv) {
     return summary.errored_files == 0 ? 0 : 1;
   }
   if (reporter == culebra::Reporter::Default) {
+    // Each failure went by once among the oks; the end of a long run is where
+    // it is read, so the list comes again before the counts (pytest's short
+    // summary, cargo's `failures:`).
+    if (!summary.failures.empty()) {
+      std::println("\nfailures:");
+      for (const auto& f : summary.failures) std::println("  {}", f);
+    }
     if (summary.errored_files > 0) {
       std::println("{} passed, {} failed, {} file(s) errored",
                     summary.passed, summary.failed, summary.errored_files);

@@ -253,6 +253,7 @@ inline TestRunSummary run_doctests(
                        const std::string& kind, const std::string& message,
                        const std::string& captured) {
     summary.failed++;
+    summary.failures.push_back(failure_line(name, kind));
     if (reporter == Reporter::Json) {
       std::cout << R"({"event":"doc_fail","name":)" << json_escape(name)
                 << R"(,"source":)" << json_escape(source)
@@ -262,7 +263,6 @@ inline TestRunSummary run_doctests(
     } else {
       std::string msg = "  FAIL " + name + " — " + kind + ": " + message +
                         " (in " + source + ")";
-      summary.failure_messages.push_back(msg);
       std::cout << msg << "\n";
     }
   };
@@ -296,6 +296,7 @@ inline TestRunSummary run_doctests(
       // child reports it, and the parent sums what its children counted.
       if (shard.index != 0) continue;
       summary.errored_files++;
+      summary.failures.push_back(failure_line(source, "IOError"));
       if (reporter == Reporter::Json) {
         std::cout << R"({"event":"file_error","source":)" << json_escape(source)
                   << R"(,"kind":"IOError","message":"cannot open file")"

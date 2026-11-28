@@ -218,27 +218,57 @@ struct TestRunSummary {
   // Files the runner actually ran. A suite of plain scripts registers no
   // tests, so `passed` says nothing about coverage there and this does.
   int files = 0;
-  std::vector<std::string> failure_messages;
+  // Every failed test and errored file, a `failure_line` each, in the order
+  // the run met them. The default reporter repeats them after the run, where
+  // a reader of a long run looks, since each went by once among the oks.
+  std::vector<std::string> failures;
 };
 
-// How a `--jobs` child hands its counts back: one stderr line, so the parent
-// can pass the child's stdout through untouched whichever reporter is in use.
+// One entry of `failures`: where (the file, or a doc block's `file#line`)
+// and what (the test's name, or the error's kind). A line break in a name
+// reads as a space, so an entry stays one line, here and in the hand-off
+// from a --jobs child below.
+inline std::string failure_line(const std::string& where,
+                                const std::string& what) {
+  std::string s = where + ": " + what;
+  for (char& c : s)
+    if (c == '\n' || c == '\r') c = ' ';
+  return s;
+}
+
+// How a `--jobs` child hands its report back: stderr lines (unbuffered, so
+// they arrive even from a child that dies after), and the parent can pass the
+// child's stdout through untouched whichever reporter is in use. The counts,
+// then the failures, one line each.
+inline constexpr std::string_view kChildFailure = "culebra test: child failure ";
+
 inline void print_child_counts(const TestRunSummary& s) {
   std::cerr << "culebra test: child counts passed=" << s.passed
             << " failed=" << s.failed << " errored=" << s.errored_files
-            << " files=" << s.files << std::endl;
+            << " files=" << s.files << "\n";
+  for (const auto& f : s.failures) std::cerr << kChildFailure << f << "\n";
 }
 
+// Whether `line` is one print_child_counts writes, read into `s` if so: the
+// parent passes every other line through.
 inline bool read_child_counts(const std::string& line, TestRunSummary& s) {
+  if (line.starts_with(kChildFailure)) {
+    s.failures.push_back(line.substr(kChildFailure.size()));
+    return true;
+  }
   return std::sscanf(line.c_str(),
                      "culebra test: child counts passed=%d failed=%d "
                      "errored=%d files=%d",
                      &s.passed, &s.failed, &s.errored_files, &s.files) == 4;
 }
 
-// A file that never got as far as running its tests.
-inline void emit_file_error(Reporter reporter, const std::string& source,
-                            const TestFileError& e) {
+// A file that never got as far as running its tests: reported, counted, and
+// listed with the failures.
+inline void report_file_error(TestRunSummary& summary, Reporter reporter,
+                              const std::string& source,
+                              const TestFileError& e) {
+  summary.errored_files++;
+  summary.failures.push_back(failure_line(source, e.kind));
   if (reporter == Reporter::Json) {
     std::cout << R"({"event":"file_error","source":)" << json_escape(source)
               << R"(,"kind":)" << json_escape(e.kind)
@@ -439,6 +469,7 @@ inline void run_cases(TestHost& host, std::vector<TestCase>& cases,
       }
     } else {
       summary.failed++;
+      summary.failures.push_back(failure_line(c.source_path, c.name));
       int user_line = to_user_line(err_line);
       if (reporter == Reporter::Json) {
         // A line number only maps to the file's own source; for a position
@@ -464,7 +495,6 @@ inline void run_cases(TestHost& host, std::vector<TestCase>& cases,
         std::string msg = std::string("  FAIL ") + c.name + " — "
                           + err_kind + ": " + err_what + loc
                           + " (in " + c.source_path + ")";
-        summary.failure_messages.push_back(msg);
         std::cout << msg << "\n";
       }
     }
@@ -510,9 +540,8 @@ inline TestRunSummary run_tests(
     set_test_ambients(true);
     std::vector<std::string> msgs;
     if (!host.begin_run(msgs)) {
-      emit_file_error(reporter, "<test ambient>",
-                      {"internal_error", join_messages(msgs), 0, 0});
-      summary.errored_files++;
+      report_file_error(summary, reporter, "<test ambient>",
+                        {"internal_error", join_messages(msgs), 0, 0});
       return summary;
     }
   }
@@ -521,9 +550,8 @@ inline TestRunSummary run_tests(
     auto path_str = path.string();
     std::ifstream ifs(path_str, std::ios::binary);
     if (!ifs) {
-      emit_file_error(reporter, path_str,
-                      {"open_failed", "can't open file", 0, 0});
-      summary.errored_files++;
+      report_file_error(summary, reporter, path_str,
+                        {"open_failed", "can't open file", 0, 0});
       continue;
     }
     std::string buff((std::istreambuf_iterator<char>(ifs)),
@@ -537,8 +565,7 @@ inline TestRunSummary run_tests(
 
     TestFileError err;
     if (!host.run_file(path_str, buff, err)) {
-      emit_file_error(reporter, path_str, err);
-      summary.errored_files++;
+      report_file_error(summary, reporter, path_str, err);
       continue;
     }
     summary.files++;
