@@ -387,12 +387,17 @@ void main() {
 // so a line's brightness does not jump with where it falls between pixels —
 // whole-sample coverage made a diagonal pulse by a fifth as it moved.
 //
-// What hides a line is decided on its axis, not where its width reaches: a
-// row of lights just above the ground, seen at a grazing angle, would lose
-// the lower half of its width to the nearer ground below it, by an amount
-// that changed with the fraction of a pixel it sat at. So the hardware depth
-// test is off for lines, and the fragment shader compares the depth of the
-// axis point beside it with a copy of the pass's depth (View::copy_depth).
+// What hides a line is never tested below its axis: a row of lights just
+// above the ground, seen at a grazing angle, would lose the lower half of its
+// width to the nearer ground below it, by an amount that changed with the
+// fraction of a pixel it sat at. So the hardware depth test is off for lines,
+// and the fragment shader compares the depth of the axis point beside it with
+// a copy of the pass's depth (View::copy_depth) in its own column, at its own
+// row or the axis point's if that is higher. Above the axis it is its own
+// pixel, so an edge crossing a light hides its upper half row by row, not all
+// of it at once as the edge passes the axis (a light over a roof line popped
+// as the eye crept). Clamping the row rather than picking a side of the
+// segment keeps the sample continuous as a segment turns through vertical.
 //
 // Where a fragment sits relative to its segment is worked out from
 // gl_FragCoord against the segment's two ends on the screen, handed over
@@ -497,12 +502,14 @@ void main() {
   vec3 axis = vec3(segStart.xy + d * along,
                    span > 1e-4 ? mix(segStart.z, segEnd.z, along / span) : segStart.z);
   if (depthTest > 0.5) {
-    // GL_LEQUAL on the axis point, offset as glPolygonOffset offsets a
-    // surface: slope x the depth slope of the surface there + units. A line
-    // given the bias of the surface it lies on stays in front of it. The
-    // slope is the steepest of the axis pixel's and its four neighbours': at
-    // the corner of a biased surface no side of the pixel itself is plane.
-    ivec2 at = ivec2(axis.xy);
+    // GL_LEQUAL of the axis point's depth at this fragment's pixel, raised
+    // to the axis point's row when below it (window y runs up), offset as
+    // glPolygonOffset offsets a surface: slope x the depth slope of the
+    // surface there + units. A line given the bias of the surface it lies on
+    // stays in front of it. The slope is the steepest of that pixel's and its
+    // four neighbours': at the corner of a biased surface no side of the
+    // pixel itself is plane.
+    ivec2 at = ivec2(gl_FragCoord.x, max(gl_FragCoord.y, axis.y));
     float dz = 0.0;
     if (depthBias.x != 0.0) {   // the slope costs 45 reads; most lines have none
       dz = slopeAt(at);
@@ -2456,7 +2463,7 @@ class View {
     bool depth_stale = true;
     for (const DrawItem& it : items) {
       const Material* m = it.mat;
-      // A line tests depth in its shader, on its axis, and writes none; its
+      // A line tests depth in its shader, never below its axis, and writes none; its
       // quad faces the eye whichever way its segment runs.
       bool surface = !it.node->screen_space();
       bool want_dw = surface && (m ? m->depth_write_ : true);

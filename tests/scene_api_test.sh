@@ -1407,8 +1407,9 @@ EOS
 # 3D lines: a width in the output's pixels, so a 1-pixel line in a 4x target is
 # one pixel's worth of colour in every column wherever it falls between pixels,
 # and a diagonal's columns hold steady as it moves (whole-sample coverage made
-# one pulse by a fifth). Depth is tested on the axis, so a light just over the
-# ground keeps its width at a grazing angle, and a line's depth_bias counts the
+# one pulse by a fifth). Depth is never tested below the axis, so a light just
+# over the ground keeps its width at a grazing angle while an edge coming down
+# across a light hides it by parts, and a line's depth_bias counts the
 # slope of the surface under it, so it stays over a biased runway. Also the
 # material, the near-plane cut, the dot, fog, the window's own pass, and the
 # refusals.
@@ -1542,7 +1543,7 @@ wall.hide()
 
 # A line 0.3 m over the ground, 200 m off, from an eye 2 m up: the ground in
 # front of it covers the pixels below its axis, and still each column holds one
-# pixel's worth at every offset, the depth being tested on the axis.
+# pixel's worth at every offset, the depth never being tested below the axis.
 let floor = view.add_plane(2000.0, 2000.0).material(view.add_material().rgb(0, 0, 255).unlit())
 let low = view.add_lines()
 low.segment(-500.0, 0.3, -200.0, 500.0, 0.3, -200.0).build()
@@ -1621,6 +1622,33 @@ shot(t1)
 let dot_sum = total(16, 16, 0)
 println("a zero-length segment is a dot: {dot_sum > 980 && dot_sum < 1060}")
 dot.hide()
+
+# A light 10 m off, under the lower edge of a wall 5 m off, the edge coming
+# down across it a third of a sample at a time: above its axis it is tested at
+# its own pixels, so it goes through partly hidden, where testing at the axis
+# alone hid all of it at once as the edge passed its centre.
+let lamp = view.add_lines()
+lamp.segment(0.0, 0.0, -10.0, 0.0, 0.0, -10.0).build()
+let eave = view.add_box(20.0, 4.0, 0.1).material(view.add_material().rgb(0, 0, 255).unlit())
+eave.move(0.0, 10.0, -5.0)
+eye(t4, 0.0)
+shot(t4)
+let lamp_full = total(16, 16, 0)
+mut partly = 0
+mut falling = true
+mut last = lamp_full
+for k in 0..21 {
+  eave.move(0.0, 2.5 - 0.05 * k, -5.0)   # its lower edge from 0.5 m to -0.5 m
+  eye(t4, 0.0)
+  shot(t4)
+  let s = total(16, 16, 0)
+  partly += 1 if s > lamp_full * 0.1 && s < lamp_full * 0.9
+  falling = false if s > last + 3
+  last = s
+}
+println("an edge coming down hides a light by parts: {partly >= 2 && falling && last == 0}")
+lamp.hide()
+eave.hide()
 
 # Fog reaches a line as it reaches a surface.
 let fogged = view.add_lines()
@@ -1853,7 +1881,8 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "a marking on a biased runway shows whole: true" \
   "a light on the runway's edge is not lost at the seam: true" \
   "a segment past the eye draws the part in front: true" \
-  "a zero-length segment is a dot: true" "fog reaches a line: true" \
+  "a zero-length segment is a dot: true" \
+  "an edge coming down hides a light by parts: true" "fog reaches a line: true" \
   "render_3d: about one window pixel a column: true" "ends 4 then 4" "a mesh takes no segment: 0" \
   "ValueError: add_lines: width must be a positive number of pixels, got 0" \
   "ValueError: add_lines: width must be a positive number of pixels, got -1"
