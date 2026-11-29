@@ -754,13 +754,19 @@ class Printer {
     return d;
   }
 
-  // Whether the grammar takes `text` (a printed literal) as a bare block at a
-  // statement's head: `{}`, `{a}`, `{a: while c {}}`, `{a: T = v}` do; any
-  // literal with a `,` between properties does not. Asked of the grammar
-  // rather than listed here, so a new statement form cannot slip past.
-  static bool reads_as_block(const std::string& text) {
-    auto r = culebra::get_parser()["LEXICAL_SCOPE"].parse(text.data(), text.size());
+  // Whether the grammar's `rule` takes all of `text` (a printed fragment).
+  // Asked of the grammar rather than listed here, so a new form cannot slip
+  // past.
+  static bool reads_whole_as(const char* rule, const std::string& text) {
+    auto r = culebra::get_parser()[rule].parse(text.data(), text.size());
     return r.ret && r.len == text.size();
+  }
+
+  // Whether a printed literal reads as a bare block at a statement's head:
+  // `{}`, `{a}`, `{a: while c {}}`, `{a: T = v}` do; any literal with a `,`
+  // between properties does not.
+  static bool reads_as_block(const std::string& text) {
+    return reads_whole_as("LEXICAL_SCOPE", text);
   }
 
   // The OBJECT whose `{` is the first token printed for `s`, or nullptr. Only
@@ -1684,8 +1690,21 @@ class Printer {
       if (k + 1 < items.size()) parts.push_back(doc_text(", "));
     }
     parts.push_back(doc_text("| "));
-    parts.push_back(print(*node.nodes[1]));
+    parts.push_back(print_lambda_body(*node.nodes[1], node_end(*node.nodes[0])));
     return doc_concat(std::move(parts));
+  }
+
+  // A lambda's body is `EXPRESSION / BLOCK`. A block of one statement folds
+  // onto that statement, which prints bare when it reads as an expression:
+  // `|| { f() }` is `|| f()`. One that does not keeps its braces — bare, the
+  // `if` of `|| x = 1 if c` would modify the statement around the lambda, and
+  // `defer`, `yield` or a declaration would not parse as the body at all.
+  DocP print_lambda_body(const peg::Ast& body, size_t after_pos) {
+    DocP d = print(body);
+    if (!is_block_body(body) || body.name == "STATEMENTS" ||
+        reads_whole_as("EXPRESSION", doc_render(d, /*width=*/1 << 20)))
+      return d;
+    return print_block(body, after_pos, /*empty_ok=*/true);
   }
 
   DocP print_if(const peg::Ast& node) {

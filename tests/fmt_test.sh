@@ -1013,6 +1013,91 @@ if ! diff -u "$TMP/lam_want.cul" "$TMP/lam_got.cul" > "$TMP/lam_diff" 2>&1; then
   fail=1
 fi
 
+# --- 1p1. Golden fixture: a lambda's one-statement block --------------------
+# A block of one statement folds onto it, and the lambda prints it bare when it
+# reads as an expression. A statement that does not keeps its braces: bare,
+# `|| x = 1 if d` hands the `if` to the `let` around the lambda, and `defer`,
+# `yield`, a declaration or a nested block is no lambda body at all. Each one
+# was refused by the safety net — see include/cli/formatter.h
+# print_lambda_body.
+cat > "$TMP/lamblk_in.cul" <<'EOF'
+let px=[0,0]
+let d=-1.0
+let a=|j| {
+  px[j]=1 if d<=0.0
+}
+let b=|j| {
+  px[j]=2 unless d<=0.0
+}
+let c=|| {
+  return 1 if d<0.0
+}
+let e=|| {
+  defer { println("e") }
+}
+let f=|| {
+  class K {}
+}
+let g=|| {
+  fn h() { 1 }
+}
+let i=|| {
+  yield 1
+}
+let k=|| {
+  { px[1]=3 }
+}
+let m=|| {
+  px[0]+1
+}
+a(0)
+inspect(px)
+EOF
+cat > "$TMP/lamblk_want.cul" <<'EOF'
+let px = [0, 0]
+let d = -1.0
+let a = |j| {
+  px[j] = 1 if d <= 0.0
+}
+let b = |j| {
+  px[j] = 2 unless d <= 0.0
+}
+let c = || {
+  return 1 if d < 0.0
+}
+let e = || {
+  defer {
+    println("e")
+  }
+}
+let f = || {
+  class K {}
+}
+let g = || {
+  fn h() {
+    1
+  }
+}
+let i = || {
+  yield 1
+}
+let k = || {
+  {
+    px[1] = 3
+  }
+}
+let m = || px[0] + 1
+a(0)
+inspect(px)
+EOF
+"$CULEBRA" fmt "$TMP/lamblk_in.cul" > "$TMP/lamblk_got.cul" 2>"$TMP/lamblk_err"
+if ! diff -u "$TMP/lamblk_want.cul" "$TMP/lamblk_got.cul" > "$TMP/lamblk_diff" 2>&1; then
+  echo "FAIL golden (lambda one-statement block): formatted output differs"
+  cat "$TMP/lamblk_diff"
+  cat "$TMP/lamblk_err"
+  fail=1
+fi
+
 # --- 1p2. Golden fixture: a brace literal that opens a statement -----------
 # A statement tries a bare block first, so `({}).keys()` reprinted as
 # `{}.keys()` is an empty block and a stray `.`. Only a literal that also reads
