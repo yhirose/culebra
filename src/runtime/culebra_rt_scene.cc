@@ -91,9 +91,25 @@ static void trace_log(int level, const char* text, va_list args) {
   std::fputc('\n', stderr);
 }
 
-// Minimal lit shader: one directional sun + flat ambient, Lambert diffuse.
+// The surface shader: one directional sun + flat ambient, Lambert diffuse.
 // raylib provides mvp / matModel / matNormal / colDiffuse; we add lightDir,
 // lightColor, ambient. GLSL 330 (raylib's desktop GL backend).
+//
+// The fragment shader is one source and four programs (SurfaceShader): LIT is
+// everything a light needs (the normal, the shadow cascades, specular, the
+// reflected sky), and DISCARD the two ways a fragment is dropped
+// (distance_fade, cutout). A surface is drawn by the program that holds only
+// what its material asks for: an unlit one computes no lighting to throw
+// away, and a program with no `discard` in it lets the GPU reject hidden
+// fragments before it shades them (early depth, a tiled GPU's hidden-surface
+// pass), which one `discard` anywhere in the source turns off for every
+// surface it draws.
+//
+// The vertex shader is the same text for all four, the normal an unlit
+// program has no use for included: two surfaces that share an edge or a
+// plane (a marking on its runway, a cutout layer over its ground) may be
+// drawn by two of the programs, and their vertices must land on the same
+// bits or the samples along the edge go to the wrong one.
 static const char* kVS = R"(#version 330
 in vec3 vertexPosition;
 in vec3 vertexNormal;
@@ -160,12 +176,30 @@ vec4 finish(vec3 col, vec3 world, float cover) {
 )";
 
 static const char* kFS = R"(
-in vec3 fragNormal;
 in vec3 fragWorld;
 in vec2 fragUV;
 in vec2 fragDetailUV;
 in vec4 fragColor;
 uniform sampler2D texture0;
+// The detail texture rides the OCCLUSION map slot (texture4), as the normal
+// map rides ROUGHNESS.
+uniform sampler2D detailMap;
+uniform float detailStrength;   // 0 = no detail texture
+uniform float detailMasked;     // 1: texture0's alpha is the detail's strength, not coverage
+uniform float detailFilter;     // detailMap sampled here, as texelFilter says of texture0
+uniform float lodBias;          // log2 of a supersampled pass's factor, else 0
+uniform float texelFilter;      // texture0 sampled here: 1 "point_coverage", 2 "point_majority"
+uniform vec4 colDiffuse;
+uniform vec3 emissive;    // added after lighting, before fog
+#ifdef DISCARD
+// Per-material (see Material): the coverage a surface drops fragments by.
+uniform float cutoff;     // > 0: discard where coverage is below it (leaf cards)
+uniform vec2 fade;        // (gone, whole) distances; equal: no distance fade
+#endif
+out vec4 finalColor;
+
+#ifdef LIT
+in vec3 fragNormal;
 // Shadow cascades carried on raylib's own material-map samplers (texture1 =
 // MAP_SPECULAR, texture2 = MAP_NORMAL) — the same proven binding path as
 // texture0. Binding them as ad-hoc extra samplers read a zero texture on macOS.
@@ -177,17 +211,8 @@ uniform sampler2D texture2;     // far cascade (wide)
 // and UV (Schüler's method): exact on flat faces, good enough on curved ones.
 uniform sampler2D normalMap;
 uniform float normalStrength;   // 0 = no normal map
-// The detail texture rides the OCCLUSION map slot (texture4), as the normal
-// map rides ROUGHNESS.
-uniform sampler2D detailMap;
-uniform float detailStrength;   // 0 = no detail texture
-uniform float detailMasked;     // 1: texture0's alpha is the detail's strength, not coverage
-uniform float detailFilter;     // detailMap sampled here, as texelFilter says of texture0
-uniform float lodBias;          // log2 of a supersampled pass's factor, else 0
-uniform float texelFilter;      // texture0 sampled here: 1 "point_coverage", 2 "point_majority"
 uniform mat4 lightVP0;
 uniform mat4 lightVP1;
-uniform vec4 colDiffuse;
 uniform vec3 lightDir;
 uniform vec3 lightColor;
 uniform vec3 ambient;
@@ -195,12 +220,6 @@ uniform float metallic;   // 0 dielectric .. 1 metal
 uniform float roughness;  // 0 glossy .. 1 matte
 uniform vec3 skyTop;      // zenith colour (also drives reflections)
 uniform vec3 skyBot;      // horizon colour
-// Per-material (see Material): coverage, and what a surface opts out of.
-uniform float cutoff;     // > 0: discard where coverage is below it (leaf cards)
-uniform vec2 fade;        // (gone, whole) distances; equal: no distance fade
-uniform vec3 emissive;    // added after lighting, before fog
-uniform float unlit;      // 1: the base colour as is, no light or reflection
-out vec4 finalColor;
 
 // Analytic environment for image-based reflections: the same gradient sky we
 // draw behind the scene, evaluated in an arbitrary direction, plus a sun disc.
@@ -229,6 +248,7 @@ float pcf(sampler2D sm, vec3 proj, float bias) {
       lit += (proj.z - bias > unpackDepth(texture(sm, proj.xy + vec2(x, y) * texel))) ? 0.0 : 1.0;
   return lit / 9.0;
 }
+#endif
 // "point_coverage" at one mip level: inside a texel its colour as is, across
 // an edge a ramp one pixel (`span`, in uv) wide, so each side counts by the
 // share of the pixel it covers. A pixel wider than a texel reads bilinear.
@@ -286,11 +306,14 @@ vec4 filtered(sampler2D s, vec2 uv, float mode) {
   float near = log2(max(rho, 1e-8)) + lodBias;
   return near >= 0.0 ? c : mix(majority(s, uv), c, smoothstep(-1.0, 0.0, near));
 }
+#ifdef DISCARD
 // The 4x4 ordered-dither thresholds (Bayer): each 2x2 block holds an even
 // spread too, so a 2x resolve averages four levels and a 4x one all sixteen.
 const float kBayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
                                    3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+#endif
 void main() {
+#ifdef DISCARD
   // Distance fade: the share of the pixels kept goes from none at `gone` to
   // all at `whole`. A fading-out surface (gone > whole) reads each threshold
   // as its complement, so the pair with the two distances swapped keeps
@@ -301,6 +324,7 @@ void main() {
     float t = (kBayer[cell.y * 4 + cell.x] + 0.5) / 16.0;
     if (kept < (fade.x > fade.y ? 1.0 - t : t)) discard;
   }
+#endif
   // texture0 defaults to a 1x1 white texture, so untextured shapes are
   // unaffected (white * colour). A material can swap in a real texture.
   vec4 tex = filtered(texture0, fragUV, texelFilter);
@@ -312,7 +336,11 @@ void main() {
     vec3 d = filtered(detailMap, fragDetailUV, detailFilter).rgb - 128.0 / 255.0;
     tex.rgb = clamp(tex.rgb + d * k, 0.0, 1.0);
   }
+#ifdef DISCARD
   if (cutoff > 0.0 && cover < cutoff) discard;
+#endif
+  vec3 base = fragColor.rgb * colDiffuse.rgb * tex.rgb;
+#ifdef LIT
   vec3 N = normalize(fragNormal);
   if (normalStrength > 0.0) {
     vec3 dp1 = dFdx(fragWorld), dp2 = dFdy(fragWorld);
@@ -344,7 +372,6 @@ void main() {
   }
   float shadow = mix(0.3, 1.0, shadowLit);
 
-  vec3 base = fragColor.rgb * colDiffuse.rgb * tex.rgb;
   // PBR-ish: metals have little diffuse; rough surfaces have weak/broad spec.
   vec3 diffuse = base * (ambient + lightColor * d * shadow) * mix(1.0, 0.25, metallic);
 
@@ -367,8 +394,10 @@ void main() {
   float ct = max(dot(N, V), 0.0);
   vec3 F = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - ct, 5.0);
   col += env * F * mix(1.0, 0.35, roughness);
-  // A branch, not a mix: a non-finite lit term would survive `mix(.., 0)`.
-  if (unlit > 0.5) col = base;
+#else
+  // Unlit: the base colour as is, no light, shadow or reflection.
+  vec3 col = base;
+#endif
   col += emissive;
   finalColor = finish(col, fragWorld, cover);
 }
@@ -524,9 +553,10 @@ void main() {
 }
 )";
 
-// A lit-pass fragment shader: the version line, the shared ending, the body.
-static std::string with_finish(const char* body) {
-  return std::string("#version 330\n") + kGLSL_FINISH + body;
+// A lit-pass fragment shader: the version line, its #defines, the shared
+// ending, the body.
+static std::string with_finish(const char* body, const char* defs = "") {
+  return std::string("#version 330\n") + defs + kGLSL_FINISH + body;
 }
 
 // Where one shader keeps the uniforms of kGLSL_FINISH (and its opacity), so
@@ -538,6 +568,87 @@ struct FinishLocs {
     auto at = [&](const char* n) { return GetShaderLocation(sh, n); };
     return FinishLocs{at("viewPos"), at("fogColor"), at("fogStart"), at("fogEnd"),
                       at("heightFog"), at("fogOn"), at("alphaMode"), at("opacity")};
+  }
+};
+
+// A uniform of one program, sent only when its value changes. GL keeps a
+// program's uniforms from draw to draw, and consecutive surfaces mostly share
+// theirs; each one sent is its own glUseProgram and glUniform.
+template <size_t N>
+struct Uniform {
+  int loc = -1;
+  bool sent = false;
+  float last[N]{};
+  void set(const Shader& sh, const float* v) {
+    if (loc < 0 || (sent && std::memcmp(last, v, sizeof last) == 0)) return;
+    std::memcpy(last, v, sizeof last);
+    sent = true;
+    // raylib numbers FLOAT, VEC2, VEC3, VEC4 in a row
+    SetShaderValue(sh, loc, v, SHADER_UNIFORM_FLOAT + (int)N - 1);
+  }
+};
+static_assert(SHADER_UNIFORM_VEC4 == SHADER_UNIFORM_FLOAT + 3);
+
+// The sampler of a map a material may leave out (the normal map, the detail
+// texture). DrawMesh points it at the map's unit when the material has one.
+// With none the map is left unbound, and the sampler goes back to unit 0,
+// where texture0 always is: the program does not sample it then (its
+// strength is 0), but Apple's GL logs a sampler left on a unit with no
+// texture.
+struct OptionalMap {
+  int loc = -1;
+  bool away = false;   // DrawMesh last pointed it at its own unit
+  void use(const Shader& sh, bool bound) {
+    if (!bound && away) {
+      int unit = 0;
+      SetShaderValue(sh, loc, &unit, SHADER_UNIFORM_INT);
+    }
+    away = bound;
+  }
+};
+
+// The surface shader's four programs, by what a material asks of it (kVS).
+enum : unsigned { kSurfLit = 1, kSurfDiscard = 2, kSurfVariants = 4 };
+
+// One of them: where it keeps its uniforms, and the raylib material that draws
+// with it. DrawMesh binds every map that holds a texture, whether the program
+// samples it or not, so each material carries only the maps its program reads.
+struct SurfaceShader {
+  Shader sh{};
+  ::Material mat{};
+  FinishLocs fin;
+  // The lit programs' alone: -1 in the other two, which SetShaderValue then
+  // leaves out.
+  int dir = -1, lcol = -1, amb = -1, lvp0 = -1, lvp1 = -1, skytop = -1, skybot = -1;
+  int lodbias = -1;
+  Uniform<1> metallic, rough, cutoff, texfilter, nstrength, detail_k, detail_masked, detail_filter;
+  Uniform<1> fogon, alphamode, opacity;
+  Uniform<2> fade;
+  Uniform<3> emissive;
+  Uniform<4> uv, detail_uv;
+  OptionalMap normal_map, detail_map;
+
+  void load(unsigned variant) {
+    std::string defs = std::string(variant & kSurfLit ? "#define LIT\n" : "") +
+                       (variant & kSurfDiscard ? "#define DISCARD\n" : "");
+    sh = LoadShaderFromMemory(kVS, with_finish(kFS, defs.c_str()).c_str());
+    fin = FinishLocs::of(sh);
+    auto at = [&](const char* n) { return GetShaderLocation(sh, n); };
+    dir = at("lightDir"), lcol = at("lightColor"), amb = at("ambient");
+    lvp0 = at("lightVP0"), lvp1 = at("lightVP1");
+    skytop = at("skyTop"), skybot = at("skyBot"), lodbias = at("lodBias");
+    metallic.loc = at("metallic"), rough.loc = at("roughness");
+    cutoff.loc = at("cutoff"), fade.loc = at("fade"), emissive.loc = at("emissive");
+    texfilter.loc = at("texelFilter"), uv.loc = at("uvXform"), nstrength.loc = at("normalStrength");
+    detail_uv.loc = at("detailXform"), detail_k.loc = at("detailStrength");
+    detail_masked.loc = at("detailMasked"), detail_filter.loc = at("detailFilter");
+    fogon.loc = fin.fogon, alphamode.loc = fin.alphamode, opacity.loc = fin.opacity;
+    // DrawMesh binds maps[i] to shader.locs[MAP_DIFFUSE + i]; raylib fills the
+    // first three (texture0..2), so the other two slots are named here.
+    sh.locs[SHADER_LOC_MAP_ROUGHNESS] = normal_map.loc = at("normalMap");
+    sh.locs[SHADER_LOC_MAP_OCCLUSION] = detail_map.loc = at("detailMap");
+    mat = LoadMaterialDefault();   // its diffuse map is the default 1x1 white
+    mat.shader = sh;
   }
 };
 
@@ -1226,7 +1337,9 @@ class Image {
 // cached primitive meshes. The lit pass does not draw through this — it
 // collects DrawItems and emits them sorted (View::emit).
 struct RenderCtx {
-  ::Material& mat;   // raylib's, not gfx::Material
+  // The depth pass's (raylib's, not gfx::Material); null in the lit pass,
+  // which picks one a surface (View::draw_surface).
+  ::Material* mat;
   const Mesh& cube;
   const Mesh& sphere;
   const Mesh& cyl;
@@ -1318,7 +1431,7 @@ class Node : public std::enable_shared_from_this<Node> {
   bool mesh_built = false;
   ::Mesh mesh_{};   // GL ids + indices — see build(); the vertex data is ours
   uint64_t mesh_epoch_ = 0;   // the GL context mesh_ was uploaded under
-  float mesh_radius_ = 0;     // farthest pushed vertex, for culling (build())
+  float mesh_radius_ = 0;     // farthest vertex of the uploaded mesh, for culling (adopt())
 
   // 3D-line accumulation (shape == Lines): two ends' xyz and one rgba a
   // segment, kept apart from the mesh's arrays so neither builder can feed the other.
@@ -1467,12 +1580,13 @@ class Node : public std::enable_shared_from_this<Node> {
   }
   // The whole mesh from packed little-endian bytes (String.pack): positions and
   // normals f32 xyz, uvs f32 uv, colours u8 rgba, indices u16, three a triangle.
-  // The pushed arrays are replaced, then build() checks and uploads as always.
   // An empty normals / uvs / colours is the absent one: up-facing normals, zero
-  // UVs, white.
-  Node& load(const std::string& positions, const std::string& indices,
-             const std::string& normals, const std::string& uvs,
-             const std::string& colours) {
+  // UVs, white. A mesh build() would take goes to the GPU from the caller's
+  // bytes, none of them copied on the way. One it would refuse replaces the
+  // pushed arrays instead, and build() refuses it there as it does a pushed
+  // one.
+  Node& load(std::string_view positions, std::string_view indices,
+             std::string_view normals, std::string_view uvs, std::string_view colours) {
     static_assert(std::endian::native == std::endian::little, "load() reads little-endian bytes");
     auto refuse = [](const char* what, size_t got, size_t unit, const char* of) {
       throw culebra::CulebraError("ValueError",
@@ -1484,6 +1598,25 @@ class Node : public std::enable_shared_from_this<Node> {
     if (!normals.empty() && normals.size() != n * 12) refuse("normals", normals.size(), 12, "vertex (3 x f32)");
     if (!uvs.empty() && uvs.size() != n * 8) refuse("uvs", uvs.size(), 8, "vertex (2 x f32)");
     if (!colours.empty() && colours.size() != n * 4) refuse("colours", colours.size(), 4, "vertex (rgba u8)");
+    if (shape == Shape::Mesh && n > 0 && n <= (size_t)kMeshMaxVertices && !indices.empty() &&
+        IsWindowReady() && indices_within(indices, n)) {
+      // raylib only hands these pointers to glBufferData, which reads bytes:
+      // nothing reads through them as their types, wherever a view begins.
+      auto at = [](std::string_view s) { return const_cast<char*>(s.data()); };
+      ::Mesh m{};
+      m.vertexCount = (int)n;
+      m.triangleCount = (int)(indices.size() / 6);
+      m.vertices = reinterpret_cast<float*>(at(positions));
+      if (!normals.empty()) m.normals = reinterpret_cast<float*>(at(normals));
+      if (!uvs.empty()) m.texcoords = reinterpret_cast<float*>(at(uvs));
+      if (!colours.empty()) m.colors = reinterpret_cast<unsigned char*>(at(colours));   // else raylib feeds white
+      m.indices = reinterpret_cast<unsigned short*>(at(indices));
+      UploadMesh(&m, false);
+      share_absent(m, normals.empty(), uvs.empty());
+      adopt(m);
+      clear_pushed();
+      return *this;
+    }
     mv.resize(n * 3); std::memcpy(mv.data(), positions.data(), positions.size());
     // An absent normals / uvs leaves its array empty, and build() points the
     // mesh at the context's shared up-facing normals / zero UVs (share_absent)
@@ -1550,15 +1683,36 @@ class Node : public std::enable_shared_from_this<Node> {
     m.indices = idx.data();
     UploadMesh(&m, false);
     share_absent(m, mn.empty(), mt.empty());
-    adopt(m, mv);
-    // the data now lives in the GPU mesh; release the CPU-side build buffers
+    adopt(m);
+    clear_pushed();
+    return *this;
+  }
+  // The data now lives in the GPU mesh: release the CPU-side build buffers.
+  void clear_pushed() {
     std::vector<float>().swap(mv);
     std::vector<float>().swap(mn);
     std::vector<float>().swap(mt);
     std::vector<unsigned char>().swap(mc);
     std::vector<long>().swap(mi);
     has_color_ = false;
-    return *this;
+  }
+  // Whether every u16 of `indices` names one of `verts` vertices (build()'s
+  // check of the pushed ones).
+  static bool indices_within(std::string_view indices, size_t verts) {
+    for (size_t i = 0; i + 1 < indices.size(); i += 2) {
+      uint16_t v; std::memcpy(&v, indices.data() + i, 2);
+      if (v >= verts) return false;
+    }
+    return true;
+  }
+  // The farthest of `count` packed f32 xyz from the origin, for culling.
+  static float radius_of(const char* xyz, size_t count) {
+    float r2 = 0;
+    for (size_t i = 0; i < count; i++) {
+      float p[3]; std::memcpy(p, xyz + 12 * i, 12);
+      r2 = std::max(r2, p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+    }
+    return std::sqrt(r2);
   }
   // A lines node's build(): six vertices a segment (two triangles, unindexed,
   // so no 16-bit cap), each with its end, the other end and its corner.
@@ -1589,7 +1743,7 @@ class Node : public std::enable_shared_from_this<Node> {
     m.texcoords = uv.data();
     m.colors = rgba.data();
     UploadMesh(&m, false);
-    adopt(m, lv);
+    adopt(m);
     std::vector<float>().swap(lv);
     std::vector<unsigned char>().swap(lc);
     return *this;
@@ -1692,12 +1846,13 @@ class Node : public std::enable_shared_from_this<Node> {
                            (!mat->transparent(opacity_) || mat->cutoff > 0.0f)));
     if (casts)
       if (const Mesh* m = mesh_for(ctx))
-        DrawMesh(*m, ctx.mat, own_mesh() ? world : MatrixMultiply(shape_scale(), world));
+        DrawMesh(*m, *ctx.mat, own_mesh() ? world : MatrixMultiply(shape_scale(), world));
     for (const auto& ch : children) ch->render(world, ctx);
   }
 
   // The bounding sphere's radius in local units, for culling: the shape's own
-  // (a mesh's farthest vertex), unless cull_radius() says otherwise.
+  // (a mesh's farthest vertex), unless cull_radius() says otherwise. The
+  // script reads it as node.bound_radius().
   double bound_radius() const {
     if (cull_radius_ > 0) return cull_radius_;
     switch (shape) {
@@ -1761,21 +1916,20 @@ class Node : public std::enable_shared_from_this<Node> {
   }
 
   // Take a just-uploaded mesh as this node's, replacing an earlier upload,
-  // bounded by the xyz it was built from. raylib's pointers into our arrays
-  // are cleared: the data was never raylib's to free (unload_mesh). The
+  // bounded by the farthest of the xyz it was uploaded from, which it still
+  // points at. raylib's pointers into those arrays are then cleared: the
+  // data was never raylib's to free (unload_mesh). The
   // indices live in the VAO's element buffer, and GL 3.3's DrawMesh reads
   // `indices` only as whether to draw by them, so an indexed mesh points at
   // kIndexed instead of keeping a copy.
-  void adopt(::Mesh m, const std::vector<float>& xyz) {
+  void adopt(::Mesh m) {
+    float radius = radius_of(reinterpret_cast<const char*>(m.vertices), (size_t)m.vertexCount);
     m.vertices = nullptr;
     m.normals = nullptr;
     m.texcoords = nullptr;
     m.colors = nullptr;
     m.indices = m.indices ? &kIndexed : nullptr;
-    float r2 = 0;
-    for (size_t i = 0; i + 2 < xyz.size(); i += 3)
-      r2 = std::max(r2, xyz[i] * xyz[i] + xyz[i + 1] * xyz[i + 1] + xyz[i + 2] * xyz[i + 2]);
-    mesh_radius_ = std::sqrt(r2);
+    mesh_radius_ = radius;
     if (mesh_built) unload_mesh();   // rebuilt: drop the older upload
     mesh_ = m;
     mesh_epoch_ = gl_epoch();
@@ -1875,8 +2029,7 @@ class View {
     cam_.up = Vector3{0, 1, 0};
     cam_.fovy = 55;
     cam_.projection = CAMERA_PERSPECTIVE;
-    lit_ = LoadShaderFromMemory(kVS, with_finish(kFS).c_str());
-    lit_fin_ = FinishLocs::of(lit_);
+    for (unsigned v = 0; v < kSurfVariants; v++) surf_[v].load(v);
     line_ = LoadShaderFromMemory(kVS_LINE, with_finish(kFS_LINE).c_str());
     line_fin_ = FinishLocs::of(line_);
     loc_line_target_ = GetShaderLocation(line_, "targetSize");
@@ -1884,31 +2037,6 @@ class View {
     loc_line_near_ = GetShaderLocation(line_, "nearPlane");
     loc_line_dtest_ = GetShaderLocation(line_, "depthTest");
     loc_line_dbias_ = GetShaderLocation(line_, "depthBias");
-    loc_dir_ = GetShaderLocation(lit_, "lightDir");
-    loc_lcol_ = GetShaderLocation(lit_, "lightColor");
-    loc_amb_ = GetShaderLocation(lit_, "ambient");
-    loc_lvp0_ = GetShaderLocation(lit_, "lightVP0");
-    loc_lvp1_ = GetShaderLocation(lit_, "lightVP1");
-    loc_metallic_ = GetShaderLocation(lit_, "metallic");
-    loc_rough_ = GetShaderLocation(lit_, "roughness");
-    loc_skytop_ = GetShaderLocation(lit_, "skyTop");
-    loc_skybot_ = GetShaderLocation(lit_, "skyBot");
-    loc_cutoff_ = GetShaderLocation(lit_, "cutoff");
-    loc_fade_ = GetShaderLocation(lit_, "fade");
-    loc_emissive_ = GetShaderLocation(lit_, "emissive");
-    loc_unlit_ = GetShaderLocation(lit_, "unlit");
-    loc_texfilter_ = GetShaderLocation(lit_, "texelFilter");
-    loc_uv_ = GetShaderLocation(lit_, "uvXform");
-    loc_nstrength_ = GetShaderLocation(lit_, "normalStrength");
-    loc_lodbias_ = GetShaderLocation(lit_, "lodBias");
-    // DrawMesh binds maps[i] to shader.locs[MAP_DIFFUSE + i]; raylib fills the
-    // first three (texture0..2), so the normal map's slot is named here.
-    lit_.locs[SHADER_LOC_MAP_ROUGHNESS] = GetShaderLocation(lit_, "normalMap");
-    lit_.locs[SHADER_LOC_MAP_OCCLUSION] = GetShaderLocation(lit_, "detailMap");
-    loc_detail_uv_ = GetShaderLocation(lit_, "detailXform");
-    loc_detail_k_ = GetShaderLocation(lit_, "detailStrength");
-    loc_detail_masked_ = GetShaderLocation(lit_, "detailMasked");
-    loc_detail_filter_ = GetShaderLocation(lit_, "detailFilter");
     sky_top_ = Color{135, 165, 205, 255};   // default reflected sky until sky() is called
     sky_bot_ = Color{182, 202, 224, 255};
     set_sky_uniform();
@@ -1930,14 +2058,11 @@ class View {
     // The frame's own targets and the shadow cascades are render_3d's alone,
     // made by its first frame (sync_targets, make_shadowmaps): a View that only
     // renders into render_targets never holds them.
-    mat_ = LoadMaterialDefault();
-    mat_.shader = lit_;
-    white_ = mat_.maps[MATERIAL_MAP_DIFFUSE].texture;   // default 1x1 white
+    white_ = surf_[0].mat.maps[MATERIAL_MAP_DIFFUSE].texture;   // default 1x1 white
     // Carry the cascades on the SPECULAR / NORMAL map slots (shader texture1 /
     // texture2) so raylib binds them through its working material path; white
     // until they are made, which no cascade's matrix reads before render_3d.
-    mat_.maps[MATERIAL_MAP_SPECULAR].texture = white_;
-    mat_.maps[MATERIAL_MAP_NORMAL].texture = white_;
+    set_cascades(white_, white_);
     depth_mat_ = LoadMaterialDefault();
     depth_mat_.shader = depth_;
     line_mat_ = LoadMaterialDefault();
@@ -1964,7 +2089,7 @@ class View {
       UnloadRenderTexture(scene_rt_);
       UnloadRenderTexture(post_rt_);
       UnloadMesh(cube_); UnloadMesh(sphere_); UnloadMesh(cyl_); UnloadMesh(plane_);
-      UnloadShader(lit_);
+      for (SurfaceShader& s : surf_) UnloadShader(s.sh);
       UnloadShader(line_);
       for (const DepthCopy& c : depth_copies_) rlUnloadTexture(c.tex);
       UnloadShader(depth_);
@@ -1978,7 +2103,7 @@ class View {
     // be wrong here: it also unloads the shader and every non-default texture,
     // including the shadowmaps parked in the SPECULAR/NORMAL slots that the
     // block above owns and has already unloaded.
-    MemFree(mat_.maps);
+    for (SurfaceShader& s : surf_) MemFree(s.mat.maps);
     MemFree(depth_mat_.maps);
     MemFree(line_mat_.maps);
   }
@@ -2465,7 +2590,7 @@ class View {
     BeginMode3D(light_);
     Matrix lv = rlGetMatrixModelview();
     Matrix lp = rlGetMatrixProjection();
-    auto ctx = pass_ctx(depth_mat_);
+    auto ctx = pass_ctx(&depth_mat_);
     for (const auto& n : roots_) n->render(id, ctx);
     EndMode3D();
     EndTextureMode();
@@ -2479,7 +2604,7 @@ class View {
   // matrices BeginMode3D just installed.
   void lit_pass(const Camera3D& cam, const Pass& pass) {
     items_.clear();
-    auto ctx = pass_ctx(mat_);
+    auto ctx = pass_ctx();
     Matrix id = MatrixIdentity();
     Matrix view = rlGetMatrixModelview();
     Frustum fr = Frustum::from(MatrixMultiply(view, rlGetMatrixProjection()));
@@ -2501,7 +2626,7 @@ class View {
       if (a.transparent != b.transparent) return !a.transparent;
       return a.transparent ? a.depth > b.depth : a.depth < b.depth;
     });
-    auto ctx = pass_ctx(mat_);
+    auto ctx = pass_ctx();
     // The state the pass starts in (BeginMode3D's defaults + our blend-off).
     bool blending = false, depth_write = true, depth_test = true, culling = true;
     Vector2 depth_bias{0, 0};
@@ -2568,22 +2693,30 @@ class View {
   void draw_surface(const DrawItem& it, const RenderCtx& ctx, float fogon, float alpha_mode) {
     const Material* m = it.mat;
     const Texture* t = m && m->tex && m->tex->live() ? m->tex.get() : nullptr;
-    Texture2D tex = t ? t->tex : white_;
     float metallic = m ? m->metallic : 0.0f, roughness = m ? m->roughness : 0.85f;
     float cutoff = m ? m->cutoff : 0.0f;
     Vector2 fade = m ? m->fade_ : Vector2{0, 0};
-    float unlit = m && m->unlit_ ? 1.0f : 0.0f;
     float texfilter = t ? float(t->texel_filter) : 0.0f;
     Vector3 emissive = m ? m->emissive_ : Vector3{0, 0, 0};
     Vector4 uv = m ? m->uv_ : Vector4{1, 1, 0, 0};
     if (t) uv = t->upright(uv);
-    bool nm = m && m->normal && m->normal->live();
-    float nstrength = nm ? m->normal_strength : 0.0f;
-    mat_.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
-    mat_.maps[MATERIAL_MAP_DIFFUSE].texture = tex;
-    mat_.maps[MATERIAL_MAP_ROUGHNESS].texture = nm ? m->normal->tex : white_;
-    SetShaderValue(lit_, loc_nstrength_, &nstrength, SHADER_UNIFORM_FLOAT);
-    Texture2D dtex = white_;
+    bool lit = !(m && m->unlit_);
+    bool drops = cutoff > 0.0f || fade.x != fade.y;
+    SurfaceShader& s = surf_[(lit ? kSurfLit : 0u) | (drops ? kSurfDiscard : 0u)];
+    s.mat.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
+    s.mat.maps[MATERIAL_MAP_DIFFUSE].texture = t ? t->tex : white_;
+    if (lit) {
+      // No normal map: its map is left empty (OptionalMap), as the detail
+      // texture's below.
+      bool nm = m && m->normal && m->normal->live();
+      float nstrength = nm ? m->normal_strength : 0.0f;
+      s.mat.maps[MATERIAL_MAP_ROUGHNESS].texture = nm ? m->normal->tex : Texture2D{};
+      s.normal_map.use(s.sh, nm);
+      s.nstrength.set(s.sh, &nstrength);
+      s.metallic.set(s.sh, &metallic);
+      s.rough.set(s.sh, &roughness);
+    }
+    Texture2D dtex{};
     float dstrength = 0.0f, dmasked = 0.0f, dfilter = 0.0f;
     Vector4 duv{1, 1, 0, 0};
     if (m && m->detail_tex && m->detail_tex->live()) {
@@ -2593,21 +2726,24 @@ class View {
       dfilter = float(m->detail_tex->texel_filter);
       duv = m->detail_tex->upright(m->detail_uv);
     }
-    mat_.maps[MATERIAL_MAP_OCCLUSION].texture = dtex;
-    SetShaderValue(lit_, loc_detail_k_, &dstrength, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(lit_, loc_detail_masked_, &dmasked, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(lit_, loc_detail_filter_, &dfilter, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(lit_, loc_detail_uv_, &duv, SHADER_UNIFORM_VEC4);
-    SetShaderValue(lit_, loc_metallic_, &metallic, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(lit_, loc_rough_, &roughness, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(lit_, loc_cutoff_, &cutoff, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(lit_, loc_fade_, &fade, SHADER_UNIFORM_VEC2);
-    SetShaderValue(lit_, loc_emissive_, &emissive, SHADER_UNIFORM_VEC3);
-    SetShaderValue(lit_, loc_unlit_, &unlit, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(lit_, loc_texfilter_, &texfilter, SHADER_UNIFORM_FLOAT);
-    set_finish(lit_, lit_fin_, fogon, alpha_mode, it.opacity / 255.0f);
-    SetShaderValue(lit_, loc_uv_, &uv, SHADER_UNIFORM_VEC4);
-    DrawMesh(*it.node->mesh_for(ctx), mat_, it.draw);
+    s.mat.maps[MATERIAL_MAP_OCCLUSION].texture = dtex;
+    s.detail_map.use(s.sh, dtex.id != 0);
+    s.detail_k.set(s.sh, &dstrength);
+    s.detail_masked.set(s.sh, &dmasked);
+    s.detail_filter.set(s.sh, &dfilter);
+    s.detail_uv.set(s.sh, &duv.x);
+    if (drops) {
+      s.cutoff.set(s.sh, &cutoff);
+      s.fade.set(s.sh, &fade.x);
+    }
+    s.emissive.set(s.sh, &emissive.x);
+    s.texfilter.set(s.sh, &texfilter);
+    float opacity = it.opacity / 255.0f;
+    s.fogon.set(s.sh, &fogon);
+    s.alphamode.set(s.sh, &alpha_mode);
+    s.opacity.set(s.sh, &opacity);
+    s.uv.set(s.sh, &uv.x);
+    DrawMesh(*it.node->mesh_for(ctx), s.mat, it.draw);
   }
   // One lines node: unlit and untextured — the segments' colours times the
   // material's or the node's colour, the opacity and the fog. Thinner than a
@@ -2691,7 +2827,7 @@ class View {
   // larger, the GPU would pick finer mip levels than the output's own size does.
   void lit_target(const Pass& pass, const Camera3D& cam, float lod_bias = 0.0f) {
     const RenderTexture2D& rt = pass.rt;
-    if (lod_bias != 0.0f) SetShaderValue(lit_, loc_lodbias_, &lod_bias, SHADER_UNIFORM_FLOAT);
+    if (lod_bias != 0.0f) set_lod_bias(lod_bias);
     rlSetClipPlanes(near_, far_);
     Vector2 target{(float)rt.texture.width, (float)rt.texture.height};
     SetShaderValue(line_, loc_line_target_, &target, SHADER_UNIFORM_VEC2);
@@ -2707,10 +2843,7 @@ class View {
     EndMode3D();
     rlEnableColorBlend();
     EndTextureMode();
-    if (lod_bias != 0.0f) {
-      float none = 0.0f;
-      SetShaderValue(lit_, loc_lodbias_, &none, SHADER_UNIFORM_FLOAT);
-    }
+    if (lod_bias != 0.0f) set_lod_bias(0.0f);
   }
 
   void render_3d() {
@@ -2726,14 +2859,16 @@ class View {
     rlSetClipPlanes(1.0, 1200.0);
     Matrix vp0 = shadow_cascade(shadowmap0_, 90.0f, focus, id);
     Matrix vp1 = shadow_cascade(shadowmap1_, 420.0f, focus, id);
-    SetShaderValueMatrix(lit_, loc_lvp0_, vp0);
-    SetShaderValueMatrix(lit_, loc_lvp1_, vp1);
+    for (SurfaceShader& s : surf_) {
+      SetShaderValueMatrix(s.sh, s.lvp0, vp0);
+      SetShaderValueMatrix(s.sh, s.lvp1, vp1);
+    }
 
     // camera position drives specular + fog distance in the lit shader
     set_view_pos(cam_.position);
 
     // --- lit pass: render the scene into an off-screen target -------------
-    // cascades are bound automatically via mat_.maps[SPECULAR/NORMAL]
+    // cascades are bound automatically via the lit materials' maps (set_cascades)
     lit_target(Pass{scene_rt_, /*depth_in_alpha=*/true, (float)ss_}, cam_);
 
     // --- post pass at supersample resolution (SSAO/DoF/bloom/tonemap/LUT) ---
@@ -3040,8 +3175,7 @@ class View {
     if (shadowmap0_.id) return;
     shadowmap0_ = LoadShadowmap(2048, 2048);
     shadowmap1_ = LoadShadowmap(2048, 2048);
-    mat_.maps[MATERIAL_MAP_SPECULAR].texture = shadowmap0_.texture;
-    mat_.maps[MATERIAL_MAP_NORMAL].texture = shadowmap1_.texture;
+    set_cascades(shadowmap0_.texture, shadowmap1_.texture);
   }
   void set_aa_uniform() {
     float aa = (float)ss_;
@@ -3073,14 +3207,27 @@ class View {
     SetShaderValue(sh, at.amount, &amount, SHADER_UNIFORM_FLOAT);
     if (live) SetShaderValueTexture(sh, at.tex, lut->tex);
   }
-  // Bind one pass's invariants. `m` is the pass's material (lit or depth).
-  RenderCtx pass_ctx(::Material& m) {
+  // Bind one pass's invariants. `m` is the depth pass's material.
+  RenderCtx pass_ctx(::Material* m = nullptr) {
     return RenderCtx{.mat = m, .cube = cube_, .sphere = sphere_, .cyl = cyl_, .plane = plane_};
   }
   void set_sun_uniform() {
-    SetShaderValue(lit_, loc_dir_, &dir_, SHADER_UNIFORM_VEC3);
-    SetShaderValue(lit_, loc_lcol_, &lcol_, SHADER_UNIFORM_VEC3);
-    SetShaderValue(lit_, loc_amb_, &amb_, SHADER_UNIFORM_VEC3);
+    for (SurfaceShader& s : surf_) {
+      SetShaderValue(s.sh, s.dir, &dir_, SHADER_UNIFORM_VEC3);
+      SetShaderValue(s.sh, s.lcol, &lcol_, SHADER_UNIFORM_VEC3);
+      SetShaderValue(s.sh, s.amb, &amb_, SHADER_UNIFORM_VEC3);
+    }
+  }
+  // The shadow cascades, on the map slots the lit programs sample them from.
+  void set_cascades(Texture2D near_cascade, Texture2D far_cascade) {
+    for (unsigned v = 0; v < kSurfVariants; v++) {
+      if (!(v & kSurfLit)) continue;
+      surf_[v].mat.maps[MATERIAL_MAP_SPECULAR].texture = near_cascade;
+      surf_[v].mat.maps[MATERIAL_MAP_NORMAL].texture = far_cascade;
+    }
+  }
+  void set_lod_bias(float bias) {
+    for (SurfaceShader& s : surf_) SetShaderValue(s.sh, s.lodbias, &bias, SHADER_UNIFORM_FLOAT);
   }
   void set_fog_uniform() {
     float hf[2] = {height_density_, height_falloff_};
@@ -3102,14 +3249,19 @@ class View {
     SetShaderValue(sh, at.alphamode, &alpha_mode, SHADER_UNIFORM_FLOAT);
     SetShaderValue(sh, at.opacity, &opacity, SHADER_UNIFORM_FLOAT);
   }
-  std::array<std::pair<Shader, FinishLocs>, 2> finishers() const {
-    return {{{lit_, lit_fin_}, {line_, line_fin_}}};
+  std::array<std::pair<Shader, FinishLocs>, kSurfVariants + 1> finishers() const {
+    std::array<std::pair<Shader, FinishLocs>, kSurfVariants + 1> all;
+    for (unsigned v = 0; v < kSurfVariants; v++) all[v] = {surf_[v].sh, surf_[v].fin};
+    all[kSurfVariants] = {line_, line_fin_};
+    return all;
   }
   void set_sky_uniform() {
     Vector3 t{sky_top_.r / 255.0f, sky_top_.g / 255.0f, sky_top_.b / 255.0f};
     Vector3 b{sky_bot_.r / 255.0f, sky_bot_.g / 255.0f, sky_bot_.b / 255.0f};
-    SetShaderValue(lit_, loc_skytop_, &t, SHADER_UNIFORM_VEC3);
-    SetShaderValue(lit_, loc_skybot_, &b, SHADER_UNIFORM_VEC3);
+    for (SurfaceShader& s : surf_) {
+      SetShaderValue(s.sh, s.skytop, &t, SHADER_UNIFORM_VEC3);
+      SetShaderValue(s.sh, s.skybot, &b, SHADER_UNIFORM_VEC3);
+    }
   }
 
   Camera3D cam_{};
@@ -3123,9 +3275,10 @@ class View {
   bool quit_ = false;
   std::vector<Vector2> path_;   // the 2D path being built (path_begin / path_to)
   Texture2D white_{};
-  Shader lit_{}, depth_{}, post_{};
+  std::array<SurfaceShader, kSurfVariants> surf_;   // the surface shader's programs
+  Shader depth_{}, post_{};
   Shader line_{};   // 3D lines (kVS_LINE), drawn in the lit pass
-  FinishLocs lit_fin_{}, line_fin_{};
+  FinishLocs line_fin_{};
   int loc_line_target_ = 0, loc_line_halfwidth_ = 0, loc_line_near_ = 0;
   int loc_line_dtest_ = 0, loc_line_dbias_ = 0;
   // Depth textures the line shader reads, one per target size; the depth of a
@@ -3134,7 +3287,7 @@ class View {
   std::vector<DepthCopy> depth_copies_;
   Shader box_{};   // the supersampled-target resolve
   int loc_ssfactor_ = 0;
-  ::Material mat_{}, depth_mat_{}, line_mat_{};   // raylib's (gfx::Material is the script's)
+  ::Material depth_mat_{}, line_mat_{};   // raylib's (gfx::Material is the script's)
   RenderTexture2D shadowmap0_{}, shadowmap1_{}, scene_rt_{}, post_rt_{};
   int ss_ = 2;              // supersample factor for antialiasing
   static constexpr int kMaxSupersample = 4;   // cost and memory grow with its square
@@ -3155,13 +3308,6 @@ class View {
   std::shared_ptr<const Texture> lut_;
   Camera3D light_{};
   Mesh cube_{}, sphere_{}, cyl_{}, plane_{};
-  int loc_dir_ = 0, loc_lcol_ = 0, loc_amb_ = 0;
-  int loc_lvp0_ = 0, loc_lvp1_ = 0;
-  int loc_skytop_ = 0, loc_skybot_ = 0;
-  int loc_metallic_ = 0, loc_rough_ = 0;
-  int loc_cutoff_ = 0, loc_fade_ = 0, loc_emissive_ = 0, loc_unlit_ = 0, loc_texfilter_ = 0;
-  int loc_uv_ = 0, loc_nstrength_ = 0, loc_lodbias_ = 0;
-  int loc_detail_uv_ = 0, loc_detail_k_ = 0, loc_detail_masked_ = 0, loc_detail_filter_ = 0;
   bool culling_ = true;
   std::vector<DrawItem> items_;   // the lit pass's draw list, reused each frame
   Vector3 dir_ = Vector3{0.4f, -0.8f, -0.48f};   // unit length, like sun() stores
@@ -3268,6 +3414,7 @@ const bool registered = [] {
       .borrowed_method<&gfx::Node::quat>("quat", {"x", "y", "z", "w"})
       .borrowed_method<&gfx::Node::billboard>("billboard", {{"on", true}})
       .borrowed_method<&gfx::Node::cull_radius>("cull_radius", {"r"})
+      .method<&gfx::Node::bound_radius>("bound_radius")
       .borrowed_method<&gfx::Node::culling>("culling", {"on"})
       .borrowed_method<&gfx::Node::remove>("remove")
       .method<&gfx::Node::child_count>("child_count")

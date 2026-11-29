@@ -665,6 +665,7 @@ node.has(name) -> Bool
 node.remove()
 node.vertex_count() -> Long
 node.cull_radius(r)
+node.bound_radius() -> Float
 node.culling(on)
 view.remove(node)
 view.find(name) -> Node

@@ -255,7 +255,10 @@ let oob = try {
   e.kind
 }
 println("find/child_at errors: {missing} {oob}")
+# the sphere culling takes of a node: its shape's, or what cull_radius gave it
+let own = "{tree.bound_radius()} {leaf.bound_radius():.4f} {view.find("fruit").bound_radius()}"
 leaf.quat(0.0, 0.7071, 0.0, 0.7071).billboard().billboard(false).cull_radius(2.0).culling(false).culling(true)
+println("bounds {own} {leaf.bound_radius()} {leaf.cull_radius(0.0).bound_radius():.4f}")
 leaf.remove()
 println("removed {tree.child_count()} {view.has("fruit")}")
 view.remove(tree)
@@ -1017,6 +1020,7 @@ loaded.load(String.pack("f32", pos), String.pack("u16", idx), String.pack("f32",
             String.pack("f32", uvs), packed_cols)
 let b = shot("mload_b.png")
 println("vertices {loaded.vertex_count()}")
+println("bound {loaded.bound_radius():.4f}, pushed {pushed.bound_radius():.4f}")
 println("same frame: {a == b}")
 let bare = view.add_mesh().material(view.add_material().rgb(255, 0, 0).unlit())
 bare.load(String.pack("f32", pos), String.pack("u16", idx))
@@ -1546,6 +1550,62 @@ println("equal distances turn it off: {px.all(|(x, y)| rgb(x, y) == [255, 0, 0] 
 view.drop()
 EOS
 
+# The surface shader is four programs (lit or not, able to drop a fragment or
+# not), and a material is drawn by the one that holds only what it asks for.
+# A cutout or a distance_fade that drops none of a surface's pixels takes it
+# to the program that can, and must leave its picture as it was, lit and
+# unlit; the light must still reach the lit ones. Beside the ball, which wears
+# a detail texture, stand two boxes that wear none, a lit one and an unlit
+# one: a program draws both kinds in one frame, and the GL driver must have
+# nothing to say of the sampler the boxes leave unused (Apple's logs one left
+# on a unit with no texture).
+cat > scene_programs.cul <<'EOS'
+let view = Scene.View.new(200, 40, "scene programs")
+view.background(0, 0, 0)
+view.post_process(false)
+view.sun(-0.5, -0.7, -0.5, 1.2, 255, 240, 220)
+view.ambient(0.3, 180, 200, 220)
+view.fog(2.0, 40.0, 60, 70, 90)
+let checks = view.checker(64, 8, 240, 200, 120, 40, 90, 160)
+let grain = view.texture(Scene.Image.new(16, 16).fill(128, 128, 128).noise(1, 4.0, 60))
+fn base(unlit) {
+  view.add_material().rgb(230, 200, 180).texture(checks).pbr(0.3, 0.5)
+    .detail(grain, 4.0, 4.0).emissive(10, 0, 20).unlit(unlit)
+}
+# plain, a cutout no pixel is under, a fade no pixel is in
+let mats = [false, true].flat_map(|unlit| [
+  base(unlit),
+  base(unlit).cutout(0.001),
+  base(unlit).distance_fade(10000.0, 9000.0),
+])
+let ball = view.add_sphere(1.0)
+view.add_box(0.3, 0.3, 0.3).move(-1.1, 0.8, 0.0).material(view.add_material().rgb(40, 200, 90))
+view.add_box(0.3, 0.3, 0.3).move(1.1, 0.8, 0.0).material(view.add_material().rgb(40, 90, 200).unlit())
+let targets = mats.map(|_| view.render_target(32, 32))
+Canvas.init(200, 40)
+for i, m in mats.enumerate() {
+  ball.material(m)
+  view.render_to(targets[i], 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 50.0)
+}
+view.begin_2d()
+for i, t in targets.enumerate() {
+  view.sprite(t, 33.0 * i, 0.0, 32.0, 32.0)
+}
+view.screenshot("programs.png")
+view.present()
+Canvas.clear(Canvas.rgba(0, 0, 0))
+Canvas.Sprite.from_png(FS.read("programs.png")).draw(0, 0)
+fn picture(i) {
+  iota(32).flat_map(|y| iota(32).map(|x| Canvas.get_pixel(33 * i + x, y) & 16777215))
+}
+let p = iota(6).map(picture)
+println("the ball is drawn: {p[0].to_set().size() > 8 && p[3].to_set().size() > 8}")
+println("lit: a cutout and a fade that drop nothing leave the picture: {p[1] == p[0] && p[2] == p[0]}")
+println("unlit: a cutout and a fade that drop nothing leave the picture: {p[4] == p[3] && p[5] == p[3]}")
+println("the light reaches the lit one only: {p[0] != p[3]}")
+view.drop()
+EOS
+
 # 3D lines: a width in the output's pixels, so a 1-pixel line in a 4x target is
 # one pixel's worth of colour in every column wherever it falls between pixels,
 # and a diagonal's columns hold steady as it moves (whole-sample coverage made
@@ -1986,7 +2046,7 @@ run_pair tmips "size 64.0x64.0" "near is level 0: true" "far is a given level: t
   "TypeError: view.texture_mips: levels must be an Array of Scene.Image" \
   "TypeError: view.texture_mips: levels[1] is Long, not a Scene.Image" "rect 4.0x2.0"
 echo "OK: texture_mips samples the levels it is given"
-run_pair mload "vertices 4" "same frame: true" "drawn: true" "left out reads up and zero: true" \
+run_pair mload "vertices 4" "bound 5.1962, pushed 5.1962" "same frame: true" "drawn: true" "left out reads up and zero: true" \
   "index past the vertices draws nothing: true" "pushed after a refused load: 10" \
   "ValueError: node.load: positions is 11 bytes, expected 12 per vertex (3 x f32)" \
   "ValueError: node.load: indices is 5 bytes, expected 6 per triangle (3 x u16)" \
@@ -2015,6 +2075,16 @@ run_pair fade "1x: each pixel wholly one of the pair, both in the band: true" \
   "4x: the far one's share is the distance's place in the band: true" \
   "equal distances turn it off: true"
 echo "OK: distance_fade dithers a pair of coplanar levels across a band, each pixel once"
+run_pair programs "the ball is drawn: true" \
+  "lit: a cutout and a fade that drop nothing leave the picture: true" \
+  "unlit: a cutout and a fade that drop nothing leave the picture: true" \
+  "the light reaches the lit one only: true"
+if grep -q "unloadable" programs--vm.err programs--jit.err; then
+  echo "${prefix}scene_api_test: the GL driver complains of a sampler:" >&2
+  cat programs--vm.err programs--jit.err >&2
+  exit 1
+fi
+echo "OK: a surface's picture is the same whichever of the shader's programs draws it"
 run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "1x: no column is empty: true" "diagonal unbroken: true steady: true" "width 3: true" \
   "half a pixel is half as bright: true" \
@@ -2077,6 +2147,7 @@ expect "text_width grows true default true height true"
 expect "image text too large: ValueError true true"
 expect "image text with a font drew: true"
 expect "graph 1 2.0 3.0 true false 0 3"
+expect "bounds 0.0 0.1732 0.1 2.0 0.1732"
 expect "find/child_at errors: RuntimeError RuntimeError"
 expect "removed 0 false"
 expect "root removed false"

@@ -6453,6 +6453,7 @@ persistent geometry once and move it each frame.
 | `node.remove()` | detach from the parent — the handle stays valid, the node draws nowhere until re-added |
 | `node.vertex_count() -> Long` | a custom mesh's vertices, pushed or uploaded — to start a new node before the cap |
 | `node.cull_radius(r)` | the bounding sphere culling uses (0 = from the shape) |
+| `node.bound_radius() -> Float` | that sphere's radius, in the node's own units before its scale: what `cull_radius` gave it, else its shape's (a mesh's farthest vertex from its origin; 0 for a group) |
 | `node.culling(on)` | take this node out of frustum culling, for a shape whose bound is wrong |
 | `view.remove(node)` / `view.find(name) -> Node` / `view.has(name) -> Bool` | the same over the whole scene, roots included |
 | `view.culling(on)` | skip nodes whose bounding sphere is off screen (default on; it never changes the picture) |
@@ -6480,7 +6481,8 @@ whole mesh at once as packed little-endian bytes (build them with `String.pack`)
 what `vertex` and `tri` pushed and then does what `build()` does, so the same
 checks and the same 65535-vertex cap apply. Where `vertex_uv` costs a call per
 vertex, `load` reads a million vertices (16 meshes of 65535) in tens of
-milliseconds, so a mesh made ahead of time and saved loads at start-up. Leave
+milliseconds, so a mesh made ahead of time and saved loads at start-up. The
+bytes go to the GPU from the Strings as they are, with no copy between. Leave
 out `normals` for up-facing normals, `uvs` for zeros, `colours` for white. A
 mesh that leaves out `normals` or `uvs` uploads no buffer for it: every such
 mesh reads one shared buffer of those values, which matters to a scene of
@@ -6609,6 +6611,15 @@ thresholds into each output pixel (2, four of them).
 let near = view.add_material().unlit().distance_fade(5000.0, 4500.0)   # outlines, gone past 5 km
 let far = view.add_material().unlit().distance_fade(4500.0, 5000.0)    # boxes, whole from 5 km
 ```
+
+A surface is drawn by a shader that holds only what its material asks for.
+The shader of an `unlit()` material has no lighting, shadow or reflection in
+it, so a scene of baked colours computes none. Only a material with a `cutout`
+or a `distance_fade` is drawn by a shader that can discard a pixel, and a GPU
+shades every pixel such a shader covers, hidden or not; the other surfaces'
+hidden pixels it rejects before shading them. So give those two setters to the
+surfaces that need them (the meshes a crossfade's band reaches, not every
+mesh of the two levels) and the rest of the scene costs what is seen of it.
 
 A surface is transparent when its opacity (node × material) is below 255 or
 its blend is not `"over"`. The lit pass draws every opaque surface first,
