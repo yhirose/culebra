@@ -930,6 +930,39 @@ tex.filter("no_such_mode")
 view.render_3d()
 view.present()
 println("unknown name keeps the last filter: {pure_in_rows(nil)[0] == pc_near}")
+# anisotropy: the stripes run away from the camera, so a row ~25 m off is
+# shrunk across them some 4x less than along them. Read once, the level its
+# long axis picks greys them all; read 16 times along it, the level its short
+# axis picks keeps them. Set back to 1, the frame is as it was.
+fn pure_at(n, y) {
+  tex.anisotropy(n)
+  view.render_3d()
+  view.screenshot("pmip_aniso.png")
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read("pmip_aniso.png")).draw(0, 0)
+  mut k = 0
+  for x in 0..160 {
+    let r = Canvas.get_pixel(x, y) & 255
+    if r <= 40 || r >= 215 { k += 1 }
+  }
+  k
+}
+let once = pure_at(1, 52)
+let along = pure_at(16, 52)
+println("anisotropy pure pixels in row 52: {once} once, {along} along")
+println("anisotropy keeps slanted stripes: {once == 0 && along >= 40}")
+println("anisotropy 1 reads as before: {pure_at(1, 119) == pc_near}")
+fn refused(n) {
+  try {
+    tex.anisotropy(n)
+    'accepted'
+  } catch e {
+    "{e.kind}: {e.message}"
+  }
+}
+println(refused(0))
+println(refused(17))
 EOF
 
 # texture_mips: a red full-size level and green levels below it. The plane is
@@ -2092,7 +2125,10 @@ run_pair nosun "unlit pixels not magenta: 0"
 echo "OK: with no sun() call an unlit surface keeps its colour"
 run_pair pmip "near stays sharp: true" "far is averaged: true" \
   "majority keeps near texels pure and averages far: true" \
-  "coverage greys only the edges: true" "unknown name keeps the last filter: true"
+  "coverage greys only the edges: true" "unknown name keeps the last filter: true" \
+  "anisotropy keeps slanted stripes: true" "anisotropy 1 reads as before: true" \
+  "ValueError: tex.anisotropy: n must be 1 to 16, got 0" \
+  "ValueError: tex.anisotropy: n must be 1 to 16, got 17"
 echo "OK: point_mipmap keeps near texels sharp and averages far ones; point_coverage greys only their edges"
 run_pair pmaj "majority rounds the texel: true"
 run_pair dmaj "a detail texture's majority keeps near texels pure and averages far: true"
