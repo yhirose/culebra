@@ -2939,20 +2939,20 @@ class View {
   void alpha(int64_t a) { alpha_ = chan(a); }
 
   // Text in a Font, or raylib's built-in bitmap font when `font` is nil. The
-  // no-font, no-spacing, no-rotation call is DrawText itself, so what a script
-  // drew before fonts existed still lands on the same pixels.
+  // no-font, no-spacing, no-rotation call draws by DrawText's rule, so what a
+  // script drew before fonts existed still lands on the same pixels.
   void text(std::string s, double x, double y, int64_t size, int64_t r, int64_t g, int64_t b,
             const Font* font, double spacing, double rot) {
     Color c = col(r, g, b, alpha_);
-    if (!font_live(font) && spacing == 0.0 && rot == 0.0) {
-      DrawText(s.c_str(), (int)x, (int)y, (int)size, c);
+    if (is_draw_text(font, spacing) && rot == 0.0) {
+      auto [px, gap] = draw_text_size(size);
+      DrawTextEx(GetFontDefault(), s.c_str(), Vector2{(float)(int)x, (float)(int)y}, px, gap, c);
       return;
     }
     DrawTextPro(font_of(font), s.c_str(), Vector2{(float)x, (float)y}, Vector2{0, 0},
                 (float)rot, (float)size, (float)spacing, c);
   }
-  // The box `text` would cover — for right-aligning and centring a HUD. The
-  // built-in font measures with the spacing DrawText applies (size / 10).
+  // The box `text` would cover — for right-aligning and centring a HUD.
   double text_width(std::string s, int64_t size, const Font* font, double spacing) const {
     return measure(s, size, font, spacing).x;
   }
@@ -3128,9 +3128,23 @@ class View {
   }
   static bool font_live(const Font* f) { return f && f->live(); }
   static ::Font font_of(const Font* f) { return font_live(f) ? f->font : GetFontDefault(); }
+  // Whether text() draws by DrawText's rule: the built-in font, no spacing.
+  static bool is_draw_text(const Font* font, double spacing) {
+    return !font_live(font) && spacing == 0.0;
+  }
+  // DrawText's rule for the built-in font (rtext.c): a size under 10 is drawn
+  // at 10, and the spacing is the size's whole tenths. text() draws by it and
+  // measure() measures by it, so the box is the one drawn.
+  struct DrawTextSize { float size, spacing; };
+  static DrawTextSize draw_text_size(int64_t size) {
+    const int px = std::max((int)size, 10);
+    return {(float)px, (float)(px / 10)};
+  }
   static Vector2 measure(const std::string& s, int64_t size, const Font* font, double spacing) {
-    // DrawText's own spacing rule for the built-in font, so the box matches.
-    if (!font_live(font) && spacing == 0.0) spacing = (double)size / 10.0;
+    if (is_draw_text(font, spacing)) {
+      auto [px, gap] = draw_text_size(size);
+      return MeasureTextEx(GetFontDefault(), s.c_str(), px, gap);
+    }
     return MeasureTextEx(font_of(font), s.c_str(), (float)size, (float)spacing);
   }
   // raylib's defaults, from rtext.c (its macros are not in a header).

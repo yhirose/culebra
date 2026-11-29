@@ -2016,6 +2016,44 @@ println("text outlives its font: {white > 100}")
 EOS
 } > scene_life.cul
 
+# The built-in font is drawn by DrawText's rule: a size under 10 at 10, the
+# spacing the size's whole tenths. text_width must measure by the same rule, so
+# a right-aligned HUD label ends where it was aimed: the ink of "HMH" (whose H
+# is inked to both edges of its cell) spans the measured width, to within the
+# fraction a 1.5x glyph leaves at its edge. 10 and 20 are the sizes the rule
+# leaves as asked; 8, 15 and 25 are the ones it does not.
+cat > scene_textw.cul <<'EOS'
+let view = Scene.View.new(200, 120, "scene textw")
+view.background(0, 0, 0)
+let sizes = [8, 10, 15, 20, 25]
+view.begin_2d()
+for i, z in sizes.enumerate() {
+  view.text("HMH", 10.0, 4.0 + 22.0 * i, z, 255, 255, 255)
+}
+view.screenshot("textw.png")
+view.present()
+let widths = sizes.map(|z| view.text_width("HMH", z))
+let heights = sizes.map(|z| view.text_height("HMH", z))
+view.drop()
+
+Canvas.init(200, 120)
+Canvas.Sprite.from_png(FS.read("textw.png")).draw(0, 0)
+for i, z in sizes.enumerate() {
+  mut lo = 200
+  mut hi = -1
+  for y in 4 + 22 * i..4 + 22 * i + 20 {
+    for x in 0..200 {
+      if (Canvas.get_pixel(x, y) & 255) > 128 {
+        lo = Math.min(lo, x)
+        hi = Math.max(hi, x)
+      }
+    }
+  }
+  println("size {z}: the ink spans text_width: {Math.abs(hi - lo + 1 - widths[i]) < 1.0}")
+  println("size {z}: text_height is the drawn size: {heights[i] == Math.max(z, 10)}")
+}
+EOS
+
 # Run one program on both engines: it must exit 0 and the engines must print the
 # same lines, each of which must include every expected line given after the name.
 run_pair() {
@@ -2121,6 +2159,12 @@ run_pair detail "8 repeats on the water: true" "the land keeps its colour: true"
 echo "OK: a detail texture repeats at its own scale where the texture's alpha lets it"
 run_pair life "a sprite outlives its handle: true" "text outlives its font: true"
 echo "OK: a handle dropped before present() still draws what it was given"
+run_pair textw "size 8: the ink spans text_width: true" "size 8: text_height is the drawn size: true" \
+  "size 10: the ink spans text_width: true" "size 10: text_height is the drawn size: true" \
+  "size 15: the ink spans text_width: true" "size 15: text_height is the drawn size: true" \
+  "size 20: the ink spans text_width: true" "size 20: text_height is the drawn size: true" \
+  "size 25: the ink spans text_width: true" "size 25: text_height is the drawn size: true"
+echo "OK: the built-in font's text_width and text_height are the box DrawText's rule draws"
 
 for engine in "--vm" "--jit"; do
   if ! CULEBRA_CANVAS_HEADLESS=1 "$CULEBRA" "$engine" scene_api.cul "$TTF" > "out${engine}.txt" 2> "out${engine}.err"; then
