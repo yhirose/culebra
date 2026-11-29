@@ -2551,6 +2551,12 @@ add_test(NAME sys_argv_test
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/sys_argv_test.sh
                  $<TARGET_FILE:culebra>)
 
+# CULEBRA_GC_TRACE's line per collection on stderr, which a .cul sweep cannot
+# see.
+add_test(NAME gc_trace_test
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/gc_trace_test.sh
+                 $<TARGET_FILE:culebra>)
+
 # Sys.exit from an isolate and the main thread at once: the process ends once
 # (include/base/exit_hooks.h). A .cul sweep cannot see how a process ends.
 add_test(NAME sys_exit_test

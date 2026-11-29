@@ -349,7 +349,9 @@ vm_cases 191
 # once, and an open file and TL_PROFILE's table survive it; 1.4 s).
 # 45 since jit_parts_test (a program --jit compiles in parts, side by side,
 # is the run the whole module gives, cold and from the cache; 5 s).
-ctest.entries 45
+# 46 since gc_trace_test (CULEBRA_GC_TRACE's line per collection, on both
+# lanes, and silence without it; 0.8 s).
+ctest.entries 46
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.

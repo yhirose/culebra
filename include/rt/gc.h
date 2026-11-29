@@ -39,8 +39,11 @@ static inline char** backtrace_symbols(void* const*, int) { return nullptr; }
 #include <execinfo.h>
 #endif
 
+#include <base/monotonic.h>  // CULEBRA_GC_TRACE timestamps
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <csetjmp>
 #include <cstddef>
@@ -541,6 +544,31 @@ class Heap {
   // thread's stack, and so does the traced-only seed of the refcount mode).
   // Non-moving.
   size_t collect(Roots roots = Roots::kConservative) {
+    if (!trace()) return collect_untraced(roots);
+    const char* trigger = trace_trigger_ ? trace_trigger_ : "explicit";
+    trace_trigger_ = nullptr;
+    const size_t objects = objects_.size(), bytes = live_bytes_, n = trace_n_;
+    const double t0 = monotonic_seconds();
+    const size_t freed = collect_untraced(roots);
+    // It ran: not deferred, paused or disabled. A count, since a drop that
+    // collects again only reaches a paused collect_impl.
+    if (trace_n_ != n) {
+      if (trace_id_ == 0) {
+        static std::atomic<int> heaps{0};
+        trace_id_ = ++heaps;
+      }
+      const double t1 = monotonic_seconds();
+      std::fprintf(stderr,
+          "[gc-trace] heap=%d n=%zu t=%.4fs trigger=%s roots=%s "
+          "pause=%.2fms mark=%.2fms objects=%zu->%zu bytes=%zu->%zu\n",
+          trace_id_, trace_n_, t0, trigger, roots_name(roots), (t1 - t0) * 1e3,
+          trace_mark_s_ * 1e3, objects, objects_.size(), bytes, live_bytes_);
+    }
+    return freed;
+  }
+
+ private:
+  size_t collect_untraced(Roots roots) {
     if (never()) return 0;
     // wasm: a helper frame between VM frames may hold the only reference to
     // a live object in wasm locals the scan cannot reach — defer to the next
@@ -552,7 +580,7 @@ class Heap {
         return 0;
       }
     }
-    if (roots == Roots::kRefcounts || gc_refs_mode()) return collect_refs();
+    if (seeds_from_refcounts(roots)) return collect_refs();
     // Experimental precise-only mode (Phase 3 dry-run): seed solely from the
     // precise roots (seed_nonstack_roots) with NO conservative stack scan. A
     // missing root frees a live object, so this is the brutal coverage test
@@ -565,7 +593,17 @@ class Heap {
     if (oracle()) return collect_with_oracle();
     return collect_impl([this](auto&& push) { scan_roots(push); });
   }
+  static bool seeds_from_refcounts(Roots roots) {
+    return roots == Roots::kRefcounts || gc_refs_mode();
+  }
+  // The roots collect_untraced seeds from, for the trace.
+  static const char* roots_name(Roots roots) {
+    return seeds_from_refcounts(roots) ? "refcounts"
+           : precise_only()            ? "precise"
+                                       : "conservative";
+  }
 
+ public:
   // Mark from an EXPLICIT root set instead of scanning the stack. Used by
   // tests to validate mark+sweep deterministically (no conservative false
   // roots), and available to the runtime for precisely-rooted entry points.
@@ -629,6 +667,13 @@ class Heap {
   // CULEBRA_GC_ORACLE=1 reports precise-vs-conservative coverage per collect.
   static bool oracle() {
     static const bool s = std::getenv("CULEBRA_GC_ORACLE") != nullptr;
+    return s;
+  }
+  // CULEBRA_GC_TRACE=1 prints a line per collection to stderr: what set it
+  // off, how long the program stopped and how much of that was marking, and
+  // the objects and bytes alive before and after (memory.md §6.6).
+  static bool trace() {
+    static const bool s = std::getenv("CULEBRA_GC_TRACE") != nullptr;
     return s;
   }
   // CULEBRA_GC_PRECISE_ONLY=1 drops the conservative stack scan (see collect()).
@@ -946,9 +991,11 @@ class Heap {
     //    the post-collect live set (kByteFloor floor). It rarely fires for
     //    RC'd workloads — their live_bytes_ stays bounded via RC — so the
     //    microgpt/autograd amortization is left untouched.
-    if (alloc_since_collect_ < collect_threshold_ &&
-        live_bytes_ < byte_threshold_)
-      return;
+    const char* tripped = alloc_since_collect_ >= collect_threshold_ ? "count"
+                          : live_bytes_ >= byte_threshold_          ? "bytes"
+                                                                    : nullptr;
+    if (!tripped) return;
+    if (trace()) trace_trigger_ = tripped;
     // wasm: never collect at the allocation site — the object just adopted
     // (and anything a helper holds only in wasm locals) is invisible to the
     // scan. Flag it; the VM's safepoint poll runs the collect.
@@ -1017,6 +1064,7 @@ class Heap {
   template <class Seed>
   size_t collect_impl(Seed&& seed) {
     if (collect_paused_) return 0;  // defer re-entrant/paused collects
+    const double mark_t0 = trace() ? monotonic_seconds() : 0;
     // A marked object still to trace, with its tag: nothing runs between
     // its push and its pop that could change it.
     struct Grey {
@@ -1054,6 +1102,10 @@ class Heap {
       }
     };
     mark_from_roots(false);
+    if (trace()) {
+      trace_mark_s_ = monotonic_seconds() - mark_t0;
+      ++trace_n_;
+    }
 
     // The condemned, and apart the ones among them that have a count: the
     // only ones with a `drop` to run or a counted reference to give back, and
@@ -1266,6 +1318,13 @@ class Heap {
   size_t alloc_since_collect_ = 0;
   size_t collect_threshold_ = stress() ? 1 : kMinThreshold;
   size_t byte_threshold_ = kByteFloor;
+  // CULEBRA_GC_TRACE: the threshold that set off the next collect (null: a
+  // direct collect() call), the last one's marking time, and how many have
+  // run.
+  const char* trace_trigger_ = nullptr;
+  double trace_mark_s_ = 0;
+  size_t trace_n_ = 0;
+  int trace_id_ = 0;
 };
 
 }  // namespace culebra::gc

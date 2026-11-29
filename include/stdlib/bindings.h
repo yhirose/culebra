@@ -21,6 +21,7 @@
 #include <stdlib/uuid.h>
 #include <stdlib/vfs.h>
 #include <stdlib/zip.h>  // Dir.zip / Compress.zip
+#include <base/monotonic.h>  // Time.monotonic, Sys.time
 #include <rt/rt.h>
 #include <stdlib/net.h>
 #include <stdlib/proc.h>
@@ -915,10 +916,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_time_now_nanos() {
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE double culebra_runtime_time_monotonic() {
-  using clock = std::chrono::steady_clock;
-  static const auto t0 = clock::now();
-  auto d = clock::now() - t0;
-  return std::chrono::duration<double>(d).count();
+  return culebra::monotonic_seconds();
 }
 
 #if defined(__EMSCRIPTEN__) && defined(CULEBRA_WASM_JSPI)
@@ -1549,10 +1547,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE const char* culebra_runtime_sys_env(
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE double culebra_runtime_sys_time() {
-  using clock = std::chrono::steady_clock;
-  static const auto t0 = clock::now();
-  auto now = clock::now();
-  return std::chrono::duration<double>(now - t0).count();
+  return culebra::monotonic_seconds();
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE const char* culebra_runtime_sys_getcwd(

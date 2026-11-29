@@ -766,6 +766,20 @@ callee・receiver・引数を呼び出しの全期間レジスタに保つよう
   `heap_bytes`を公開する。`CULEBRA_GC_BIRTH_SITE=1`はleak監査の
   報告用にオブジェクトごとのアロケーションバックトレースを記録
   する。
+- `CULEBRA_GC_TRACE=1`はコレクション1回ごとに1行をstderrに出す。
+  `GC.stat()`は自分でcollectするので、これが代わりになる。欄は順に、
+  ヒープ（ランタイムごとに1つなので、isolateのコレクションと本体の
+  スレッドのものを見分けられる）、そのヒープでの通し番号、
+  `Time.monotonic()`と同じ時計での開始時刻、きっかけ（§6.3の2つの
+  閾値の`count`か`bytes`、または`explicit`）、ルート（§6.2。
+  `conservative`、`refcounts`、`CULEBRA_GC_PRECISE_ONLY`の下では
+  `precise`）、
+  プログラムが止まった時間とそのうちの印付けの時間、前後に登録されて
+  いたオブジェクトの数とバイト数：
+
+  ```text
+  [gc-trace] heap=1 n=2 t=0.4210s trigger=bytes roots=conservative pause=0.29ms mark=0.02ms objects=17->2 bytes=16777408->1048633
+  ```
 - §5のリークリグレッションの検査がメモリの受け入れ検査を構成
   する。
 

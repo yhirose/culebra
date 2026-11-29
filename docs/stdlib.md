@@ -1089,9 +1089,10 @@ use `Time.monotonic` for measuring elapsed time.
 
 #### `Time.monotonic() -> Float`
 
-Seconds (with sub-second precision) elapsed since the first call /
-process start. Strictly non-decreasing; immune to wall-clock
-changes. The primary tool for benchmarks and timeouts.
+Seconds (with sub-second precision) elapsed since the process started.
+Strictly non-decreasing; immune to wall-clock changes. The primary tool
+for benchmarks and timeouts. `Sys.time()` reads the same clock from the
+same origin, and so do the times `CULEBRA_GC_TRACE` prints.
 
 ```culebra
 # doctest: skip
@@ -1509,13 +1510,10 @@ inspect(Sys.script)  # '/Users/alice/project/build.cul'
 
 ### `Sys.time() -> Float`
 
-Seconds elapsed on a **monotonic** clock, anchored at the first call in
-the process. It never jumps backwards with a wall-clock adjustment, which
-makes it the right tool for timing a block of code; use `Time.now()` (§5)
-when you need an actual date. `Time.monotonic()` (§5) reads the same
-monotonic clock; each function anchors its own origin at its first
-call, so subtract two readings of the *same* function rather than
-mixing the two.
+Seconds elapsed on a **monotonic** clock since the process started. It
+never jumps backwards with a wall-clock adjustment, which makes it the
+right tool for timing a block of code; use `Time.now()` (§5) when you
+need an actual date. `Time.monotonic()` (§5) returns the same reading.
 
 ```culebra
 let t0 = Sys.time()

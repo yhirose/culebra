@@ -811,6 +811,19 @@ same conditions. On native builds the whole protocol folds away.
   only — the count the leak fuzzer watches) and `heap_bytes` for
   diagnostic use; `CULEBRA_GC_BIRTH_SITE=1` records an allocation
   backtrace per object for the leak audit's report.
+- `CULEBRA_GC_TRACE=1` prints one line per collection to stderr, which
+  `GC.stat()` cannot give since it collects itself. The fields, in order:
+  the heap (one per runtime, so an isolate's collections are told from
+  the main thread's), the collection's number on that heap, when it
+  started on the clock `Time.monotonic()` reads, what set it off
+  (`count` or `bytes`, the two triggers of §6.3, or `explicit`), the
+  roots (§6.2: `conservative`, `refcounts`, or `precise` under
+  `CULEBRA_GC_PRECISE_ONLY`), how long the program stopped and how much of that was
+  marking, and the objects and bytes registered before and after:
+
+  ```text
+  [gc-trace] heap=1 n=2 t=0.4210s trigger=bytes roots=conservative pause=0.29ms mark=0.02ms objects=17->2 bytes=16777408->1048633
+  ```
 - The leak-regression checks of §5 form the memory acceptance check.
 
 The collector's own C++ implementation follows the same discipline it
