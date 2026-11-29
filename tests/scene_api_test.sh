@@ -962,6 +962,20 @@ let far = Canvas.get_pixel(80, 48)
 println("size {tex.width()}x{tex.height()}")
 println("near is level 0: {(near & 255) > 200 && ((near >> 8) & 255) < 50}")
 println("far is a given level: {(far & 255) < 50 && ((far >> 8) & 255) > 200}")
+# mip_bias: the bottom row reads level 0 some 4 levels finer than 1x1 of a
+# pixel; 6 levels coarser it reads the green ones, as point_coverage, which
+# picks its levels itself, does too, and 0 takes it back to level 0
+fn near_green(mode, bias) {
+  tex.filter(mode).mip_bias(bias)
+  view.render_3d()
+  view.screenshot("tmips_bias.png")
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read("tmips_bias.png")).draw(0, 0)
+  let c = Canvas.get_pixel(80, 119)
+  (c & 255) < 50 && ((c >> 8) & 255) > 200
+}
+println("mip_bias reads coarser levels: {near_green('trilinear', 6.0)} {near_green('point_coverage', 6.0)} {near_green('point_coverage', 0.0)}")
 fn err(f) {
   try {
     f()
@@ -2039,13 +2053,14 @@ run_pair cutrt "a kept cutout is opaque in a target: true"
 echo "OK: a cutout drawn into a render target covers its pixels whole"
 echo "OK: point_majority draws a lone magnified texel round, not square"
 run_pair tmips "size 64.0x64.0" "near is level 0: true" "far is a given level: true" \
+  "mip_bias reads coarser levels: true true false" \
   "ValueError: view.texture_mips: levels is empty" \
   "ValueError: view.texture_mips: a 64x64 texture has 7 levels down to 1x1, got 3" \
   "ValueError: view.texture_mips: a 64x64 texture has 7 levels down to 1x1, got 2" \
   "ValueError: view.texture_mips: levels[2] is 8x8, expected 16x16" \
   "TypeError: view.texture_mips: levels must be an Array of Scene.Image" \
   "TypeError: view.texture_mips: levels[1] is Long, not a Scene.Image" "rect 4.0x2.0"
-echo "OK: texture_mips samples the levels it is given"
+echo "OK: texture_mips samples the levels it is given, mip_bias levels coarser"
 run_pair mload "vertices 4" "bound 5.1962, pushed 5.1962" "same frame: true" "drawn: true" "left out reads up and zero: true" \
   "index past the vertices draws nothing: true" "pushed after a refused load: 10" \
   "ValueError: node.load: positions is 11 bytes, expected 12 per vertex (3 x f32)" \

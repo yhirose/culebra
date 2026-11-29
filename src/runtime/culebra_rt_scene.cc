@@ -187,8 +187,10 @@ uniform sampler2D detailMap;
 uniform float detailStrength;   // 0 = no detail texture
 uniform float detailMasked;     // 1: texture0's alpha is the detail's strength, not coverage
 uniform float detailFilter;     // detailMap sampled here, as texelFilter says of texture0
+uniform float detailBias;       // detailMap's mip_bias, as texelBias is texture0's
 uniform float lodBias;          // log2 of a supersampled pass's factor, else 0
 uniform float texelFilter;      // texture0 sampled here: 1 "point_coverage", 2 "point_majority"
+uniform float texelBias;        // texture0's mip_bias: levels added to the one picked
 uniform vec4 colDiffuse;
 uniform vec3 emissive;    // added after lighting, before fog
 #ifdef DISCARD
@@ -285,25 +287,27 @@ vec4 majority(sampler2D s, vec2 uv) {
   }
   return c[best];
 }
-// The levels the hardware would pick (lodBias included), each read by
+// The levels the hardware would pick (lodBias and the texture's own `bias`
+// included), each read by
 // coverLevel and blended as trilinear blends them. "point_majority" reads
 // the majority where a texel spans two pixels or more, point_coverage where
 // it spans one or fewer, and blends the two between. `s` is sampled as
 // `mode` says (texelFilter's values): texture0 and the detail texture alike.
-vec4 filtered(sampler2D s, vec2 uv, float mode) {
-  if (mode < 0.5) return texture(s, uv, lodBias);
+vec4 filtered(sampler2D s, vec2 uv, float mode, float bias) {
+  float shift = lodBias + bias;
+  if (mode < 0.5) return texture(s, uv, shift);
   vec2 dx = dFdx(uv), dy = dFdy(uv);
   vec2 size0 = vec2(textureSize(s, 0));
   float rho = max(length(dx * size0), length(dy * size0));
   float top = floor(log2(max(size0.x, size0.y)));
-  float lod = clamp(log2(max(rho, 1e-8)) + lodBias, 0.0, top);
+  float lod = clamp(log2(max(rho, 1e-8)) + shift, 0.0, top);
   float l0 = floor(lod);
   vec2 span = abs(dx) + abs(dy);
   vec4 c = coverLevel(s, uv, l0, span);
   float t = lod - l0;
   if (t > 0.0) c = mix(c, coverLevel(s, uv, l0 + 1.0, span), t);
   if (mode < 1.5) return c;
-  float near = log2(max(rho, 1e-8)) + lodBias;
+  float near = log2(max(rho, 1e-8)) + shift;
   return near >= 0.0 ? c : mix(majority(s, uv), c, smoothstep(-1.0, 0.0, near));
 }
 #ifdef DISCARD
@@ -327,13 +331,13 @@ void main() {
 #endif
   // texture0 defaults to a 1x1 white texture, so untextured shapes are
   // unaffected (white * colour). A material can swap in a real texture.
-  vec4 tex = filtered(texture0, fragUV, texelFilter);
+  vec4 tex = filtered(texture0, fragUV, texelFilter, texelBias);
   float cover = opacity * (detailMasked > 0.5 ? 1.0 : tex.a);
   // Added about grey 128, so a pattern averaging it — as its far mip levels
   // do — leaves the colour's mean alone.
   if (detailStrength != 0.0) {
     float k = detailStrength * (detailMasked > 0.5 ? tex.a : 1.0);
-    vec3 d = filtered(detailMap, fragDetailUV, detailFilter).rgb - 128.0 / 255.0;
+    vec3 d = filtered(detailMap, fragDetailUV, detailFilter, detailBias).rgb - 128.0 / 255.0;
     tex.rgb = clamp(tex.rgb + d * k, 0.0, 1.0);
   }
 #ifdef DISCARD
@@ -621,7 +625,7 @@ struct SurfaceShader {
   // leaves out.
   int dir = -1, lcol = -1, amb = -1, lvp0 = -1, lvp1 = -1, skytop = -1, skybot = -1;
   int lodbias = -1;
-  Uniform<1> metallic, rough, cutoff, texfilter, nstrength, detail_k, detail_masked, detail_filter;
+  Uniform<1> metallic, rough, cutoff, texfilter, texbias, nstrength, detail_k, detail_masked, detail_filter, detail_bias;
   Uniform<1> fogon, alphamode, opacity;
   Uniform<2> fade;
   Uniform<3> emissive;
@@ -639,9 +643,10 @@ struct SurfaceShader {
     skytop = at("skyTop"), skybot = at("skyBot"), lodbias = at("lodBias");
     metallic.loc = at("metallic"), rough.loc = at("roughness");
     cutoff.loc = at("cutoff"), fade.loc = at("fade"), emissive.loc = at("emissive");
-    texfilter.loc = at("texelFilter"), uv.loc = at("uvXform"), nstrength.loc = at("normalStrength");
+    texfilter.loc = at("texelFilter"), texbias.loc = at("texelBias"), uv.loc = at("uvXform"), nstrength.loc = at("normalStrength");
     detail_uv.loc = at("detailXform"), detail_k.loc = at("detailStrength");
     detail_masked.loc = at("detailMasked"), detail_filter.loc = at("detailFilter");
+    detail_bias.loc = at("detailBias");
     fogon.loc = fin.fogon, alphamode.loc = fin.alphamode, opacity.loc = fin.opacity;
     // DrawMesh binds maps[i] to shader.locs[MAP_DIFFUSE + i]; raylib fills the
     // first three (texture0..2), so the other two slots are named here.
@@ -930,6 +935,8 @@ class Texture : public std::enable_shared_from_this<Texture> {
   // shader samples the texture itself (texelFilter as texture0, detailFilter
   // as a detail texture), on linear sampling.
   int texel_filter = 0;
+  // mip_bias: levels added to the one the surface shader picks, either filter
+  float mip_bias_ = 0.0f;
   uint64_t epoch = gl_epoch();
   // A UV transform (scale.xy, offset.zw) that reads this texture upright:
   // v' = 1 - (v * vs + vo) = v * -vs + (1 - vo). The flip composes with the
@@ -990,6 +997,15 @@ class Texture : public std::enable_shared_from_this<Texture> {
     return *this;
   }
   void ensure_mipmaps() { if (tex.mipmaps <= 1) GenTextureMipmaps(&tex); }
+  // Read `levels` mip levels coarser than the size on screen picks (finer
+  // below 0), as GL_TEXTURE_LOD_BIAS does: a detail about a pixel across is
+  // averaged with its surround instead of swinging between filling a pixel
+  // and straddling two as the camera moves. Where a texture is sampled on a
+  // mesh (texture and detail alike); a sprite reads it as it is.
+  Texture& mip_bias(double levels) {
+    mip_bias_ = float(levels);
+    return *this;
+  }
   // Past the edge: "repeat" (a tiled road), "clamp" (a LUT, a sprite),
   // "mirror".
   Texture& wrap(std::string name) {
@@ -2697,6 +2713,7 @@ class View {
     float cutoff = m ? m->cutoff : 0.0f;
     Vector2 fade = m ? m->fade_ : Vector2{0, 0};
     float texfilter = t ? float(t->texel_filter) : 0.0f;
+    float texbias = t ? t->mip_bias_ : 0.0f;
     Vector3 emissive = m ? m->emissive_ : Vector3{0, 0, 0};
     Vector4 uv = m ? m->uv_ : Vector4{1, 1, 0, 0};
     if (t) uv = t->upright(uv);
@@ -2717,13 +2734,14 @@ class View {
       s.rough.set(s.sh, &roughness);
     }
     Texture2D dtex{};
-    float dstrength = 0.0f, dmasked = 0.0f, dfilter = 0.0f;
+    float dstrength = 0.0f, dmasked = 0.0f, dfilter = 0.0f, dbias = 0.0f;
     Vector4 duv{1, 1, 0, 0};
     if (m && m->detail_tex && m->detail_tex->live()) {
       dtex = m->detail_tex->tex;
       dstrength = m->detail_strength;
       dmasked = m->detail_masked ? 1.0f : 0.0f;
       dfilter = float(m->detail_tex->texel_filter);
+      dbias = m->detail_tex->mip_bias_;
       duv = m->detail_tex->upright(m->detail_uv);
     }
     s.mat.maps[MATERIAL_MAP_OCCLUSION].texture = dtex;
@@ -2731,6 +2749,7 @@ class View {
     s.detail_k.set(s.sh, &dstrength);
     s.detail_masked.set(s.sh, &dmasked);
     s.detail_filter.set(s.sh, &dfilter);
+    s.detail_bias.set(s.sh, &dbias);
     s.detail_uv.set(s.sh, &duv.x);
     if (drops) {
       s.cutoff.set(s.sh, &cutoff);
@@ -2738,6 +2757,7 @@ class View {
     }
     s.emissive.set(s.sh, &emissive.x);
     s.texfilter.set(s.sh, &texfilter);
+    s.texbias.set(s.sh, &texbias);
     float opacity = it.opacity / 255.0f;
     s.fogon.set(s.sh, &fogon);
     s.alphamode.set(s.sh, &alpha_mode);
@@ -3333,7 +3353,8 @@ const bool registered = [] {
       .method<&gfx::Texture::width>("width")
       .method<&gfx::Texture::height>("height")
       .borrowed_method<&gfx::Texture::filter>("filter", {"name"})
-      .borrowed_method<&gfx::Texture::wrap>("wrap", {"name"});
+      .borrowed_method<&gfx::Texture::wrap>("wrap", {"name"})
+      .borrowed_method<&gfx::Texture::mip_bias>("mip_bias", {"levels"});
 
   culebra::wrap<gfx::Image>("Scene", "Image")
       .ctor<long, long>({"w", "h"})

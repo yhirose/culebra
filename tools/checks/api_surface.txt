@@ -710,6 +710,7 @@ tex.width()
 tex.height() -> Float
 tex.filter(name) -> Texture
 tex.wrap(name) -> Texture
+tex.mip_bias(levels) -> Texture
 Scene.Image.new(w, h) -> Image
 Scene.Image.from_png(bytes) -> Image
 img.width()
