@@ -171,6 +171,8 @@ just test-assert        # same sweep, built without NDEBUG so asserts run
 just install            # copy the Release binary to /usr/local/bin (`just install ~/.local` for a user install)
 ```
 
+On macOS the recipes need a newer bash than the system's: `brew install bash`.
+
 Until `just install` runs, the binary stays at `./build/culebra` (or
 `./build-dev/culebra`); the commands below then need that path instead
 of a bare `culebra`.

@@ -19,8 +19,9 @@ toolchain versions CI builds against are in
 
 On a fresh Ubuntu machine, [`misc/setup_ubuntu.sh`](misc/setup_ubuntu.sh)
 installs the same toolchain (gcc-14, LLVM 22, `just`) CI does. On macOS,
-`brew install llvm just ccache coreutils` is enough; `justfile` finds
-Homebrew's `clang++` on its own.
+`brew install llvm just ccache coreutils bash` is enough; `justfile` finds
+Homebrew's `clang++` on its own. The recipes and scripts run on Homebrew's
+bash, as CI does, not on the system's 3.2.
 
 Or skip installing anything: [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json)
 builds the same Ubuntu toolchain into a container, and its `postCreateCommand`

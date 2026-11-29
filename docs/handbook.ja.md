@@ -143,6 +143,8 @@ just test-assert        # 同じスイープをNDEBUGなしでビルドしassert
 just install            # Releaseバイナリを /usr/local/binへ (`just install ~/.local`でユーザーinstall)
 ```
 
+macOSでは、レシピにシステム付属より新しいbashが必要です（`brew install bash`）。
+
 `just install`を実行するまでバイナリは`./build/culebra` (または`./build-dev/culebra`)にあるので、
 以降のコマンドは`culebra`ではなくそのパスで呼びます。
 

@@ -65,7 +65,7 @@ jobs:
 
       - name: Install dependencies (macOS)
         if: matrix.os == 'macos-latest'
-        run: brew install llvm just lua guile
+        run: brew install llvm just lua guile bash
 
       # `just bench-langs`' C# lane. Neither runner image is guaranteed to
       # carry an SDK, and a missing one would quietly report "-".

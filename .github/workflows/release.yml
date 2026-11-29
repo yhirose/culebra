@@ -102,7 +102,7 @@ jobs:
         with:
           submodules: recursive
           ref: ${{ env.TAG }}
-      - run: brew install llvm just ccache
+      - run: brew install llvm just ccache bash
       - name: Restore ccache
         uses: actions/cache@v4
         with:
@@ -469,7 +469,7 @@ jobs:
         with:
           submodules: recursive
           ref: ${{ env.TAG }}
-      - run: brew install ccache
+      - run: brew install ccache bash
       - name: Restore ccache
         uses: actions/cache@v4
         with:

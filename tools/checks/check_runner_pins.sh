@@ -49,4 +49,14 @@ if (( mac_n < 4 )); then
   echo "runner-pins FAIL: expected the workflows to name $MAC_PIN, found $mac_n" >&2
   exit 1
 fi
-echo "runner-pins OK ($n labels, all $PIN; $mac_n labels, all $MAC_PIN)"
+# The macOS jobs run the recipes and scripts with Homebrew's bash, as a
+# developer's machine does: the system's is 3.2, and what only it does passed
+# every local gate and failed here. So whatever a job installs, bash is in it.
+brews=$(grep -nHE "^[^#]*brew install " "${files[@]}" || true)
+no_bash=$(grep -vE "brew install .*[[:space:]]bash([[:space:]]|$)" <<<"$brews" || true)
+if [[ -z "$brews" || -n "$no_bash" ]]; then
+  echo "runner-pins FAIL: a macOS job installs its tools without bash" >&2
+  printf '%s\n' "$no_bash" >&2
+  exit 1
+fi
+echo "runner-pins OK ($n labels, all $PIN; $mac_n labels, all $MAC_PIN; bash in every brew install)"
