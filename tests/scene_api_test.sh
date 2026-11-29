@@ -1441,7 +1441,9 @@ EOS
 
 # depth_bias: two 100 km squares on one plane, the marking's turned a quarter
 # so its diagonal crosses the ground's (the same surface from other vertices),
-# the ground drawn last. Only the bias keeps the marking in front: overhead from
+# the ground drawn last. The turn is in the marking's vertices, not a yaw of its
+# node: a 50 km vertex turned by a matrix of its own rounds apart from the
+# ground by more than the bias (as GL lets it), by each GPU's own amount. Only the bias keeps the marking in front: overhead from
 # 30 m and 40 km, 40 km off from 1 km up, a 2 m eye 300 m short of its aim,
 # each a few frames apart, into a 4x target and the 4x window. With the bias
 # taken off again, the ground shows through.
@@ -1454,7 +1456,14 @@ view.clip_planes(1.0, 200000.0)
 let red = view.add_material().rgb(255, 0, 0).unlit()
 let green = view.add_material().rgb(0, 255, 0).unlit().depth_bias(-1.0, -4.0)
 view.add_plane(100000.0, 100000.0).material(red).order(1)
-view.add_plane(100000.0, 100000.0).yaw(90.0).material(green)
+# view.add_plane(100000.0, 100000.0).yaw(90.0), its vertices turned here
+let marking = view.add_mesh().material(green)
+for (x, z) in [(-50000.0, 50000.0), (-50000.0, -50000.0), (50000.0, 50000.0), (50000.0, -50000.0)] {
+  marking.vertex_uv(x, 0.0, z, 0.0, 1.0, 0.0, 0.0, 0.0)
+}
+marking.tri(2, 1, 0)
+marking.tri(2, 3, 1)
+marking.build()
 let shots = [
   [0.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 60.0],
   [0.0, 40000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 60.0],
