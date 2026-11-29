@@ -492,7 +492,10 @@ ctest.entries 46
 # crossfading in a band; skipped, it needs a window).
 # 1270 since Synth's dynamics, in en and ja (a compressor and a gate written
 # with log, gt and db of a signal).
-docs.blocks 1270
+# 1272 since a graded sprite in Scene's 2D overlay, in en and ja (a render_to
+# picture through a LUT, a vignette and a seeded grain; skipped, it needs a
+# window).
+docs.blocks 1272
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

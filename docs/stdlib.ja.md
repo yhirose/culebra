@@ -6405,6 +6405,9 @@ LUTは`n`個のスライス（各`n`×`n`）を横に並べたストリップを
 サンプルします。恒等LUT（各セルが自分自身の色）はフレームを変えず、グレーディング
 されたLUTはカラーツールが書き出すものそのままです。
 
+`render_to`の絵はこのどれも通りません。`view.sprite`で描くときに、そこでグレーディング
+します。同じLUT、描いた箱にかかるvignette、フィルムグレインです（下の2Dオーバーレイ）。
+
 ### 第2カメラ
 
 `view.render_to(tex, px,py,pz, tx,ty,tz, ux,uy,uz, fov)`は別のカメラからシーンを
@@ -6549,9 +6552,40 @@ let road = view.add_material().texture(view.texture(asphalt)).pbr(0.0, 0.9)
 | `view.line(x0, y0, x1, y1, thick, r, g, b)` | 線 |
 | `view.triangle(x0, y0, x1, y1, x2, y2, r, g, b)` | 塗り三角形。巻き方向は問わない |
 | `view.poly(x, y, sides, radius, rot, r, g, b)` | 正多角形 |
-| `view.sprite(tex, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0, r = 255, g = 255, b = 255)` | `Texture`を`(x, y)`の`w`×`h`の箱に、箱内の`(ox, oy)`まわりに回して、色を掛けて描く（白 = そのまま） |
+| `view.sprite(tex, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0, r = 255, g = 255, b = 255, lut = nil, lut_amount = 1.0, vignette = 0.0, grain = 0.0, seed = 0)` | `Texture`を`(x, y)`の`w`×`h`の箱に、箱内の`(ox, oy)`まわりに回して、色を掛けて描く（白 = そのまま）。`lut`、`vignette`、`grain`でグレーディングする（下記） |
 | `view.sprite_rec(tex, sx, sy, sw, sh, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0)` | テクスチャの部分矩形（アトラス） |
 | `view.clip(x, y, w, h)` / `view.clip_end()` | 間の描画を矩形にクリップ |
+
+スプライトは、`render_3d()`のpostパスがフレームにするのと同じようにグレーディングできます。
+postパスを通らない`render_to`の絵に見た目を付ける方法がこれです。各画素は、色を掛けたあとに
+
+1. `lut`へ`lut_amount`だけ混ぜる（`view.lut`が受け取るのと同じLUTを、同じ読み方で）
+2. `1 - vignette * smoothstep(0.35, 1.0, d)`を掛ける。`d`は描いた箱の中心からの距離で、
+   対角線の半分を1とする
+3. 3つのチャンネルに等しく`grain * n`を足す。`n`は-1..1で、テクスチャのテクセルと
+   `seed`（整数。32ビットとして読む）のハッシュ
+
+を通り、最後にクランプされます。k×k画素に拡大した1テクセルはグレインの値を1つだけ
+持つので、グレインは絵そのものの粒になります。同じseedなら同じグレインになり、
+フレームごとにseedを変えると粒が動きます。テクスチャはふつうのスプライトと同じく
+自分のフィルタでサンプルされ、グレーディングされるのはこの描画だけです。後に描く
+HUDは自分の色のままです。`lut`が`nil`で`vignette`と`grain`が0（既定）なら、
+ふつうのスプライトです。
+
+```culebra
+# doctest: skip — opens a window
+let shot = view.render_target(320, 180, supersample: 4).filter("point")
+mut frame = 0
+while !view.closing() {
+  view.render_to(shot, 0.0, 300.0, 0.0, 0.0, 300.0, -1000.0, 0.0, 1.0, 0.0, 55.0)
+  view.begin_2d()
+  view.sprite(shot, 0.0, 0.0, 1280.0, 720.0, lut: kodachrome, lut_amount: 0.8,
+              vignette: 0.35, grain: 0.04, seed: frame)
+  view.text("ALT 1200", 16.0, 16.0, 20, 255, 255, 255)   # not graded
+  view.present()
+  frame += 1
+}
+```
 
 パスはスカラpushで組みます。`view.path_begin()`で始め、頂点ごとに`view.path_to(x, y)`を呼び、
 `view.path_close()`で始点に戻ります。そのうえで`view.path_fill(r, g, b)`（始点からの

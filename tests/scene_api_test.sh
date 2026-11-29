@@ -614,6 +614,120 @@ println("knobs change the frame: {knobs != none}")
 println("post off still draws: {red_of(nopost) > 150 && green_of(nopost) < 60}")
 EOF
 
+# A graded sprite (render_to's picture has no post pass): an identity LUT leaves
+# a frame of 8 x 6 texels alone, a constant one sets its colour and lut_amount
+# blends it, the vignette darkens a corner and not the centre, and the grain is
+# one grey value per texel (each a 20 x 20 block here) that the seed alone picks.
+# A HUD rect drawn after it in the same frame keeps its own colour.
+cat > scene_grade.cul <<'EOF'
+let view = Scene.View.new(160, 120, "scene sprite grade")
+view.background(0, 0, 0)
+# A frame of 8 x 6 texels, each drawn as a 20 x 20 block of window pixels.
+# Its colours sit on a 16-slice LUT's grid (multiples of 17), so the identity
+# LUT returns them whatever the LUT's filter.
+let img = Scene.Image.new(8, 6)
+for y in 0..6 {
+  for x in 0..8 {
+    img.pixel(x, y, 17 * (x + 3), 17 * (y + 5), 153)
+  }
+}
+let frame = view.texture(img, false, false).filter("point").wrap("clamp")
+fn lut_of(cell) {
+  let n = 16
+  let lut = Scene.Image.new(n * n, n)
+  for b in 0..n {
+    for g in 0..n {
+      for r in 0..n {
+        let c = cell(r * 17, g * 17, b * 17)
+        lut.pixel(b * n + r, g, c[0], c[1], c[2])
+      }
+    }
+  }
+  view.texture(lut, false, false).filter("bilinear").wrap("clamp")
+}
+let identity = lut_of(|r, g, b| [r, g, b])
+let constant = lut_of(|r, g, b| [10, 200, 30])
+fn shot(path, draw) {
+  view.begin_2d()
+  draw()
+  view.screenshot(path)
+  view.present()
+}
+shot("plain.png", fn () { view.sprite(frame, 0.0, 0.0, 160.0, 120.0) })
+shot("identity.png", fn () {
+  view.sprite(frame, 0.0, 0.0, 160.0, 120.0, lut: identity, lut_amount: 1.0, vignette: 0.0, grain: 0.0)
+})
+shot("constant.png", fn () { view.sprite(frame, 0.0, 0.0, 160.0, 120.0, lut: constant) })
+shot("half.png", fn () { view.sprite(frame, 0.0, 0.0, 160.0, 120.0, lut: constant, lut_amount: 0.5) })
+shot("vignette.png", fn () { view.sprite(frame, 0.0, 0.0, 160.0, 120.0, vignette: 0.8) })
+shot("grain1.png", fn () { view.sprite(frame, 0.0, 0.0, 160.0, 120.0, grain: 0.1, seed: 1) })
+shot("grain1b.png", fn () { view.sprite(frame, 0.0, 0.0, 160.0, 120.0, grain: 0.1, seed: 1) })
+shot("grain2.png", fn () { view.sprite(frame, 0.0, 0.0, 160.0, 120.0, grain: 0.1, seed: 2) })
+shot("hud.png", fn () {
+  view.sprite(frame, 0.0, 0.0, 160.0, 120.0, lut: constant, vignette: 0.8, grain: 0.1, seed: 3)
+  view.rect(0.0, 0.0, 20.0, 20.0, 250, 10, 120)
+})
+view.drop()
+
+Canvas.init(160, 120)
+fn pixels(path) {
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read(path)).draw(0, 0)
+  mut out = []
+  for y in 0..120 {
+    for x in 0..160 { out.push(Canvas.get_pixel(x, y)) }
+  }
+  out
+}
+fn at(p, x, y) { p[y * 160 + x] }
+fn ch(v, i) { (v >> (8 * i)) & 255 }
+# Whether f(i) holds for every i in 0..n.
+fn every(n, f) {
+  for i in 0..n {
+    if !f(i) { return false }
+  }
+  true
+}
+fn near(a, b, tol) { every(3, |i| Math.abs(ch(a, i) - ch(b, i)) <= tol) }
+let plain = pixels("plain.png")
+let ident = pixels("identity.png")
+let cst = pixels("constant.png")
+let half = pixels("half.png")
+let vig = pixels("vignette.png")
+let g1 = pixels("grain1.png")
+let g1b = pixels("grain1b.png")
+let g2 = pixels("grain2.png")
+let hud = pixels("hud.png")
+let n = 160 * 120
+println("identity lut leaves the frame: {every(n, |i| near(ident[i], plain[i], 1))}")
+let want = 10 | (200 << 8) | (30 << 16)
+println("constant lut sets the colour: {near(at(cst, 80, 60), want, 1) && near(at(cst, 3, 117), want, 1)}")
+let mid = at(plain, 80, 60)
+println("amount blends halfway: {every(3, |i| Math.abs(ch(at(half, 80, 60), i) - (ch(mid, i) + ch(want, i)) / 2) <= 2)}")
+let corner = at(vig, 2, 2)
+let corner0 = at(plain, 2, 2)
+println("vignette darkens a corner: {every(3, |i| ch(corner, i) * 2 < ch(corner0, i))}")
+println("vignette leaves the centre: {near(at(vig, 80, 60), mid, 1)}")
+println("same seed same grain: {g1 == g1b}")
+println("another seed another grain: {g1 != g2}")
+println("one grain per texel: {every(n, |i| g1[i] == at(g1, (i % 160) - (i % 160) % 20, (i / 160) - (i / 160) % 20))}")
+# The grain on the red channel of texel k, against the first texel's.
+fn red_grain(k) { ch(at(g1, (k % 8) * 20, (k / 8) * 20), 0) - ch(at(plain, (k % 8) * 20, (k / 8) * 20), 0) }
+mut varied = 0
+for k in 1..48 {
+  if red_grain(k) != red_grain(0) { varied += 1 }
+}
+println("grain varies over the texels: {varied > 24}")
+fn grey(i) {
+  let d0 = ch(g1[i], 0) - ch(plain[i], 0)
+  let d1 = ch(g1[i], 1) - ch(plain[i], 1)
+  let d2 = ch(g1[i], 2) - ch(plain[i], 2)
+  Math.abs(d0 - d1) <= 1 && Math.abs(d1 - d2) <= 1
+}
+println("grain is the same on every channel: {every(n, grey)}")
+println("the overlay after it keeps its colour: {near(at(hud, 1, 1), 250 | (10 << 8) | (120 << 16), 0)}")
+EOF
+
 # No sun() call: an unlit surface keeps its own colour. The default sun used to
 # be stored unnormalised, which blew the reflection's sun disc up to infinity
 # and, through mix(.., 0), blacked out a disc of the plane. A flat plane seen
@@ -1217,6 +1331,34 @@ for want in "identity lut matches: true" "swap lut swaps: true" \
 done
 [ $fail -eq 0 ] || exit 1
 echo "OK: the LUT grades the frame and the post knobs bind"
+
+for engine in "--vm" "--jit"; do
+  if ! CULEBRA_CANVAS_HEADLESS=1 "$CULEBRA" "$engine" scene_grade.cul > "grade${engine}.txt" 2> "grade${engine}.err"; then
+    echo "${prefix}scene_api_test: graded sprite program $engine exited non-zero:" >&2
+    cat "grade${engine}.txt" "grade${engine}.err" >&2
+    fail=1
+  fi
+done
+[ $fail -eq 0 ] || exit 1
+if ! diff "grade--vm.txt" "grade--jit.txt" > diff.txt; then
+  echo "${prefix}scene_api_test: the VM and the JIT disagree on the graded sprite:" >&2
+  cat diff.txt >&2
+  exit 1
+fi
+for want in "identity lut leaves the frame: true" "constant lut sets the colour: true" \
+            "amount blends halfway: true" "vignette darkens a corner: true" \
+            "vignette leaves the centre: true" "same seed same grain: true" \
+            "another seed another grain: true" "one grain per texel: true" \
+            "grain varies over the texels: true" "grain is the same on every channel: true" \
+            "the overlay after it keeps its colour: true"; do
+  if ! grep -qxF "$want" "grade--vm.txt"; then
+    echo "${prefix}scene_api_test: graded sprite line missing: $want" >&2
+    cat "grade--vm.txt" >&2
+    fail=1
+  fi
+done
+[ $fail -eq 0 ] || exit 1
+echo "OK: a sprite takes a LUT, a vignette and a seeded per-texel grain"
 
 # A supersampled render target: a plate edge inside a pixel comes out grey at 2x
 # and 4x (white or black at 1x), and a mipmapped texture keeps the output's

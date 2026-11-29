@@ -6646,6 +6646,10 @@ upload it with mipmaps and repeat off (`view.texture(img, false, false)`); the
 pass samples a cell as a cell. The identity LUT — every cell its own colour —
 leaves a frame alone, and a graded one is what a colour tool exports.
 
+A `render_to` picture goes through none of this. Drawn with `view.sprite`, it
+is graded there instead: the same LUT, a vignette over the drawn box and a film
+grain (see 2D overlay below).
+
 ### A second camera
 
 `view.render_to(tex, px,py,pz, tx,ty,tz, ux,uy,uz, fov)` renders the scene
@@ -6798,9 +6802,42 @@ points, angles are degrees, and every call takes the shared `alpha()`.
 | `view.line(x0, y0, x1, y1, thick, r, g, b)` | line |
 | `view.triangle(x0, y0, x1, y1, x2, y2, r, g, b)` | filled triangle, either winding |
 | `view.poly(x, y, sides, radius, rot, r, g, b)` | regular polygon |
-| `view.sprite(tex, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0, r = 255, g = 255, b = 255)` | a `Texture` into the `w`×`h` box at `(x, y)`, turned about `(ox, oy)` within it, tinted (white = as is) |
+| `view.sprite(tex, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0, r = 255, g = 255, b = 255, lut = nil, lut_amount = 1.0, vignette = 0.0, grain = 0.0, seed = 0)` | a `Texture` into the `w`×`h` box at `(x, y)`, turned about `(ox, oy)` within it, tinted (white = as is); graded by `lut`, `vignette` and `grain` (below) |
 | `view.sprite_rec(tex, sx, sy, sw, sh, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0)` | a sub-rectangle of a texture (an atlas) |
 | `view.clip(x, y, w, h)` / `view.clip_end()` | clip the draws between them to a rectangle |
+
+A sprite can be graded the way `render_3d()`'s post pass grades a frame, which
+is how a `render_to` picture, seen by no post pass, takes a look. Each pixel,
+after the tint, is
+
+1. blended towards `lut` by `lut_amount` — the same LUT, read the same way, as
+   `view.lut` takes;
+2. multiplied by `1 - vignette * smoothstep(0.35, 1.0, d)`, `d` being the
+   distance from the drawn box's centre with half its diagonal as 1;
+3. given `grain * n` on all three channels, `n` in -1..1 hashed from the
+   texture's texel and `seed` (an integer, read as 32 bits);
+
+and clamped. A texel scaled up to k×k pixels takes one grain value, so the
+grain is the picture's own, and the same seed gives the same grain: a new seed
+each frame makes it move. The texture is sampled through its own filter as a
+plain sprite is, and only this draw is graded — the HUD drawn after it keeps
+its colours. With `lut` nil and `vignette` and `grain` 0 (the defaults) it is a
+plain sprite.
+
+```culebra
+# doctest: skip — opens a window
+let shot = view.render_target(320, 180, supersample: 4).filter("point")
+mut frame = 0
+while !view.closing() {
+  view.render_to(shot, 0.0, 300.0, 0.0, 0.0, 300.0, -1000.0, 0.0, 1.0, 0.0, 55.0)
+  view.begin_2d()
+  view.sprite(shot, 0.0, 0.0, 1280.0, 720.0, lut: kodachrome, lut_amount: 0.8,
+              vignette: 0.35, grain: 0.04, seed: frame)
+  view.text("ALT 1200", 16.0, 16.0, 20, 255, 255, 255)   # not graded
+  view.present()
+  frame += 1
+}
+```
 
 A path is built by scalar push — `view.path_begin()`, then `view.path_to(x, y)`
 per vertex, `view.path_close()` to return to the first — and drawn by one of

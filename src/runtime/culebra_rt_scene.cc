@@ -575,10 +575,45 @@ void main() {
 }
 )";
 
+// Colour grading through a 3D LUT, shared by the post pass and a graded
+// sprite: a horizontal strip of lutSize slices, each lutSize x lutSize (blue
+// selects the slice, red runs across it, green down), read through the LUT's
+// own filter within the two nearest slices and mixed between them by blue.
+static const char* kGLSL_LUT = R"(
+uniform sampler2D lutTex;
+uniform float lutSize;          // 0 = no LUT
+uniform float lutAmount;        // 0..1
+vec3 graded(vec3 c) {
+  if (lutSize < 0.5) return c;
+  float n = lutSize;
+  vec3 q = clamp(c, 0.0, 1.0) * (n - 1.0);
+  float b0 = floor(q.b);
+  float b1 = min(b0 + 1.0, n - 1.0);
+  vec2 uv0 = vec2((b0 * n + q.r + 0.5) / (n * n), (q.g + 0.5) / n);
+  vec2 uv1 = vec2((b1 * n + q.r + 0.5) / (n * n), (q.g + 0.5) / n);
+  vec3 g = mix(texture(lutTex, uv0).rgb, texture(lutTex, uv1).rgb, q.b - b0);
+  return mix(c, g, lutAmount);
+}
+)";
+
+// A 2D fragment shader: the version line, the LUT, the body.
+static std::string with_lut(const char* body) {
+  return std::string("#version 330\n") + kGLSL_LUT + body;
+}
+
+// Where one shader keeps the uniforms of kGLSL_LUT.
+struct LutLocs {
+  int tex = -1, size = -1, amount = -1;
+  static LutLocs of(const Shader& sh) {
+    return LutLocs{GetShaderLocation(sh, "lutTex"), GetShaderLocation(sh, "lutSize"),
+                   GetShaderLocation(sh, "lutAmount")};
+  }
+};
+
 // Post-process (composite) fragment shader: cheap bloom (bright-pass bleed) +
 // exposure + saturation + a soft exposure-style tonemap, for the warm "broadcast"
 // look. Pairs with raylib's default 2D vertex shader (vs = nullptr).
-static const char* kFS_POST = R"(#version 330
+static const char* kFS_POST = R"(
 in vec2 fragTexCoord;
 uniform sampler2D texture0;     // .rgb = lit scene, .a = linear camera depth
 uniform float aaScale;          // supersample factor: keep screen-space radii constant
@@ -593,11 +628,6 @@ uniform float bloomStrength;    // 1.5
 uniform float exposure;         // 1.35
 uniform float saturation;       // 1.10
 uniform float vignette;         // 0
-// Colour grading: a 3D LUT as a horizontal strip of lutSize slices, each
-// lutSize x lutSize (blue selects the slice, red runs across it, green down).
-uniform sampler2D lutTex;
-uniform float lutSize;          // 0 = no LUT
-uniform float lutAmount;        // 0..1
 out vec4 finalColor;
 void main() {
   vec2 texel = aaScale / vec2(textureSize(texture0, 0));
@@ -646,17 +676,38 @@ void main() {
   c *= 1.0 - vignette * smoothstep(0.35, 0.85, distance(fragTexCoord, vec2(0.5)));
 
   // --- colour grading through the LUT, the last word on the colour ---
-  if (lutSize > 0.5) {
-    float n = lutSize;
-    vec3 q = clamp(c, 0.0, 1.0) * (n - 1.0);
-    float b0 = floor(q.b);
-    float b1 = min(b0 + 1.0, n - 1.0);
-    vec2 uv0 = vec2((b0 * n + q.r + 0.5) / (n * n), (q.g + 0.5) / n);
-    vec2 uv1 = vec2((b1 * n + q.r + 0.5) / (n * n), (q.g + 0.5) / n);
-    vec3 graded = mix(texture(lutTex, uv0).rgb, texture(lutTex, uv1).rgb, q.b - b0);
-    c = mix(c, graded, lutAmount);
-  }
-  finalColor = vec4(c, 1.0);
+  finalColor = vec4(graded(c), 1.0);
+}
+)";
+
+// A sprite drawn graded (View::sprite with lut/vignette/grain): the texture as
+// the plain sprite samples it, tinted, then the LUT, a vignette over the drawn
+// box (half its diagonal = 1) and a film grain of one value per texel of the
+// texture, from an integer hash of the texel and the seed. Default 2D VS.
+static const char* kFS_SPRITE_GRADE = R"(
+in vec2 fragTexCoord;
+in vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec2 boxSize;           // the drawn box, window points
+uniform float vignette;
+uniform float grain;
+uniform int seed;
+out vec4 finalColor;
+uint mix32(uint h) {
+  h = (h ^ (h >> 13)) * 1274126177u;
+  return h ^ (h >> 16);
+}
+void main() {
+  vec4 src = texture(texture0, fragTexCoord) * colDiffuse * fragColor;
+  vec3 c = graded(src.rgb);
+  vec2 off = (fragTexCoord - 0.5) * boxSize;
+  c *= 1.0 - vignette * smoothstep(0.35, 1.0, length(off) / (0.5 * length(boxSize)));
+  ivec2 size = textureSize(texture0, 0);
+  uvec2 t = uvec2(clamp(ivec2(floor(fragTexCoord * vec2(size))), ivec2(0), size - 1));
+  uint h = mix32(t.x * 374761393u + t.y * 668265263u + mix32(uint(seed) * 2654435761u));
+  c += grain * (float(h & 0xFFFFu) / 65535.0 * 2.0 - 1.0);
+  finalColor = vec4(clamp(c, 0.0, 1.0), src.a);
 }
 )";
 
@@ -1863,15 +1914,19 @@ class View {
     set_sky_uniform();
     set_fog_uniform();
     depth_ = LoadShaderFromMemory(kVS_DEPTH, kFS_DEPTH);
-    post_ = LoadShaderFromMemory(0, kFS_POST);   // default 2D VS + our composite FS
+    post_ = LoadShaderFromMemory(0, with_lut(kFS_POST).c_str());   // default 2D VS + our composite FS
+    post_lut_ = LutLocs::of(post_);
     box_ = LoadShaderFromMemory(0, kFS_BOX);
     loc_ssfactor_ = GetShaderLocation(box_, "ssFactor");
     loc_aascale_ = GetShaderLocation(post_, "aaScale");
     set_aa_uniform();
-    loc_lut_ = GetShaderLocation(post_, "lutTex");
-    loc_lutsize_ = GetShaderLocation(post_, "lutSize");
-    loc_lutamount_ = GetShaderLocation(post_, "lutAmount");
     set_post_uniforms();
+    grade_ = LoadShaderFromMemory(0, with_lut(kFS_SPRITE_GRADE).c_str());
+    grade_lut_ = LutLocs::of(grade_);
+    loc_grade_box_ = GetShaderLocation(grade_, "boxSize");
+    loc_grade_vignette_ = GetShaderLocation(grade_, "vignette");
+    loc_grade_grain_ = GetShaderLocation(grade_, "grain");
+    loc_grade_seed_ = GetShaderLocation(grade_, "seed");
     // The frame's own targets and the shadow cascades are render_3d's alone,
     // made by its first frame (sync_targets, make_shadowmaps): a View that only
     // renders into render_targets never holds them.
@@ -1914,6 +1969,7 @@ class View {
       for (const DepthCopy& c : depth_copies_) rlUnloadTexture(c.tex);
       UnloadShader(depth_);
       UnloadShader(post_);
+      UnloadShader(grade_);
       UnloadShader(box_);
       CloseWindow();
     }
@@ -2685,11 +2741,7 @@ class View {
     if (post_on_) {
       BeginTextureMode(post_rt_);
       BeginShaderMode(post_);
-      // The LUT rides a second sampler, bound while the post shader is active.
-      bool lut_live = lut_ && lut_->live();
-      float lut_size = lut_live ? (float)lut_->tex.height : 0.0f;
-      SetShaderValue(post_, loc_lutsize_, &lut_size, SHADER_UNIFORM_FLOAT);
-      if (lut_live) SetShaderValueTexture(post_, loc_lut_, lut_->tex);
+      set_lut(post_, post_lut_, lut_.get(), look_.lut_amount);
       // RenderTextures are y-flipped; a negative source height flips it upright.
       DrawTextureRec(scene_rt_.texture, Rectangle{0, 0, (float)sw, -(float)sh},
                      Vector2{0, 0}, WHITE);
@@ -2811,11 +2863,29 @@ class View {
   // A texture as a 2D image: the whole of it into the w x h box at (x, y),
   // turned `rot` degrees about (ox, oy) inside that box, tinted (white = as
   // is); or a sub-rectangle of it, for an atlas. Both take the shared alpha.
+  // A sprite can be graded as render_3d's post pass grades a frame (a LUT
+  // blended in by lut_amount, a vignette) and given a film grain varied by
+  // seed: for a render_to picture, which no post pass sees. Only this draw is
+  // graded.
   void sprite(const Texture& tex, double x, double y, double w, double h, double rot,
-              double ox, double oy, int64_t r, int64_t g, int64_t b) {
+              double ox, double oy, int64_t r, int64_t g, int64_t b, const Texture* lut,
+              double lut_amount, double vignette, double grain, int64_t seed) {
     if (!tex.live()) return;
-    DrawTexturePro(tex.tex, source_rec(tex, 0, 0, tex.tex.width, tex.tex.height), rec(x, y, w, h),
-                   Vector2{(float)ox, (float)oy}, (float)rot, col(r, g, b, alpha_));
+    auto draw = [&] {
+      DrawTexturePro(tex.tex, source_rec(tex, 0, 0, tex.tex.width, tex.tex.height), rec(x, y, w, h),
+                     Vector2{(float)ox, (float)oy}, (float)rot, col(r, g, b, alpha_));
+    };
+    if (!lut && vignette == 0.0 && grain == 0.0) return draw();
+    BeginShaderMode(grade_);   // flushes the draws before it, which stay ungraded
+    set_lut(grade_, grade_lut_, lut, (float)lut_amount);
+    float box[2] = {(float)w, (float)h}, vig = (float)vignette, gr = (float)grain;
+    int s = (int)(uint32_t)seed;   // the hash reads it as 32 bits
+    SetShaderValue(grade_, loc_grade_box_, box, SHADER_UNIFORM_VEC2);
+    SetShaderValue(grade_, loc_grade_vignette_, &vig, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(grade_, loc_grade_grain_, &gr, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(grade_, loc_grade_seed_, &s, SHADER_UNIFORM_INT);
+    draw();
+    EndShaderMode();           // draws it graded, and the ones after it not
   }
   void sprite_rec(const Texture& tex, double sx, double sy, double sw, double sh,
                   double x, double y, double w, double h, double rot, double ox, double oy) {
@@ -2993,7 +3063,15 @@ class View {
     set("exposure", look_.exposure);
     set("saturation", look_.saturation);
     set("vignette", look_.vignette);
-    SetShaderValue(post_, loc_lutamount_, &look_.lut_amount, SHADER_UNIFORM_FLOAT);
+  }
+  // The LUT rides a second sampler: set while `sh` is the active shader, before
+  // the draw that reads it. `lut` nil (or unloaded) turns grading off.
+  static void set_lut(const Shader& sh, const LutLocs& at, const Texture* lut, float amount) {
+    bool live = lut && lut->live();
+    float size = live ? (float)lut->tex.height : 0.0f;
+    SetShaderValue(sh, at.size, &size, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(sh, at.amount, &amount, SHADER_UNIFORM_FLOAT);
+    if (live) SetShaderValueTexture(sh, at.tex, lut->tex);
   }
   // Bind one pass's invariants. `m` is the pass's material (lit or depth).
   RenderCtx pass_ctx(::Material& m) {
@@ -3062,7 +3140,10 @@ class View {
   static constexpr int kMaxSupersample = 4;   // cost and memory grow with its square
   float near_ = 2.0f, far_ = 8000.0f;   // 3D clip planes, metres
   int loc_aascale_ = 0;
-  int loc_lut_ = 0, loc_lutsize_ = 0, loc_lutamount_ = 0;
+  LutLocs post_lut_{};
+  Shader grade_{};   // a graded sprite (kFS_SPRITE_GRADE)
+  LutLocs grade_lut_{};
+  int loc_grade_box_ = 0, loc_grade_vignette_ = 0, loc_grade_grain_ = 0, loc_grade_seed_ = 0;
   bool post_on_ = true;
   struct Post {   // the look's tuned defaults (see kFS_POST)
     float dof_strength = 0.85f, dof_range = 3.5f;
@@ -3331,7 +3412,9 @@ const bool registered = [] {
       .method<&gfx::View::triangle>("triangle", {"x0", "y0", "x1", "y1", "x2", "y2", "r", "g", "b"})
       .method<&gfx::View::poly>("poly", {"x", "y", "sides", "radius", "rot", "r", "g", "b"})
       .method<&gfx::View::sprite>("sprite", {"tex", "x", "y", "w", "h", {"rot", 0.0}, {"ox", 0.0}, {"oy", 0.0},
-                                             {"r", 255}, {"g", 255}, {"b", 255}})
+                                             {"r", 255}, {"g", 255}, {"b", 255}, {"lut", nullptr},
+                                             {"lut_amount", 1.0}, {"vignette", 0.0}, {"grain", 0.0},
+                                             {"seed", 0}})
       .method<&gfx::View::sprite_rec>("sprite_rec", {"tex", "sx", "sy", "sw", "sh", "x", "y", "w", "h",
                                                      {"rot", 0.0}, {"ox", 0.0}, {"oy", 0.0}})
       .method<&gfx::View::clip>("clip", {"x", "y", "w", "h"})
