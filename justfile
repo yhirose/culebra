@@ -1430,12 +1430,14 @@ _run-tests BACKEND:
         # run is read. Two children, so the list keeps the files' order too.
         unit_par=$(cul test --vm --jobs 4 tests/culebra_test_crash \
                    tests/culebra_test_throw_self 2>&1) || true
+        # (the runner names each file by its absolute path; it is spelled into
+        # what is wanted, not cut out of the output: macOS's bash 3.2 ends the
+        # pattern of "${out//"$PWD/"/}" at the slash inside the quotes)
         local want=$'failures:\n'
-        want+=$'  tests/culebra_test_crash/test_kills_itself.cul: child_failed\n'
-        want+=$'  tests/culebra_test_throw_self/test_raw_throw.cul: raw_throw_escapes_to_runner\n'
+        want+="  $PWD/tests/culebra_test_crash/test_kills_itself.cul: child_failed"$'\n'
+        want+="  $PWD/tests/culebra_test_throw_self/test_raw_throw.cul: raw_throw_escapes_to_runner"$'\n'
         want+='1 passed, 1 failed, 1 file(s) errored'
-        # (the runner names each file by its absolute path)
-        if [[ "${unit_par//"$PWD/"/}" != *$'\n'"$want" ]]; then
+        if [[ "$unit_par" != *$'\n'"$want" ]]; then
             echo "culebra test --jobs 4: the run does not end with its failures:" >&2
             printf '%s\n' "$unit_par" | tail -5 >&2
             exit 1
