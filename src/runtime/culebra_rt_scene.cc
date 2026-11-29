@@ -3015,9 +3015,10 @@ class View {
     DrawPoly(Vector2{(float)x, (float)y}, (int)sides, (float)radius, (float)rot, col(r, g, b, alpha_));
   }
 
-  // A texture as a 2D image: the whole of it into the w x h box at (x, y),
-  // turned `rot` degrees about (ox, oy) inside that box, tinted (white = as
-  // is); or a sub-rectangle of it, for an atlas. Both take the shared alpha.
+  // A texture as a 2D image: the whole of it into a w x h box placed so that
+  // its point (ox, oy) lands on (x, y) -- the box starts at (x - ox, y - oy),
+  // as DrawTexturePro places it -- turned `rot` degrees about that point,
+  // tinted (white = as is); or a sub-rectangle of it, for an atlas. Both take the shared alpha.
   // A sprite can be graded as render_3d's post pass grades a frame (a LUT
   // blended in by lut_amount, a vignette) and given a film grain varied by
   // seed: for a render_to picture, which no post pass sees. Only this draw is

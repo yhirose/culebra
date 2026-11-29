@@ -6563,8 +6563,8 @@ let road = view.add_material().texture(view.texture(asphalt)).pbr(0.0, 0.9)
 | `view.line(x0, y0, x1, y1, thick, r, g, b)` | 線 |
 | `view.triangle(x0, y0, x1, y1, x2, y2, r, g, b)` | 塗り三角形。巻き方向は問わない |
 | `view.poly(x, y, sides, radius, rot, r, g, b)` | 正多角形 |
-| `view.sprite(tex, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0, r = 255, g = 255, b = 255, lut = nil, lut_amount = 1.0, vignette = 0.0, grain = 0.0, seed = 0)` | `Texture`を`(x, y)`の`w`×`h`の箱に、箱内の`(ox, oy)`まわりに回して、色を掛けて描く（白 = そのまま）。`lut`、`vignette`、`grain`でグレーディングする（下記） |
-| `view.sprite_rec(tex, sx, sy, sw, sh, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0)` | テクスチャの部分矩形（アトラス） |
+| `view.sprite(tex, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0, r = 255, g = 255, b = 255, lut = nil, lut_amount = 1.0, vignette = 0.0, grain = 0.0, seed = 0)` | `Texture`を`w`×`h`の箱に描く。箱の中の点`(ox, oy)`が`(x, y)`に来るように置き（箱の左上は`(x - ox, y - oy)`）、その点のまわりに`rot`度回して、色を掛ける（白 = そのまま）。`lut`、`vignette`、`grain`でグレーディングする（下記） |
+| `view.sprite_rec(tex, sx, sy, sw, sh, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0)` | テクスチャの部分矩形（アトラス）。置き方と回し方は`sprite`と同じ |
 | `view.clip(x, y, w, h)` / `view.clip_end()` | 間の描画を矩形にクリップ |
 
 スプライトは、`render_3d()`のpostパスがフレームにするのと同じようにグレーディングできます。

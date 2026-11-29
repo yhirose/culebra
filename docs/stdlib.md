@@ -6814,8 +6814,8 @@ points, angles are degrees, and every call takes the shared `alpha()`.
 | `view.line(x0, y0, x1, y1, thick, r, g, b)` | line |
 | `view.triangle(x0, y0, x1, y1, x2, y2, r, g, b)` | filled triangle, either winding |
 | `view.poly(x, y, sides, radius, rot, r, g, b)` | regular polygon |
-| `view.sprite(tex, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0, r = 255, g = 255, b = 255, lut = nil, lut_amount = 1.0, vignette = 0.0, grain = 0.0, seed = 0)` | a `Texture` into the `w`×`h` box at `(x, y)`, turned about `(ox, oy)` within it, tinted (white = as is); graded by `lut`, `vignette` and `grain` (below) |
-| `view.sprite_rec(tex, sx, sy, sw, sh, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0)` | a sub-rectangle of a texture (an atlas) |
+| `view.sprite(tex, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0, r = 255, g = 255, b = 255, lut = nil, lut_amount = 1.0, vignette = 0.0, grain = 0.0, seed = 0)` | a `Texture` into a `w`×`h` box placed so that its point `(ox, oy)` lands on `(x, y)` (the box's top-left is `(x - ox, y - oy)`), turned `rot` degrees about that point, tinted (white = as is); graded by `lut`, `vignette` and `grain` (below) |
+| `view.sprite_rec(tex, sx, sy, sw, sh, x, y, w, h, rot = 0.0, ox = 0.0, oy = 0.0)` | a sub-rectangle of a texture (an atlas), placed and turned as `sprite` places it |
 | `view.clip(x, y, w, h)` / `view.clip_end()` | clip the draws between them to a rectangle |
 
 A sprite can be graded the way `render_3d()`'s post pass grades a frame, which
