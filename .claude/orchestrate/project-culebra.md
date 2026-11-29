@@ -23,7 +23,7 @@ SKILL.mdの原則と手順をculebraに当てはめるための事実。今のma
 | 使う側の洗い出し | `git grep -n '<変えた名前や項目>' -- src include examples docs tests tools`。見つかった場所を確かめるゲートの行のうち、着地のゲートが回さない行（段が`test`だけ。例：`examples/languages`を全部回す行）は`just phase <語>`でci/の前に回す | 変えた不変条件の写しやまね。ゲートの行がない場所は、これだけが読む | 数分＋該当する行／マシン | |
 | 変更のたびの検査 | `just check` | sourceとIRのラチェット、`tests/*.cul`全体のassert（executor）、examples | 約20秒＋devのビルド／マシン | |
 | 触った領域 | `just phase <語>`（語を関数名かラベルに含む行を全部選ぶ。複数の語は「または」。狙った行だけに当たる語を選び、`>>> [Ns] <label>`で実際に回った行を確かめる） | 選んだゲートの行 | ゲート表の数字＋devのビルド／マシン | |
-| 直接回すテスト | `bash tests/<name>_test.sh build-dev/culebra` | そのシェルのテスト（`check`と`phase`では回らない） | 数分／マシン | 負荷で落ちるものがある（§8） |
+| 直接回すテスト | `CULEBRA_REQUIRE_EXPLICIT_ENGINE=1 bash tests/<name>_test.sh build-dev/culebra`（ゲートとCIはこの変数を立てる。無いと、エンジンを書かずに実行器を呼ぶテストが手元だけ通る） | そのシェルのテスト（`check`と`phase`では回らない） | 数分／マシン | 負荷で落ちるものがある（§8） |
 | 全体のスイープ | ゲート表の行（全テストのvm/jit対称は`just phase run_diff_vm_jit`）。手書きのループで回さない | 全`tests/*.cul`のレーン間の一致 | 10分以上／マシン | |
 | docsの同期 | 機能の変更と同じ変更で、enとjaの両方とメモリを直し、`just doctest` | `docs/`のコードブロック（devのバイナリで2レーン）。C++の埋め込み例は読まない（CIだけ） | 数分／マシン | |
 | ゲートの数の上限 | `just check-gate-budget`。足した分は`tools/checks/gate_budget.txt`を理由と一緒に直し、足したテストの時間を測る | ゲートが掃くテストとdocsのブロックの数 | 数分／なし | |
