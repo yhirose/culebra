@@ -927,8 +927,10 @@ static void share_absent(const ::Mesh& m, bool normals, bool uvs) {
 // own. The spare keeps a vertex a multiple of 4 bytes, the only stride Metal
 // and WebGPU read a buffer by. Uploaded as raylib's UploadMesh uploads a mesh
 // of f32 positions, attribute by attribute, the position's array aside: it
-// has no way to be told of another type. The attribute is not normalized, so
-// the shader reads each i16 as that many units.
+// has no way to be told of another type. (The bones' attributes, which no
+// Scene shader reads, are left as a new array object has them: off.) The
+// attribute is not normalized, so the shader reads each i16 as that many
+// units.
 constexpr int kShortVertexBytes = 8;
 constexpr int kGlShort = 0x1402;   // GL_SHORT: rlgl.h names the byte and the float alone
 // As many ids as UnloadMesh walks in a mesh's vboId, or more (raylib's
@@ -939,6 +941,7 @@ static void upload_short(::Mesh& m, const void* positions) {
   assert(m.vaoId == 0 && m.vboId == nullptr && m.vertexCount > 0);
   m.vboId = static_cast<unsigned int*>(MemAlloc(kMeshBufferIds * sizeof(unsigned int)));
   m.vaoId = rlLoadVertexArray();
+  assert(m.vaoId != 0);   // GL33: without one, DrawMesh binds the positions as f32 itself
   rlEnableVertexArray(m.vaoId);
   auto array = [&m](int loc, const void* data, int bytes, int comps, int type, bool normalized, int stride) {
     m.vboId[loc] = rlLoadVertexBuffer(data, bytes, false);

@@ -1076,13 +1076,13 @@ let b = shot("mload_b.png")
 println("vertices {loaded.vertex_count()}")
 println("bound {loaded.bound_radius():.4f}, pushed {pushed.bound_radius():.4f}")
 println("same frame: {a == b}")
-# The positions as four i16 a vertex (x, y, z and a spare), sixty-fourths of
-# a unit the node's scale turns back (a power of two, so the same floats):
-# the same frame, the bound in those sixty-fourths.
+# The positions as four i16 a vertex (x, y, z and a spare, which is not
+# read), sixty-fourths of a unit the node's scale turns back (a power of two,
+# so the same floats): the same frame, the bound in those sixty-fourths.
 mut q = []
 for i in 0..4 {
   for k in 0..3 { q.push(to_long(pos[3 * i + k] * 64)) }
-  q.push(0)
+  q.push(1000 * (i + 1))
 }
 let shorts = String.pack("i16", q)
 loaded.hide()
@@ -1147,6 +1147,12 @@ println(err(fn () { n.load(P, I, positions_as: "u16") }))
 let kept = view.add_mesh()
 kept.load(shorts, String.pack("u16", [0, 1, 9]), positions_as: "i16")
 println("a refused i16 load keeps its vertices: {kept.vertex_count()}, drawing nothing: {shot("mload_k.png") == c}")
+# ... as the f32 of the same units: built once the index names a vertex, its
+# bound is the i16 mesh's
+for _ in 0..6 { kept.vertex(0.0, 0.0, 0.0, 0.0, 0.0, -1.0) }
+kept.build()
+println("built from them: {kept.vertex_count()} vertices, bound {kept.bound_radius():.1f}")
+kept.hide()
 n.load(P, String.pack("u16", [0, 1, 9]))
 println("index past the vertices draws nothing: {shot("mload_d.png") == c}")
 # the refused load keeps its vertices, its normals and uvs left out: vertices
@@ -2180,6 +2186,7 @@ echo "OK: texture_mips samples the levels it is given, mip_bias levels coarser"
 run_pair mload "vertices 4" "bound 5.1962, pushed 5.1962" "same frame: true" "drawn: true" "left out reads up and zero: true" \
   "i16 positions: same frame true, vertices 4, bound 332.6" "i16 with them left out: true" \
   "a refused i16 load keeps its vertices: 4, drawing nothing: true" \
+  "built from them: 10 vertices, bound 332.6" \
   "ValueError: node.load: positions is 11 bytes, expected 8 per vertex (4 x i16)" \
   "ValueError: node.load: positions_as is 'u16', expected 'f32' or 'i16'" \
   "index past the vertices draws nothing: true" "pushed after a refused load: 10" \
