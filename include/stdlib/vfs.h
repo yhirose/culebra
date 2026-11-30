@@ -11,7 +11,11 @@
 // This header is value-neutral: it touches no culebra Value type, so the
 // lanes share one implementation (the CSV/TOML/http core pattern).
 
+#include <rt/macros.h>  // the registration below is a runtime helper
+
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -383,17 +387,49 @@ struct AssetEntry {
   std::size_t len;
 };
 
-// AOT: read from a baked, read-only asset table (sorted or not — linear scan is
-// fine for the handful of files a web UI ships). It holds files only: a
-// directory is there when a file lies under it, and the root always is.
+// Is a baked table in strictly ascending order of path, the order EmbeddedDir
+// looks its entries up in? The bake sorts (Lowering::build_assets_object).
+inline bool asset_table_sorted(const AssetEntry* entries, std::size_t count) {
+  for (std::size_t i = 1; i < count; i++)
+    if (!(std::string_view(entries[i - 1].path) <
+          std::string_view(entries[i].path)))
+      return false;
+  return true;
+}
+
+// AOT: read from a baked, read-only asset table, sorted by path
+// (asset_table_sorted), so a lookup is by halves and the files under a
+// directory are one run of entries (a prefix's strings are contiguous in that
+// order) — a game bakes thousands. It holds files only: a directory is there
+// when a file lies under it, and the root always is.
 struct EmbeddedDir : Dir {
   const AssetEntry* entries;
   std::size_t count;
   EmbeddedDir(const AssetEntry* e, std::size_t n) : entries(e), count(n) {}
+  // The first entry whose path is not below `key`.
+  const AssetEntry* lower_bound(std::string_view key) const {
+    return std::lower_bound(entries, entries + count, key,
+                            [](const AssetEntry& e, std::string_view k) {
+                              return std::string_view(e.path) < k;
+                            });
+  }
   const AssetEntry* find(std::string_view path) const {
-    for (std::size_t i = 0; i < count; i++)
-      if (entries[i].path && path == entries[i].path) return &entries[i];
-    return nullptr;
+    const AssetEntry* e = lower_bound(path);
+    return e != entries + count && path == e->path ? e : nullptr;
+  }
+  // Call `f` with the name of each child of directory `path` (once per file
+  // below it, so a subdirectory comes once per file in it) until it returns
+  // true; return whether one did.
+  template <class F>
+  bool any_child(std::string_view path, F f) const {
+    std::string prefix(path);
+    if (!prefix.empty()) prefix += '/';
+    std::string_view name;
+    for (const AssetEntry* e = lower_bound(prefix);
+         e != entries + count && std::string_view(e->path).starts_with(prefix);
+         e++)
+      if (dir_child(e->path, path, name) && f(name)) return true;
+    return false;
   }
   bool read(std::string_view path, std::string& out) const override {
     const AssetEntry* e = find(path);
@@ -413,20 +449,16 @@ struct EmbeddedDir : Dir {
     return find(path) != nullptr;
   }
   bool is_dir(std::string_view path) const override {
-    if (path.empty()) return true;
-    std::string_view name;
-    for (std::size_t i = 0; i < count; i++)
-      if (entries[i].path && dir_child(entries[i].path, path, name)) return true;
-    return false;
+    return path.empty() || any_child(path, [](std::string_view) { return true; });
   }
   bool list_dir(std::string_view path,
                 std::vector<std::string>& out) const override {
     if (!is_dir(path)) return false;
     std::set<std::string, std::less<>> names;
-    std::string_view name;
-    for (std::size_t i = 0; i < count; i++)
-      if (entries[i].path && dir_child(entries[i].path, path, name))
-        names.emplace(name);
+    any_child(path, [&](std::string_view name) {
+      names.emplace(name);
+      return false;
+    });
     out.assign(names.begin(), names.end());
     return true;
   }
@@ -438,9 +470,9 @@ struct EmbeddedDir : Dir {
   }
 };
 
-// Build-generated code registers each baked table under the literal directory
-// name passed to `Dir.embedded(...)`; the AOT `Dir.embedded` resolves through
-// here.
+// The baked assets' constructor (culebra_runtime_register_asset_table)
+// registers each table under the literal directory name passed to
+// `Dir.embedded(...)`; the AOT `Dir.embedded` resolves through here.
 inline std::unordered_map<std::string,
                           std::pair<const AssetEntry*, std::size_t>>&
 _asset_tables() {
@@ -451,6 +483,14 @@ _asset_tables() {
 }
 inline void register_asset_table(const char* name, const AssetEntry* entries,
                                  std::size_t count) {
+  // Checked on every lane (once, at start-up): a table out of order would
+  // miss files rather than fail.
+  if (!asset_table_sorted(entries, count)) {
+    std::fprintf(stderr,
+                 "culebra: internal error: the assets baked for '%s' are not "
+                 "sorted by path\n", name);
+    std::abort();
+  }
   _asset_tables()[name] = {entries, count};
 }
 
@@ -585,3 +625,13 @@ inline bool serve_static(const Dir& dir, std::string_view mount,
 }
 
 }  // namespace culebra
+
+// The constructor `culebra build` emits beside the baked assets
+// (Lowering::build_assets_object) hands each directory's table here, before
+// main, under the name the program passes to `Dir.embedded`.
+extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE void
+culebra_runtime_register_asset_table(const char* name,
+                                     const culebra::AssetEntry* entries,
+                                     std::size_t count) {
+  culebra::register_asset_table(name, entries, count);
+}

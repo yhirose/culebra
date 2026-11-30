@@ -9973,10 +9973,12 @@ computed name still works from source but isn't embedded. How `srv.static`
 serves it is [above](#serving-a-dir). `Dir.embedded` is independent of `Http`
 — a program that only reads assets needs no server.
 
-`culebra build` compiles the baked assets against the culebra headers, so it
-needs a source checkout: the one the binary was built from by default, or
-`$CULEBRA_HOME` when that is set. With neither it stops with an error rather
-than producing a binary.
+`culebra build` writes the baked assets as an object of their own with the
+LLVM it compiles the program with, for the program's target: it needs no
+source checkout or C++ compiler for them, and `--target` bakes them for that
+target. A file's bytes are the binary's read-only data, which the OS reads in
+as the program reads the file, so a large asset costs memory only for what is
+read of it.
 
 ### ZIP archives
 

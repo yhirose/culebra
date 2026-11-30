@@ -1074,19 +1074,21 @@ _run-tests BACKEND:
         rm -rf "$out_dir" && mkdir -p "$out_dir"
         local d="$job_dir/aot"
         mkdir -p "$d"
-        # `culebra build` reads $CULEBRA_HOME for the Dir.embedded headers (it
-        # ignored the env var until 2026-07 while telling the user to set it).
-        # The rest of the phase covers the baked-path default; this covers the
-        # override, which must fail cleanly rather than in the asset compile.
-        local bogus
-        if bogus=$(CULEBRA_HOME=/nonexistent-culebra-home \
-                cul build tests/test_embed_static.cul -o "$out_dir/home_check" 2>&1); then
-            echo "test aot FAIL: build ignored a bogus CULEBRA_HOME" >&2; exit 1
+        # `culebra build` bakes Dir.embedded with its own LLVM, so it needs no
+        # source checkout: a released binary, whose build path is on another
+        # machine, has none. A missing one must not stop the build. The binary
+        # runs from a folder with no dir_fixture beside it, so what it reads is
+        # the baked table (the sampled sweep may leave the file out).
+        if ! CULEBRA_HOME=/nonexistent-culebra-home \
+                cul build tests/test_dir.cul -o "$out_dir/home_check" \
+                > "$d/home.err" 2>&1; then
+            echo "test aot FAIL: Dir.embedded build needed a checkout" >&2
+            cat "$d/home.err" >&2; exit 1
         fi
-        case "$bogus" in
-            *"set CULEBRA_HOME"*) ;;
-            *) echo "test aot FAIL: unclear CULEBRA_HOME error: $bogus" >&2; exit 1 ;;
-        esac
+        if ! ( cd "$out_dir" && ./home_check ) > "$d/home.out" 2>&1; then
+            echo "test aot FAIL: the baked Dir.embedded tables, run elsewhere" >&2
+            cat "$d/home.out" >&2; exit 1
+        fi
         # Every build garbage-collects the runtime-archive cache. It may only
         # delete the fingerprint directories it wrote itself: an earlier version
         # pruned the cache dir's PARENT, so `CULEBRA_CACHE=/tmp/x` swept /tmp.
@@ -1105,8 +1107,8 @@ _run-tests BACKEND:
             echo "test aot FAIL: cache prune deleted $keep" >&2; exit 1
         done
         # A build leaves nothing in the temp dir: neither the scratch object nor
-        # (with Dir.embedded) the generated asset TU and its object, which used to
-        # accumulate one pair per invocation. A failed link is the same
+        # (with Dir.embedded) the assets' object, which used to accumulate
+        # one per invocation. A failed link is the same
         # contract — that path used to keep the object too. A private TMPDIR
         # makes anything left over visible.
         local sdir="$out_dir/scratch"
@@ -1132,7 +1134,7 @@ _run-tests BACKEND:
         # driver built without Webview, which is what the sweep below cannot do).
         {{nice_cmd}} bash misc/aot_axes/probe_webview_aot_link.sh "$BIN" "$out_dir/webview" \
             || exit 1
-        echo "aot hygiene OK (CULEBRA_HOME, cache prune, TMPDIR, webview link)"
+        echo "aot hygiene OK (no checkout, cache prune, TMPDIR, webview link)"
     }
 
     # The corpus sweep: every test file built, linked, run, and held to its
@@ -2016,7 +2018,7 @@ _run-tests BACKEND:
       "run_unit_runner_sweep|culebra-test sweep (tests/*.cul as session units)|binary|dev,test|light|-|11"
       "run_examples_sweep|examples sweep (the suites under examples/ and kauai/)|binary|check,dev,test|light|-|8"
       "run_isolate|isolate (jit + VM)|binary|dev,test|light|-|5"
-      "run_aot_hygiene|AOT hygiene (CULEBRA_HOME, cache prune, TMPDIR, webview link)|binary|test|aot|-|6"
+      "run_aot_hygiene|AOT hygiene (no checkout, cache prune, TMPDIR, webview link)|binary|test|aot|-|6"
       "run_aot_sweep sample|AOT (== vm, every tenth file)|binary|test|-|local|25"
       "run_aot_sweep full|AOT (== vm, every file)|binary||aot|-|154"
       "run_vm_cases aot|AOT vm_cases (frozen expected, stderr and exit code)|binary|test|aot|-|14"

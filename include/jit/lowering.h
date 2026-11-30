@@ -11,16 +11,21 @@
 #include <aot/scan.h>  // aot_collect_names — which namespaces to link
 #include <jit/baked_address.h>  // the object file's no-live-address rule
 #include <stdlib/preamble.h>    // resolve_baked_preamble — which not to lower
+#include <stdlib/vfs.h>         // AssetEntry — the baked assets' table rows
 #include <vm/vm.h>
 #include <llvm/IR/ValueMap.h>  // BlockStats (CULEBRA_JIT_BLOCK_STATS)
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -180,6 +185,14 @@ struct Lowering {
                    who, static_cast<unsigned long long>(addr));
       return 1;
     }
+    return write_object_file(tm, mod, out_path, who);
+  }
+
+  // Codegen `mod` into an object file at `out_path`: the tail of every object
+  // `culebra build` writes.
+  static int write_object_file(llvm::TargetMachine& tm, llvm::Module& mod,
+                               const std::string& out_path, const char* who) {
+    using namespace llvm;
     std::error_code EC;
     raw_fd_ostream OS(out_path, EC, sys::fs::OF_None);
     if (EC) {
@@ -195,6 +208,14 @@ struct Lowering {
     }
     pm.run(mod);
     OS.flush();
+    // A full disk (a large asset object in a small /tmp) is an error to
+    // report, not one for the stream to abort the process on as it closes.
+    if (OS.has_error()) {
+      std::fprintf(stderr, "%s: cannot write %s: %s\n", who, out_path.c_str(),
+                   OS.error().message().c_str());
+      OS.clear_error();
+      return 1;
+    }
     return 0;
   }
 
@@ -356,6 +377,130 @@ struct Lowering {
     if (emit_llvm) mod->print(outs(), nullptr);
 
     return emit_object_file(p, *tm, *mod, out_path, "culebra build");
+  }
+
+  // One directory a program bakes in: the name `Dir.embedded` is passed (as
+  // the entry script sees it) and its files, each by its path under the
+  // directory and its path on disk.
+  struct AssetDir {
+    std::string name;
+    std::vector<std::pair<std::string, std::filesystem::path>> files;
+  };
+
+  // AOT: the baked assets as an object of their own, for the program's target
+  // (an empty `target_triple` is the host). Each file's bytes are a constant
+  // with a NUL after them, each directory a table laid out as AssetEntry and
+  // sorted by path (EmbeddedDir looks it up by halves), and a constructor hands
+  // every table to culebra_runtime_register_asset_table before main. LLVM
+  // writes it as it writes the program, so a build needs no C++ compiler or
+  // culebra headers for its assets, and a cross build gets the target's object.
+  // Files of the same bytes share one constant. The bytes are held twice while
+  // the object is written (the constants, and the object's sections), so the
+  // build's memory is some twice the assets'.
+  static int build_assets_object(std::vector<AssetDir> dirs,
+                                 const std::string& out_path,
+                                 const std::string& target_triple) {
+    using namespace llvm;
+    static constexpr const char* kWho = "culebra build";
+    if (target_triple.empty()) {
+      JIT::ensure_native_target_init();
+    } else {
+      JIT::ensure_all_targets_init();
+    }
+    LLVMContext ctx;
+    Module mod("culebra.assets", ctx);
+    std::string err;
+    auto tm = JIT::apply_target(
+        mod,
+        Triple(target_triple.empty() ? sys::getDefaultTargetTriple()
+                                     : target_triple),
+        &err);
+    if (!tm) {
+      std::fprintf(stderr, "%s: %s\n", kWho, err.c_str());
+      return 1;
+    }
+    // The constructor in .init_array on ELF, not in .ctors, which LLVM's own
+    // default is and which ld.lld does not run (GNU ld moves it over).
+    tm->Options.UseInitArray = true;
+    auto* i8 = Type::getInt8Ty(ctx);
+    auto* ptrTy = PointerType::get(ctx, 0);
+    auto* sizeTy = mod.getDataLayout().getIntPtrType(ctx);
+    static_assert(sizeof(AssetEntry) == 3 * sizeof(void*));
+    auto* entryTy = StructType::get(ctx, {ptrTy, ptrTy, sizeTy});
+    // Not unnamed_addr: a NUL-ended text file would go to a section the linker
+    // merges strings in, a search over every byte of every asset.
+    auto bytes_global = [&](Constant* init, const char* name) {
+      auto* g = new GlobalVariable(mod, init->getType(), true,
+                                   GlobalValue::PrivateLinkage, init, name);
+      g->setAlignment(Align(1));
+      return g;
+    };
+    std::unordered_map<Constant*, GlobalVariable*> shared;  // same bytes
+    std::vector<std::pair<Constant*, size_t>> tables;  // table, count
+    std::vector<Constant*> names;
+    for (auto& dir : dirs) {
+      std::sort(dir.files.begin(), dir.files.end());
+      std::vector<Constant*> rows;
+      std::uintmax_t total = 0;
+      for (const auto& [rel, path] : dir.files) {
+        std::ifstream f(path, std::ios::binary);
+        const char* why = f ? nullptr : "open failed";
+        std::string bytes;
+        if (!why) {
+          bytes.assign(std::istreambuf_iterator<char>(f),
+                       std::istreambuf_iterator<char>());
+          if (f.bad()) why = "read failed";
+        }
+        if (why) {
+          std::fprintf(stderr,
+                       "%s: Dir.embedded(\"%s\"): can't read '%s': %s\n", kWho,
+                       dir.name.c_str(), path.string().c_str(), why);
+          return 1;
+        }
+        const size_t len = bytes.size();
+        total += len;
+        bytes.push_back('\0');
+        auto* init = ConstantDataArray::getRaw(bytes, bytes.size(), i8);
+        bytes = std::string();
+        auto [it, fresh] = shared.try_emplace(init, nullptr);
+        if (fresh) {
+        // Large data (x86-64 ELF's .lrodata, past .data and .bss; other
+        // targets ignore it): a gigabyte of assets would otherwise lie
+        // between the program's code and its data, beyond the 2 GB a
+        // small-code-model reference reaches.
+        it->second = bytes_global(init, ".asset");
+        it->second->setCodeModel(CodeModel::Large);
+      }
+        rows.push_back(ConstantStruct::get(
+            entryTy,
+            {bytes_global(ConstantDataArray::getString(ctx, rel), ".asset.path"),
+             it->second, ConstantInt::get(sizeTy, len)}));
+      }
+      auto* tableTy = ArrayType::get(entryTy, rows.size());
+      tables.emplace_back(
+          new GlobalVariable(mod, tableTy, true, GlobalValue::PrivateLinkage,
+                             ConstantArray::get(tableTy, rows), ".asset.table"),
+          rows.size());
+      names.push_back(
+          bytes_global(ConstantDataArray::getString(ctx, dir.name), ".asset.dir"));
+      std::fprintf(stderr, "%s: embedded %zu file(s) (%ju bytes) from '%s'\n",
+                   kWho, rows.size(), total, dir.name.c_str());
+    }
+    auto* registerFn = Function::Create(
+        FunctionType::get(Type::getVoidTy(ctx), {ptrTy, ptrTy, sizeTy}, false),
+        GlobalValue::ExternalLinkage, "culebra_runtime_register_asset_table",
+        mod);
+    auto* ctor = Function::Create(
+        FunctionType::get(Type::getVoidTy(ctx), false),
+        GlobalValue::InternalLinkage, "culebra.assets.register", mod);
+    IRBuilder<> b(BasicBlock::Create(ctx, "entry", ctor));
+    for (size_t i = 0; i < tables.size(); i++)
+      b.CreateCall(registerFn, {names[i], tables[i].first,
+                                ConstantInt::get(sizeTy, tables[i].second)});
+    b.CreateRetVoid();
+    verifyFunction(*ctor);
+    appendToGlobalCtors(mod, ctor, 65535);
+    return write_object_file(*tm, mod, out_path, kWho);
   }
 
   // Lower the whole program into `j`'s module and return its top-level

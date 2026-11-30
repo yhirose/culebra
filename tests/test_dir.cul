@@ -14,6 +14,10 @@ let FILES = {
   'empty.txt': '',
   'img/x.png': String.from_bytes([137, 80, 78, 71, 0, 255]),
   'img/sub/y.png': 'y',
+  # by bytes '-' sorts before '/' and '0' after it: the files of img/ are not
+  # the first or last of the names that start with 'img'
+  'img-b.txt': 'beside img/',
+  'img0.txt': 'after img/',
   'docs/readme.md': '# readme',
 }
 let SORTED = FILES.keys().sorted()
@@ -66,7 +70,7 @@ fn check_dir(d) {
     assert_true(d.is_dir(path), path)
     assert_false(d.is_file(path), path)
   }
-  let top = ['a.txt', 'b-c.txt', 'docs', 'empty.txt', 'foo..txt', 'img']
+  let top = ['a.txt', 'b-c.txt', 'docs', 'empty.txt', 'foo..txt', 'img', 'img-b.txt', 'img0.txt']
   assert_eq(d.list_dir(''), top)
   assert_eq(d.list_dir('.'), top)
   assert_eq(d.list_dir('img'), ['sub', 'x.png'])
@@ -122,7 +126,7 @@ fn check_dir(d) {
   assert_throws("TypeError", || d.read_at('a.txt', 0, 1.0), message: "type error: parameter 'size' expects Long")
 
   # glob: files only, `*` `?` `[...]` within a segment, `**` across them.
-  assert_eq(d.glob('*.txt'), ['a.txt', 'b-c.txt', 'empty.txt', 'foo..txt'])
+  assert_eq(d.glob('*.txt'), ['a.txt', 'b-c.txt', 'empty.txt', 'foo..txt', 'img-b.txt', 'img0.txt'])
   assert_eq(d.glob('**/*.png'), ['img/sub/y.png', 'img/x.png'])
   assert_eq(d.glob('img/*'), ['img/x.png'])
   assert_eq(d.glob('img/**'), ['img/sub/y.png', 'img/x.png'])
@@ -133,7 +137,7 @@ fn check_dir(d) {
   assert_eq(d.glob('*[xc].*'), ['b-c.txt'])
   assert_eq(d.glob('foo..txt['), [])
   assert_eq(d.glob('./docs/*.md'), ['docs/readme.md'])
-  assert_eq(d.glob('*'), ['a.txt', 'b-c.txt', 'empty.txt', 'foo..txt'])
+  assert_eq(d.glob('*'), ['a.txt', 'b-c.txt', 'empty.txt', 'foo..txt', 'img-b.txt', 'img0.txt'])
   assert_eq(d.glob('../*'), [])
   assert_eq(d.glob('/a.txt'), [])
   assert_eq(d.glob('nothing*'), [])

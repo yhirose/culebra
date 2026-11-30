@@ -259,7 +259,7 @@ void require_explicit_engine(bool named, const char* site) {
 // `system()` runs it via cmd.exe, where single quotes are literal and double
 // quotes are the quoting form. Pick per-platform so paths with spaces survive on
 // both. (mingw g++ itself accepts forward-slash paths.) Shared by the
-// embedded-assets compile, the `build` link and the `wrap` cmake invocations.
+// `build` link and the `wrap` cmake invocations.
 static std::string shq(std::string_view s) {
 #ifdef _WIN32
   return std::format("\"{}\"", s);
@@ -840,10 +840,7 @@ void print_build_usage(ostream& os) {
         "                     for most cross-compile targets.\n"
         "  --rt-lib=<path>    Override the runtime archive path. Use to\n"
         "                     point at a libculebra_rt.a built for the\n"
-        "                     target. Defaults to the host build.\n"
-        "  CULEBRA_HOME       Source checkout to take headers from when the\n"
-        "                     program uses Dir.embedded (default: the path this\n"
-        "                     binary was built from)\n";
+        "                     target. Defaults to the host build.\n";
 }
 
 // Triple chars per LLVM convention (alnum + `-_.+`). Strict-enough to
@@ -1122,11 +1119,11 @@ int run_build(const BuildOptions& opts) {
   if (rc != 0) return rc;
 
   // --- Embedded assets: bake each `Dir.embedded("...")` directory into an object
-  // file linked alongside the program. The object reproduces the directory as a
-  // static AssetEntry table and registers it (under the dir name) at static-init
-  // time; at runtime `open_embed_dir` finds the baked table and `srv.static` serves
-  // from it instead of disk — so the binary needs no external asset files. Dirs
-  // are resolved relative to the entry script (the same base the dev disk path
+  // file linked alongside the program (Lowering::build_assets_object), which
+  // registers each directory's table under its name before main; at runtime
+  // `open_embed_dir` finds the baked table and `srv.static` serves from it
+  // instead of disk — so the binary needs no external asset files. Dirs are
+  // resolved relative to the entry script (the same base the dev disk path
   // uses; the loader has rebased every other module's names onto it,
   // frontend/embed_paths.h). A non-literal `Dir.embedded(expr)` is skipped here
   // and falls back to live disk at runtime.
@@ -1137,24 +1134,8 @@ int run_build(const BuildOptions& opts) {
       culebra::aot_collect_embed_dirs(*m.ast, embed_dirs);
     if (!embed_dirs.empty()) {
       namespace fs = std::filesystem;
-      auto src_dir = culebra::resolved_source_dir();
-      if (src_dir.empty() || !fs::exists(fs::path(src_dir) / "include")) {
-        std::println(stderr,
-            "culebra build: Dir.embedded needs the culebra headers; no include/ "
-            "at '{}' — set CULEBRA_HOME to a checkout", src_dir);
-        return 1;
-      }
       fs::path base = fs::path(opts.input).parent_path();
-      auto cstr = [](std::string_view s) {
-        std::string o;
-        for (char c : s) {
-          if (c == '\\' || c == '"') o += '\\';
-          o += c;
-        }
-        return o;
-      };
-      std::string src = "#include <stdlib/vfs.h>\nnamespace {\n";
-      size_t ti = 0;
+      std::vector<culebra::vm::Lowering::AssetDir> dirs;
       for (const auto& dir : embed_dirs) {
         fs::path root = base / dir;
         std::error_code ec;
@@ -1167,14 +1148,14 @@ int run_build(const BuildOptions& opts) {
         // Every asset has to make it into the table. A walk that stops early or
         // a file that won't open used to be skipped in silence, baking a table
         // with holes in it: the build reports success and the binary 404s the
-        // missing files at runtime.
+        // missing files at runtime. (A file that won't read fails the bake.)
         auto fail_read = [&](const fs::path& p, std::string_view why) {
           std::println(stderr,
               "culebra build: Dir.embedded(\"{}\"): can't read '{}': {}", dir,
               p.string(), why);
           return 1;
         };
-        std::vector<std::pair<std::string, std::string>> files;  // rel, bytes
+        auto& files = dirs.emplace_back(dir).files;
         // The error check has to come before the end test: a failed increment
         // (a subdirectory that won't open) leaves the iterator equal to end, so
         // testing that first would exit the walk as if it had finished.
@@ -1188,54 +1169,16 @@ int run_build(const BuildOptions& opts) {
           if (kind != culebra::EmbedKind::File) continue;
           auto rel = fs::relative(it->path(), root, ec).generic_string();
           if (ec || rel.empty()) return fail_read(it->path(), "no path under the directory");
-          std::ifstream f(it->path(), std::ios::binary);
-          if (!f) return fail_read(it->path(), "open failed");
-          std::string bytes((std::istreambuf_iterator<char>(f)),
-                            std::istreambuf_iterator<char>());
-          if (f.bad()) return fail_read(it->path(), "read failed");
-          files.emplace_back(std::move(rel), std::move(bytes));
+          files.emplace_back(std::move(rel), it->path());
         }
-        std::sort(files.begin(), files.end());
-        std::uintmax_t total = 0;
-        for (size_t fi = 0; fi < files.size(); fi++) {
-          src += std::format("static const unsigned char a{}_{}[]={{", ti, fi);
-          for (unsigned char c : files[fi].second)
-            src += std::format("{},", static_cast<int>(c));
-          src += "0};\n";  // trailing 0 keeps empty-file arrays well-formed
-          total += files[fi].second.size();
-        }
-        src += std::format("static const culebra::AssetEntry t{}[]={{", ti);
-        for (size_t fi = 0; fi < files.size(); fi++)
-          src += std::format("{{\"{}\",a{}_{},{}}},", cstr(files[fi].first), ti,
-                             fi, files[fi].second.size());
-        if (files.empty()) src += "{nullptr,nullptr,0}";  // non-empty array
-        src += "};\n";
-        src += std::format(
-            "struct Reg{0}{{Reg{0}(){{culebra::register_asset_table(\"{1}\",t{0}"
-            ",{2});}}}};static Reg{0} reg{0};\n",
-            ti, cstr(dir), files.size());
-        std::println(stderr,
-            "culebra build: embedded {} file(s) ({} bytes) from '{}'",
-            files.size(), total, dir);
-        ti++;
       }
-      src += "}\n";
-      auto acpp = (tmpdir / std::format("{}.assets.{}.cpp", stem,
-                                        static_cast<unsigned>(::getpid())))
-                      .string();
       auto aobj = (tmpdir / std::format("{}.assets.{}.o", stem,
                                         static_cast<unsigned>(::getpid())))
                       .string();
-      scratch.add(acpp);
       scratch.add(aobj);
-      { std::ofstream(acpp) << src; }
-      auto ccmd = std::format("c++ -std=c++23 -O2 -I {}/include -c {} -o {}",
-                              shq(src_dir), shq(acpp), shq(aobj));
-      if (verbose) std::println(stderr, "culebra build: assets: {}", ccmd);
-      if (std::system(ccmd.c_str()) != 0) {
-        std::println(stderr, "culebra build: failed to compile embedded assets");
+      if (culebra::vm::Lowering::build_assets_object(std::move(dirs), aobj,
+                                                     opts.target) != 0)
         return 1;
-      }
       assets_obj = aobj;  // a raw token; the link quotes when it needs to
     }
   }
