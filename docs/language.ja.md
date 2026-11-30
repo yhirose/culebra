@@ -1591,7 +1591,9 @@ variable 'self'`になります。送出されるのは本体に入った時点�
 メソッドとして呼んでも元のレシーバで実行されます。また読み取りの
 たびに新しいラッパが作られるので`o.f == o.f`は`false`です。
 これはオブジェクトリテラルのプロパティ・クラスメソッド・static・
-コンストラクタ（`let mk = C.new`）に一様に適用されます。本体内の
+コンストラクタ（`let mk = C.new`）に一様に適用されます。例外は
+importしたモジュールの要素で、モジュールをimportしたところで1回だけ
+読まれるので、`mod.f == mod.f`です（§24「モジュールの要素」）。本体内の
 暗黙の再帰ハンドル`fn`は呼出が持ってきたレシーバを保つため、
 メソッドとして呼ばれたフレームの`fn`は束縛ラッパです。
 `fn(...)`での再帰や`fn`の返却は現在のレシーバを保持します。
@@ -7316,11 +7318,15 @@ export Objectは凍結されているので、importのときの値が以後の�
     Parallel.map(lines, |l| cache.parse(l))   # `parse`だけを送る
     Parallel.map(lines, |l| cache.load())     # SendError: `load`は`memo`を持つ
 
-この違いが見えるのはisolateだけです（docs/stdlib.ja.md「Sendable」）。
+この違いはisolateで見えます（docs/stdlib.ja.md「Sendable」）。
 モジュールが持つ`mut`はSendableではなく、モジュールをまるごと読む関数
-（`let m = mod`、`{...mod}`、`mod.keys()`）は今も全部を運びます。
-`self`を読む要素は、`mod.f()`と呼んでも、先に読んで
-（`let f = mod.f; f()`）呼んでも、export Objectを読みます。
+（`let m = mod`、`{...mod}`、`mod.keys()`、`mod?.f`）は今も全部を運びます。
+同一性でも見えます。`self`を読む要素はプログラム全体で1つの束縛メソッドで、
+`o.f == o.f`が`false`なのに対し（§10）、`mod.f == mod.f`です。その要素は、
+`mod.f()`と呼んでも、先に読んで（`let f = mod.f; f()`）呼んでも、
+export Objectを`self`として読みます。凍結は`@value`のインスタンスと同じく
+浅く、ArrayやObjectを持つ要素は、持っているものを変えられます
+（`mod.items.push(x)`）。
 
 ### エラー
 
@@ -7351,8 +7357,9 @@ export Objectは凍結されているので、importのときの値が以後の�
 本体をスコープが分離された1つのプログラムにコンパイルし、各依存
 モジュール本体の後でコンパイル済みコードが
 `culebra_runtime_module_register`を呼んで、絶対パスとexport Objectを
-登録します。`IMPORT_STMT`は`culebra_runtime_module_get`にコンパイルされ、
-同じパスで取り出して束縛します。
+登録し、export Objectを凍結します。`IMPORT_STMT`は
+`culebra_runtime_module_get`にコンパイルされ、同じパスで取り出して束縛し、
+importする側が読む要素（上）もそれぞれ束縛します。
 
 モジュールテーブルは絶対パスをキーとする`thread_local` mapなので、
 同一スレッド上で複数のJITセッションが走っても互いに干渉せず、

@@ -137,6 +137,18 @@ inline void for_each_toplevel_statement(const peg::Ast& ast, Fn&& fn) {
   }
 }
 
+// The names a module's `export { ... }` statements list: what its export
+// Object holds once it has run, and what an importer binds of it
+// (module_members.h).
+template <typename Fn>
+inline void for_each_export(const peg::Ast& module, Fn&& fn) {
+  for_each_toplevel_statement(module, [&](const peg::Ast& s) {
+    using namespace peg::udl;
+    if (s.tag == "EXPORT_STMT"_)
+      for (const auto& id : s.nodes) fn(*id);
+  });
+}
+
 inline std::vector<LoadedModule> ModuleLoader::load_program(
     const std::filesystem::path& entry_path,
     std::string_view entry_source,
@@ -222,11 +234,8 @@ inline size_t ModuleLoader::load_recursive(
     return it == exports_.end() ? nullptr : &it->second;
   });
   auto& exports = exports_[key];
-  for_each_toplevel_statement(*ast, [&](const peg::Ast& s) {
-    using namespace peg::udl;
-    if (s.tag == "EXPORT_STMT"_)
-      for (const auto& id : s.nodes) exports.emplace(id->token);
-  });
+  for_each_export(*ast,
+                  [&](const peg::Ast& id) { exports.emplace(id.token); });
 
   size_t idx = loaded_.size();
   loaded_.push_back(LoadedModule{abs_path, src_buf, ast, deps,

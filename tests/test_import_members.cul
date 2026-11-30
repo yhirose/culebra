@@ -41,6 +41,8 @@ test('members/a member reads as the namespace holds it', fn () {
   assert_true(dep.me() == dep)
   let me = dep.me
   assert_true(me() == dep)
+  # read once at the import: the one bound method, where `o.f == o.f` is false
+  assert_true(dep.me == dep.me)
 })
 
 fn reads_plain(x) {

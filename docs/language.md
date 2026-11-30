@@ -1675,7 +1675,9 @@ call parens) returns a **bound method**: a fresh wrapper that carries
 another object and calling it as a method still runs with the original
 receiver — and each read mints a new wrapper, so `o.f == o.f` is
 `false`. This applies uniformly to object-literal properties, class
-methods, statics, and constructors (`let mk = C.new`). Inside a body,
+methods, statics, and constructors (`let mk = C.new`). An imported
+module's member is the exception: it is read once, where the module is
+imported, so `mod.f == mod.f` (§24, "A module's members"). Inside a body,
 the implicit recursion handle `fn` keeps the receiver the call came
 with: in a method-invoked frame `fn` is the bound wrapper, so
 recursing through `fn(...)` or returning `fn` keeps the current
@@ -7626,11 +7628,15 @@ state they keep:
     Parallel.map(lines, |l| cache.parse(l))   # sends `parse` alone
     Parallel.map(lines, |l| cache.load())     # SendError: `load` holds `memo`
 
-Only an isolate tells the two apart (docs/stdlib.md, "Sendable"): a
-`mut` the module keeps is not Sendable, and a function that reads the
-module as a whole (`let m = mod`, `{...mod}`, `mod.keys()`) still
-carries all of it. A member that reads `self` reads the export Object,
-whether called as `mod.f()` or read first (`let f = mod.f; f()`).
+An isolate tells the two apart (docs/stdlib.md, "Sendable"): a `mut`
+the module keeps is not Sendable, and a function that reads the module
+as a whole (`let m = mod`, `{...mod}`, `mod.keys()`, `mod?.f`) still
+carries all of it. So does identity: a member that reads `self` is one
+bound method for the whole program, `mod.f == mod.f` where `o.f == o.f`
+is `false` (§10); it reads the export Object as its `self`, whether
+called as `mod.f()` or read first (`let f = mod.f; f()`). The freeze is
+shallow, as a `@value` instance's is: a member that holds an Array or an
+Object can still change what it holds (`mod.items.push(x)`).
 
 ### Errors
 
@@ -7662,8 +7668,9 @@ module program, and both wire dependencies the same way: every
 module's body compiles into one scope-isolated program. After each
 dependency's body, the compiled code calls
 `culebra_runtime_module_register` with the absolute path and the
-export Object; `IMPORT_STMT` compiles to `culebra_runtime_module_get`
-with the same path and binds the result.
+export Object, which it freezes; `IMPORT_STMT` compiles to
+`culebra_runtime_module_get` with the same path and binds the result,
+and each member the importer reads (above) to that member of it.
 
 The module table is a `thread_local` keyed by absolute path, so
 the same module compiled into different JIT sessions on the

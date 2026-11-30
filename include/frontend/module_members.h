@@ -4,11 +4,12 @@
 // (docs/language.md §24, "A module's members"). `m.f`, where `m` is an import
 // and `f` a name the module exports, reads a binding the import declares
 // beside `m`, named `m.f` (no identifier the grammar admits holds a dot),
-// rather than reading `f` out of the namespace each time. The namespace is frozen (module_register), so
-// the two read the same value; what changes is what a function closes over:
-// the members it reads, not the whole module and every value the module's
-// own functions hold (an isolate is sent only those, docs/stdlib.md
-// "Sendable").
+// rather than reading `f` out of the namespace each time. The namespace is
+// frozen (module_register), so the two read the same value, and the same
+// wrapper for a member that reads `self` (`m.f == m.f`); what changes is
+// what a function closes over: the members it reads, not the whole module
+// and every value the module's own functions hold (an isolate is sent only
+// those, docs/stdlib.md "Sendable").
 //
 // The loader runs this on each module once the modules it imports are
 // loaded, after the lowerings, before any backend resolves it: each
@@ -18,10 +19,11 @@
 // CALL node: an assignment's target is spelled inside the ASSIGNMENT itself
 // (`m.f = v` stays a write to the namespace, which refuses it).
 
-#include <frontend/lint.h>
-#include <frontend/parser.h>
-#include <frontend/resolve.h>
+#include "frontend/lint.h"
+#include "frontend/parser.h"
+#include "frontend/resolve.h"
 
+#include <format>
 #include <functional>
 #include <map>
 #include <memory>
@@ -55,6 +57,11 @@ inline void bind_module_members(
     const std::function<const std::set<std::string, std::less<>>*(
         const peg::Ast& import)>& exports_of) {
   using namespace peg::udl;
+  // A module that imports nothing is left as it is, unresolved.
+  bool imports_any = module.tag == "IMPORT_STMT"_;
+  for (const auto& s : module.nodes)
+    imports_any = imports_any || s->tag == "IMPORT_STMT"_;
+  if (!imports_any) return;
   auto res = resolve::resolve_module(module, source, lint::resolve_options());
   // Each import's statement, by its alias's symbol, and the members it binds.
   struct Bound {
@@ -106,7 +113,7 @@ inline void bind_module_members(
           if (auto name = bound_name(n); !name.empty()) {
             // The chain keeps its own place and the name its head's, which
             // is where a read or a call of `m.f` reports what goes wrong.
-            SynthNode synth{module.path.c_str(), n.line, n.column};
+            SynthNode synth{n.path.c_str(), n.line, n.column};
             const peg::Ast& head = *n.nodes[0];
             auto ident = [&](const char* orig) {
               return synth.tok("IDENTIFIER", orig, name, head.line,
@@ -133,7 +140,7 @@ inline void bind_module_members(
   for (auto& [_, b] : imports) {
     for (const auto& [member, name] : b.members) {
       auto alias = b.stmt->nodes[0];
-      SynthNode synth{module.path.c_str(), alias->line, alias->column};
+      SynthNode synth{alias->path.c_str(), alias->line, alias->column};
       auto ident = synth.tok("IDENTIFIER", "IDENTIFIER", name, alias->line,
                              alias->column, alias->position, alias->length);
       ident->parent = alias->parent;

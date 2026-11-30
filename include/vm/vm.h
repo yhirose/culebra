@@ -9900,21 +9900,6 @@ class Compiler {
                       /*is_mut=*/false, /*declares=*/true);
   }
 
-  // The names a module's `export { ... }` statements list, read once the
-  // module has run to its end.
-  template <class F>
-  static void for_each_export(const peg::Ast& mod, F&& f) {
-    using namespace peg::udl;
-    const peg::Ast* stmts =
-        mod.tag == "STATEMENTS"_ || mod.original_tag == "STATEMENTS"_
-            ? &mod
-            : (mod.nodes.empty() ? nullptr : mod.nodes[0].get());
-    if (!stmts) return;
-    for (const auto& s : stmts->nodes)
-      if (s->tag == "EXPORT_STMT"_)
-        for (const auto& id : s->nodes) f(*id);
-  }
-
   // A dependency module's body is done: collect what its `export` statements
   // name into one Object and hand it to the module table. Read through
   // compile_expr, so a name no statement bound raises the same NameError the
@@ -9924,7 +9909,7 @@ class Compiler {
     TempScope temps(*this);  // a statement of its own, after the module's
     int32_t obj = alloc_temp(mod);
     emit(Op::ObjectNew, obj);
-    for_each_export(mod, [&](const peg::Ast& id) {
+    culebra::for_each_export(mod, [&](const peg::Ast& id) {
       auto v = compile_expr(id);
       emit(Op::ObjectSet, obj, owned_src(id, v), name_const(id.token),
            /*mut=*/0);
@@ -9936,7 +9921,8 @@ class Compiler {
   // the scope agreement check still looks each up where a dependency's
   // would be read.
   void check_entry_exports(const peg::Ast& mod) {
-    if (check_) for_each_export(mod, [&](const peg::Ast& id) { lookup_at(id); });
+    if (check_)
+      culebra::for_each_export(mod, [&](const peg::Ast& id) { lookup_at(id); });
   }
 
   // An assignment's RHS, with `x: T = e`'s annotation checked the moment the
