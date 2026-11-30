@@ -2733,6 +2733,14 @@ class View {
   // Frustum culling of nodes whose bounding sphere is off screen (default
   // on). Off is for measuring what it saves, or a shape whose bound is wrong.
   void culling(bool on) { culling_ = on; }
+  // The most triangles a lit pass draws before it is ended and the rest drawn
+  // in another (0: never). See emit.
+  void pass_triangles(int64_t n) {
+    if (n < 0)
+      throw culebra::CulebraError("ValueError",
+          culebra::format("view.pass_triangles: n must be 0 (no limit) or more, got {}", n), 0, 0);
+    pass_triangles_ = n;
+  }
   std::shared_ptr<Node> add_box(double w, double h, double d) { return push(Node::make_box(w, h, d)); }
   std::shared_ptr<Node> add_sphere(double r) { return push(Node::make_sphere(r)); }
   std::shared_ptr<Node> add_cylinder(double r, double h) { return push(Node::make_cylinder(r, h)); }
@@ -2815,8 +2823,20 @@ class View {
     // The pass's depth is off its target, in the line shader's hands
     // (read_depth): from the first line that tests depth to the next surface.
     bool depth_read = false;
+    // pass_triangles_: end the pass (glFlush) before the item that would take
+    // it past the limit, bounding a tiler's memory (docs: view.pass_triangles).
+    int64_t in_pass = 0;
     for (const DrawItem& it : items) {
       const Material* m = it.mat;
+      if (pass_triangles_ > 0) {
+        int64_t tris = it.node->mesh_for(ctx)->triangleCount;   // collect keeps only nodes with one
+        if (in_pass > 0 && in_pass + tris > pass_triangles_) {
+          rlDrawRenderBatchActive();
+          glFlush();
+          in_pass = 0;
+        }
+        in_pass += tris;
+      }
       // A line tests depth in its shader, never below its axis, and writes none; its
       // quad faces the eye whichever way its segment runs.
       bool surface = !it.node->screen_space();
@@ -3478,6 +3498,7 @@ class View {
   Camera3D light_{};
   Mesh cube_{}, sphere_{}, cyl_{}, plane_{};
   bool culling_ = true;
+  int64_t pass_triangles_ = 0;
   std::vector<DrawItem> items_;   // the lit pass's draw list, reused each frame
   Vector3 dir_ = Vector3{0.4f, -0.8f, -0.48f};   // unit length, like sun() stores
   Vector3 lcol_ = Vector3{1.0f, 0.98f, 0.94f};
@@ -3699,6 +3720,7 @@ const bool registered = [] {
       .method<&gfx::View::find>("find", {"name"})
       .method<&gfx::View::has>("has", {"name"})
       .method<&gfx::View::culling>("culling", {"on"})
+      .method<&gfx::View::pass_triangles>("pass_triangles", {"n"})
       .method<&gfx::View::add_box>("add_box", {"w", "h", "d"})
       .method<&gfx::View::add_sphere>("add_sphere", {"r"})
       .method<&gfx::View::add_cylinder>("add_cylinder", {"r", "h"})

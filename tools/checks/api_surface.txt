@@ -672,6 +672,7 @@ view.remove(node)
 view.find(name) -> Node
 view.has(name) -> Bool
 view.culling(on)
+view.pass_triangles(n)
 view.add_material() -> Material
 mat.rgb(r, g, b) -> Material
 mat.pbr(metallic, roughness) -> Material

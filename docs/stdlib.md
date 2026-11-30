@@ -6470,6 +6470,21 @@ persistent geometry once and move it each frame.
 | `node.culling(on)` | take this node out of frustum culling, for a shape whose bound is wrong |
 | `view.remove(node)` / `view.find(name) -> Node` / `view.has(name) -> Bool` | the same over the whole scene, roots included |
 | `view.culling(on)` | skip nodes whose bounding sphere is off screen (default on; it never changes the picture) |
+| `view.pass_triangles(n)` | draw at most `n` triangles in one lit pass, the rest in another (0, the default: no limit; below) |
+
+A tile-based GPU (Apple's, most phones') sorts everything a pass draws into
+its screen tiles before it shades any of it, in memory its driver grows to the
+largest pass it has drawn and keeps for the life of the process: some 140 MB
+for 2.5 million triangles into a 3840 × 2160 target on an M1 Pro, counted in
+the process's footprint. `view.pass_triangles(n)` bounds it: a pass is
+submitted before the node that would take it past `n`, and the rest drawn in
+another, which loads what the first stored (650,000 at a time took that 140
+MB to 56 MB). Each
+break stores and loads the target, a little time; and where two surfaces lie
+at the same depth, the side of a break they fall on can decide which shows, a
+pixel here and there. A desktop GPU draws as it goes, so there it costs a
+submission and saves nothing. A node's triangles stay in one pass: a mesh
+larger than `n` is a pass of its own.
 
 A custom mesh is built from vertices and triangles, then finalised:
 `m.vertex(x, y, z, nx, ny, nz)` (or `vertex_uv(…, u, v)`) adds a vertex,
