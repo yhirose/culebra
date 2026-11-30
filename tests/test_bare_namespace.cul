@@ -142,6 +142,7 @@ assert_eq(
     "set_env",
     "data_dir",
     "time",
+    "memory_footprint",
   ],
 )
 assert_eq(

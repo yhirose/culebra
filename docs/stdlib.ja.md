@@ -1480,6 +1480,19 @@ let sum = range(1000).reduce(0, |a, x| a + x)
 inspect(Sys.time() - t0 >= 0.0)  # => true
 ```
 
+### `Sys.memory_footprint() -> Long?`
+
+このプロセスが今使っているマシンのメモリをバイトで返します。macOSでは
+physical footprint（アクティビティモニタが出す値）、Linuxでは常駐サイズ、
+Windowsではワーキングセットです。分からない環境（WASM）では`nil`です。
+`GC.stat()`と違い、GCのヒープだけでなくプロセス全体の値で、ランタイムと
+そのバッファも入ります。コレクションは走らず、軽いので、フレームを描き
+ながら呼べます。
+
+```culebra
+inspect(Sys.memory_footprint() / 1_048_576)  # メガバイト。例: 12
+```
+
 ### `GC` — ヒープ情報の取得
 
 `GC.stat()`はフルコレクションを実行し、その直後の生きたヒープを表す

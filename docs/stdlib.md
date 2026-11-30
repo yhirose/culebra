@@ -1521,6 +1521,19 @@ let sum = range(1000).reduce(0, |a, x| a + x)
 inspect(Sys.time() - t0 >= 0.0)  # => true
 ```
 
+### `Sys.memory_footprint() -> Long?`
+
+What the process holds of the machine's memory now, in bytes: on macOS the
+physical footprint (what Activity Monitor shows), on Linux the resident set,
+on Windows the working set; `nil` where the platform does not say (WASM).
+Unlike `GC.stat()` it is the whole process's figure, not the GC heap's: the
+runtime and its buffers are in it. It runs no collection and is cheap enough
+to ask while drawing frames.
+
+```culebra
+inspect(Sys.memory_footprint() / 1_048_576)  # megabytes, e.g. 12
+```
+
 ### `GC` — heap introspection
 
 `GC.stat()` runs a full collection and returns an `Object` describing the

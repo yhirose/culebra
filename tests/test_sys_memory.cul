@@ -1,0 +1,14 @@
+// Conformance: stdlib §Sys.memory_footprint. See docs/stdlib.md. Its own
+// file, as test_sys.cul is among Windows's known failures.
+//
+// Bytes, so over a megabyte for any culebra process (a figure in pages or
+// kilobytes would not be), and it counts what is allocated: 64 MB of
+// slots, past what a heap keeps to reuse. nil only under WASM, no lane here.
+{
+  let held = Sys.memory_footprint()
+  assert_true(held > 1_000_000)
+  let block = range(4_000_000).collect()  // 16 bytes a slot
+  assert_true(Sys.memory_footprint() - held > 32_000_000)
+  assert_eq(block.size(), 4_000_000)
+}
+println('test_sys_memory OK')

@@ -278,7 +278,10 @@
 # 386 since test_value_field_runs.cul (a statement over a field's `@value`
 # instance reads and stores it as a run, and anything else the field holds
 # runs the statement as written; 0.01 s under --vm, 0.9 s under --jit).
-tests.cul 386
+# 387 since test_sys_memory.cul (Sys.memory_footprint, its own file as
+# test_sys.cul is a known failure on Windows; 0.15 s under --vm, 0.17 s
+# under --jit).
+tests.cul 387
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
@@ -497,7 +500,9 @@ ctest.entries 46
 # window).
 # 1274 since Dir's read_at, in en and ja (a part of a file read, and the
 # IndexError of a part not all in it).
-docs.blocks 1274
+# 1276 since the Sys.memory_footprint example (en and ja), a block that
+# runs.
+docs.blocks 1276
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

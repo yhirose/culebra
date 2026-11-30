@@ -420,6 +420,7 @@ inline constexpr CanonSig kCanonSigs_Sys[] = {
   {"Sys", "", "set_env", kCanonParams_Sys_set_env, ""},
   {"Sys", "", "data_dir", kCanonParams_Sys_data_dir, "String"},
   {"Sys", "", "time", {}, "Float"},
+  {"Sys", "", "memory_footprint", {}, "Long?"},
 };
 
 inline constexpr CanonParam kCanonParams_GC_refcount[] = {

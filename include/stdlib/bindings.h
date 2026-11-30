@@ -22,6 +22,7 @@
 #include <stdlib/vfs.h>
 #include <stdlib/zip.h>  // Dir.zip / Compress.zip
 #include <base/monotonic.h>  // Time.monotonic, Sys.time
+#include <base/process_memory.h>  // Sys.memory_footprint
 #include <rt/rt.h>
 #include <stdlib/net.h>
 #include <stdlib/proc.h>
@@ -7043,6 +7044,11 @@ inline JitValue _ns_sys_env(JitValue* a, int64_t n) {
 inline JitValue _ns_sys_time(JitValue*, int64_t) {
   return _ns_adapt::v_float(culebra_runtime_sys_time());
 }
+inline JitValue _ns_sys_memory_footprint(JitValue*, int64_t) {
+  const int64_t bytes = culebra::memory_footprint_bytes();
+  if (bytes < 0) return _ns_adapt::v_nil();
+  return _ns_adapt::v_long(bytes);
+}
 inline JitValue _ns_sys_getcwd(JitValue*, int64_t) {
   return _ns_adapt::v_string(culebra_runtime_sys_getcwd(0, 0));
 }
@@ -11853,6 +11859,7 @@ inline const NsMethod kNsRows_Sys[] = {
   {"Sys",    "set_env", 2, &_ns_sys_set_env, nullptr, "String", "name"},
   {"Sys",    "data_dir", 1, &_ns_sys_data_dir, nullptr, "String", "app"},
   {"Sys",    "time",    0, &_ns_sys_time},
+  {"Sys",    "memory_footprint", 0, &_ns_sys_memory_footprint},
 };
 inline const NsMethod kNsRows_GC[] = {
   {"GC",     "stat", 0, &_ns_gc_stat},

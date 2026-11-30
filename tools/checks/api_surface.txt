@@ -294,6 +294,7 @@ Sys.getcwd() -> String
 Sys.chdir(path: String) -> Nil
 Sys.data_dir(app: String) -> String
 Sys.time() -> Float
+Sys.memory_footprint() -> Long?
 Tensor.zeros(...) -> Tensor
 Tensor.ones(...)
 Tensor.randn(...)
