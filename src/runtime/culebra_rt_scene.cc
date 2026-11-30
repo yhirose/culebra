@@ -458,7 +458,7 @@ void main() {
 // width to the nearer ground below it, by an amount that changed with the
 // fraction of a pixel it sat at. So the hardware depth test is off for lines,
 // and the fragment shader compares the depth of the axis point beside it with
-// a copy of the pass's depth (View::copy_depth) in its own column, at its own
+// the pass's depth (View::read_depth) in its own column, at its own
 // row or the axis point's if that is higher. Above the axis it is its own
 // pixel, so an edge crossing a light hides its upper half row by row, not all
 // of it at once as the edge passes the axis (a light over a roof line popped
@@ -533,7 +533,7 @@ in vec3 fragWorld;
 in vec4 fragColor;
 flat in vec3 segStart;
 flat in vec3 segEnd;
-uniform sampler2D texture0;   // the pass's depth so far (View::copy_depth)
+uniform sampler2D texture0;   // the pass's depth so far (View::read_depth)
 uniform vec2 targetSize;
 uniform vec4 colDiffuse;
 uniform float halfWidth;
@@ -865,6 +865,38 @@ void main() {
 // sample reliably as a plain sampler2D in the lit pass.
 static RenderTexture2D LoadShadowmap(int w, int h) {
   return LoadRenderTexture(w, h);
+}
+
+// A target a lit pass draws into: raylib's LoadRenderTexture with the depth
+// in a texture, which the line shader reads (View::read_depth) where a
+// renderbuffer would have to be copied into one, a second depth buffer of the
+// target's size. It is sized 24-bit: raylib's unsized GL_DEPTH_COMPONENT let a
+// driver keep 16 bits in a texture, a step of over 10 m at 1.5 km with the
+// default near plane, which buried a line's depth_bias and hid half a runway
+// marking.
+static RenderTexture2D LoadLitTarget(int w, int h) {
+  RenderTexture2D t{};
+  t.id = rlLoadFramebuffer();
+  if (t.id == 0) return t;
+  t.texture.id = rlLoadTexture(nullptr, w, h, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+  t.texture.width = w;
+  t.texture.height = h;
+  t.texture.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+  t.texture.mipmaps = 1;
+  glGenTextures(1, &t.depth.id);
+  glBindTexture(GL_TEXTURE_2D, t.depth.id);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+  // texelFetch reads level 0 only, but an incomplete texture reads as zero.
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  t.depth.width = w;
+  t.depth.height = h;
+  t.depth.format = PIXELFORMAT_UNCOMPRESSED_R32;   // one channel, as a sampler reads it
+  t.depth.mipmaps = 1;
+  rlFramebufferAttach(t.id, t.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+  rlFramebufferAttach(t.id, t.depth.id, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+  return t;
 }
 
 enum class Shape { Group, Box, Sphere, Cylinder, Plane, Mesh, Lines };
@@ -2235,7 +2267,6 @@ class View {
       UnloadMesh(cube_); UnloadMesh(sphere_); UnloadMesh(cyl_); UnloadMesh(plane_);
       for (SurfaceShader& s : surf_) UnloadShader(s.sh);
       UnloadShader(line_);
-      for (const DepthCopy& c : depth_copies_) rlUnloadTexture(c.tex);
       UnloadShader(depth_);
       UnloadShader(post_);
       UnloadShader(grade_);
@@ -2572,7 +2603,7 @@ class View {
     auto t = make_target(size);
     SetTextureWrap(t->tex, TEXTURE_WRAP_CLAMP);
     if (supersample > 1) {
-      t->ss_rt = LoadRenderTexture(big.w(), big.h());
+      t->ss_rt = LoadLitTarget(big.w(), big.h());
       if (!IsRenderTextureValid(t->ss_rt)) big.refuse();
     }
     return t;
@@ -2781,11 +2812,9 @@ class View {
     // `over` surface through it and eat the depth the post stack reads.
     bool blend_set = false;
     Blend blend = Blend::Over;
-    // An opaque surface has written depth since the last copy_depth. A
-    // transparent one is left out: drawn back to front, what it puts before a
-    // line is mostly behind it, and a full-target copy for every pane of
-    // glass between two lines would cost more than that.
-    bool depth_stale = true;
+    // The pass's depth is off its target, in the line shader's hands
+    // (read_depth): from the first line that tests depth to the next surface.
+    bool depth_read = false;
     for (const DrawItem& it : items) {
       const Material* m = it.mat;
       // A line tests depth in its shader, never below its axis, and writes none; its
@@ -2796,6 +2825,8 @@ class View {
       bool want_cull = surface && !(m && m->double_sided_);
       Vector2 want_bias = surface && m ? m->depth_bias_ : Vector2{0, 0};
       Blend want_blend = m ? m->blend_ : Blend::Over;
+      // a line with depth_test(false) reads none, and leaves it where it is
+      bool want_read = !surface && (depth_read || !(m && !m->depth_test_));
       if (it.transparent != blending) {
         if (it.transparent) rlEnableColorBlend(); else rlDisableColorBlend();
         blending = it.transparent;
@@ -2814,18 +2845,12 @@ class View {
       }
       float fogon = m && !m->fog_ ? 0.0f : 1.0f;
       float alpha_mode = it.transparent ? 1.0f : pass.depth_in_alpha ? 0.0f : 2.0f;
-      if (surface) {
-        draw_surface(it, ctx, fogon, alpha_mode);
-        depth_stale |= want_dw && !it.transparent;
-      } else {
-        if (depth_stale && !(m && !m->depth_test_)) {
-          line_mat_.maps[MATERIAL_MAP_DIFFUSE].texture = copy_depth(pass.rt);
-          depth_stale = false;
-        }
-        draw_lines(it, ctx, pass, fogon, alpha_mode);
-      }
+      if (want_read != depth_read) { read_depth(pass.rt, want_read); depth_read = want_read; }
+      if (surface) draw_surface(it, ctx, fogon, alpha_mode);
+      else draw_lines(it, ctx, pass, fogon, alpha_mode);
     }
     // Leave the state as the pass found it, for the 2D overlay and the next pass.
+    if (depth_read) read_depth(pass.rt, false);
     if (!depth_write) rlEnableDepthMask();
     if (!depth_test) rlEnableDepthTest();
     if (!culling) rlEnableBackfaceCulling();
@@ -2901,7 +2926,7 @@ class View {
   // material's or the node's colour, the opacity and the fog. Thinner than a
   // target pixel, it is drawn one pixel wide and as much fainter, which keeps
   // what it adds to the picture and keeps it from breaking into dashes. The
-  // depth it tests against is line_mat_'s diffuse map (copy_depth).
+  // depth it tests against is line_mat_'s diffuse map (read_depth).
   void draw_lines(const DrawItem& it, const RenderCtx& ctx, const Pass& pass, float fogon, float alpha_mode) {
     const Material* m = it.mat;
     float w = (float)it.node->line_width_ * pass.px_scale;
@@ -2916,32 +2941,17 @@ class View {
     line_mat_.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
     DrawMesh(*it.node->mesh_for(ctx), line_mat_, it.draw);
   }
-  // The depth drawn into `rt` so far, copied into a texture of its size for
-  // the line shader. glCopyTexSubImage2D converts between depth formats,
-  // where a blit would need the copy's to match the driver's choice for rt.
-  // The copy is sized 24-bit: raylib's unsized GL_DEPTH_COMPONENT let a
-  // driver keep 16 bits, a step of over 10 m at 1.5 km with the default near
-  // plane, which buried a line's depth_bias and hid half a runway marking.
-  Texture2D copy_depth(const RenderTexture2D& rt) {
-    int w = rt.texture.width, h = rt.texture.height;
-    auto it = std::find_if(depth_copies_.begin(), depth_copies_.end(),
-                           [&](const DepthCopy& c) { return c.w == w && c.h == h; });
-    if (it == depth_copies_.end()) {
-      unsigned tex = 0;
-      glGenTextures(1, &tex);
-      glBindTexture(GL_TEXTURE_2D, tex);
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
-      // texelFetch reads level 0 only, but an incomplete texture reads as zero.
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-      it = depth_copies_.insert(it, DepthCopy{tex, w, h});
-    }
-    rlDrawRenderBatchActive();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, rt.id);
-    glBindTexture(GL_TEXTURE_2D, it->tex);
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    return Texture2D{it->tex, w, h, 1, PIXELFORMAT_UNCOMPRESSED_R32};
+  // Hand the depth drawn into `rt` so far, the pass's bound target (a
+  // LoadLitTarget), to the line shader, or put it back for the surfaces that
+  // follow. A texture cannot be read while a target draws into it, so it is
+  // taken off the target for as long as lines are drawn, which test depth in
+  // their shader and write none. A surface between two lines costs taking it
+  // off again: a change of attachments each way, where a copy of the depth
+  // cost a second buffer of the target's size and the copying of it.
+  void read_depth(const RenderTexture2D& rt, bool read) {
+    rlDrawRenderBatchActive();   // what is queued was drawn before the change
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, read ? 0 : rt.depth.id, 0);
+    line_mat_.maps[MATERIAL_MAP_DIFFUSE].texture = read ? rt.depth : white_;
   }
   // glPolygonOffset for the fills that follow; (0, 0) turns it off.
   static void set_depth_bias(Vector2 b) {
@@ -3237,7 +3247,7 @@ class View {
   // A render target sized w x h: colour + depth, bilinear, bottom-up (flip_v).
   static std::shared_ptr<Texture> make_target(culebra::PixelSize size) {
     auto t = std::make_shared<Texture>();
-    t->rt = LoadRenderTexture(size.w(), size.h());
+    t->rt = LoadLitTarget(size.w(), size.h());
     t->tex = t->rt.texture;
     t->is_rt = true;
     t->flip_v = true;
@@ -3318,7 +3328,7 @@ class View {
   // Supersampled targets: the scene + post render at ss_x the window, then
   // box-downsample to it for cheap, high-quality antialiasing.
   void alloc_targets(int w, int h) {
-    scene_rt_ = LoadRenderTexture(w, h);
+    scene_rt_ = LoadLitTarget(w, h);
     post_rt_ = LoadRenderTexture(w, h);
     SetTextureFilter(post_rt_.texture, TEXTURE_FILTER_BILINEAR);   // averages on downscale
   }
@@ -3444,10 +3454,6 @@ class View {
   FinishLocs line_fin_{};
   int loc_line_target_ = 0, loc_line_halfwidth_ = 0, loc_line_near_ = 0;
   int loc_line_dtest_ = 0, loc_line_dbias_ = 0;
-  // Depth textures the line shader reads, one per target size; the depth of a
-  // render target is a renderbuffer, which no shader can sample.
-  struct DepthCopy { unsigned tex = 0; int w = 0, h = 0; };
-  std::vector<DepthCopy> depth_copies_;
   Shader box_{};   // the supersampled-target resolve
   int loc_ssfactor_ = 0;
   ::Material depth_mat_{}, line_mat_{};   // raylib's (gfx::Material is the script's)

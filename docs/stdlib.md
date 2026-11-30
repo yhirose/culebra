@@ -6550,20 +6550,30 @@ drawn with the transparent surfaces, after the opaque ones, and write no depth
 
 What hides a line is never tested below its axis: a pixel of the line is
 hidden when the axis point beside it, carried to the pixel (or, for a pixel
-below the axis, to the pixel's column at the axis's height), is behind an
-opaque surface drawn before it. So a row of lights just above the ground, seen
-at a grazing angle, keeps its whole width instead of losing the part that falls
-on the nearer ground below it, while an edge crossing a light hides its upper
-half row by row (and a vertical line column by column) rather than the whole
-width at once as it passes the axis. `depth_bias` moves the axis as it moves a
-surface, the slope term taking the slope of the surface under the line: a
-line over a surface drawn with a `depth_bias` takes at least that bias, and a
-marking lying on it a stronger one — `(-1.0, -16.0)` on a runway at `(-1.0, -4.0)`. A segment
-that runs behind the camera is cut where it passes the near clip plane. Each
-end reaches half the width past its point, so the segments of a path meet
-without a notch, and a segment whose two ends are the same point draws a
-square dot. There is no limit on the number of segments; build a set that
-never changes once, as with a mesh.
+below the axis, to the pixel's column at the axis's height), is behind a
+surface drawn before it that writes depth. So a row of lights just above the
+ground, seen at a grazing angle, keeps its whole width instead of losing the
+part that falls on the nearer ground below it, while an edge crossing a light
+hides its upper half row by row (and a vertical line column by column) rather
+than the whole width at once as it passes the axis. `depth_bias` moves the
+axis as it moves a surface, the slope term taking the slope of the surface
+under the line: a line over a surface drawn with a `depth_bias` takes at
+least that bias, and a marking lying on it a stronger one —
+`(-1.0, -16.0)` on a runway at `(-1.0, -4.0)`. A segment that runs behind the
+camera is cut where it passes the near clip plane. Each end reaches half the
+width past its point, so the segments of a path meet without a notch, and a
+segment whose two ends are the same point draws a square dot. There is no
+limit on the number of segments; build a set that never changes once, as with
+a mesh.
+
+Lines read the depth the pass has drawn so far, so they cost least drawn
+together: a surface drawn between two lines (a transparent one that falls
+between them by distance, or one `node.order()` puts there) makes the pass
+hand its depth back to the surface and take it again for the next line. Where
+both are many, an `order` of their own keeps the lines together, at the price
+of their place among the transparent surfaces: drawn after a pane of glass in
+front of it, a line is hidden by glass that writes depth and drawn over glass
+that does not.
 
 ```culebra
 # doctest: skip — opens a window

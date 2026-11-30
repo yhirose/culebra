@@ -1981,6 +1981,56 @@ println("fog reaches a line: {columns(16, 16, 0)[8] < 10 && columns(16, 16, 1)[8
 view.fog(1.0e9, 2.0e9, 0, 0, 0)
 fogged.hide()
 
+# A surface drawn between two lines: a blue box 5 m off over the left half,
+# then a line 10 m off, a green plate 8 m off over all but the right quarter,
+# and a line 9 m off, in that order. The plate is tested against the depth the
+# first line read, so the box hides it; the second line reads the depth the
+# plate wrote, so the plate hides it; past the plate both lines show.
+let unlit = fn (r, g, b) { view.add_material().rgb(r, g, b).unlit() }
+let front = view.add_box(10.0, 20.0, 0.1).move(-5.0, 0.0, -5.0).material(unlit(0, 0, 255))
+let first = view.add_lines().order(1)
+first.segment(-100.0, 2.5, -10.0, 100.0, 2.5, -10.0).build()
+let plate = view.add_box(12.0, 40.0, 0.1).move(-2.0, 0.0, -8.0).material(unlit(0, 255, 0)).order(2)
+let second = view.add_lines().order(3)
+second.segment(-100.0, -1.5, -9.0, 100.0, -1.5, -9.0).build()
+eye(t4, 0.0)
+shot(t4)
+let (r, g) = (columns(16, 16, 0), columns(16, 16, 1))
+mut boxed = true
+mut plated = true
+mut bare = true
+for x in 1..7 { boxed = false if r[x] != 0 || g[x] != 0 || at(x, 8, 2) < 200 }
+for x in 9..11 { plated = false if r[x] != 0 || at(x, 8, 1) < 200 }
+# two lines' worth of red
+for x in 13..15 { bare = false if r[x] < 480 || r[x] > 540 }
+println("a surface between two lines: the box hides it {boxed}, it hides the line after it {plated}, both lines past it {bare}")
+front.hide()
+first.hide()
+plate.hide()
+second.hide()
+
+# The depth a line is tested against is its target's own: a line shown in a
+# 2048 x 2048 target takes no second depth buffer of that size, which is 16 MB.
+# A box is drawn before and after, so the target's own buffers are in both.
+let big = view.render_target(2048, 2048)
+let drawn = view.add_box(1.0, 1.0, 1.0).move(0.0, 5.0, -10.0)
+let seen = view.add_lines()
+seen.segment(-100.0, 0.0, -10.0, 100.0, 0.0, -10.0).build()
+seen.hide()
+fn held() {
+  for _ in 0..3 {
+    eye(big, 0.0)
+    view.begin_2d()
+    view.present()
+  }
+  Sys.memory_footprint()
+}
+let without = held()
+seen.show()
+println("a line's depth is its target's own: {held() - without < 8 * 1_048_576}")
+seen.hide()
+drawn.hide()
+
 # The window's own pass counts pixels of the window, at its supersample: about
 # one pixel's worth a column (the window's downsample is one bilinear tap, not
 # a box, so not exactly one), where a width left in the target's pixels would
@@ -2262,6 +2312,8 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "a segment past the eye draws the part in front: true" \
   "a zero-length segment is a dot: true" \
   "an edge coming down hides a light by parts: true" "fog reaches a line: true" \
+  "a surface between two lines: the box hides it true, it hides the line after it true, both lines past it true" \
+  "a line's depth is its target's own: true" \
   "render_3d: about one window pixel a column: true" "ends 4 then 4" "a mesh takes no segment: 0" \
   "ValueError: add_lines: width must be a positive number of pixels, got 0" \
   "ValueError: add_lines: width must be a positive number of pixels, got -1"
