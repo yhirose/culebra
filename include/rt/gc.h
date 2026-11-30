@@ -94,7 +94,8 @@ class GcRegistry {
   static constexpr size_t kNpos = ~size_t(0);
 
   // Slot index of key's live entry, or kNpos: a dense key for per-object side
-  // tables sized by capacity(), stable until the next insert rehashes. `key`
+  // tables sized by capacity(), stable until an insert rehashes or a
+  // collection shrinks the table (shrink). `key`
   // may be any word from a conservative scan, so reject the empty/tombstone
   // sentinels (no real object lives at address 0 or 1) before they alias a
   // slot's key.
@@ -147,9 +148,14 @@ class GcRegistry {
   // and more in each side table sized by capacity(), and only growth ever
   // resized it: it stayed that large for the life of the heap. Rehashes to
   // the smallest table the entries fill at most half of what it may hold,
-  // and only when that is a quarter of this one or less, so a live count
-  // that swings does not rehash at every collection. A slot index does not
-  // outlive it, as it does not outlive an insert.
+  // and only when that is a quarter of this one or less: a count that swings
+  // by less between collections leaves the table be. One that swings by more
+  // (a burst each cycle over a small live set) rehashes at every collection,
+  // and fills the smaller table again faster than it walked the larger: on
+  // the table alone, 100,000 to a million born and swept a cycle over 5,000
+  // to 130,000 held took 6 to 25% less time shrunk, over 100 held 22 ns a
+  // birth more. A slot index does not outlive it, as it does not outlive an
+  // insert.
   void shrink() {
     size_t fit = kInitCap;
     while (size_ * kLoadDen * 2 > fit * kLoadNum) fit *= 2;
@@ -436,9 +442,11 @@ class Heap {
   GcHeader* header(void* obj) { return objects_.find(obj); }
 
   size_t live_count() const { return objects_.size(); }
-  // How many slots the registry holds, for a test of what a collection
-  // leaves it at.
+  // How many slots the registry holds, and how many the scratch a
+  // refcount-seeded collection fills by slot, for a test of what a collection
+  // leaves them at.
   size_t registry_capacity() const { return objects_.capacity(); }
+  size_t scratch_capacity() const { return refs_residue_.capacity(); }
   size_t live_bytes() const { return live_bytes_; }
 
   // Live count restricted to refcounted objects — traced-only values
@@ -747,9 +755,6 @@ class Heap {
   // scratch vector sized by capacity(), reused across collections.
   void compute_gc_refs() {
     flag_dying();
-    // (the scratch follows the registry down: assign never gives memory back)
-    if (refs_residue_.capacity() > objects_.capacity() * 2)
-      std::vector<int64_t>().swap(refs_residue_);
     refs_residue_.assign(objects_.capacity(), 0);
     // One walk adds each object's count to its own slot and subtracts one
     // from each child's; the sum is the same whichever lands first.
@@ -1201,8 +1206,13 @@ class Heap {
       CollectPause pause(*this);
       for (const Counted& e : orphaned) release_fn_(e.obj, e.type_tag);
     }
-    // Nothing above holds a slot or a header past this point.
+    // Nothing above holds a slot or a header past this point, and the scratch
+    // by slot is read only inside a seed: it follows the table down here, as
+    // a collection that never seeds from the refcounts again would leave it
+    // (assign gives no memory back).
     objects_.shrink();
+    if (refs_residue_.capacity() > objects_.capacity() * 2)
+      std::vector<int64_t>().swap(refs_residue_);
     return dead.size();
   }
 

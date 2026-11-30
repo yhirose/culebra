@@ -15,6 +15,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 using culebra::gc::GcHeader;
@@ -181,6 +182,26 @@ int main() {
     for (size_t i = 0; i < kBurst; i++) new_node(h4);
     must(h4.live_count() == kChain + kBurst, "an insert after the shrink was lost");
     must(h4.collect_precise({kept}) == kBurst, "the second burst was not swept whole");
+
+    // The scratch a collection seeded from the refcounts fills by slot goes
+    // down with the table in that same collection: a heap seeded so once at
+    // its peak, and conservatively ever after, does not keep the peak's. A
+    // node's count is the i64 at its start: 2 holds it from outside the heap
+    // whatever points at it, 0 leaves it to the sweep.
+    auto counted = [](Node* n, int64_t rc) {
+      std::memcpy(static_cast<void*>(n), &rc, sizeof rc);
+      return n;
+    };
+    Heap h5;
+    h5.set_children_fn(&node_children);
+    Node* held = nullptr;
+    for (size_t i = 0; i < kChain; i++) held = counted(new_node(h5, held), 2);
+    for (size_t i = 0; i < kBurst; i++) counted(new_node(h5), 0);
+    must(h5.collect(Heap::Roots::kRefcounts) == kBurst,
+         "the refcounts did not sweep the burst whole");
+    must(h5.live_count() == kChain && h5.is_object(held), "the held chain is not whole");
+    must(h5.scratch_capacity() <= h5.registry_capacity() * 2,
+         "the scratch by slot kept the burst's size");
   }
 
   // keep roots live to end so they're genuine roots during collect()

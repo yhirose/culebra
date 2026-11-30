@@ -640,8 +640,9 @@ short-lived objects (the Strings one collection frees by the hundred
 thousand) doubles the table, and it would otherwise keep the burst's
 size, 16 bytes a slot, for the life of the heap. It shrinks to the
 smallest table the survivors fill half of that 5/8, and only when that
-is a quarter of its size or less, so a live count that swings does not
-rehash it at every collection. Variable-length payloads (an array's backing storage, an
+is a quarter of its size or less, so a live count that swings by less
+than that between collections does not rehash it. The scratch table a
+refcount-seeded collection fills by slot is let go with it. Variable-length payloads (an array's backing storage, an
 object's property slots, a closure's captures) remain owned by
 ordinary C++ containers inside the struct and are released by the
 struct's own destructor at sweep time, so sweep cleanup is C++
