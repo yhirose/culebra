@@ -141,6 +141,21 @@ class GcRegistry {
     size_--;
   }
 
+  // The table sized for what is left in it, for a collection to call once it
+  // has swept. A burst of short-lived objects (the Strings one collection
+  // frees by the hundred thousand) doubles the table, 16 bytes a slot here
+  // and more in each side table sized by capacity(), and only growth ever
+  // resized it: it stayed that large for the life of the heap. Rehashes to
+  // the smallest table the entries fill at most half of what it may hold,
+  // and only when that is a quarter of this one or less, so a live count
+  // that swings does not rehash at every collection. A slot index does not
+  // outlive it, as it does not outlive an insert.
+  void shrink() {
+    size_t fit = kInitCap;
+    while (size_ * kLoadDen * 2 > fit * kLoadNum) fit *= 2;
+    if (fit * 4 <= cap_) rehash(fit);
+  }
+
   size_t size() const { return size_; }
   size_t capacity() const { return cap_; }
   GcHeader& header_at(size_t slot) { return slots_[slot].val; }
@@ -421,6 +436,9 @@ class Heap {
   GcHeader* header(void* obj) { return objects_.find(obj); }
 
   size_t live_count() const { return objects_.size(); }
+  // How many slots the registry holds, for a test of what a collection
+  // leaves it at.
+  size_t registry_capacity() const { return objects_.capacity(); }
   size_t live_bytes() const { return live_bytes_; }
 
   // Live count restricted to refcounted objects — traced-only values
@@ -729,6 +747,9 @@ class Heap {
   // scratch vector sized by capacity(), reused across collections.
   void compute_gc_refs() {
     flag_dying();
+    // (the scratch follows the registry down: assign never gives memory back)
+    if (refs_residue_.capacity() > objects_.capacity() * 2)
+      std::vector<int64_t>().swap(refs_residue_);
     refs_residue_.assign(objects_.capacity(), 0);
     // One walk adds each object's count to its own slot and subtracts one
     // from each child's; the sum is the same whichever lands first.
@@ -1180,6 +1201,8 @@ class Heap {
       CollectPause pause(*this);
       for (const Counted& e : orphaned) release_fn_(e.obj, e.type_tag);
     }
+    // Nothing above holds a slot or a header past this point.
+    objects_.shrink();
     return dead.size();
   }
 

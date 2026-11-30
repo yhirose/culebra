@@ -62,7 +62,46 @@ int main() {
   steady.for_each([&](void*, GcHeader&) { walked++; });
   check(walked == kLive, "the walk and the count disagree");
 
-  std::printf("rt_gc_registry: OK  (grown cap=%zu steady cap=%zu)\n",
-              grown.capacity(), steady.capacity());
+  // --- shrink(): after a burst, the table sized for what is left ---
+  constexpr size_t kBurst = 300000, kLeft = 1000;
+  GcRegistry burst;
+  for (size_t i = 0; i < kBurst; i++) burst.insert(key(i), header(i));
+  const size_t peak = burst.capacity();
+  for (size_t i = kLeft; i < kBurst; i++) burst.erase_slot(burst.find_slot(key(i)));
+  check(burst.capacity() == peak, "a death resized the table");
+  burst.shrink();
+  const size_t shrunk = burst.capacity();
+  check(shrunk * 16 <= peak, "shrink left the table near its peak");
+  check(burst.size() == kLeft, "shrink lost or made an entry");
+  // half of the 5/8 it may hold, at most: room to double before it grows
+  check(burst.size() * 16 <= burst.capacity() * 5, "shrink left under half its room");
+  for (size_t i = 0; i < kLeft; i++) {
+    GcHeader* h = burst.find(key(i));
+    check(h && h->size == i, "a survivor of the shrink was lost");
+  }
+  for (size_t i = kLeft; i < kLeft + 1000; i++)
+    check(burst.find(key(i)) == nullptr, "a dead entry came back with the shrink");
+  // and it grows again as any table does
+  for (size_t i = kLeft; i < kBurst; i++) burst.insert(key(i), header(i));
+  check(burst.size() == kBurst && burst.capacity() == peak, "growth after a shrink");
+  for (size_t i = 0; i < kBurst; i += 997) {
+    GcHeader* h = burst.find(key(i));
+    check(h && h->size == i, "an entry was lost growing after a shrink");
+  }
+
+  // --- a table under four times what its entries call for is left alone: a
+  // live count that swings does not rehash at every collection ---
+  GcRegistry swing;
+  for (size_t i = 0; i < 3000; i++) swing.insert(key(i), header(i));
+  const size_t held = swing.capacity();
+  for (size_t i = 1100; i < 3000; i++) swing.erase_slot(swing.find_slot(key(i)));
+  swing.shrink();
+  check(swing.capacity() == held, "shrink rehashed a table not far too large");
+  GcRegistry empty;
+  empty.shrink();
+  check(empty.capacity() == 16 && empty.size() == 0, "shrink of an empty table");
+
+  std::printf("rt_gc_registry: OK  (grown cap=%zu steady cap=%zu shrunk cap=%zu)\n",
+              grown.capacity(), steady.capacity(), shrunk);
   return 0;
 }

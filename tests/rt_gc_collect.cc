@@ -14,6 +14,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 using culebra::gc::GcHeader;
@@ -144,6 +145,42 @@ int main() {
     assert(h3.collect_precise({survivor}) == 2);
     assert(released == std::vector<void*>(3, survivor));
     assert(h3.is_object(survivor));
+  }
+
+  // --- a collection leaves the registry sized for what survived it: a burst
+  // of the short-lived does not hold its table for the life of the heap ---
+  // (spelled out, not asserted: a Release build checks it too)
+  {
+    auto must = [](bool ok, const char* what) {
+      if (ok) return;
+      std::fprintf(stderr, "rt_gc_collect: FAILED: %s\n", what);
+      std::exit(1);
+    };
+    constexpr size_t kBurst = 200000, kChain = 10;
+    Heap h4;
+    h4.set_children_fn(&node_children);
+    Node* kept = nullptr;
+    for (size_t i = 0; i < kChain; i++) kept = new_node(h4, kept);
+    const size_t before = h4.registry_capacity();
+    for (size_t i = 0; i < kBurst; i++) new_node(h4);
+    const size_t peak = h4.registry_capacity();
+    must(peak >= kBurst, "the burst did not grow the registry");
+    must(h4.collect_precise({kept}) == kBurst, "the burst was not swept whole");
+    must(h4.live_count() == kChain, "the chain lost or gained a node");
+    must(h4.registry_capacity() <= before * 4,
+         "the registry kept the burst's size");
+    size_t walked = 0;
+    for (Node* n = kept; n; n = static_cast<Node*>(n->kids[0])) {
+      must(h4.is_object(n), "a survivor left the registry as it shrank");
+      must(h4.header(n)->type_tag == kNodeTag && h4.header(n)->size == sizeof(Node),
+           "a survivor has another's header");
+      walked++;
+    }
+    must(walked == kChain, "the chain is not whole");
+    // and it grows again as before
+    for (size_t i = 0; i < kBurst; i++) new_node(h4);
+    must(h4.live_count() == kChain + kBurst, "an insert after the shrink was lost");
+    must(h4.collect_precise({kept}) == kBurst, "the second burst was not swept whole");
   }
 
   // keep roots live to end so they're genuine roots during collect()

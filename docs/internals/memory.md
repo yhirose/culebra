@@ -634,7 +634,14 @@ linear-probed and kept at most 5/8 full. A probe walks
 to the end of the run of used slots its key falls in, and those runs
 lengthen fast as the table fills; the allocator hands the same
 addresses out again and again, so a fuller table would make a
-short-lived object cost several times its usual at some live counts. Variable-length payloads (an array's backing storage, an
+short-lived object cost several times its usual at some live counts.
+A collection ends by sizing the table for what survived it: a burst of
+short-lived objects (the Strings one collection frees by the hundred
+thousand) doubles the table, and it would otherwise keep the burst's
+size, 16 bytes a slot, for the life of the heap. It shrinks to the
+smallest table the survivors fill half of that 5/8, and only when that
+is a quarter of its size or less, so a live count that swings does not
+rehash it at every collection. Variable-length payloads (an array's backing storage, an
 object's property slots, a closure's captures) remain owned by
 ordinary C++ containers inside the struct and are released by the
 struct's own destructor at sweep time, so sweep cleanup is C++
