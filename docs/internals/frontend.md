@@ -236,9 +236,17 @@ source order and the scope diagnostics.
 7. `validate_module` (imports and exports only at the top level, no
    export listed twice);
 8. `extract_imports`;
-9. recurse into the dependencies, then push itself. That order is the
-   topological order, and the module cache is keyed by the canonical
-   absolute path.
+9. recurse into the dependencies;
+10. `bind_module_members` (`module_members.h`): with the dependencies'
+    exports known, each read chain `mod.name...` whose head resolves to an
+    import and whose `name` that module exports starts instead at an
+    IDENTIFIER spelled `mod.name` (no identifier the grammar admits holds a
+    dot), which the IMPORT_STMT declares after its path; the resolver
+    declares it there and `compile_import` binds it to the member read out
+    of the export Object, frozen by `module_register` (language.md §24). A
+    function then captures the member, not the module;
+11. push itself. That order is the topological order, and the module cache
+    is keyed by the canonical absolute path.
 
 When every module is loaded, `load_program` runs `lint::check_module` on
 each, so the checks that must reject a program are the same on every lane.

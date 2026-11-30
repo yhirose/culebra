@@ -1671,7 +1671,9 @@ which both the AOT bundler and the tree-shaker rely on (Ch.16).
 
 Each module is evaluated once per program, in dependency order, in its
 own scope: its top-level bindings stay private except for the export
-Object. A circular import (A imports B imports A) is rejected with an
+Object, which is frozen once the module has run (nothing written,
+added, or removed). A function that reads `lib.greet` closes over that
+member, not over the module. A circular import (A imports B imports A) is rejected with an
 `ImportError` naming the cycle. Full resolution, caching, and error
 rules: [language.md §24](language.md).
 

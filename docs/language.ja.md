@@ -7274,8 +7274,11 @@ AOTバンドリングとtree-shaking解析が成り立つ前提になります�
 3. **キャッシュ.** 同じ絶対パスはプログラム実行中に高々1回だけ
    評価されます。以降のimportはキャッシュ済みObjectを取得します。
 4. **export Object.** モジュール本体終了後、ランタイムが全
-   `EXPORT_STMT`の名前をひとつのObjectに集めます（プロパティ
-   はimmutable）。複数の`export`文はソース順に**マージ**されます。
+   `EXPORT_STMT`の名前をひとつのObjectに集めます。このObjectは
+   **凍結**されていて、importした名前からも、その別名からも、
+   プロパティを書き換えることも、足すことも、消すこともできません
+   （`ImmutableError`）。複数の`export`文はソース順に**マージ**
+   されます。
 5. **エントリモジュール.** 最後に呼出側のスコープと共有する形で
    評価され、top-levelのbindingsがそのまま外側に見えます。
 
@@ -7293,6 +7296,32 @@ AOTバンドリングとtree-shaking解析が成り立つ前提になります�
   export対象はmodule内で先にlocal束縛として定義されている
   必要があります。
 
+### モジュールの要素
+
+`mod.name`（`name`はそのモジュールがexportする名前）の読み出しは、
+その要素の読み出しで、モジュールをimportしたところで1回だけ行われます。
+export Objectは凍結されているので、importのときの値が以後のどの読み出しの
+値とも同じです。`mod.name`を読む関数が捕まえるのはその要素で、モジュール
+ではありません。運ぶのはその要素と、その要素自身が読むものだけで、
+モジュールのほかの要素や、それらが持つ状態は運びません。
+
+    # cache.cul
+    mut memo = nil
+    let load = fn () { memo = memo ?? read_all(); memo }
+    let parse = fn (line) { line.split(',') }
+    export { load, parse }
+
+    # main.cul
+    import cache from './cache.cul'
+    Parallel.map(lines, |l| cache.parse(l))   # `parse`だけを送る
+    Parallel.map(lines, |l| cache.load())     # SendError: `load`は`memo`を持つ
+
+この違いが見えるのはisolateだけです（docs/stdlib.ja.md「Sendable」）。
+モジュールが持つ`mut`はSendableではなく、モジュールをまるごと読む関数
+（`let m = mod`、`{...mod}`、`mod.keys()`）は今も全部を運びます。
+`self`を読む要素は、`mod.f()`と呼んでも、先に読んで
+（`let f = mod.f; f()`）呼んでも、export Objectを読みます。
+
 ### エラー
 
 | 発生条件 | `kind` |
@@ -7303,6 +7332,7 @@ AOTバンドリングとtree-shaking解析が成り立つ前提になります�
 | `import` / `export`がトップレベル外 | `SyntaxError` |
 | 1つの`export`内に重複名 | `SyntaxError` |
 | `export { foo }`の`foo`がmodule内に未定義 | `NameError` |
+| export Objectのプロパティを書き換える、足す、消す | `ImmutableError` |
 
 （importしたnamespaceの存在しないメンバ参照はエラーでは
 ありません。`mod.unknown`は通常のObject規則（§10）と同じく

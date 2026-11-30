@@ -1,0 +1,8 @@
+# A module of plain values, which an isolate can be sent whole
+# (test_import_members.cul).
+
+fn twice(x) {
+  x * 2
+}
+
+export {twice}

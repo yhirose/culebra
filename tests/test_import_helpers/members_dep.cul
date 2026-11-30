@@ -1,0 +1,22 @@
+# A module whose functions read state of its own, kept in a `mut`: a function
+# of an importer that reads one member closes over that member alone
+# (test_import_members.cul).
+
+mut cache = nil
+
+fn plain(x) {
+  x + 1
+}
+
+fn cached() {
+  cache = cache ?? 41
+  cache + 1
+}
+
+fn me() {
+  self
+}
+
+let K = 3
+
+export {plain, cached, me, K}

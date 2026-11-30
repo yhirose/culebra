@@ -2788,6 +2788,7 @@ closure returns or throws:
 | a class, as a copy (its statics included) | a `@packable` class |
 | an `enum`, as a copy, and its constructors (`Shape.Circle`) | a standard library function as a value (`Math.abs`, `Time.now`, `println`) |
 | a method read as a value (`p.area`, `C.new`), with a copy of its receiver (a plain function that never mentions `self` crosses without it) | |
+| an imported module's member a closure reads (`mod.f`), alone: not the module's other members or the `mut` they keep (language.md §24, "A module's members") | |
 
 What arrives is a copy that reads as the original does: an Object keeps
 its entries in the order it held them, whatever their keys, and a Set

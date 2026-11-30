@@ -1034,6 +1034,10 @@ class Resolver {
         return;
 
       case "IMPORT_STMT"_:
+        // The members the loader binds beside the alias (module_members.h),
+        // read out of the namespace before the alias takes it.
+        for (size_t i = 2; i < n.nodes.size(); i++)
+          declare(*n.nodes[i], n.nodes[i]->token, Form::Let);
         if (!n.nodes.empty() && n.nodes[0]->is_token) {
           size_t sym = declare(*n.nodes[0], n.nodes[0]->token, Form::Import);
           if (sym != kNone && n.nodes.size() >= 2)

@@ -7583,9 +7583,10 @@ for both bundled AOT builds and tree-shaking analysis.
    Object.
 4. **Export Object.** After a dependency's body finishes, the
    runtime collects every name listed in its `EXPORT_STMT`s into
-   a single Object (immutable properties). Multiple `export`
-   statements are **merged** in source order — a file may issue
-   `export` more than once.
+   a single Object, which is **frozen**: no property is written,
+   added, or removed, through the import's name or any alias of it
+   (`ImmutableError`). Multiple `export` statements are **merged**
+   in source order — a file may issue `export` more than once.
 5. **Entry module.** The entry module evaluates last and shares
    the caller-facing scope, so its top-level bindings remain
    visible to whoever invoked the program.
@@ -7604,6 +7605,33 @@ for both bundled AOT builds and tree-shaking analysis.
   name must be defined as a local binding in the module before the
   export references it.
 
+### A module's members
+
+A read of `mod.name`, where `name` is one the module exports, is a
+read of that member, made once where the module is imported: the
+export Object is frozen, so the value at the import is the value at
+every later read. A function that reads `mod.name` closes over that
+member, not over the module. What it carries is the member and what
+the member itself reads, never the module's other members or the
+state they keep:
+
+    # cache.cul
+    mut memo = nil
+    let load = fn () { memo = memo ?? read_all(); memo }
+    let parse = fn (line) { line.split(',') }
+    export { load, parse }
+
+    # main.cul
+    import cache from './cache.cul'
+    Parallel.map(lines, |l| cache.parse(l))   # sends `parse` alone
+    Parallel.map(lines, |l| cache.load())     # SendError: `load` holds `memo`
+
+Only an isolate tells the two apart (docs/stdlib.md, "Sendable"): a
+`mut` the module keeps is not Sendable, and a function that reads the
+module as a whole (`let m = mod`, `{...mod}`, `mod.keys()`) still
+carries all of it. A member that reads `self` reads the export Object,
+whether called as `mod.f()` or read first (`let f = mod.f; f()`).
+
 ### Errors
 
 | Trigger | `kind` |
@@ -7614,6 +7642,7 @@ for both bundled AOT builds and tree-shaking analysis.
 | `import` or `export` outside top level | `SyntaxError` |
 | Duplicate name in one `export` statement | `SyntaxError` |
 | `export { foo }` but `foo` is not defined in the module | `NameError` |
+| Writing, adding or removing a property of an export Object | `ImmutableError` |
 
 (Missing-member lookup on an imported namespace is *not* an
 error — `mod.unknown` returns `nil`, matching the rule for

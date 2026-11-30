@@ -824,6 +824,14 @@ culebra_runtime_module_register(const char* path, int8_t tag, int64_t data) {
   } else {
     t.emplace(std::move(key), JitValue{tag, data});
   }
+  // Frozen from here on: an importer reads each member it names once, as it
+  // imports (module_members.h), which only a namespace that cannot change
+  // makes the same as reading it at each use.
+  if (tag == TAG_OBJECT) {
+    auto* o = reinterpret_cast<JitObject*>(data);
+    o->frozen = true;
+    o->is_module = true;
+  }
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void
@@ -4186,13 +4194,20 @@ inline void _jit_overwrite_slot(JitObjectEntry& entry, JitKeyName key,
 // non-String sidecar — so the closed field set holds however the write is
 // spelled. `key` is none for a non-String key, which is an entry rather than
 // a property.
+// What a refused write calls a closed object.
+inline const char* _jit_closed_noun(const JitObject* obj) {
+  return obj->is_module ? "a module" : "a @value instance";
+}
+
 [[noreturn]] inline void _jit_throw_value_add(
-    std::optional<JitKeyName> key, int64_t line, int64_t col) {
+    const JitObject* obj, std::optional<JitKeyName> key, int64_t line,
+    int64_t col) {
   throw culebra::CulebraError(
       "ImmutableError",
-      key ? culebra::format("cannot add property '{}' to a @value instance",
-                            key->view())
-          : "cannot add an entry to a @value instance",
+      key ? culebra::format("cannot add property '{}' to {}", key->view(),
+                            _jit_closed_noun(obj))
+          : culebra::format("cannot add an entry to {}",
+                            _jit_closed_noun(obj)),
       line, col);
 }
 
@@ -4213,7 +4228,7 @@ inline void _jit_reject_value_add(JitObject* obj, JitKeyName key,
                                   int64_t col, bool is_init) {
   if (!_jit_value_add_refused(obj, is_init)) return;
   _culebra_value_release_impl(tag, data);
-  _jit_throw_value_add(key, line, col);
+  _jit_throw_value_add(obj, key, line, col);
 }
 
 // Raise the well-known contract error at declaration execution time.

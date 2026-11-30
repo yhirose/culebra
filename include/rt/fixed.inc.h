@@ -777,7 +777,7 @@ inline void _jit_object_set_any(JitObject* obj,
   // any write reaching here is an add. The guard above owns the key and the
   // value on this edge; throw without releasing.
   if (_jit_value_add_refused(obj, /*is_init=*/false))
-    _jit_throw_value_add(std::nullopt, line, col);
+    _jit_throw_value_add(obj, std::nullopt, line, col);
   if (!key) _jit_throw_unhashable(unhashable);
   g.disarm();
   _jit_object_set_hashed(obj, *key, mut, {val_tag, val_data}, line, col,

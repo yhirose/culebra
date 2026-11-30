@@ -3988,8 +3988,8 @@ inline void _jit_object_remove(JitObject* obj, JitKeyName key) {
   if (obj->frozen)
     throw culebra::CulebraError(
         "ImmutableError",
-        culebra::format("cannot remove property '{}' from a @value instance",
-                        key.view()));
+        culebra::format("cannot remove property '{}' from {}", key.view(),
+                        _jit_closed_noun(obj)));
   auto idx = obj->find_slot(key);
   if (idx == static_cast<size_t>(-1)) return;
   // A declared field's type is a contract a reader may trust

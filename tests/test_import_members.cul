@@ -1,0 +1,84 @@
+# Conformance: docs/language.md §24 (Modules), "A module's members": an
+# imported module's export Object is frozen, and a function that reads one of
+# its members closes over that member, not over the module.
+
+import dep from './test_import_helpers/members_dep.cul'
+import plain from './test_import_helpers/members_plain_dep.cul'
+
+test('members/a module adds no property', fn () {
+  assert_throws('ImmutableError', fn () {
+    dep.added = 1
+  }, message: "cannot add property 'added' to a module")
+  assert_throws('ImmutableError', fn () {
+    dep['added'] = 1
+  }, message: "cannot add property 'added' to a module")
+  # an alias is the same Object
+  let alias = dep
+  assert_throws('ImmutableError', fn () {
+    alias.added = 1
+  })
+  assert_eq(dep.keys(), ['plain', 'cached', 'me', 'K'])
+})
+
+test('members/a module removes no property', fn () {
+  assert_throws(
+    'ImmutableError',
+    || dep.remove('plain'),
+    message: "cannot remove property 'plain' from a module",
+  )
+  assert_eq(dep.plain(1), 2)
+})
+
+test('members/a member reads as the namespace holds it', fn () {
+  assert_throws('ImmutableError', fn () {
+    dep.plain = 1
+  })
+  assert_eq(dep.plain(1), 2)
+  assert_eq(dep.cached(), 42)
+  assert_eq(dep.K, 3)
+  assert_eq(dep.missing, nil)
+  # a member that reads `self` is bound to the namespace, read or called
+  assert_true(dep.me() == dep)
+  let me = dep.me
+  assert_true(me() == dep)
+})
+
+fn reads_plain(x) {
+  dep.plain(x)
+}
+
+test('members/an isolate is sent the members a function reads', fn () {
+  assert_eq(Parallel.map([1, 2, 3], reads_plain), [2, 3, 4])
+  assert_eq(Parallel.map([1, 2], |x| dep.plain(x) + dep.K), [5, 6])
+})
+
+fn reads_cached(_) {
+  dep.cached()
+}
+
+fn reads_whole(_) {
+  let m = dep
+  m.plain(1)
+}
+
+test("members/a member holding the module's mut is not sent, nor the module whole", fn () {
+  assert_throws('SendError', || Parallel.map([1], reads_cached))
+  assert_throws('SendError', || Parallel.map([1], reads_whole))
+})
+
+fn adds(_) {
+  let m = plain
+  try {
+    m.added = 1
+    'added'
+  } catch e {
+    e.message
+  }
+}
+
+test('members/a module sent whole arrives frozen', fn () {
+  assert_eq(
+    Parallel.map([1], adds),
+    ["cannot add property 'added' to a module"],
+  )
+})

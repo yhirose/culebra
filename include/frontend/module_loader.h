@@ -4,6 +4,7 @@
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -11,6 +12,7 @@
 
 #include "frontend/effects_transform.h"
 #include "frontend/lint.h"
+#include "frontend/module_members.h"
 #include "frontend/embed_paths.h"
 #include "frontend/parser.h"
 #include "base/shared.h"
@@ -94,6 +96,10 @@ class ModuleLoader {
   // The entry script, whose directory every other module's `Dir.embedded`
   // names are rebased onto (frontend/embed_paths.h).
   std::filesystem::path entry_abs_;
+  // What each loaded module exports, by its absolute path: the members an
+  // importer binds (module_members.h).
+  std::unordered_map<std::string, std::set<std::string, std::less<>>>
+      exports_;
 
   size_t load_recursive(const std::filesystem::path& abs_path,
                         std::optional<std::string_view> source,
@@ -116,6 +122,20 @@ class ModuleLoader {
       const std::vector<std::filesystem::path>& stack,
       const std::filesystem::path& reentered);
 };
+
+// A module's top-level statements. AstOptimizer folds every one-child node
+// into that child, so PROGRAM arrives as its STATEMENTS list — and a module
+// of a single statement arrives as that statement itself, whose children are
+// not statements at all.
+template <typename Fn>
+inline void for_each_toplevel_statement(const peg::Ast& ast, Fn&& fn) {
+  using namespace peg::udl;
+  if (ast.tag == "STATEMENTS"_) {
+    for (const auto& child : ast.nodes) fn(*child);
+  } else {
+    fn(ast);
+  }
+}
 
 inline std::vector<LoadedModule> ModuleLoader::load_program(
     const std::filesystem::path& entry_path,
@@ -194,6 +214,19 @@ inline size_t ModuleLoader::load_recursive(
   for (const auto& dep : deps) {
     load_recursive(dep, std::nullopt, parse_msgs);
   }
+  bind_module_members(*ast, *src_buf, [&](const peg::Ast& import) {
+    auto it = exports_.find(
+        resolve_module_path(std::string(import.nodes[1]->token),
+                            abs_path.parent_path())
+            .string());
+    return it == exports_.end() ? nullptr : &it->second;
+  });
+  auto& exports = exports_[key];
+  for_each_toplevel_statement(*ast, [&](const peg::Ast& s) {
+    using namespace peg::udl;
+    if (s.tag == "EXPORT_STMT"_)
+      for (const auto& id : s.nodes) exports.emplace(id->token);
+  });
 
   size_t idx = loaded_.size();
   loaded_.push_back(LoadedModule{abs_path, src_buf, ast, deps,
@@ -201,20 +234,6 @@ inline size_t ModuleLoader::load_recursive(
   index_[key] = idx;
   stack_.pop_back();
   return idx;
-}
-
-// A module's top-level statements. AstOptimizer folds every one-child node
-// into that child, so PROGRAM arrives as its STATEMENTS list — and a module
-// of a single statement arrives as that statement itself, whose children are
-// not statements at all.
-template <typename Fn>
-inline void for_each_toplevel_statement(const peg::Ast& ast, Fn&& fn) {
-  using namespace peg::udl;
-  if (ast.tag == "STATEMENTS"_) {
-    for (const auto& child : ast.nodes) fn(*child);
-  } else {
-    fn(ast);
-  }
 }
 
 inline std::vector<std::filesystem::path> ModuleLoader::extract_imports(

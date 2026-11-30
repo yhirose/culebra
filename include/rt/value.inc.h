@@ -943,8 +943,14 @@ struct JitObject {
   // Set on a `@value` INSTANCE once its constructor returns — the half of
   // that contract no syntactic check could enforce, since a write through an
   // alias is how sharing becomes visible. The read-side analogue of
-  // `is_namespace`'s closed member set. Never GEP'd.
+  // `is_namespace`'s closed member set. Set too on a module's export Object
+  // (`is_module`), whose members an importer reads once (module_members.h).
+  // Never GEP'd.
   bool frozen = false;
+  // A module's export Object, frozen as it is registered
+  // (culebra_runtime_module_register): what a refused write calls it.
+  // Never GEP'd.
+  bool is_module = false;
   // Set on a `@value` INSTANCE for its whole life, from the allocation on:
   // its own properties are exactly the fields its class declares. The stores
   // that put those fields there are the compiler's own (`is_init`, which no

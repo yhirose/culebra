@@ -9868,7 +9868,10 @@ class Compiler {
   // orders every module after the ones it imports), so its export Object is
   // in the runtime table under the absolute path both sides spell through
   // resolve_module_path. The name binds immutably here, like the interp's
-  // env->initialize.
+  // env->initialize, and so does each member the module reads, which the
+  // loader names after the path (module_members.h): read out of the
+  // namespace first, as `name.member` would read it, declared in the order
+  // the resolver declares them.
   void compile_import(const peg::Ast& ast) {
     if (ast.path.empty()) {
       // No module to resolve against: the REPL and a direct eval, in the
@@ -9885,6 +9888,14 @@ class Compiler {
     StampGuard pos(*this, ast);
     int32_t t = alloc_temp(ast);
     emit(Op::ModGet, t, kconst_str(canon.string()));
+    for (size_t i = 2; i < ast.nodes.size(); i++) {
+      const peg::Ast& name = *ast.nodes[i];
+      auto m = compile_property_read(ast, name,
+                                     culebra::module_member_of(name.token),
+                                     {t, /*owned=*/false});
+      bind_pattern_name(ast, name, m.slot, m.owned, /*is_mut=*/false,
+                        /*declares=*/true);
+    }
     bind_pattern_name(ast, *ast.nodes[0], t, /*src_owned=*/true,
                       /*is_mut=*/false, /*declares=*/true);
   }
@@ -14345,21 +14356,27 @@ class Compiler {
   // (the JIT emits that cold check under the same compile-time filter).
   ExprResult compile_property_read(const peg::Ast& at, const peg::Ast& post,
                                    ExprResult recv, int32_t known_tag = 0) {
+    return compile_property_read(at, post, post.token, recv, known_tag);
+  }
+  // The same read of `name`, which `name_at` stands for in the source.
+  ExprResult compile_property_read(const peg::Ast& at, const peg::Ast& name_at,
+                                   std::string_view name, ExprResult recv,
+                                   int32_t known_tag = 0) {
     // An unboxed instance's field IS a slot of the run — no object to read
     // it out of, so no instruction at all. A name that is not one of the
     // declared fields cannot reach here: the chain only carries the marker
     // when every step was checked against the layout first.
-    if (int32_t ix = inline_field_index(recv, post.token); ix >= 0)
+    if (int32_t ix = inline_field_index(recv, name); ix >= 0)
       return {recv.slot + ix, /*owned=*/false};
     int32_t t;
     {
       StampGuard pos(*this, at);
       t = alloc_temp(at);
-      emit(Op::PropVal, t, recv.slot, prop_site(post.token), known_tag);
+      emit(Op::PropVal, t, recv.slot, prop_site(name), known_tag);
     }
-    if (known_tag == 0 && culebra::is_builtin_method_name(post.token)) {
-      StampGuard pos(*this, post);  // the method name's own position
-      emit(Op::BareMethChk, t, recv.slot, name_const(post.token));
+    if (known_tag == 0 && culebra::is_builtin_method_name(name)) {
+      StampGuard pos(*this, name_at);  // the method name's own position
+      emit(Op::BareMethChk, t, recv.slot, name_const(name));
     }
     return {t, true};
   }

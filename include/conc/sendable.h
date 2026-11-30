@@ -378,6 +378,7 @@ inline std::string _jit_class_meta_names(const JitObject* o) {
 //   is_error          carried: a re-throw still reports the error it was
 //   is_match          carried: a Regex match reads its groups by `m[i]`
 //   frozen            carried: a @value instance's fields stay as they are
+//   is_module         carried: a module's members too, and its errors say so
 //   fields_closed     carried: and none is added
 //   proto_            restored: an instance's class meta, the node after it
 //   is_class_meta     restored: a meta is sealed as declared
@@ -414,7 +415,7 @@ inline std::string _jit_class_meta_names(const JitObject* o) {
 // has_drop takes the bit after them: putting it back registers a drop.
 inline constexpr bool JitObject::* const kCarriedFacts[] = {
     &JitObject::dropped, &JitObject::is_error, &JitObject::is_match,
-    &JitObject::frozen,  &JitObject::fields_closed};
+    &JitObject::frozen,  &JitObject::fields_closed, &JitObject::is_module};
 inline constexpr uint32_t kFactHasDrop = 1u << std::size(kCarriedFacts);
 
 inline culebra::ObjectFacts _jit_object_facts(const JitObject* o) {

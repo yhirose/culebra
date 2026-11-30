@@ -215,8 +215,16 @@ fn f(a b) { }     ->  unexpected 'b', expecting ':', '=', ',' or ')'.
 6. エントリでもライブラリでもないモジュールに`rebase_embedded_calls`。
 7. `validate_module`（importとexportはトップレベルだけ、exportの重複禁止）。
 8. `extract_imports`。
-9. 依存を再帰し、それから自分を積む。この順序がトポロジカル順で、モジュール
-   キャッシュは正規化した絶対パスをキーにします。
+9. 依存を再帰する。
+10. `bind_module_members`（`module_members.h`）。依存のexportが分かったところで、
+    頭がimportに解決し、`name`がそのモジュールのexportする名前である読み出しの
+    連鎖`mod.name...`を、`mod.name`と綴るIDENTIFIER（文法の許す識別子は点を
+    含まない）から始まる形に替え、IMPORT_STMTがパスの後ろでそれを宣言する。
+    リゾルバはそこで宣言し、`compile_import`は、`module_register`が凍結した
+    export Objectから読んだ要素に束縛する（language.ja.md §24）。関数は
+    モジュールではなく、その要素を捕まえる。
+11. 自分を積む。この順序がトポロジカル順で、モジュールキャッシュは正規化した
+    絶対パスをキーにします。
 
 全モジュールのロードが終わると、`load_program`は各モジュールに
 `lint::check_module`を走らせます。プログラムを拒否すべき検査は、どのレーンでも
