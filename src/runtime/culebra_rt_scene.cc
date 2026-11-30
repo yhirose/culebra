@@ -317,9 +317,9 @@ vec4 filtered(sampler2D s, vec2 uv, float mode, float bias, float aniso) {
   float pmax = max(lx, ly), pmin = min(lx, ly);
   float ratio = pmax / max(pmin, 1e-8);
   // the short axis times this: the ratio itself (the long axis) up to 1.5,
-  // 1 from 2
-  float widen = clamp(3.0 - ratio, 1.0, ratio);
-  float rho = max(max(pmax / max(aniso, 1.0), pmin * widen), 1e-8);
+  // 1 from 2; min() keeps one read's level exactly the long axis's
+  float widen = clamp(3.0 - ratio, 1.0, max(ratio, 1.0));
+  float rho = max(max(pmax / max(aniso, 1.0), min(pmin * widen, pmax)), 1e-8);
   // the reads that cover the long axis at that level (a hair over a whole
   // number of them is that number, not one more)
   float n = clamp(ceil(pmax / rho - 0.01), 1.0, max(aniso, 1.0));
@@ -338,7 +338,9 @@ vec4 filtered(sampler2D s, vec2 uv, float mode, float bias, float aniso) {
   }
   c /= n;
   if (mode < 1.5) return c;
-  float near = log2(max(rho, 1e-8)) + shift;
+  // magnified along the long axis too: a slanted footprint shrunk along it
+  // is read along it, not by the one texel the majority takes
+  float near = log2(max(pmax, 1e-8)) + shift;
   return near >= 0.0 ? c : mix(majority(s, uv), c, smoothstep(-1.0, 0.0, near));
 }
 #ifdef DISCARD
@@ -1044,8 +1046,9 @@ class Texture : public std::enable_shared_from_this<Texture> {
   // GL_TEXTURE_MAX_ANISOTROPY does: what it is not shrunk along keeps its
   // texels instead of melting into the level its long axis picks. Under the
   // shader's filters the level is the surface shader's `filtered` (never finer
-  // than the short axis, nor a jump as a read is added); under the others,
-  // the GPU's. 1 (the default) reads it once; 16 at most.
+  // than the short axis, nor a jump as a read is added); the GPU's
+  // anisotropy is set as well, for the filters it samples itself. 1 (the
+  // default) reads it once; 16 at most.
   Texture& anisotropy(int64_t n) {
     if (n < 1 || n > 16)
       throw culebra::CulebraError("ValueError",

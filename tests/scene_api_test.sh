@@ -953,6 +953,12 @@ let along = pure_at(16, 52)
 println("anisotropy pure pixels in row 52: {once} once, {along} along")
 println("anisotropy keeps slanted stripes: {once == 0 && along >= 40}")
 println("anisotropy 1 reads as before: {pure_at(1, 119) == pc_near}")
+# point_majority reads the majority only where a texel spans two pixels or
+# more along the long axis too: a slanted footprint shrunk along it is read
+# along it, as point_coverage reads it
+tex.filter("point_majority")
+println("majority reads a slanted footprint along it: {pure_at(16, 52) == along}")
+tex.filter("point_coverage")
 fn refused(n) {
   try {
     tex.anisotropy(n)
@@ -2127,6 +2133,7 @@ run_pair pmip "near stays sharp: true" "far is averaged: true" \
   "majority keeps near texels pure and averages far: true" \
   "coverage greys only the edges: true" "unknown name keeps the last filter: true" \
   "anisotropy keeps slanted stripes: true" "anisotropy 1 reads as before: true" \
+  "majority reads a slanted footprint along it: true" \
   "ValueError: tex.anisotropy: n must be 1 to 16, got 0" \
   "ValueError: tex.anisotropy: n must be 1 to 16, got 17"
 echo "OK: point_mipmap keeps near texels sharp and averages far ones; point_coverage greys only their edges"
