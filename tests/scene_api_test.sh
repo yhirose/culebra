@@ -189,6 +189,31 @@ for i in 0..6 { view.path_to(20.0 + i * 50.0, 5.0 + (i % 2) * 10.0) }
 view.path_spline(2.0, 0, 0, 0)
 view.screenshot("scene_api_2d.png")
 view.present()
+# the 2D fills draw whichever way their vertices go round
+view.begin_2d()
+view.rect(0.0, 0.0, view.width(), view.height(), 0, 0, 0)
+view.triangle(10.0, 50.0, 30.0, 10.0, 50.0, 50.0, 255, 255, 255)
+view.triangle(60.0, 10.0, 80.0, 50.0, 100.0, 10.0, 255, 255, 255)
+for corners in [
+  [(10.0, 60.0), (40.0, 60.0), (40.0, 90.0), (10.0, 90.0)],
+  [(60.0, 60.0), (60.0, 90.0), (90.0, 90.0), (90.0, 60.0)],
+] {
+  view.path_begin()
+  for (x, y) in corners { view.path_to(x, y) }
+  view.path_fill(255, 255, 255)
+}
+view.path_begin()
+for x in [10.0, 50.0, 90.0] {
+  view.path_to(x, 100.0)
+  view.path_to(x, 115.0)
+}
+view.path_strip(255, 255, 255)
+view.screenshot("scene_api_fills.png")
+view.present()
+let fills = Scene.Image.from_png(FS.read("scene_api_fills.png"))
+let dots = fills.width() / view.width()  # a HiDPI framebuffer's pixels a point
+let inside = [(30, 40), (80, 20), (25, 75), (75, 75), (30, 108), (70, 108)]
+println("fills drawn: {inside.map(|(x, y)| fills.get(to_long(x * dots), to_long(y * dots)) >> 24 == 255)}")
 let nofont = try {
   view.font("no/such/font.ttf", 12)
   "accepted"
@@ -2302,6 +2327,7 @@ expect "root removed false"
 expect "culling invisible: true"
 expect "missing font: RuntimeError"
 expect "2d frame drew: true"
+expect "fills drawn: [true, true, true, true, true, true]"
 expect "clip cut: true"
 expect "texture(material): TypeError"
 expect "material(texture): TypeError"

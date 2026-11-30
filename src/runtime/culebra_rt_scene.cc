@@ -3135,12 +3135,10 @@ class View {
   void line(double x0, double y0, double x1, double y1, double thick, int64_t r, int64_t g, int64_t b) {
     DrawLineEx(Vector2{(float)x0, (float)y0}, Vector2{(float)x1, (float)y1}, (float)thick, col(r, g, b, alpha_));
   }
-  // Either winding: a HUD's flag triangle should not vanish for being spelled
-  // clockwise, which is what the 3D pass's back-face culling would do to it.
   void triangle(double x0, double y0, double x1, double y1, double x2, double y2,
                 int64_t r, int64_t g, int64_t b) {
-    Vector2 pts[3] = {{(float)x0, (float)y0}, {(float)x1, (float)y1}, {(float)x2, (float)y2}};
-    both_windings([&] { DrawTriangle(pts[0], pts[1], pts[2], col(r, g, b, alpha_)); });
+    fill_triangle(Vector2{(float)x0, (float)y0}, Vector2{(float)x1, (float)y1},
+                  Vector2{(float)x2, (float)y2}, col(r, g, b, alpha_));
   }
   // A regular polygon: `sides` around (x, y), `rot` in degrees.
   void poly(double x, double y, int64_t sides, double radius, double rot, int64_t r, int64_t g, int64_t b) {
@@ -3197,12 +3195,12 @@ class View {
   void path_to(double x, double y) { path_.push_back(Vector2{(float)x, (float)y}); }
   void path_close() { if (!path_.empty()) path_.push_back(path_.front()); }
   void path_fill(int64_t r, int64_t g, int64_t b) {
-    if (path_.size() < 3) return;
-    both_windings([&] { DrawTriangleFan(path_.data(), (int)path_.size(), col(r, g, b, alpha_)); });
+    const Color c = col(r, g, b, alpha_);
+    for (size_t i = 2; i < path_.size(); i++) fill_triangle(path_[0], path_[i - 1], path_[i], c);
   }
   void path_strip(int64_t r, int64_t g, int64_t b) {
-    if (path_.size() < 3) return;
-    both_windings([&] { DrawTriangleStrip(path_.data(), (int)path_.size(), col(r, g, b, alpha_)); });
+    const Color c = col(r, g, b, alpha_);
+    for (size_t i = 2; i < path_.size(); i++) fill_triangle(path_[i - 2], path_[i - 1], path_[i], c);
   }
   void path_stroke(double thick, int64_t r, int64_t g, int64_t b) {
     Color c = col(r, g, b, alpha_);
@@ -3246,17 +3244,15 @@ class View {
     SetTextureFilter(t->tex, TEXTURE_FILTER_BILINEAR);
     return t;
   }
-  // A 2D fill drawn with back-face culling off, so its vertex order does not
-  // matter. The batch is flushed around the toggle: rlgl queues geometry and
-  // applies the GL state at the flush, so a toggle without one would take
-  // effect on whatever was queued before it.
-  template <class F>
-  static void both_windings(F draw) {
-    rlDrawRenderBatchActive();
-    rlDisableBackfaceCulling();
-    draw();
-    rlDrawRenderBatchActive();
-    rlEnableBackfaceCulling();
+  // A 2D fill of either winding: rlgl culls back faces, so a triangle that is
+  // clockwise on screen (y down) is turned round here. Culling is not switched
+  // off for it instead, as that takes a flush of the batch before and after,
+  // two draws' worth of upload for every shape.
+  static void fill_triangle(Vector2 a, Vector2 b, Vector2 c, Color color) {
+    // in double, so that a sliver's sign is not rounding's
+    const double area = (double)(b.x - a.x) * (c.y - a.y) - (double)(b.y - a.y) * (c.x - a.x);
+    if (area > 0) std::swap(b, c);
+    DrawTriangle(a, b, c, color);
   }
   static bool font_live(const Font* f) { return f && f->live(); }
   static ::Font font_of(const Font* f) { return font_live(f) ? f->font : GetFontDefault(); }
