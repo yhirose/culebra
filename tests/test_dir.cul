@@ -107,14 +107,19 @@ fn check_dir(d) {
   assert_eq(d.read_at('img/x.png', 4, 2), String.from_bytes([0, 255]))
   assert_eq(d.read_at('./docs//readme.md', 2, 6), 'readme')
   assert_eq(type_of(d.read_at('a.txt', 1, 2)), 'String')
-  assert_throws("IndexError", || d.read_at('a.txt', 3, 3), message: "Dir.read_at: bytes 3 to 6 are not all in 'a.txt' (5 bytes)")
-  assert_throws("IndexError", || d.read_at('a.txt', 6, 0), message: "Dir.read_at: bytes 6 to 6 are not all in 'a.txt' (5 bytes)")
-  assert_throws("IndexError", || d.read_at('a.txt', -1, 2), message: "Dir.read_at: bytes -1 to 1 are not all in 'a.txt' (5 bytes)")
-  assert_throws("IndexError", || d.read_at('a.txt', 0, -1), message: "Dir.read_at: bytes 0 to -1 are not all in 'a.txt' (5 bytes)")
+  assert_throws("IndexError", || d.read_at('a.txt', 3, 3), message: "Dir.read_at: 3 bytes from 3 are not all in 'a.txt' (5 bytes)")
+  assert_throws("IndexError", || d.read_at('a.txt', 6, 0), message: "Dir.read_at: 0 bytes from 6 are not all in 'a.txt' (5 bytes)")
+  assert_throws("IndexError", || d.read_at('a.txt', -1, 2), message: "Dir.read_at: 2 bytes from -1 are not all in 'a.txt' (5 bytes)")
+  assert_throws("IndexError", || d.read_at('a.txt', 0, -1), message: "Dir.read_at: -1 bytes from 0 are not all in 'a.txt' (5 bytes)")
+  # the two are not added: a sum past a Long wraps to a part that looks in
+  let big = 9223372036854775807
+  assert_throws("IndexError", || d.read_at('a.txt', 1, big), message: "Dir.read_at: {big} bytes from 1 are not all in 'a.txt' (5 bytes)")
+  assert_throws("IndexError", || d.read_at('a.txt', big, 1), message: "Dir.read_at: 1 bytes from {big} are not all in 'a.txt' (5 bytes)")
+  assert_throws("IndexError", || d.read_at('a.txt', big, big), message: "Dir.read_at: {big} bytes from {big} are not all in 'a.txt' (5 bytes)")
   assert_throws("IOError", || d.read_at('nope', 0, 1), message: "Dir.read_at: no such file 'nope'")
   assert_throws("IOError", || d.read_at('img', 0, 1), message: "Dir.read_at: 'img' is a directory")
-  assert_throws("TypeError", || d.read_at('a.txt', '0', 1))
-  assert_throws("TypeError", || d.read_at('a.txt', 0, 1.0))
+  assert_throws("TypeError", || d.read_at('a.txt', '0', 1), message: "type error: parameter 'at' expects Long")
+  assert_throws("TypeError", || d.read_at('a.txt', 0, 1.0), message: "type error: parameter 'size' expects Long")
 
   # glob: files only, `*` `?` `[...]` within a segment, `**` across them.
   assert_eq(d.glob('*.txt'), ['a.txt', 'b-c.txt', 'empty.txt', 'foo..txt'])

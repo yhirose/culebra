@@ -9782,8 +9782,8 @@ are compared as written in `Dir.memory`, `Dir.zip` and a baked
 `Dir.embedded`; `Dir.disk`, and `Dir.embedded` run from source, follow the
 operating system (case-insensitive on macOS and Windows by default).
 
-`read` and `size` on a path that is no file, and `list_dir` on one that is no
-directory, raise `IOError`, worded the same by every kind of Dir:
+`read`, `read_at` and `size` on a path that is no file, and `list_dir` on one
+that is no directory, raise `IOError`, worded the same by every kind of Dir:
 
 ```culebra
 let d = Dir.memory({'a.txt': 'alpha', 'img/x.png': 'x'})
@@ -9803,7 +9803,7 @@ a part that runs past the end, is an `IndexError`.
 ```culebra
 let d = Dir.memory({'tiles.bin': 'aaaabbbbcccc'})
 inspect(d.read_at('tiles.bin', 4, 4))  # => 'bbbb'
-println(try { d.read_at('tiles.bin', 8, 8) } catch e { e.message })  # => Dir.read_at: bytes 8 to 16 are not all in 'tiles.bin' (12 bytes)
+println(try { d.read_at('tiles.bin', 8, 8) } catch e { e.message })  # => Dir.read_at: 8 bytes from 8 are not all in 'tiles.bin' (12 bytes)
 ```
 
 `glob` matches each `/`-separated segment of a file's path: `*` is any run of
@@ -9832,9 +9832,9 @@ written.
 
 `Dir` is also one of the built-in traits ([language.md](language.md), Built-in
 traits). `read`, `list_dir`, `exists`, `is_file` and `is_dir` are required;
-`files`, `glob`, `size` and `copy_to` are default methods written over them.
-So a class of your own that answers the five is a `Dir`: it passes a `Dir`
-annotation and gets the other four.
+`files`, `glob`, `size`, `read_at` and `copy_to` are default methods written
+over them. So a class of your own that answers the five is a `Dir`: it passes
+a `Dir` annotation and gets the other five.
 
 ```culebra
 class Greetings {

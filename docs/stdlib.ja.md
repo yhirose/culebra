@@ -9340,7 +9340,7 @@ inspect(d.is_dir('img'))      # => true
 `Dir.embedded`では書いたとおりです。`Dir.disk`と、ソースから実行した`Dir.embedded`は
 OSに従います（macOSとWindowsの既定では大文字小文字を区別しません）。
 
-ファイルでないパスへの`read`と`size`、ディレクトリでないパスへの`list_dir`は
+ファイルでないパスへの`read`、`read_at`、`size`、ディレクトリでないパスへの`list_dir`は
 `IOError`です。文面はどの種類の`Dir`でも同じです:
 
 ```culebra
@@ -9361,7 +9361,7 @@ inspect(d.exists('../a.txt'))                               # => false
 ```culebra
 let d = Dir.memory({'tiles.bin': 'aaaabbbbcccc'})
 inspect(d.read_at('tiles.bin', 4, 4))  # => 'bbbb'
-println(try { d.read_at('tiles.bin', 8, 8) } catch e { e.message })  # => Dir.read_at: bytes 8 to 16 are not all in 'tiles.bin' (12 bytes)
+println(try { d.read_at('tiles.bin', 8, 8) } catch e { e.message })  # => Dir.read_at: 8 bytes from 8 are not all in 'tiles.bin' (12 bytes)
 ```
 
 `glob`はファイルのパスを`/`で区切った1つずつと照合します。`*`は任意の文字の並び、
@@ -9390,8 +9390,8 @@ inspect(d.glob('[ab].*'))    # => ['a.txt', 'b.md']
 
 `Dir`は組み込みtraitの1つでもあります（[language.ja.md](language.ja.md)の
 組み込みtrait）。`read`、`list_dir`、`exists`、`is_file`、`is_dir`が必須で、
-`files`、`glob`、`size`、`copy_to`はそれらの上に書かれた既定メソッドです。
-ですから5つに答える自作のクラスは`Dir`です。`Dir`の注釈を通り、残りの4つが
+`files`、`glob`、`size`、`read_at`、`copy_to`はそれらの上に書かれた既定メソッドです。
+ですから5つに答える自作のクラスは`Dir`です。`Dir`の注釈を通り、残りの5つが
 付いてきます。
 
 ```culebra

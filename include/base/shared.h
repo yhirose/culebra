@@ -3817,8 +3817,9 @@ trait Dir {
       __raise('IOError', self.is_dir(path) ? "Dir.read_at: '{path}' is a directory" : "Dir.read_at: no such file '{path}'")
     }
     let all = self.read(path)
-    if at < 0 || size < 0 || at + size > all.size() {
-      __raise('IndexError', "Dir.read_at: bytes {at} to {at + size} are not all in '{path}' ({all.size()} bytes)")
+    let len = all.size()
+    if at < 0 || size < 0 || at > len || size > len - at {
+      __raise('IndexError', "Dir.read_at: {size} bytes from {at} are not all in '{path}' ({len} bytes)")
     }
     to_string(all.slice(at, at + size))
   }

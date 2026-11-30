@@ -2,8 +2,8 @@
 # files held in memory, assets baked into the binary, or the entries of a ZIP
 # archive. Each kind is a class over thin natives (`_Dir.*`), and every one
 # conforms to the built-in `trait Dir` (shared.h): the five required methods
-# are here, the defaults (`files` / `glob` / `size` / `copy_to`) come from the
-# trait unless a kind answers faster itself. Each class names its kind to the
+# are here, the defaults (`files` / `glob` / `size` / `read_at` / `copy_to`)
+# come from the trait unless a kind answers faster itself. Each class names its kind to the
 # natives in its constructor (`_Dir.mark`, JitSpecialTable::dir_kind).
 #
 # Paths are relative to the root and `/` separated, and `_Dir.normalize` is
@@ -48,24 +48,25 @@ let _dir_module = fn () {
     }
   }
 
-  # The bytes a read_at asks for are all in the file, or it is an IndexError,
-  # worded as the trait's default words it (shared.h).
-  let _need_range = fn (d, path, at, size) {
-    let len = d.size(path)
-    if at < 0 || size < 0 || at + size > len {
-      __raise(
-        'IndexError',
-        "Dir.read_at: bytes {at} to {at + size} are not all in '{path}' ({len} bytes)",
-      )
-    }
-  }
-  # What a native read_at gave: nil is a file gone or cut short since it was
-  # looked at.
+  # What a native gave a read_at: nil is a file gone or cut short since it
+  # was looked at.
   let _read = fn (out, path) {
     if out == nil {
       __raise('IOError', "Dir.read_at: cannot read '{path}'")
     }
     out
+  }
+  # The bytes a read_at asks for are all in the file (`len`, its size as the
+  # native gave it), or it is an IndexError, worded as the trait's default
+  # words it (shared.h). No sum of the two: one past a Long wraps.
+  let _need_range = fn (path, at, size, len) {
+    _read(len, path)
+    if at < 0 || size < 0 || at > len || size > len - at {
+      __raise(
+        'IndexError',
+        "Dir.read_at: {size} bytes from {at} are not all in '{path}' ({len} bytes)",
+      )
+    }
   }
 
   # A symlink is followed while it leads to somewhere inside the root; one
@@ -105,7 +106,7 @@ let _dir_module = fn () {
     }
     read_at(path, at: Long, size: Long) {
       _need_file(self, 'read_at', path)
-      _need_range(self, path, at, size)
+      _need_range(path, at, size, _Dir.disk_size(@_real, path))
       _read(_Dir.disk_read_at(@_real, path, at, size), path)
     }
     files() {
@@ -241,7 +242,7 @@ let _dir_module = fn () {
     }
     read_at(path, at: Long, size: Long) {
       _need_file(self, 'read_at', path)
-      _need_range(self, path, at, size)
+      _need_range(path, at, size, _Dir.embedded_size(@name, path))
       _read(_Dir.embedded_read_at(@name, path, at, size), path)
     }
   }

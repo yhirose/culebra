@@ -1,4 +1,4 @@
-# The built-in trait behind `files`, `glob`, `size` and `copy_to` comes into a
+# The built-in trait behind `files`, `glob`, `size`, `read_at` and `copy_to` comes into a
 # program where one of its values can conform to it: here a class an imported
 # module defines with the five methods the trait requires, while this module
 # names neither the trait nor any of the five. Its defaults answer in every
