@@ -9310,7 +9310,7 @@ inspect(d.is_dir('img'))      # => true
 
 ### 読み方
 
-どの`Dir`も同じ9つのメソッドに答えます:
+どの`Dir`も同じ10のメソッドに答えます:
 
 | メソッド | 返り値 | |
 | --- | --- | --- |
@@ -9320,6 +9320,7 @@ inspect(d.is_dir('img'))      # => true
 | `d.is_file(path)` | `Bool` | |
 | `d.is_dir(path)` | `Bool` | |
 | `d.size(path)` | `Long` | ファイルのバイト数 |
+| `d.read_at(path, at, size)` | `String` | ファイルの`at`バイト目から`size`バイト。残りは読まない |
 | `d.files()` | `Array<String>` | すべてのファイルのパス、ソート済み |
 | `d.glob(pattern)` | `Array<String>` | パスが`pattern`に合うファイル、ソート済み |
 | `d.copy_to(dest)` | `Nil` | すべてのファイルをディスク上のディレクトリ`dest`の下に書き出す |
@@ -9348,6 +9349,19 @@ println(try { d.read('b.txt') } catch e { e.message })      # => Dir.read: no su
 println(try { d.read('img') } catch e { e.message })        # => Dir.read: 'img' is a directory
 println(try { d.list_dir('a.txt') } catch e { e.message })  # => Dir.list_dir: 'a.txt' is a file
 inspect(d.exists('../a.txt'))                               # => false
+```
+
+`read_at(path, at, size)`はファイルの一部、`at`バイト目から`size`バイトを読みます。
+ディスク上のディレクトリと埋め込んだディレクトリはそのバイトだけを読むので、
+レコードを並べた大きなファイル（先頭に索引、その後ろにレコード）にかかるのは
+読んだ分だけで、ファイルの大きさではありません。ほかの種類はファイルを読んでから
+その部分を切り出します。バイトは全部ファイルの中になければなりません。0より小さい
+`at`や`size`、末尾を越える範囲は`IndexError`です。
+
+```culebra
+let d = Dir.memory({'tiles.bin': 'aaaabbbbcccc'})
+inspect(d.read_at('tiles.bin', 4, 4))  # => 'bbbb'
+println(try { d.read_at('tiles.bin', 8, 8) } catch e { e.message })  # => Dir.read_at: bytes 8 to 16 are not all in 'tiles.bin' (12 bytes)
 ```
 
 `glob`はファイルのパスを`/`で区切った1つずつと照合します。`*`は任意の文字の並び、

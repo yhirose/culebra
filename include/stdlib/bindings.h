@@ -10690,6 +10690,35 @@ inline JitValue _ns_dir_disk(JitValue* a, int64_t) {
 inline JitValue _ns_dir_disk_files(JitValue* a, int64_t) {
   return _ns_adapt::string_array(_dir_disk_root(a[0]).files());
 }
+// `_Dir.embedded_read_at(name, path, at, size)` and `_Dir.disk_read_at(real,
+// path, at, size)`: those bytes of the file, without the rest of it; nil
+// when it is not there or they are not all in it (the class has looked at
+// both, so that is a file that changed under it).
+inline JitValue _dir_read_at(const culebra::Dir* d, std::string_view p,
+                             JitValue* a) {
+  const int64_t at = _ns_adapt::require_long(a[2], "at");
+  const int64_t n = _ns_adapt::require_long(a[3], "size");
+  std::string out;
+  if (d && at >= 0 && n >= 0 &&
+      d->read_at(p, static_cast<std::uintmax_t>(at),
+                 static_cast<std::uintmax_t>(n), out))
+    return _ns_adapt::str(out);
+  return _ns_adapt::v_nil();
+}
+inline JitValue _ns_dir_embedded_read_at(JitValue* a, int64_t) {
+  auto name = _ns_adapt::require_sv(a[0], "name");
+  std::string rel;
+  if (!culebra::dir_path_normalize(_ns_adapt::require_sv(a[1], "path"), rel))
+    return _dir_read_at(nullptr, rel, a);
+  return _dir_read_at(culebra::open_embed_dir(std::string(name)).get(), rel, a);
+}
+inline JitValue _ns_dir_disk_read_at(JitValue* a, int64_t) {
+  auto root = _dir_disk_root(a[0]);
+  std::string rel;
+  if (!culebra::dir_path_normalize(_ns_adapt::require_sv(a[1], "path"), rel))
+    return _dir_read_at(nullptr, rel, a);
+  return _dir_read_at(&root, rel, a);
+}
 
 // The archives Dir.zip opened, by the id a ZipArchive holds. Per Runtime, so
 // no other thread reaches one, and the Runtime's end closes what the program
@@ -12077,11 +12106,13 @@ inline const NsMethod kNsRows_Dir_native[] = {
   {"_Dir", "embedded_is_file",  2, &_ns_dir_embedded<_dir_is_file>},
   {"_Dir", "embedded_is_dir",   2, &_ns_dir_embedded<_dir_is_dir>},
   {"_Dir", "embedded_size",     2, &_ns_dir_embedded<_dir_size>},
+  {"_Dir", "embedded_read_at",  4, &_ns_dir_embedded_read_at},
   {"_Dir", "disk_read",         2, &_ns_dir_disk<_dir_read>},
   {"_Dir", "disk_list_dir",     2, &_ns_dir_disk<_dir_list_dir>},
   {"_Dir", "disk_is_file",      2, &_ns_dir_disk<_dir_is_file>},
   {"_Dir", "disk_is_dir",       2, &_ns_dir_disk<_dir_is_dir>},
   {"_Dir", "disk_size",         2, &_ns_dir_disk<_dir_size>},
+  {"_Dir", "disk_read_at",      4, &_ns_dir_disk_read_at},
   {"_Dir", "disk_files",        1, &_ns_dir_disk_files},
   {"_Dir", "zip_open",          1, &_ns_dir_zip_open},
   {"_Dir", "zip_open_bytes",    1, &_ns_dir_zip_open_bytes},

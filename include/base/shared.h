@@ -3812,6 +3812,16 @@ trait Dir {
     }
     self.read(path).size()
   }
+  read_at(path, at: Long, size: Long) -> String {
+    if !self.is_file(path) {
+      __raise('IOError', self.is_dir(path) ? "Dir.read_at: '{path}' is a directory" : "Dir.read_at: no such file '{path}'")
+    }
+    let all = self.read(path)
+    if at < 0 || size < 0 || at + size > all.size() {
+      __raise('IndexError', "Dir.read_at: bytes {at} to {at + size} are not all in '{path}' ({all.size()} bytes)")
+    }
+    to_string(all.slice(at, at + size))
+  }
   copy_to(dest: String | Path) {
     let root = to_string(dest)
     let win = FS.sep() == "\\"

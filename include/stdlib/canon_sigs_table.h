@@ -2470,6 +2470,13 @@ inline constexpr CanonParam kCanonParams_Dir_native_embedded_size[] = {
   {"path", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
 };
 
+inline constexpr CanonParam kCanonParams_Dir_native_embedded_read_at[] = {
+  {"name", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
+  {"path", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
+  {"at", false, false, false, false, false, "Long", CanonDefault::None, 0, {}},
+  {"size", false, false, false, false, false, "Long", CanonDefault::None, 0, {}},
+};
+
 inline constexpr CanonParam kCanonParams_Dir_native_disk_read[] = {
   {"real", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
   {"path", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
@@ -2493,6 +2500,13 @@ inline constexpr CanonParam kCanonParams_Dir_native_disk_is_dir[] = {
 inline constexpr CanonParam kCanonParams_Dir_native_disk_size[] = {
   {"real", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
   {"path", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
+};
+
+inline constexpr CanonParam kCanonParams_Dir_native_disk_read_at[] = {
+  {"real", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
+  {"path", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
+  {"at", false, false, false, false, false, "Long", CanonDefault::None, 0, {}},
+  {"size", false, false, false, false, false, "Long", CanonDefault::None, 0, {}},
 };
 
 inline constexpr CanonParam kCanonParams_Dir_native_disk_files[] = {
@@ -2548,11 +2562,13 @@ inline constexpr CanonSig kCanonSigs_Dir_native[] = {
   {"_Dir", "", "embedded_is_file", kCanonParams_Dir_native_embedded_is_file, "Bool"},
   {"_Dir", "", "embedded_is_dir", kCanonParams_Dir_native_embedded_is_dir, "Bool"},
   {"_Dir", "", "embedded_size", kCanonParams_Dir_native_embedded_size, ""},
+  {"_Dir", "", "embedded_read_at", kCanonParams_Dir_native_embedded_read_at, ""},
   {"_Dir", "", "disk_read", kCanonParams_Dir_native_disk_read, ""},
   {"_Dir", "", "disk_list_dir", kCanonParams_Dir_native_disk_list_dir, ""},
   {"_Dir", "", "disk_is_file", kCanonParams_Dir_native_disk_is_file, "Bool"},
   {"_Dir", "", "disk_is_dir", kCanonParams_Dir_native_disk_is_dir, "Bool"},
   {"_Dir", "", "disk_size", kCanonParams_Dir_native_disk_size, ""},
+  {"_Dir", "", "disk_read_at", kCanonParams_Dir_native_disk_read_at, ""},
   {"_Dir", "", "disk_files", kCanonParams_Dir_native_disk_files, ""},
   {"_Dir", "", "zip_open", kCanonParams_Dir_native_zip_open, "Long"},
   {"_Dir", "", "zip_open_bytes", kCanonParams_Dir_native_zip_open_bytes, "Long"},

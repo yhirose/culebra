@@ -2,8 +2,8 @@
 # same assertions over Dir.disk, Dir.memory, Dir.embedded, Dir.zip (from a
 # file and from bytes) and a class of the program's own
 # that writes only the five required methods (so every default — files, glob,
-# size, copy_to — runs from the trait). Same across the executor, --jit and
-# an AOT binary.
+# size, read_at, copy_to — runs from the trait). Same across the executor,
+# --jit and an AOT binary.
 
 import reader from './embed_module/reader.cul'
 
@@ -96,6 +96,25 @@ fn check_dir(d) {
   assert_throws("IOError", || d.list_dir('a.txt'), message: "Dir.list_dir: 'a.txt' is a file")
   assert_throws("IOError", || d.list_dir('nope'), message: "Dir.list_dir: no such directory 'nope'")
   assert_throws("IOError", || d.list_dir('/'), message: "Dir.list_dir: no such directory '/'")
+
+  # read_at: a part of a file, the bytes read() has there; all of them in the
+  # file, or an IndexError, worded the same by every kind.
+  for path, body in FILES {
+    assert_eq(d.read_at(path, 0, body.size()), body, path)
+    assert_eq(d.read_at(path, body.size(), 0), '', path)
+  }
+  assert_eq(d.read_at('img/x.png', 1, 3), 'PNG')
+  assert_eq(d.read_at('img/x.png', 4, 2), String.from_bytes([0, 255]))
+  assert_eq(d.read_at('./docs//readme.md', 2, 6), 'readme')
+  assert_eq(type_of(d.read_at('a.txt', 1, 2)), 'String')
+  assert_throws("IndexError", || d.read_at('a.txt', 3, 3), message: "Dir.read_at: bytes 3 to 6 are not all in 'a.txt' (5 bytes)")
+  assert_throws("IndexError", || d.read_at('a.txt', 6, 0), message: "Dir.read_at: bytes 6 to 6 are not all in 'a.txt' (5 bytes)")
+  assert_throws("IndexError", || d.read_at('a.txt', -1, 2), message: "Dir.read_at: bytes -1 to 1 are not all in 'a.txt' (5 bytes)")
+  assert_throws("IndexError", || d.read_at('a.txt', 0, -1), message: "Dir.read_at: bytes 0 to -1 are not all in 'a.txt' (5 bytes)")
+  assert_throws("IOError", || d.read_at('nope', 0, 1), message: "Dir.read_at: no such file 'nope'")
+  assert_throws("IOError", || d.read_at('img', 0, 1), message: "Dir.read_at: 'img' is a directory")
+  assert_throws("TypeError", || d.read_at('a.txt', '0', 1))
+  assert_throws("TypeError", || d.read_at('a.txt', 0, 1.0))
 
   # glob: files only, `*` `?` `[...]` within a segment, `**` across them.
   assert_eq(d.glob('*.txt'), ['a.txt', 'b-c.txt', 'empty.txt', 'foo..txt'])

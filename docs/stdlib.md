@@ -9751,7 +9751,7 @@ parameter that takes any of them is annotated `Dir`.
 
 ### Reading
 
-Every Dir answers the same nine methods:
+Every Dir answers the same ten methods:
 
 | Method | Returns | |
 | --- | --- | --- |
@@ -9761,6 +9761,7 @@ Every Dir answers the same nine methods:
 | `d.is_file(path)` | `Bool` | |
 | `d.is_dir(path)` | `Bool` | |
 | `d.size(path)` | `Long` | the file's size in bytes |
+| `d.read_at(path, at, size)` | `String` | `size` bytes of the file from byte `at`, without reading the rest |
 | `d.files()` | `Array<String>` | every file's path, sorted |
 | `d.glob(pattern)` | `Array<String>` | the files whose path matches `pattern`, sorted |
 | `d.copy_to(dest)` | `Nil` | writes every file under the disk directory `dest` |
@@ -9790,6 +9791,19 @@ println(try { d.read('b.txt') } catch e { e.message })      # => Dir.read: no su
 println(try { d.read('img') } catch e { e.message })        # => Dir.read: 'img' is a directory
 println(try { d.list_dir('a.txt') } catch e { e.message })  # => Dir.list_dir: 'a.txt' is a file
 inspect(d.exists('../a.txt'))                               # => false
+```
+
+`read_at(path, at, size)` reads a part of a file: `size` bytes from byte `at`.
+A directory on disk and an embedded one read those bytes alone, so a large
+file of records (an index at its head, the records after it) costs what is
+read of it, not its size; the other kinds read the file and cut the part
+out. The bytes must all be in the file: an `at` or a `size` below zero, or
+a part that runs past the end, is an `IndexError`.
+
+```culebra
+let d = Dir.memory({'tiles.bin': 'aaaabbbbcccc'})
+inspect(d.read_at('tiles.bin', 4, 4))  # => 'bbbb'
+println(try { d.read_at('tiles.bin', 8, 8) } catch e { e.message })  # => Dir.read_at: bytes 8 to 16 are not all in 'tiles.bin' (12 bytes)
 ```
 
 `glob` matches each `/`-separated segment of a file's path: `*` is any run of

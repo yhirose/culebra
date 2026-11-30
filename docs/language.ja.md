@@ -4114,7 +4114,7 @@ runtimeはpreambleとして8つの基本traitを同梱しており、`import`な
 | `Hashable` | `hash() -> Long` | — |
 | `Iterator` | `has_next() -> Bool`, `next() -> Any` | `dispose`（何もしない） |
 | `Iterable` | `iter() -> Iterator` | — |
-| `Dir` | `read(path) -> String`, `list_dir(path) -> Array`, `exists(path) -> Bool`, `is_file(path) -> Bool`, `is_dir(path) -> Bool` | `files`, `glob`, `size`, `copy_to` |
+| `Dir` | `read(path) -> String`, `list_dir(path) -> Array`, `exists(path) -> Bool`, `is_file(path) -> Bool`, `is_dir(path) -> Bool` | `files`, `glob`, `size`, `read_at`, `copy_to` |
 
 Objectリテラルはクラスを持たないので、どんなメンバがあってもこれらのどれにも
 conformしません。

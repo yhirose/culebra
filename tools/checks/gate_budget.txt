@@ -495,7 +495,9 @@ ctest.entries 46
 # 1272 since a graded sprite in Scene's 2D overlay, in en and ja (a render_to
 # picture through a LUT, a vignette and a seeded grain; skipped, it needs a
 # window).
-docs.blocks 1272
+# 1274 since Dir's read_at, in en and ja (a part of a file read, and the
+# IndexError of a part not all in it).
+docs.blocks 1274
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

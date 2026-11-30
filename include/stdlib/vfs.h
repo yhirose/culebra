@@ -93,10 +93,37 @@ struct Dir {
                         std::vector<std::string>& out) const = 0;
   // The byte size of the file `path`; false when there is no such file.
   virtual bool size(std::string_view path, std::uintmax_t& out) const = 0;
+  // Fill `out` with the `n` bytes of `path` from byte `at` and return true;
+  // return false when there is no such file or those bytes are not all in
+  // it. A kind that reaches them without the rest of the file answers
+  // itself; this one reads the file whole.
+  virtual bool read_at(std::string_view path, std::uintmax_t at,
+                       std::uintmax_t n, std::string& out) const {
+    std::string all;
+    if (!read(path, all) || at > all.size() || n > all.size() - at)
+      return false;
+    out.assign(all, static_cast<std::size_t>(at), static_cast<std::size_t>(n));
+    return true;
+  }
   bool exists(std::string_view path) const {
     return is_file(path) || is_dir(path);
   }
 };
+
+// The `n` bytes of the file at `p` from byte `at`, for the kinds of Dir a
+// file on disk is behind; false when it cannot be opened or holds fewer.
+inline bool read_file_range(const std::filesystem::path& p, std::uintmax_t at,
+                            std::uintmax_t n, std::string& out) {
+  std::error_code ec;
+  const std::uintmax_t len = std::filesystem::file_size(p, ec);
+  if (ec || at > len || n > len - at) return false;
+  std::ifstream f(p, std::ios::binary);
+  if (!f) return false;
+  out.resize(static_cast<std::size_t>(n));
+  f.seekg(static_cast<std::streamoff>(at));
+  f.read(out.data(), static_cast<std::streamsize>(n));
+  return static_cast<std::uintmax_t>(f.gcount()) == n;
+}
 
 // What `culebra build` bakes of a directory, and so what a Dir.embedded
 // holds wherever it runs: the regular files below it, never a symlink (to a
@@ -160,6 +187,11 @@ struct LiveDir : Dir {
     out.assign(std::istreambuf_iterator<char>(f),
                std::istreambuf_iterator<char>());
     return true;
+  }
+  bool read_at(std::string_view path, std::uintmax_t at, std::uintmax_t n,
+               std::string& out) const override {
+    std::filesystem::path p;
+    return reach(path, p) == EmbedKind::File && read_file_range(p, at, n, out);
   }
   bool list_dir(std::string_view path,
                 std::vector<std::string>& out) const override {
@@ -237,6 +269,12 @@ struct RootDir : Dir {
     out.assign(std::istreambuf_iterator<char>(f),
                std::istreambuf_iterator<char>());
     return true;
+  }
+  bool read_at(std::string_view path, std::uintmax_t at, std::uintmax_t n,
+               std::string& out) const override {
+    std::filesystem::path p;
+    return kind(path, p) == std::filesystem::file_type::regular &&
+           read_file_range(p, at, n, out);
   }
   bool list_dir(std::string_view path,
                 std::vector<std::string>& out) const override {
@@ -361,6 +399,14 @@ struct EmbeddedDir : Dir {
     const AssetEntry* e = find(path);
     if (!e) return false;
     out.assign(reinterpret_cast<const char*>(e->data), e->len);
+    return true;
+  }
+  bool read_at(std::string_view path, std::uintmax_t at, std::uintmax_t n,
+               std::string& out) const override {
+    const AssetEntry* e = find(path);
+    if (!e || at > e->len || n > e->len - at) return false;
+    out.assign(reinterpret_cast<const char*>(e->data) + at,
+               static_cast<std::size_t>(n));
     return true;
   }
   bool is_file(std::string_view path) const override {
