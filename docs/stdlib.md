@@ -468,7 +468,7 @@ writes the raw display form with no trailing newline (like `print`);
 `println`). Use for diagnostics that shouldn't mix into stdout.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 IO.einspect("warning: retrying")  # → stderr
 if !ok {
   IO.eprint("error: {msg}\n")
@@ -485,7 +485,7 @@ Each returns `false` when the stream is
 redirected to a file or pipe.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let src = if IO.stdin_is_terminal() {
   read_clipboard()
 } else {
@@ -603,7 +603,7 @@ arbitrary content. For incremental/streaming reads use a `File` handle.
 Throws `IOError` if the file is missing, unreadable, or a directory.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 contents = FS.read('data.txt')
 ```
 
@@ -647,7 +647,7 @@ prefix). Order is filesystem-defined — sort explicitly if needed.
 Throws `IOError` if `path` is not a directory.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let names = FS.list_dir('/tmp/build')
 assert_true(names.contains('out.o'))
 ```
@@ -696,7 +696,7 @@ directory and throws `IOError` if the directory is non-empty. With
 `IOError` if the path doesn't exist or isn't removable.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 FS.remove('/tmp/build/out.o')
 FS.remove('/tmp/build', recursive: true)
 ```
@@ -727,7 +727,7 @@ back as `0o666` or `0o444` and a mode does not round-trip: `FS.chmod(p,
 everywhere.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 FS.chmod('deploy.sh', 0o755)        # make executable
 inspect(FS.stat('deploy.sh').mode)  # 493  (0o755)
 ```
@@ -742,7 +742,7 @@ to. Throws `IOError` on a missing path, an unknown user/group name, or a
 permission failure; a non-String/Long/Nil argument is a `TypeError`.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 FS.chown('app.log', group: 'staff')   # set group by name, keep owner
 FS.chown('data', 'deploy', 'deploy')  # set both by name (root)
 ```
@@ -765,7 +765,7 @@ everywhere but means less on Windows, which keeps one read-only attribute
 instead of permission bits: see `FS.chmod` below.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let st = FS.stat('config.toml')
 inspect(st.size)
 ```
@@ -899,7 +899,7 @@ up in stages or passed through several operations, where the `/` operator
 and property chains read more clearly:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let root = Path.new(FS.dirname(Sys.script)).resolve()
 for src in root.glob("*/content.src.js") {
   let dst = src.parent / "content.js"  # vs FS.join(FS.dirname(src), …)
@@ -947,7 +947,7 @@ they take a path — their path parameters are `String | Path` — so a `Path`
 flows straight through without `.str()`:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let cfg = Path.new("/etc") / "app.conf"
 let text = FS.read(cfg)  # FS.read(String | Path)
 for line in File.open(cfg).lines() {
@@ -990,7 +990,7 @@ the native equivalent of `open` + `defer { close }`, and the clearest
 choice when the handle's lifetime fits one block.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let head = File.with('big.log', 'r', fn (f) {
   f.read(256)
 })
@@ -1022,7 +1022,7 @@ and `\r` are all recognized). The iterator owns the handle and closes
 it when the loop ends or breaks.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 for line in File.open('access.log').lines() {
   if line.contains('ERROR') {
     inspect(line)
@@ -1095,7 +1095,7 @@ for benchmarks and timeouts. `Sys.time()` reads the same clock from the
 same origin, and so do the times `CULEBRA_GC_TRACE` prints.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let t0 = Time.monotonic()
 do_work()
 inspect("elapsed: {Time.monotonic() - t0} s")
@@ -1166,7 +1166,7 @@ component omitted when zero). UTC by default (`...Z`); pass
 Format with a strftime format string. Local time by default.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 t.format("%Y-%m-%d %H:%M:%S")  # local
 t.format("%Y%m%d", utc: true)  # 20260520
 ```
@@ -1209,7 +1209,7 @@ Truncate to the start of a calendar unit. `unit` ∈ `"year"` /
 on any other unit.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let day_bucket = t.start_of("day")
 let hour_bucket = t.start_of("hour")
 ```
@@ -1222,7 +1222,7 @@ or Long nanoseconds (lossless).
 ### `Duration` constructors
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 Time.seconds(n)  # n seconds
 Time.milliseconds(n)
 Time.minutes(n)
@@ -1247,7 +1247,7 @@ Absolute value of a (possibly negative) duration.
 ### Operator overloads
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let t = Time.now()
 let one_hour = Time.hours(1)
 
@@ -1397,7 +1397,7 @@ isolates stop where they are. Called from several isolates at once, it
 ends the process once, with one of their codes.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 if error_occurred {
   Sys.exit(1)
 }
@@ -1475,7 +1475,7 @@ replace the base rather than extend it). Raises `IOError` when the platform's ba
 cannot be determined (no `HOME`, or no `APPDATA` and no `USERPROFILE`).
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let dir = Sys.data_dir('samegame')
 FS.mkdir(dir)
 FS.write(FS.join(dir, 'scores.json'), JSON.stringify(scores))
@@ -1562,7 +1562,7 @@ by a few; the background collections between two calls are conservative
 too, and cheaper.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let base = GC.stat().live_objects
 build_some_structure()
 inspect(GC.stat().live_objects - base)  # objects retained by the structure
@@ -1697,7 +1697,7 @@ size of the parameter. This is one pass over the four, and one kernel launch
 on CUDA.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 for i in range(params.size()) {
   let p = params[i]
   Tensor.adam_step(p, moments[i], velocities[i], p.grad(),
@@ -1746,7 +1746,7 @@ form). Skips the nested Array intermediary, which is 3-5× faster than
 the `Tensor.from(load_2d(path))` pattern (measured on MNIST):
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let W1 = Tensor.from_csv("W1.csv")  # [30, 784]
 let b1 = Tensor.from_csv("b1.csv")  # [30, 1]
 let X = Tensor.from_csv("X.csv")    # [N, 784]
@@ -1761,7 +1761,7 @@ a training loop — otherwise the graph accumulates and memory grows
 unbounded.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 W2 -= d2.dot(a1.transpose()) * lr
 b2 -= d2.sum(1).reshape([N_OUT, 1]) * lr
 W1 -= d1.dot(xb.transpose()) * lr
@@ -1777,7 +1777,7 @@ lookup gives the class method priority over the builtin, so there is no
 clash.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let h = z.sigmoid()       # 1/(1+exp(-z)) elementwise
 let r = x.relu()          # max(0, x)
 let p = logits.softmax()  # over the last axis, online-stable
@@ -1835,7 +1835,7 @@ a `ValueError`, as an out-of-range `.index_select()` index does). The result is 
 picks the reduction:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let rows = logits.softmax_cross_entropy(targets)
 let loss = rows.mean(0)                        # the plain batch mean
 let sft = (rows * mask).sum(0) * (1.0 / kept)  # scoring only some rows
@@ -1864,7 +1864,7 @@ head. The scale is fixed at `1/sqrt(D)`; for any other factor, scale
 `self` first — the product is bilinear, so that is the same op.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let q = x.dot(Wq).reshape([T, H, D]).permute([1, 0, 2])  # [H, T, D]
 let k = x.dot(Wk).reshape([T, H, D]).permute([1, 0, 2])
 let v = x.dot(Wv).reshape([T, H, D]).permute([1, 0, 2])
@@ -1888,7 +1888,7 @@ weight per element of the last axis, shaped `[D]` or `[1, D]`; `self` may
 have any rank from 1 up. The epsilon is fixed at `1e-5`.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let gamma = Tensor.ones(1, D)
 let beta = Tensor.zeros(1, D)
 let h = x.layer_norm(gamma, beta)  # x: [T, D] or [B, T, D]
@@ -1992,7 +1992,7 @@ flow), and the call returns whatever `fn` returns. Use it for inference
 or any forward you will not backprop through.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let logits = Tensor.no_grad(fn () {
   model_forward(x)
 })
@@ -2021,7 +2021,7 @@ nodes, and shape mismatches automatically fall back to the ordinary
 path (a fresh Tensor).
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 mut W = Tensor.randn('f32', 1024, 256)
 let alias = W
 W -= grad * lr      # writes directly into W's buffer
@@ -2371,7 +2371,7 @@ parses `a b d` as `files == ["a", "b"]` and `dest == "d"`.
 ### Example
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let spec = {
   name: "wc-lite",
   doc: "count lines and words",
@@ -2440,7 +2440,7 @@ own (its first positional token is the subcommand) are each an
 `ArgParseError`:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let spec = {
   name: "git-lite",
   subcommands: [
@@ -2591,7 +2591,7 @@ executable doesn't exist) or a failure under `check: true` throws
 command throws `TypeError` / `ValueError`.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let r = Proc.run(["git", "rev-parse", "--abbrev-ref", "HEAD"])
 if r.ok {
   IO.inspect("on branch " + r.stdout.trim())
@@ -2748,7 +2748,7 @@ Runs `fn` on another thread and returns immediately with a live handle. Any
 positional `args` are passed to `fn`.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let h = Isolate.spawn(|| 1 + 2)
 h.join()  # => 3
 
@@ -2804,7 +2804,7 @@ Because captures are copied, a closure that mutates a captured collection
 mutates **its own copy** — the parent's value is untouched:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let xs = [1, 2, 3]
 let h = Isolate.spawn(fn () {
   xs.push(99)
@@ -2818,7 +2818,7 @@ A `mut` capture is rejected rather than silently snapshotted — pass the value
 as an argument instead:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 mut total = 0
 Isolate.spawn(|| total)      # SendError: captures the mutable variable 'total'
 Isolate.spawn(|t| t, total)  # ok — passed by value
@@ -2876,7 +2876,7 @@ closure or argument that carries a channel always gets its own thread, because
 waiting for it could deadlock.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 # Parallel map: split work across isolates, then collect.
 let parts = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
 mut handles = []
@@ -2905,7 +2905,7 @@ the same handle `Isolate.spawn` does: `join()` hands back the value of the
 source's last expression, and `drop()` stops a source that never ends.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 Isolate.spawn_source("1 + 2").join()  # => 3
 
 let h = Isolate.spawn_source("Sys.argv[0] * 2", 21)
@@ -2947,7 +2947,7 @@ into a spawned isolate. Values still cross by copy; only the channel itself is
 shared.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let (tx, rx) = Channel.new(10)  # bounded; capacity 10
 let prod = Isolate.spawn(fn () {
   for line in source() {
@@ -3023,7 +3023,7 @@ enum ChannelResult { Value(Any), Empty, Closed }
 nothing will ever arrive again (every `tx` is gone and the queue is drained).
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 match rx.try_recv() {
   Value(ev) => world.apply(ev),
   Empty()   => nil,        # nothing this frame — carry on
@@ -3045,7 +3045,7 @@ answerable.
 `drain()` takes the whole queue at once, which is usually what a frame wants:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 for ev in rx.drain() { world.apply(ev) }
 ```
 
@@ -3061,7 +3061,7 @@ away like that, and a `try_recv()` loop you write yourself can.
 Pass `max` to bound the batch further, when the queue itself may be long:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 for ev in rx.drain(16) { world.apply(ev) }   # at most 16 this frame
 ```
 
@@ -3086,7 +3086,7 @@ via `tx.clone()`, which sidesteps the multi-producer trap (a forgotten clone-dro
 hanging the consumer) — each channel then has exactly one `tx`, dropped 1:1.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 mut handles = []
 mut sources = []
 for w in workers {
@@ -3119,7 +3119,7 @@ writes **no `tx`, no `drop`, and no handle** at all. `fn` and every item must be
 Sendable.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let merged = Channel.fan_in(workers, fn (w, tx) {
   for x in produce(w) {
     tx.send(x)
@@ -3148,7 +3148,7 @@ of isolates, without managing handles yourself. `fn` and every element must be
 Sendable (the same rules as `Isolate.spawn`).
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 Parallel.map([1, 2, 3, 4], |x| x * x)       # => [1, 4, 9, 16]  (input order)
 Parallel.map(urls, |u| fetch(u), limit: 8)  # at most 8 live isolates
 Parallel.each(jobs, |j| process(j))         # side effects; returns nil
@@ -3190,7 +3190,7 @@ runs on the calling thread, so it can freely read and mutate captured state
 running completion count and the total; a throwing callback cancels the run.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 Parallel.map(
   urls,
   |u| fetch(u),
@@ -3211,7 +3211,7 @@ code, so the program blocks on `rx.recv()` (or `for sig in rx`) and drives its
 own graceful shutdown. This is Go's `signal.Notify` model.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let (tx, rx) = Channel.new(1)
 Signal.notify(tx)  # Ctrl+C now goes to the channel, not a throw
 serve_in_background()
@@ -3401,7 +3401,7 @@ grid.drop()
 ```
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 # --- worker.cul ---
 @packable
 class Cell {
@@ -3500,7 +3500,7 @@ is laid out fully inline (`[len][T × N]`, no pointers), so variable-count data
 still fits a shared record — the VARCHAR(N) pattern.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 @packable class Body {
   mass: Float32 = 0.0
   trail: BoundedArray<Float32, 8>   # up to 8 points, starts empty
@@ -3531,7 +3531,7 @@ UTF-8 string holding up to `N` bytes (`[len][byte × N]`, no pointers). Unlike
 pattern:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 @packable
 class Row {
   id: Int32
@@ -3558,7 +3558,7 @@ open-addressed hash tables laid out fully inline (`[count][states][entries]`,
 no pointers), mutated in place through a view:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 @packable class Bag {
   tags:   BoundedSet<Int32, 16>
   counts: BoundedMap<Int32, Int32, 16>
@@ -3597,7 +3597,7 @@ out as `[present:byte][T]`. It is read and written as a whole value: `nil` when
 the present byte is clear, otherwise the scalar.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 @packable
 class Node {
   id: Int32
@@ -3662,7 +3662,7 @@ length prefix, read and written as a whole byte `String`. For hash digests,
 UUIDs, and other fixed binary blobs.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 @packable
 class Entry {
   id: Int32
@@ -3686,7 +3686,7 @@ stored inline, and `outer.inner` yields a view over those bytes, so a nested
 field assignment writes through in place:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 @packable
 class Point {
   x: Float32
@@ -3773,7 +3773,7 @@ a search index): the channel lane would copy it per task and
 readers:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let dict = Shared.new(JSON.parse(FS.read("vocab.json")))
 
 let workers = [0, 1, 2, 3].map(|i| Isolate.spawn(fn () {
@@ -3871,7 +3871,7 @@ matcher for each kind of check. For production invariants, write the
 `if`/`throw` directly:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 if !cond {
   throw {kind: "AssertionError", message: "invariant violated"}
 }
@@ -4203,7 +4203,7 @@ Keyword arguments (shared by every method):
   chunked — see Streaming below.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let r = Http.get("https://api.example.com/users", params: {page: "2"})
 if r.ok {
   let users = r.json()  # parse the response body as JSON
@@ -4241,7 +4241,7 @@ the sink). `into:` accepts:
   state; if it throws, the transfer is aborted and the error propagates.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 Http.get("https://example.com/big.tar.gz", into: "big.tar.gz")  # → file
 
 mut bytes = 0
@@ -4268,7 +4268,7 @@ so a `POST` that streams its answer back — the shape of a streaming LLM API �
 reads the same way as a `GET`:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let on_event = fn (e) {
   IO.print(JSON.parse(e.data).text) if e.event == "delta"
 }
@@ -4311,7 +4311,7 @@ upload never lives in memory at once. The producer is called repeatedly and
 returns the next chunk `String`, or `nil` to end the stream:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let f = File.open("big.bin")
 Http.post(
   url,
@@ -4346,7 +4346,7 @@ producer follows the same contract as a streaming `body:` — return the next
 chunk `String`, or `nil` to end the part.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 # text field + an in-memory file part
 Http.post(
   url,
@@ -4398,7 +4398,7 @@ the `Accept` header and the error model are those of the `events:` argument
 above.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 Http.sse("https://api.example/v1/events", fn (e) {
   if e.event == "progress" {
     IO.println("{e.id}: {e.data}")
@@ -4422,7 +4422,7 @@ argument is a path joined onto `base_url`) plus `close`.
 | `timeout` / `follow_redirects` | connection-level defaults (not per-request) |
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let api = Http.client(
   "https://api.example.com/v1",
   headers: {Authorization: "Bearer " + token},
@@ -4456,7 +4456,7 @@ combinators over `Http.get`, not an HTTP-specific API — the same shape as
 `Promise.all`/`race` in JS or `Task.async_stream` in Elixir:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let urls = ["https://api.example/a", "https://api.example/b"]
 Parallel.map(urls, |u| Http.get(u).body)     # all, input order (fail-fast)
 Parallel.map_settled(urls, |u| Http.get(u))  # allSettled: [{ok, value, error}, ...]
@@ -4476,7 +4476,7 @@ serve files with `static`, then `listen` to accept connections. Each handler is 
 not Sendable.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let srv = Http.server()
 srv.get("/", fn (req) {
   "Hello, world!"
@@ -4545,7 +4545,7 @@ closure is called with a `sink` handle; `sink.write(chunk)` pushes one chunk and
 returns `false` if the client has gone away (so a long loop can stop early):
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 srv.get("/events", fn (req) {
   {content_type: "text/event-stream", headers: {"Cache-Control": "no-cache"}, stream: fn (sink) {
     for i in 0..10 {
@@ -4576,7 +4576,7 @@ returns. The `ws` handle reads and writes messages:
 | `ws.is_open()` | whether the connection is still open |
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 srv.ws("/echo", fn (req, ws) {
   for msg in ws {
     ws.send(msg)
@@ -4621,7 +4621,7 @@ resources (a DB connection) inside the handler. A non-Sendable handler is a
 it through `Shared` / a channel / a hub — the same rules as `Isolate`.)
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let model = Shared.new(load_weights())  # one read-only copy, shared by all workers
 let srv = Http.server()
 srv.post("/predict", fn (req) {
@@ -4725,7 +4725,7 @@ or `nil` once the peer closes), `try_receive()`, `set_timeout(ms)`,
 `HttpError`.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let ws = Http.ws("ws://127.0.0.1:8080/echo")
 ws.send("hello")
 inspect(ws.receive())  # => the echoed message
@@ -4753,7 +4753,7 @@ enum WsResult { Message(String), Empty, Closed }
 ```
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 ws.set_timeout(50)  # ms; 0 waits forever
 while running {
   match ws.try_receive() {
@@ -4828,7 +4828,7 @@ inspect(Encoding.base64.decode("dXNlcjpwYXNz"))  # => 'user:pass'
 ```
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 # e.g. an HTTP Basic auth header
 let cred = Encoding.base64.encode(user + ":" + password)
 let r = Http.get(url, headers: {Authorization: "Basic " + cred})
@@ -4921,7 +4921,7 @@ inspect(Compress.gunzip(z) == original)  # => true
 ```
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 # Read a .gz file and write one back
 let text = Compress.gunzip(FS.read("logs.gz"))
 FS.write("out.gz", Compress.gzip(text))
@@ -5117,7 +5117,7 @@ inspect(cfg["DEBUG"])  # => 'true'
 ```
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 Env.load(".env")  # set vars from ./.env (if present)
 inspect(Sys.env("PORT"))
 ```
@@ -5210,7 +5210,7 @@ untouched) when there is no controlling terminal at all, e.g. running fully
 detached or under CI.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let content = IO.stdin().read()   # drain the pipe first
 if !Term.attach_tty() {
   println(content)                # no terminal to be interactive on
@@ -5251,7 +5251,7 @@ Mouse reporting is opt-in: enable it with `Term.app(..., mouse: true)` (or
 print `Term.mouse_on()` / `Term.mouse_off()` yourself).
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let ev = screen.poll(0.1)
 if ev != nil {
   if ev.kind == "key" && ev.key == "q" { ... }
@@ -5336,7 +5336,7 @@ reserved keys `time`, `level`, and `msg` win over a field of the same name; in
 `text` mode a field with such a name is printed as an ordinary `key=value`.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 Log.info("server started")
 Log.set_level("debug")
 Log.debug("cache miss", {key: "user:42"})
@@ -5767,7 +5767,7 @@ placeholders left to right; an **Object** binds named `:name` (or `@name` /
 `$name`) placeholders by key:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 db.execute("INSERT INTO users VALUES (?, ?)", [1, "Alice"])
 db.query("SELECT * FROM users WHERE id = :id", {id: 1})
 ```
@@ -6057,7 +6057,7 @@ always shows the framebuffer. The previous target is restored on every exit
 path (including a throw), and `draw_to` nests like the call stack it is.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let bgd = Canvas.Sprite.blank(320, 240)
 Canvas.draw_to(bgd, fn () {
   # render the backdrop once…
@@ -6148,7 +6148,7 @@ make glyph shapes depend on the hinting engine's own rounding, and
 browser and headless that every other Canvas primitive does.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let font = Canvas.Font(FS.read("assets/roboto.ttf"))
 Canvas.run(320, 240, fn () {
   Canvas.clear(Canvas.rgba(20, 20, 24))
@@ -6487,7 +6487,7 @@ uploaded it: a node kept past `view.drop()` stays usable as a transform, but
 draws nothing in a later view. `build()` needs an open view to upload into,
 so it refuses with no view at all and the vertices stay for a later one.
 
-`m.load(positions, indices, normals = "", uvs = "", colours = "")` hands over the
+`m.load(positions, indices, normals = "", uvs = "", colours = "", positions_as = "f32")` hands over the
 whole mesh at once as packed little-endian bytes (build them with `String.pack`):
 `positions` and `normals` are `f32` x, y, z per vertex, `uvs` `f32` u, v,
 `colours` `u8` r, g, b, a, and `indices` `u16`, three per triangle. It replaces
@@ -6502,6 +6502,26 @@ mesh reads one shared buffer of those values, which matters to a scene of
 thousands of meshes that are unlit or untextured, since a GL driver can keep
 every buffer in a page of its own (16 KB on macOS). A length that does not fit the
 vertex count is a `ValueError`.
+
+`positions_as: "i16"` takes `positions` as four `i16` per vertex instead: x, y,
+z and a spare one, 8 bytes where three `f32` are 12. They are whole units,
+which the node's `scale` (or `scale3`) turns into its own: a mesh kept about
+its own middle, in tenths of a metre, is `m.scale(0.1)`. `bound_radius()`
+answers in those units. Positions are most of what a scene of many small
+meshes keeps on the GPU, and this keeps a third less of them; the picture is
+the same wherever the positions are on that grid. The spare `i16` keeps a
+vertex a multiple of 4 bytes, the only stride Metal and WebGPU read a buffer
+by. Any other `positions_as` is a `ValueError`.
+
+```culebra
+# doctest: skip — opens a window
+let m = view.add_mesh().scale(0.1)   # tenths of a metre
+m.load(
+  String.pack("i16", [-10, 0, 50, 0, 10, 0, 50, 0, 0, 15, 50, 0]),
+  String.pack("u16", [0, 1, 2]),
+  positions_as: "i16",
+)
+```
 
 A lines node draws straight segments between points in the world — a row of
 lights, an approach path, a debug axis. `l.segment(x0, y0, z0, x1, y1, z1)`
@@ -6580,7 +6600,7 @@ setters, so one reads as a single expression:
 | `mat.fog(on) -> Material` | whether distance fog reaches it (default on; off for a sky dome) |
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let gold = view.add_material().rgb(230, 180, 60).pbr(0.9, 0.3)
 view.add_box(2.0, 2.0, 2.0).material(gold)
 let glass = view.add_material().rgb(200, 220, 255).opacity(90).depth_write(false).casts_shadow(false)
@@ -6601,7 +6621,7 @@ the texture's alpha is how much of the detail a pixel takes — 255 all of it,
 coverage: the surface is as opaque as its opacity, and `cutout` reads that alone.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let ripples = view.texture(Scene.Image.new(64, 64).fill(128, 128, 128).noise(1, 4.0, 60))
 let ground = view.add_material().unlit()
   .texture(tile)                                # alpha 255 on water
@@ -6620,7 +6640,7 @@ it does not crawl as the eye moves, and a supersample of 4 averages all sixteen
 thresholds into each output pixel (2, four of them).
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let near = view.add_material().unlit().distance_fade(5000.0, 4500.0)   # outlines, gone past 5 km
 let far = view.add_material().unlit().distance_fade(4500.0, 5000.0)    # boxes, whole from 5 km
 ```
@@ -6703,7 +6723,7 @@ shadow cascades are made by the first `render_3d()`: a view that draws only
 through `render_to` holds none of them.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let mirror = view.render_target(512, 256)
 let mirror_mat = view.add_material().texture(mirror).unlit().uv(-1.0, 1.0, 1.0, 0.0)
 view.add_box(1.2, 0.4, 0.02).move(0.0, 1.6, 2.0).material(mirror_mat).order(10000)
@@ -6788,7 +6808,7 @@ when the text drawn at its `size` would be.
 The drawing calls are fluent, so a texture is one expression:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let asphalt = Scene.Image.new(256, 256).fill(60, 60, 64).noise(3, 4.0, 90).cellular(24, 40)
 let road = view.add_material().texture(view.texture(asphalt)).pbr(0.0, 0.9)
 ```
@@ -7084,7 +7104,7 @@ routing, static files, streaming and WebSocket over the same worker model.
 Open a datagram socket bound to `host:port` (`port: 0` = ephemeral).
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let sock = Net.udp(9000)
 sock.set_timeout(2000)
 let msg = sock.recv_from()  # {data, host, port}
@@ -7108,7 +7128,7 @@ The numeric addresses `host` resolves to, in resolver order, deduplicated. A
 numeric address resolves to itself; a name that doesn't resolve is a `NetError`.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 inspect(Net.resolve("localhost"))  # => ["127.0.0.1", "::1"]
 ```
 
@@ -8405,7 +8425,7 @@ A front end in that position declares its call edges and asks for the
 closure, between the reads and `number_captures`:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 rs.note_call(caller, callee)   # once per reference, while binding
 rs.close_over_calls()          # then, before number_captures
 ```
@@ -8636,7 +8656,7 @@ is how a truncated or corrupted file is refused when opened rather than read
 from the words with `FST.compile_*`):
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 FS.write("words.fst", FST.compile_set(words))
 let dict = FST.Set.new(FS.read("words.fst"))
 ```
@@ -8906,7 +8926,7 @@ Hand it to the analyzer as its `splitter`. It runs natively, with no call
 back into the program per document.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let seg = Search.segmenter("ja-ud-gsd")
 let idx = Search.Index.new(analyzer: { splitter: seg })
 idx.add("doc-1", "私は東京タワーに行った")
@@ -8978,7 +8998,7 @@ inspect(text.slice(r.position, r.position + r.length))  # => 'outpaces'
 ### Saving and loading
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 idx.save("notes.idx")
 let reopened = Search.Index.load("notes.idx")
 ```
@@ -8994,7 +9014,7 @@ It records how the analyzer that built it was shaped, and `load` refuses an
 analyzer shaped differently:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let idx = Search.Index.new(analyzer: { splitter: Search.segmenter("ja-ud-gsd") })
 idx.add("doc-1", "東京タワーに行った")
 idx.save("notes.idx")
@@ -9022,7 +9042,7 @@ and can still be added to. `readonly: true` skips the expansion and searches
 the compressed structures where they lie:
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let idx = Search.Index.load("notes.idx", readonly: true)
 ```
 
@@ -9192,7 +9212,7 @@ depends on the browser (Safari historically decodes only MP3); natively both
 formats always work.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let bgm = Audio.Music.new(FS.read("music.ogg"))
 bgm.volume(0.6)
 bgm.play()
@@ -9631,7 +9651,7 @@ one warning. The same holds in any run with `CULEBRA_AUDIO` set to `off` or
 | `mic.read(frames = nil) -> Array` | take up to `frames` frames out of the ring (all that are waiting when omitted) as `Float`s in `-1.0..1.0`, stereo interleaved L,R, so `frames * channels` values at most; empty when nothing is waiting; a `frames` that is not a `Long` raises `TypeError` |
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let mic = Audio.Capture.new(44100)
 mic.start()
 loop {
@@ -9921,7 +9941,7 @@ objects, so what it reads depends on the kind:
   The build prints what it embedded (`embedded N file(s) (… bytes) from '…'`).
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let art = Dir.embedded("assets")
 let sheet = Canvas.Sprite.from_png(art.read("sprites.png"))
 let music = art.exists("music.ogg") ? Audio.Music.new(art.read("music.ogg")) : nil
@@ -10024,7 +10044,7 @@ asks for, one step with a provider (what a loop of your own is made of), and a
 request body sent as it is.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let claude = LLM.anthropic()
 IO.println(LLM.ask("Name three prime numbers.", provider: claude, model: "claude-haiku-5-5"))
 ```
@@ -10041,7 +10061,7 @@ prompt. `on_text` streams the answer: it is called with each piece of the
 text as it is written, and the return value is still the whole text.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 LLM.ask("Write a haiku about rain.", provider: LLM.anthropic(), model: "claude-haiku-5-5",
         on_text: |t| IO.print(t))
 ```
@@ -10063,7 +10083,7 @@ the last turn. A reply that paused (`stop` is `"pause"`) is followed by another
 request.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 fn weather(city: String) {
   "{city}: sunny, 18°C"
 }
@@ -10175,7 +10195,7 @@ says is the provider's format, so it goes only as far as the provider does:
 is only if it has a `request(body, headers)` method.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let res = LLM.request({
   model: "claude-haiku-5-5",
   max_tokens: 1000,
@@ -10278,7 +10298,7 @@ the provider each time, and its count is an estimate that can differ a little
 from what a call is billed. The `usage` of a reply is what a call did take.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let claude = LLM.anthropic()
 let history = [{role: "user", content: "Name three prime numbers."}]
 IO.println(LLM.count_tokens(claude, model: "claude-haiku-5-5", messages: history))
@@ -10315,7 +10335,7 @@ otherwise. `timeout` is in seconds. A call names its model: model IDs change and
 differ in price, so there is no default.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let claude = LLM.anthropic()
 let history = [{role: "user", content: "Name three prime numbers."}]
 let reply = LLM.turn(claude, model: "claude-haiku-5-5", messages: history)
@@ -10345,7 +10365,7 @@ the server knows the output ceiling by (OpenAI's own is `max_completion_tokens`)
 names its model.
 
 ```culebra
-# doctest: skip
+# doctest: skip — opens a window
 let server = LLM.openai_compatible(base_url: "http://localhost:8080/v1")
 let reply = LLM.turn(server, model: "any", messages: [{role: "user", content: "Hi"}])
 IO.println(reply.text)

@@ -922,6 +922,52 @@ static void share_absent(const ::Mesh& m, bool normals, bool uvs) {
   rlDisableVertexBuffer();
 }
 
+// A mesh's positions as four i16 a vertex (Node::load's `positions_as`
+// "i16"): x, y, z and a spare, whole units the node's scale turns into its
+// own. The spare keeps a vertex a multiple of 4 bytes, the only stride Metal
+// and WebGPU read a buffer by. Uploaded as raylib's UploadMesh uploads a mesh
+// of f32 positions, attribute by attribute, the position's array aside: it
+// has no way to be told of another type. The attribute is not normalized, so
+// the shader reads each i16 as that many units.
+constexpr int kShortVertexBytes = 8;
+constexpr int kGlShort = 0x1402;   // GL_SHORT: rlgl.h names the byte and the float alone
+// As many ids as UnloadMesh walks in a mesh's vboId, or more (raylib's
+// MAX_MESH_VERTEX_BUFFERS, private to rmodels.c: 9, or 7 without GPU
+// skinning).
+constexpr int kMeshBufferIds = 16;
+static void upload_short(::Mesh& m, const void* positions) {
+  assert(m.vaoId == 0 && m.vboId == nullptr && m.vertexCount > 0);
+  m.vboId = static_cast<unsigned int*>(MemAlloc(kMeshBufferIds * sizeof(unsigned int)));
+  m.vaoId = rlLoadVertexArray();
+  rlEnableVertexArray(m.vaoId);
+  auto array = [&m](int loc, const void* data, int bytes, int comps, int type, bool normalized, int stride) {
+    m.vboId[loc] = rlLoadVertexBuffer(data, bytes, false);
+    rlSetVertexAttribute(loc, comps, type, normalized, stride, 0);
+    rlEnableVertexAttribute(loc);
+  };
+  // (a default is the context's, not the array object's: set where the
+  // attribute has no array, as UploadMesh sets it)
+  auto absent = [](int loc, std::initializer_list<float> value, int type) {
+    rlSetVertexAttributeDefault(loc, value.begin(), type, (int)value.size());
+    rlDisableVertexAttribute(loc);
+  };
+  const int n = m.vertexCount;
+  array(RL_DEFAULT_SHADER_ATTRIB_LOCATION_POSITION, positions, n * kShortVertexBytes, 3, kGlShort, false,
+        kShortVertexBytes);
+  if (m.texcoords) array(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD, m.texcoords, n * 8, 2, RL_FLOAT, false, 0);
+  else absent(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD, {0.0f, 0.0f}, SHADER_ATTRIB_VEC2);
+  if (m.normals) array(RL_DEFAULT_SHADER_ATTRIB_LOCATION_NORMAL, m.normals, n * 12, 3, RL_FLOAT, false, 0);
+  else absent(RL_DEFAULT_SHADER_ATTRIB_LOCATION_NORMAL, {0.0f, 0.0f, 1.0f}, SHADER_ATTRIB_VEC3);
+  if (m.colors) array(RL_DEFAULT_SHADER_ATTRIB_LOCATION_COLOR, m.colors, n * 4, 4, RL_UNSIGNED_BYTE, true, 0);
+  else absent(RL_DEFAULT_SHADER_ATTRIB_LOCATION_COLOR, {1.0f, 1.0f, 1.0f, 1.0f}, SHADER_ATTRIB_VEC4);
+  absent(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TANGENT, {1.0f, 0.0f, 0.0f, 1.0f}, SHADER_ATTRIB_VEC4);
+  absent(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD2, {0.0f, 0.0f}, SHADER_ATTRIB_VEC2);
+  if (m.indices)
+    m.vboId[RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES] =
+        rlLoadVertexBufferElement(m.indices, m.triangleCount * 3 * (int)sizeof(unsigned short), false);
+  rlDisableVertexArray();
+}
+
 // GPU-upload an Image as a repeat-wrapped texture, consuming it. Mipmapped
 // trilinear for tiled materials; plain bilinear for baked canvas drawings.
 // Mipmaps, filter and wrap for a freshly loaded texture. The filter follows
@@ -1648,20 +1694,30 @@ class Node : public std::enable_shared_from_this<Node> {
   // The whole mesh from packed little-endian bytes (String.pack): positions and
   // normals f32 xyz, uvs f32 uv, colours u8 rgba, indices u16, three a triangle.
   // An empty normals / uvs / colours is the absent one: up-facing normals, zero
-  // UVs, white. A mesh build() would take goes to the GPU from the caller's
-  // bytes, none of them copied on the way. One it would refuse replaces the
-  // pushed arrays instead, and build() refuses it there as it does a pushed
-  // one.
+  // UVs, white. `positions_as` "i16" takes the positions as four i16 a vertex
+  // instead (x, y, z and a spare), two thirds of the bytes, in whole units the
+  // node's scale turns into its own (upload_short). A mesh build() would take
+  // goes to the GPU from the caller's bytes, none of them copied on the way.
+  // One it would refuse replaces the pushed arrays instead (i16 positions as
+  // the f32 of the same units), and build() refuses it there as it does a
+  // pushed one.
   Node& load(std::string_view positions, std::string_view indices,
-             std::string_view normals, std::string_view uvs, std::string_view colours) {
+             std::string_view normals, std::string_view uvs, std::string_view colours,
+             std::string_view positions_as) {
     static_assert(std::endian::native == std::endian::little, "load() reads little-endian bytes");
     auto refuse = [](const char* what, size_t got, size_t unit, const char* of) {
       throw culebra::CulebraError("ValueError",
           culebra::format("node.load: {} is {} bytes, expected {} per {}", what, got, unit, of), 0, 0);
     };
-    if (positions.size() % 12) refuse("positions", positions.size(), 12, "vertex (3 x f32)");
+    const bool shorts = positions_as == "i16";
+    if (!shorts && positions_as != "f32")
+      throw culebra::CulebraError("ValueError",
+          culebra::format("node.load: positions_as is '{}', expected 'f32' or 'i16'", positions_as), 0, 0);
+    const size_t stride = shorts ? kShortVertexBytes : 12;
+    if (positions.size() % stride)
+      refuse("positions", positions.size(), stride, shorts ? "vertex (4 x i16)" : "vertex (3 x f32)");
     if (indices.size() % 6) refuse("indices", indices.size(), 6, "triangle (3 x u16)");
-    size_t n = positions.size() / 12;
+    size_t n = positions.size() / stride;
     if (!normals.empty() && normals.size() != n * 12) refuse("normals", normals.size(), 12, "vertex (3 x f32)");
     if (!uvs.empty() && uvs.size() != n * 8) refuse("uvs", uvs.size(), 8, "vertex (2 x f32)");
     if (!colours.empty() && colours.size() != n * 4) refuse("colours", colours.size(), 4, "vertex (rgba u8)");
@@ -1673,18 +1729,30 @@ class Node : public std::enable_shared_from_this<Node> {
       ::Mesh m{};
       m.vertexCount = (int)n;
       m.triangleCount = (int)(indices.size() / 6);
-      m.vertices = reinterpret_cast<float*>(at(positions));
       if (!normals.empty()) m.normals = reinterpret_cast<float*>(at(normals));
       if (!uvs.empty()) m.texcoords = reinterpret_cast<float*>(at(uvs));
       if (!colours.empty()) m.colors = reinterpret_cast<unsigned char*>(at(colours));   // else raylib feeds white
       m.indices = reinterpret_cast<unsigned short*>(at(indices));
-      UploadMesh(&m, false);
+      if (shorts) {
+        upload_short(m, positions.data());
+      } else {
+        m.vertices = reinterpret_cast<float*>(at(positions));
+        UploadMesh(&m, false);
+      }
       share_absent(m, normals.empty(), uvs.empty());
-      adopt(m);
+      adopt(m, radius_of(positions.data(), n, shorts));
       clear_pushed();
       return *this;
     }
-    mv.resize(n * 3); std::memcpy(mv.data(), positions.data(), positions.size());
+    mv.resize(n * 3);
+    if (shorts) {
+      for (size_t i = 0; i < n; i++) {
+        int16_t p[3]; std::memcpy(p, positions.data() + stride * i, sizeof p);
+        for (int k = 0; k < 3; k++) mv[3 * i + k] = p[k];
+      }
+    } else {
+      std::memcpy(mv.data(), positions.data(), positions.size());
+    }
     // An absent normals / uvs leaves its array empty, and build() points the
     // mesh at the context's shared up-facing normals / zero UVs (share_absent)
     // instead of uploading a buffer of those same values for each mesh.
@@ -1750,7 +1818,7 @@ class Node : public std::enable_shared_from_this<Node> {
     m.indices = idx.data();
     UploadMesh(&m, false);
     share_absent(m, mn.empty(), mt.empty());
-    adopt(m);
+    adopt(m, radius_of(reinterpret_cast<const char*>(mv.data()), mv.size() / 3, false));
     clear_pushed();
     return *this;
   }
@@ -1772,11 +1840,18 @@ class Node : public std::enable_shared_from_this<Node> {
     }
     return true;
   }
-  // The farthest of `count` packed f32 xyz from the origin, for culling.
-  static float radius_of(const char* xyz, size_t count) {
+  // The farthest of `count` packed positions from the origin, for culling:
+  // f32 xyz, or with `shorts` four i16 a vertex (load()), in their units.
+  static float radius_of(const char* xyz, size_t count, bool shorts) {
     float r2 = 0;
     for (size_t i = 0; i < count; i++) {
-      float p[3]; std::memcpy(p, xyz + 12 * i, 12);
+      float p[3];
+      if (shorts) {
+        int16_t s[3]; std::memcpy(s, xyz + kShortVertexBytes * i, sizeof s);
+        for (int k = 0; k < 3; k++) p[k] = s[k];
+      } else {
+        std::memcpy(p, xyz + 12 * i, 12);
+      }
       r2 = std::max(r2, p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
     }
     return std::sqrt(r2);
@@ -1810,7 +1885,7 @@ class Node : public std::enable_shared_from_this<Node> {
     m.texcoords = uv.data();
     m.colors = rgba.data();
     UploadMesh(&m, false);
-    adopt(m);
+    adopt(m, radius_of(reinterpret_cast<const char*>(pos.data()), pos.size() / 3, false));
     std::vector<float>().swap(lv);
     std::vector<unsigned char>().swap(lc);
     return *this;
@@ -1983,14 +2058,13 @@ class Node : public std::enable_shared_from_this<Node> {
   }
 
   // Take a just-uploaded mesh as this node's, replacing an earlier upload,
-  // bounded by the farthest of the xyz it was uploaded from, which it still
-  // points at. raylib's pointers into those arrays are then cleared: the
+  // bounded by `radius`, the farthest of the positions it was uploaded from
+  // (radius_of). raylib's pointers into the caller's arrays are cleared: the
   // data was never raylib's to free (unload_mesh). The
   // indices live in the VAO's element buffer, and GL 3.3's DrawMesh reads
   // `indices` only as whether to draw by them, so an indexed mesh points at
   // kIndexed instead of keeping a copy.
-  void adopt(::Mesh m) {
-    float radius = radius_of(reinterpret_cast<const char*>(m.vertices), (size_t)m.vertexCount);
+  void adopt(::Mesh m, float radius) {
     m.vertices = nullptr;
     m.normals = nullptr;
     m.texcoords = nullptr;
@@ -3525,7 +3599,7 @@ const bool registered = [] {
       .borrowed_method<&gfx::Node::set_vertex_color>("color", {"r", "g", "b"})
       .borrowed_method<&gfx::Node::tri>("tri", {"a", "b", "c"})
       .borrowed_method<&gfx::Node::segment>("segment", {"x0", "y0", "z0", "x1", "y1", "z1"})
-      .borrowed_method<&gfx::Node::load>("load", {"positions", "indices", {"normals", ""}, {"uvs", ""}, {"colours", ""}})
+      .borrowed_method<&gfx::Node::load>("load", {"positions", "indices", {"normals", ""}, {"uvs", ""}, {"colours", ""}, {"positions_as", "f32"}})
       .borrowed_method<&gfx::Node::build>("build")
       .method<&gfx::Node::child>("add_node")
       .method<&gfx::Node::add_box>("add_box", {"w", "h", "d"})

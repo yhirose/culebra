@@ -6268,7 +6268,7 @@ ny, nz)`（または`vertex_uv(…, u, v)`）が頂点、`m.tri(a, b, c)`が頂�
 使えますが、後続のviewでは何も描きません。`build()`はアップロード先のviewが開いて
 いることを要求するので、viewが無ければ拒否し、頂点は後のviewのために残ります。
 
-`m.load(positions, indices, normals = "", uvs = "", colours = "")`は、メッシュ全体を
+`m.load(positions, indices, normals = "", uvs = "", colours = "", positions_as = "f32")`は、メッシュ全体を
 パックしたリトルエンディアンのバイト列でまとめて渡します（`String.pack`で作れます）。
 `positions`と`normals`は頂点ごとに`f32`のx, y, z、`uvs`は`f32`のu, v、`colours`は
 `u8`のr, g, b, a、`indices`は`u16`で3つが1三角形です。`vertex`と`tri`で積んだものは
@@ -6280,6 +6280,24 @@ Stringからそのまま、途中で写さずにGPUへ送ります。`normals`�
 省いたメッシュは、そのバッファを送らず、同じ値を持つ1つの共有のバッファを読みます。GLの
 ドライバはバッファごとに1ページ（macOSで16 KB）を取ることがあるので、光を当てない、または
 テクスチャを貼らないメッシュが何千もある場面で効きます。頂点の数に合わない長さは`ValueError`です。
+
+`positions_as: "i16"`を付けると、`positions`を頂点ごとに4つの`i16`として読みます。x, y, zと
+空きの1つで8バイト、`f32`の3つなら12バイトです。値は整数の単位で、ノードの`scale`（または
+`scale3`）がノードの単位に直します。自分の中心のまわりに0.1 m単位で持つメッシュなら
+`m.scale(0.1)`です。`bound_radius()`はその単位で答えます。小さなメッシュの多い場面でGPUが
+持つ量の大半は位置で、これで位置が3分の1減ります。位置がその格子に乗っているかぎり、
+絵は同じです。空きの`i16`は、頂点を4バイトの倍数に保つためのものです（MetalとWebGPUが
+バッファを読める歩幅は4バイトの倍数だけです）。ほかの`positions_as`は`ValueError`です。
+
+```culebra
+# doctest: skip — ウィンドウを開く
+let m = view.add_mesh().scale(0.1)   # 0.1 m単位
+m.load(
+  String.pack("i16", [-10, 0, 50, 0, 10, 0, 50, 0, 0, 15, 50, 0]),
+  String.pack("u16", [0, 1, 2]),
+  positions_as: "i16",
+)
+```
 
 線のノードは、世界の中の点と点を結ぶまっすぐな線分を描きます（灯火の列、進入経路、
 デバッグ用の軸）。`l.segment(x0, y0, z0, x1, y1, z1)`が線分を1本足し、`l.color(r, g, b)`は

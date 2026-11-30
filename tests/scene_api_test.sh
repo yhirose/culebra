@@ -1035,7 +1035,8 @@ println("rect {rect.width()}x{rect.height()}")
 EOF2
 
 # node.load: one quad pushed vertex by vertex and the same quad handed over as
-# packed bytes draw the same frame; a bad length or index is refused; and a
+# packed bytes draw the same frame, its positions f32 or four i16 a vertex in
+# units the node's scale turns back; a bad length or index is refused; and a
 # million vertices go up in well under a second (16 nodes of 65535).
 cat > scene_mload.cul <<'EOF2'
 let view = Scene.View.new(160, 120, "scene mload")
@@ -1075,6 +1076,21 @@ let b = shot("mload_b.png")
 println("vertices {loaded.vertex_count()}")
 println("bound {loaded.bound_radius():.4f}, pushed {pushed.bound_radius():.4f}")
 println("same frame: {a == b}")
+# The positions as four i16 a vertex (x, y, z and a spare), sixty-fourths of
+# a unit the node's scale turns back (a power of two, so the same floats):
+# the same frame, the bound in those sixty-fourths.
+mut q = []
+for i in 0..4 {
+  for k in 0..3 { q.push(to_long(pos[3 * i + k] * 64)) }
+  q.push(0)
+}
+let shorts = String.pack("i16", q)
+loaded.hide()
+let quant = view.add_mesh().material(mat).scale(1.0 / 64)
+quant.load(shorts, String.pack("u16", idx), String.pack("f32", nrm), String.pack("f32", uvs), packed_cols, "i16")
+println("i16 positions: same frame {shot("mload_q.png") == a}, vertices {quant.vertex_count()}, bound {quant.bound_radius():.1f}")
+quant.hide()
+loaded.show()
 let bare = view.add_mesh().material(view.add_material().rgb(255, 0, 0).unlit())
 bare.load(String.pack("f32", pos), String.pack("u16", idx))
 loaded.hide()
@@ -1102,6 +1118,10 @@ half.load(String.pack("f32", pos), String.pack("u16", idx), "", zero)
 let h = shot("mload_h.png")
 println("left out reads up and zero: {g != empty && l == g && h == g}")
 half.hide()
+let left_q = view.add_mesh().material(lit).scale(1.0 / 64)
+left_q.load(shorts, String.pack("u16", idx), positions_as: "i16")
+println("i16 with them left out: {shot("mload_lq.png") == g}")
+left_q.hide()
 bare.show()
 fn err(f) {
   try {
@@ -1121,6 +1141,12 @@ println(err(fn () { n.load(P, short_i) }))
 println(err(fn () { n.load(P, I, short_p) }))
 println(err(fn () { n.load(P, I, "", P) }))
 println(err(fn () { n.load(P, I, "", "", P) }))
+println(err(fn () { n.load(short_p, I, positions_as: "i16") }))
+println(err(fn () { n.load(P, I, positions_as: "u16") }))
+# refused, i16 positions stay as the f32 of the same units
+let kept = view.add_mesh()
+kept.load(shorts, String.pack("u16", [0, 1, 9]), positions_as: "i16")
+println("a refused i16 load keeps its vertices: {kept.vertex_count()}, drawing nothing: {shot("mload_k.png") == c}")
 n.load(P, String.pack("u16", [0, 1, 9]))
 println("index past the vertices draws nothing: {shot("mload_d.png") == c}")
 # the refused load keeps its vertices, its normals and uvs left out: vertices
@@ -2152,6 +2178,10 @@ run_pair tmips "size 64.0x64.0" "near is level 0: true" "far is a given level: t
   "TypeError: view.texture_mips: levels[1] is Long, not a Scene.Image" "rect 4.0x2.0"
 echo "OK: texture_mips samples the levels it is given, mip_bias levels coarser"
 run_pair mload "vertices 4" "bound 5.1962, pushed 5.1962" "same frame: true" "drawn: true" "left out reads up and zero: true" \
+  "i16 positions: same frame true, vertices 4, bound 332.6" "i16 with them left out: true" \
+  "a refused i16 load keeps its vertices: 4, drawing nothing: true" \
+  "ValueError: node.load: positions is 11 bytes, expected 8 per vertex (4 x i16)" \
+  "ValueError: node.load: positions_as is 'u16', expected 'f32' or 'i16'" \
   "index past the vertices draws nothing: true" "pushed after a refused load: 10" \
   "ValueError: node.load: positions is 11 bytes, expected 12 per vertex (3 x f32)" \
   "ValueError: node.load: indices is 5 bytes, expected 6 per triangle (3 x u16)" \

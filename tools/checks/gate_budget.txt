@@ -502,7 +502,9 @@ ctest.entries 46
 # IndexError of a part not all in it).
 # 1276 since the Sys.memory_footprint example (en and ja), a block that
 # runs.
-docs.blocks 1276
+# 1278 since the mesh loaded with i16 positions (node.load's positions_as,
+# en and ja; skipped, it needs a window).
+docs.blocks 1278
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130
