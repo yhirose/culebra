@@ -1156,6 +1156,33 @@ fn err(f) {
     "{e.kind}: {e.message}"
   }
 }
+# load_colours: the colours alone again draws what a whole load with them
+# draws, on a mesh that had colours, one that had none, and i16 positions.
+bare.hide()
+let white = String.pack("u8", [255, 255, 255, 255,  255, 255, 255, 255,  255, 255, 255, 255,  255, 255, 255, 255])
+loaded.show()
+loaded.load_colours(white)
+let w = shot("mload_cw.png")
+loaded.load_colours(packed_cols)
+println("recoloured: {w != a && shot("mload_cr.png") == a}, vertices {loaded.vertex_count()}")
+loaded.hide()
+let plain = view.add_mesh().material(mat)
+plain.load(String.pack("f32", pos), String.pack("u16", idx), String.pack("f32", nrm), String.pack("f32", uvs))
+let before = shot("mload_pw.png")
+plain.load_colours(packed_cols)
+println("colours onto a mesh without: {before == w && shot("mload_pc.png") == a}")
+plain.hide()
+quant.show()
+quant.load_colours(white)
+let qw = shot("mload_qw.png")
+quant.load_colours(packed_cols)
+println("recoloured i16: {qw == w && shot("mload_qc.png") == a}")
+quant.hide()
+bare.show()
+println(err(fn () { loaded.load_colours(String.pack("u8", [1, 2, 3])) }))
+println(err(fn () { view.add_mesh().load_colours(white) }))
+println(err(fn () { view.add_box(1.0, 1.0, 1.0).hide().load_colours(white) }))
+println(err(fn () { view.add_lines().load_colours(white) }))
 let P = String.pack("f32", pos)
 let short_p = String.pack("u8", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 let short_i = String.pack("u8", [1, 2, 3, 4, 5])
@@ -2398,8 +2425,11 @@ run_pair mload "vertices 4" "bound 5.1962, pushed 5.1962" "same frame: true" "dr
   "ValueError: node.load: normals is 11 bytes, expected 12 per vertex (3 x f32)" \
   "ValueError: node.load: uvs is 48 bytes, expected 8 per vertex (2 x f32)" \
   "ValueError: node.load: colours is 48 bytes, expected 4 per vertex (rgba u8)" \
-  "a million vertices load fast: true"
-echo "OK: node.load draws what vertex_uv pushes and refuses bad bytes"
+  "a million vertices load fast: true" \
+  "recoloured: true, vertices 4" "colours onto a mesh without: true" "recoloured i16: true" \
+  "ValueError: node.load_colours: colours is 3 bytes, expected 16 (rgba u8 for 4 vertices)" \
+  "ValueError: node.load_colours: the node has no uploaded mesh"
+echo "OK: node.load draws what vertex_uv pushes, load_colours recolours it, and bad bytes are refused"
 run_pair hfog "clear without fog: true" "down stays clear: true level hazes: true" \
   "bad arguments keep the fog: true" "falloff 0 is uniform: true" "fog() takes over: true"
 echo "OK: height_fog clears a view from above and hazes a far level one"

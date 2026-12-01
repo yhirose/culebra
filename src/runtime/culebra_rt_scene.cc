@@ -1834,6 +1834,31 @@ class Node : public std::enable_shared_from_this<Node> {
     }
     return build();
   }
+  // An uploaded mesh's vertex colours again, u8 rgba a vertex as load() takes
+  // them: the positions, indices and the rest stay on the GPU as they are. A
+  // mesh uploaded without colours gets its colour array here.
+  Node& load_colours(std::string_view colours) {
+    if (shape != Shape::Mesh || !mesh_live() || !IsWindowReady())
+      throw culebra::CulebraError("ValueError", "node.load_colours: the node has no uploaded mesh", 0, 0);
+    const size_t bytes = (size_t)mesh_.vertexCount * 4;
+    if (colours.size() != bytes)
+      throw culebra::CulebraError("ValueError",
+          culebra::format("node.load_colours: colours is {} bytes, expected {} (rgba u8 for {} vertices)",
+                          colours.size(), bytes, mesh_.vertexCount), 0, 0);
+    constexpr int loc = RL_DEFAULT_SHADER_ATTRIB_LOCATION_COLOR;
+    if (mesh_.vboId[loc] != 0) {
+      rlUpdateVertexBuffer(mesh_.vboId[loc], colours.data(), (int)bytes, 0);
+    } else {
+      assert(mesh_.vaoId != 0);   // GL33: DrawMesh draws a mesh through its VAO
+      rlEnableVertexArray(mesh_.vaoId);
+      mesh_.vboId[loc] = rlLoadVertexBuffer(colours.data(), (int)bytes, false);
+      rlSetVertexAttribute(loc, 4, RL_UNSIGNED_BYTE, true, 0, 0);
+      rlEnableVertexAttribute(loc);
+      rlDisableVertexArray();
+    }
+    rlDisableVertexBuffer();
+    return *this;
+  }
   Node& build() {
     // nothing pushed → no-op (no GL upload)
     if (shape == Shape::Lines ? lv.empty() : mv.empty() || mi.empty()) return *this;
@@ -3652,6 +3677,7 @@ const bool registered = [] {
       .borrowed_method<&gfx::Node::tri>("tri", {"a", "b", "c"})
       .borrowed_method<&gfx::Node::segment>("segment", {"x0", "y0", "z0", "x1", "y1", "z1"})
       .borrowed_method<&gfx::Node::load>("load", {"positions", "indices", {"normals", ""}, {"uvs", ""}, {"colours", ""}, {"positions_as", "f32"}})
+      .borrowed_method<&gfx::Node::load_colours>("load_colours", {"colours"})
       .borrowed_method<&gfx::Node::build>("build")
       .method<&gfx::Node::child>("add_node")
       .method<&gfx::Node::add_box>("add_box", {"w", "h", "d"})

@@ -6542,6 +6542,14 @@ m.load(
 )
 ```
 
+`m.load_colours(colours)` replaces an uploaded mesh's vertex colours alone, the
+same bytes `load` takes as `colours`: the positions, indices and the rest stay
+on the GPU, so a mesh whose faces are coloured again each frame (lit by the
+program as it turns) sends 4 bytes a vertex. A mesh uploaded without colours
+takes them too. A length that does not fit the vertex count, or a node with no
+uploaded mesh (nothing uploaded yet, a primitive, a lines node), is a
+`ValueError`.
+
 A lines node draws straight segments between points in the world — a row of
 lights, an approach path, a debug axis. `l.segment(x0, y0, z0, x1, y1, z1)`
 adds one, `l.color(r, g, b)` sets the colour of the segments added after it
