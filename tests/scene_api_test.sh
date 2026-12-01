@@ -1180,9 +1180,13 @@ println("recoloured i16: {qw == w && shot("mload_qc.png") == a}")
 quant.hide()
 bare.show()
 println(err(fn () { loaded.load_colours(String.pack("u8", [1, 2, 3])) }))
-println(err(fn () { view.add_mesh().load_colours(white) }))
-println(err(fn () { view.add_box(1.0, 1.0, 1.0).hide().load_colours(white) }))
-println(err(fn () { view.add_lines().load_colours(white) }))
+println("nothing uploaded: {err(fn () { view.add_mesh().load_colours(white) })}")
+println("a box: {err(fn () { view.add_box(1.0, 1.0, 1.0).hide().load_colours(white) })}")
+# built: it has an uploaded mesh of its own (six vertices a segment)
+let lines = view.add_lines()
+lines.segment(0.0, 0.0, 0.0, 1.0, 0.0, 0.0).build()
+lines.hide()
+println("built lines: {err(fn () { lines.load_colours(String.pack("u8", iota(24).map(|_| 255))) })}")
 let P = String.pack("f32", pos)
 let short_p = String.pack("u8", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 let short_i = String.pack("u8", [1, 2, 3, 4, 5])
@@ -1223,6 +1227,10 @@ let t0 = Time.now()
 for k in 0..16 { view.add_mesh().load(big_p, big_i) }
 let fast = Time.now() - t0 < Time.seconds(1)
 println("a million vertices load fast: {fast}")
+# a mesh of a dropped view: its buffer names may be another's in the next
+view.drop()
+let again = Scene.View.new(160, 120, "scene mload again")
+println("a dropped view's mesh: {err(fn () { loaded.load_colours(white) })}")
 EOF2
 
 # height_fog: a magenta slab seen through white fog. The green channel is the
@@ -2428,7 +2436,10 @@ run_pair mload "vertices 4" "bound 5.1962, pushed 5.1962" "same frame: true" "dr
   "a million vertices load fast: true" \
   "recoloured: true, vertices 4" "colours onto a mesh without: true" "recoloured i16: true" \
   "ValueError: node.load_colours: colours is 3 bytes, expected 16 (rgba u8 for 4 vertices)" \
-  "ValueError: node.load_colours: the node has no uploaded mesh"
+  "nothing uploaded: ValueError: node.load_colours: the node has no uploaded mesh" \
+  "a box: ValueError: node.load_colours: the node has no uploaded mesh" \
+  "built lines: ValueError: node.load_colours: the node has no uploaded mesh" \
+  "a dropped view's mesh: ValueError: node.load_colours: the node has no uploaded mesh"
 echo "OK: node.load draws what vertex_uv pushes, load_colours recolours it, and bad bytes are refused"
 run_pair hfog "clear without fog: true" "down stays clear: true level hazes: true" \
   "bad arguments keep the fog: true" "falloff 0 is uniform: true" "fog() takes over: true"
