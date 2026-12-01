@@ -67,6 +67,7 @@ SKILL.mdの原則と手順をculebraに当てはめるための事実。今のma
 - **`gh run watch`は、GitHubのAPIのHTTP 502の1回で落ちる**（2026-11-30に2回）。落ちたら、`gh run view <id> --json status -q .status`を1分おきに見て、失敗した回は読み飛ばすループで待ち直す。
 - **runの途中で、終わったジョブのログを読む**：`gh api --allow-escape-sequences repos/yhirose/culebra/actions/jobs/<ジョブのid>/logs`（`gh run view --log`は、runが完了するまで出ない）。ジョブのidは`gh run view <id> --json jobs`。落ちたジョブが外の障害（下）かどうかを、ほかのジョブの終わりを待たずに確かめられる。
 - **release-diffは、ci/の前に手元で回せる**：`gh release download <最新のタグ> --pattern culebra-macos-arm64.tar.gz`で比べる相手を取り、`RELEASE_DIFF_WORK=<scratch> tools/difftest/release_diff.sh <展開したculebra> ./build-dev/culebra`（build-devで足りる）。許可リストを直した後は、`tools/difftest/release_diff.py --baseline <WORK>/out_baseline.txt --head <WORK>/out_head.txt --allow tools/difftest/release_diff_allow.txt --cases <件数>`だけを回し直せばよい。挙動を変える変更で、許可リストに載せる変化を先に知りたいときに使う。
+- **leak-fuzzも、ci/の前に手元で回せる**：`tools/difftest/leak.sh ./build-dev/culebra`（サンドボックスの外。64秒、2026-12-01）。基準表（`tools/difftest/leak_baseline.txt`）と`release_diff_allow.txt`は、ケースのソース文字列がキー。`tools/difftest/gen.cul`の中の名前や文字列を変える変更（APIや予約名の改名）は、同じ循環が「NEW RC leak」として`test-ubuntu (ci-diff)`で落ちるので、ci/の前にこれを回す。改名で外れただけなら（同じケースが新しい文字列で出ている）、基準表のラベルを直す。件数が増えていたら本物のリーク。
 - **外のサービスの障害でCIが落ちたとき**（例：`Install just`が、GitHubのリリース配布の504で8分間失敗した）：ログで原因を確かめ、ジョブの中身が一度も走っていなければ、`gh run rerun <id> --failed`で、失敗したジョブだけを再実行する（約10分）。
 
 ## 5. CIと着地の決まり
