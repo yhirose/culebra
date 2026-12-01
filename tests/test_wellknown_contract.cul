@@ -20,7 +20,9 @@ let r1 = try {
 assert_eq(r1.kind, 'DropContractError')
 assert_eq(
   r1.message,
-  "type error: 'drop' must be a Function taking no arguments.",
+  "type error: 'drop' must be a Function taking no arguments: the runtime " +
+    'calls it when the object is released. Give a function that takes ' +
+    'arguments another name.',
 )
 
 let r1b = try {
@@ -288,7 +290,8 @@ let r7 = try {
 assert_eq(r7.kind, 'DropContractError')
 assert_eq(
   r7.message,
-  "type error: 'next' must be a Function taking no arguments.",
+  "type error: 'next' must be a Function taking no arguments: a `for` calls " +
+    'it for each element. Give a function that takes arguments another name.',
 )
 
 # a rest param is a param: this mirrors the interp's `params->empty()`

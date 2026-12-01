@@ -5624,6 +5624,11 @@ and trait default implementations, which reach every conforming
 instance and are checked where the `trait` is declared. A body-less
 trait method only states a requirement, so it binds nothing and is not
 checked.
+The error says what the runtime does with the name, and points at what
+breaks the contract: the method's name in a class or a trait, the key in
+an object literal, the assignment for `o.name = f`. `culebra lint`
+reports the class, trait and object-literal cases ahead of the run, as a
+warning.
 When the target slot is immutable, `ImmutableError` wins over the
 contract check, and a failed check leaves the old value in place.
 `static` members are a namespace, not part of the instance protocol:
@@ -6159,9 +6164,23 @@ raising, the same as a drained generator. Since `nil` is also a
 perfectly good element, check `has_next()` to tell the two apart.
 
 **Contract, enforced at property assignment**: binding `iter`,
-`has_next` or `next` to a function that takes arguments raises
-`DropContractError: type error: '<name>' must be a Function taking no
-arguments.` at the assignment site (mirrors the `drop` contract — §17).
+`has_next` or `next` to a function that takes arguments raises a
+`DropContractError` where the name is bound: at the method's name in a
+class or a trait, at the key in an object literal, at the assignment for
+`o.name = f` (mirrors the `drop` contract — §17). The message says
+what the runtime does with the name (for `next`, that a `for` calls it
+for each element). The names are the protocol's, so a method that takes
+arguments needs another one:
+
+```culebra
+# !! DropContractError: type error: 'next' must be a Function taking no arguments
+class Machine {
+  next(state) {
+    state
+  }
+}
+```
+
 A value that is not a `Function` is data and binds like any property; it
 is never a protocol member, so an `Object` that merely has a `next` key
 is not an iterator, and one whose `iter` key holds data is walked by its

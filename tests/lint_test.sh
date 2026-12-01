@@ -814,6 +814,63 @@ expect_lint_clean "sink"            'fn f() { let _ = 1; 2 }'
 # check can't meet the zero-false-positive bar.
 expect_lint_clean "unused param"    'fn f(x) { 1 }'
 
+# --- a function with parameters under a name the runtime calls with none ---
+# The declaration raises DropContractError when it runs; lint says so ahead of
+# the run, at the member, without refusing the load (the raise is catchable).
+expect_lint_warns "wk class method" 'class Machine {
+  next(state) { state }
+}
+Machine' "l.cul:2:3: warning: 'next' must be a Function taking no arguments: a \`for\` calls it for each element."
+expect_lint_warns "wk drop method" 'class Basket {
+  drop(item) { item }
+}
+Basket' "l.cul:2:3: warning: 'drop' must be a Function taking no arguments: the runtime calls it when the object is released. Give a function that takes arguments another name. (DropContractError when it runs)"
+expect_lint_warns "wk overload arm" 'class Pool {
+  drop() { nil }
+  drop(conn) { conn }
+}
+Pool' "l.cul:3:3: warning: 'drop' must be"
+# An overload set no arm of which takes a parameter is a dispatcher all the
+# same: the compiler refuses its second arm, and lint reads the same rule.
+expect_lint_warns "wk overload of rest" 'class It {
+  next() { 1 }
+  next(*rest) { 2 }
+}
+It' "l.cul:3:3: warning: 'next' must be"
+expect_lint_warns "wk literal key" 'fn f() { {name: 1, next: fn (req) { req }} }
+f' "l.cul:1:20: warning: 'next' must be"
+expect_lint_warns "wk lambda value" 'fn f() { {iter: |x| x} }
+f' "l.cul:1:11: warning: 'iter' must be"
+expect_lint_warns "wk trait default" 'trait Stepper {
+  tag() -> Long
+  has_next(by) { by }
+}' "l.cul:3:3: warning: 'has_next' must be"
+# Sound-negatives: what the contract accepts, and names it does not cover.
+expect_lint_clean "wk zero-arg method" 'class It {
+  iter() { self }
+  has_next() { false }
+  next() { nil }
+  drop() { nil }
+}
+It'
+expect_lint_clean "wk rest-only method" 'class It {
+  next(*rest) { rest }
+}
+It'
+expect_lint_clean "wk static member" 'class Pool {
+  static drop(conn) { conn }
+}
+Pool'
+expect_lint_clean "wk data key" 'fn f() { {next: "/page/2", drop: false} }
+f'
+expect_lint_clean "wk trait requirement" 'trait Stepper {
+  next(by)
+}'
+expect_lint_clean "wk lookalike name" 'class Machine {
+  next_state(s) { s }
+}
+Machine'
+
 # --- unused top-level bindings (imports + top-level let/mut) ---
 expect_lint_warns "unused toplevel let" 'let g = 1'   "unused top-level binding 'g'"
 expect_lint_warns "unused toplevel mut" 'mut g = 1'   "unused top-level binding 'g'"

@@ -5470,6 +5470,15 @@ fn __is_protocol_key(pk) {
   pk == 'drop' || pk == 'iter' || pk == 'has_next' || pk == 'next'
 }
 
+# What the runtime does with a well-known key, as culebra's error says it
+# (\q is the backtick).
+fn __contract_use(key) {
+  if key == 'drop' { return 'the runtime calls it when the object is released' }
+  if key == 'iter' { return "a \qfor\q calls it for the iterator it walks" }
+  if key == 'has_next' { return "a \qfor\q calls it before each element" }
+  "a \qfor\q calls it for each element"
+}
+
 fn __bind_contract(o, key, f, line, col) {
   # a value that is not a function is data that happens to use the name:
   # never a protocol member (__has_proto asks for the function)
@@ -5481,8 +5490,9 @@ fn __bind_contract(o, key, f, line, col) {
     }
   }
   if !ok {
+    let why = __contract_use(key) + '. Give a function that takes arguments another name.'
     __raise('DropContractError',
-            "type error: '" + key + "' must be a Function taking no arguments.", line, col)
+            "type error: '" + key + "' must be a Function taking no arguments: " + why, line, col)
   }
   if key == 'drop' { __arm_drop(o, f) }
   nil

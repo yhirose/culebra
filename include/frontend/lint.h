@@ -1622,6 +1622,60 @@ inline void analyze_module(const peg::Ast& ast, std::vector<Diagnostic>& diags) 
 
 }  // namespace idiom
 
+// A function with parameters under a name the runtime calls with none (`drop`,
+// `iter`, `has_next`, `next`): it raises DropContractError when the
+// declaration or the literal runs. A warning and not a load error, because
+// the raise is the program's to catch and code that never runs raises
+// nothing. Only what the file settles is read: a class's members and a
+// trait's defaults, by the compiler's own rule, and an object literal's bare
+// key holding a function literal.
+namespace protocol_names {
+
+inline void report(std::string_view name, size_t line, size_t col,
+                   std::vector<Diagnostic>& diags) {
+  diags.push_back(Diagnostic{
+      "WellKnownMemberParams",
+      culebra::well_known_prop_contract_text(name) +
+          " (DropContractError when it runs)",
+      static_cast<long>(line), static_cast<long>(col), Severity::Warning});
+}
+
+inline void analyze_walk(const peg::Ast& node, std::vector<Diagnostic>& diags) {
+  if (node.name == "CLASS_DECL") {
+    for (const auto* m : culebra::well_known_contract_breaches(node)) {
+      auto mv = culebra::view_method(*m);
+      report(mv.name, mv.name_line, mv.name_col, diags);
+    }
+  } else if (node.name == "TRAIT_DECL") {
+    culebra::for_each_trait_method(
+        node, [&](const culebra::TraitMethodView& tv) {
+          if (culebra::trait_default_breaks_contract(tv))
+            report(tv.name, tv.name_line, tv.name_col, diags);
+        });
+  } else if (node.name == "OBJECT") {
+    for (const auto& prop : node.nodes) {
+      if (prop->name != "OBJECT_PROPERTY") continue;
+      auto pv = culebra::view_object_property(*prop);
+      const peg::Ast& v = *pv.value;
+      if (pv.key->name != "IDENTIFIER" || pv.is_shorthand ||
+          !culebra::is_well_known_prop(pv.key->token))
+        continue;
+      if (v.name != "FUNCTION" && v.name != "LAMBDA") continue;
+      auto fv = v.name == "FUNCTION" ? culebra::view_function(v)
+                                     : culebra::view_lambda(v);
+      if (culebra::closure_arity(*fv.params) != 0)
+        report(pv.key->token, pv.key->line, pv.key->column, diags);
+    }
+  }
+  for (const auto& c : node.nodes) analyze_walk(*c, diags);
+}
+
+inline void analyze_module(const peg::Ast& ast, std::vector<Diagnostic>& diags) {
+  analyze_walk(ast, diags);
+}
+
+}  // namespace protocol_names
+
 // A call that passes more positional arguments than the function or class it
 // names takes. What the run does with them depends on the callee: a function
 // literal or a constructor without a keyword-only part drops them without a
@@ -2063,6 +2117,7 @@ inline std::vector<Diagnostic> collect_module(const peg::Ast& lowered,
   _detail::toplevel::analyze_module(authored, diags);
   _detail::unreachable::analyze_module(authored, diags);
   _detail::idiom::analyze_module(authored, diags);
+  _detail::protocol_names::analyze_module(authored, diags);
   _detail::surplus_args::analyze_module(
       authored, resolve::resolve_module(authored, {}, resolve_options()), diags);
   _detail::enum_exhaustiveness::analyze_module(authored, diags);

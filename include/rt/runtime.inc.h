@@ -4232,9 +4232,9 @@ inline void _jit_reject_value_add(JitObject* obj, JitKeyName key,
 }
 
 // Raise the well-known contract error at declaration execution time.
-// Emitted by compile_class_decl when a well-known name has an overload
-// set — the grouped dispatcher can't satisfy the 0-arg contract (the
-// interp rejects it via the dispatcher's params check).
+// Emitted by the compiler for a class member or a trait default that breaks
+// the contract (a parameter, or an overload set's dispatcher), after a
+// SetOpPos at the member's name.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_wk_contract_error(
     const char* name) {
   culebra::throw_well_known_prop_contract_error(name);

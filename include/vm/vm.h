@@ -474,10 +474,9 @@ enum class Op : uint8_t {
                // sentinel with no receiver of the kind
                // (culebra_runtime_class_self). Prologue-only, like MfSelf.
   WkErr,       // throw the well-known-property contract error for name
-               // consts[a] — a well-known name that carries an overload set,
-               // whose dispatcher build_class_meta would never get to reject.
-               // Positionless, so a SetOpPos at the CLASS_DECL precedes it.
-               // Never falls through.
+               // consts[a] — a class member or a trait default that breaks
+               // the contract. Positionless, so a SetOpPos at the member's
+               // name precedes it. Never falls through.
   ClassMeta,   // regs[a] = the shared class meta Object (+1) built from the
                // method closures in the run regs[b .. b+c), named by the
                // chunk's name table d (build_class_meta). object_set
@@ -8173,6 +8172,16 @@ class Compiler {
     return out;
   }
 
+  // The well-known contract's error for `name`, at the member that breaks it
+  // (a class method or a trait default, by its name's position).
+  void emit_wk_err(const peg::Ast& member, std::string_view name, size_t line,
+                   size_t col) {
+    StampGuard pos(*this, member);
+    stamp_at(line, col);
+    emit(Op::SetOpPos);
+    emit(Op::WkErr, kconst_str(name));
+  }
+
   // Materialize one member name into `dst`: a lone closure, or — for an
   // overload set — the dispatcher its arms register into. Each arm's body
   // rides a scratch temp the registry empties, and every append after the
@@ -8500,20 +8509,6 @@ class Compiler {
       if (!declares("hash") && !derives("hash"))
         derive_methods.emplace_back("hash", 1);
     }
-    // A well-known name with an overload set can't satisfy the 0-arg
-    // contract: the grouped dispatcher replaces the arms, so
-    // build_class_meta never sees one to reject. Collected here, thrown
-    // where build_class_meta would have thrown (the JIT's
-    // emit_wk_overload_errors).
-    std::vector<std::string> wk_overloaded;
-    {
-      std::set<std::string> seen, taken;
-      for (const auto& n : method_names)
-        if (!seen.insert(n).second && culebra::is_well_known_prop(n) &&
-            taken.insert(n).second)
-          wk_overloaded.push_back(n);
-    }
-
     // The class name binds before any body compiles: a method that says
     // `Name.new(...)` captures this cell, which the finished class value
     // lands in below (the JIT's pre-allocated class slot). When a closure
@@ -8703,10 +8698,15 @@ class Compiler {
                : 0) |
           (names_class ? kClassMetaNamesClass : 0) |
           (is_value ? kClassMetaValue : 0)));
-      // Both contract throws below are positionless and the interp stamps
-      // them at the declaration.
+      // A member that breaks a well-known name's contract is refused here, at
+      // its name: build_class_meta's own check has no position to give, and
+      // never sees the arms a dispatcher replaces.
+      if (auto bad = culebra::well_known_contract_breaches(ast); !bad.empty()) {
+        auto mv = culebra::view_method(*bad.front());
+        emit_wk_err(*bad.front(), mv.name, mv.name_line, mv.name_col);
+      }
+      // What the build itself throws is positionless: the declaration's.
       emit(Op::SetOpPos);
-      for (const auto& n : wk_overloaded) emit(Op::WkErr, kconst_str(n));
       emit(Op::ClassMeta, meta, run, n_run, table);
       for (int32_t k = 0; k < n_run; k++)
         forget_temp(run + k);  // the meta took each +1
@@ -8896,15 +8896,11 @@ class Compiler {
       const auto& m = *ast.nodes[i];
       auto tv = culebra::view_trait_method(m);
       if (!tv.body) continue;  // signature-only: contract, no body
-      bool has_param = false;
-      (void)culebra::trait_method_arity(*tv.params, &has_param);
       // A default reaches every conforming instance without passing the
       // object_set chokepoint, so the well-known contract is enforced at
       // the declaration — before the closure exists for a +1 to strand on.
-      if (culebra::is_well_known_prop(tv.name) && has_param) {
-        emit(Op::SetOpPos);
-        emit(Op::WkErr, kconst_str(std::string(tv.name)));
-      }
+      if (culebra::trait_default_breaks_contract(tv))
+        emit_wk_err(m, tv.name, tv.name_line, tv.name_col);
       // A default is a method: its frame owns the ABI receiver as `self`.
       int32_t idx =
           compile_fn_chunk(m, tv.params, *tv.body, {.receiver = true});
@@ -9188,7 +9184,7 @@ class Compiler {
     // waits until the ABI slots are laid out (establish_frame_owned_mark).
     fc.push_scope(ast, /*owned_mark=*/false);
     fc.chunk_.arity =
-        params ? static_cast<int32_t>(params->nodes.size()) : 0;
+        params ? static_cast<int32_t>(culebra::closure_arity(*params)) : 0;
     fc.chunk_.capture_src_slots = std::move(caps.slots);
     fc.chunk_.selfless =
         mo.plain && std::find(info.free_vars.begin(), info.free_vars.end(),
@@ -9260,7 +9256,6 @@ class Compiler {
           if (fc.chunk_.first_kw_only_idx < 0)
             fc.chunk_.first_kw_only_idx =
                 static_cast<int32_t>(fc.chunk_.param_names.size());
-          fc.chunk_.arity--;
           continue;
         }
         if (pv.is_args_rest) {
@@ -9268,7 +9263,6 @@ class Compiler {
           // prologue builds, the same one `__ARGS__` reads.
           args_rest_name = std::string(pv.name);
           args_rest_at = p.get();
-          fc.chunk_.arity--;
           continue;
         }
         if (pv.is_kwargs_rest) {
@@ -16431,10 +16425,10 @@ class Compiler {
           // name never reaches a runtime NameError in this slice).
           auto val = compile_expr(*pv.value);
           if (culebra::is_well_known_prop(name)) {
-            // The contract error is positionless; publish this literal's
-            // position first (emit_object_set's condition — confined to the
-            // four protocol names, a plain property pays nothing).
-            StampGuard pos(*this, ast);
+            // The contract error is positionless; publish the key's position
+            // first (emit_object_set's condition — confined to the four
+            // protocol names, a plain property pays nothing).
+            StampGuard pos(*this, *pv.key);
             emit(Op::SetOpPos);
           }
           if (spec_idx >= 0) {

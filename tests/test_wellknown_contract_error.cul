@@ -1,0 +1,152 @@
+# Conformance: what the well-known contract's error says and where it points.
+# A Function with parameters under drop / iter / has_next / next is refused at
+# the member that breaks the contract, in words that say what the runtime does
+# with the name. tests/test_wellknown_contract.cul pins which writes are
+# checked; this file pins the report. The positions below are this file's own
+# lines: a case added above them moves them.
+
+fn at(e) {
+  [e.line, e.col]
+}
+fn says(name, use) {
+  "type error: '{name}' must be a Function taking no arguments: {use}. " +
+    'Give a function that takes arguments another name.'
+}
+
+# --- a class method: at its name, not at the class ---
+let c1 = try {
+  class Basket {
+    new() {
+      self.n = 3
+    }
+    drop(item) {
+      item
+    }
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c1.kind, 'DropContractError')
+assert_eq(c1.message, says('drop', 'the runtime calls it when the object is released'))
+assert_eq(at(c1), [22, 5])
+
+let c2 = try {
+  class Machine {
+    next(state) {
+      state
+    }
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c2.message, says('next', 'a `for` calls it for each element'))
+assert_eq(at(c2), [36, 5])
+
+let c3 = try {
+  class Walk {
+    iter(from) {
+      from
+    }
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c3.message, says('iter', 'a `for` calls it for the iterator it walks'))
+assert_eq(at(c3), [49, 5])
+
+let c4 = try {
+  class Gate {
+    has_next(limit) {
+      limit
+    }
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c4.message, says('has_next', 'a `for` calls it before each element'))
+assert_eq(at(c4), [62, 5])
+
+# --- an overload set: at the arm that takes the argument ---
+let c5 = try {
+  class Pool {
+    drop() {
+      nil
+    }
+    drop(conn) {
+      conn
+    }
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c5.kind, 'DropContractError')
+assert_eq(at(c5), [79, 5])
+
+# --- the first member that breaks it, in the order written: `drop` is the
+#     first name here, and its arm that takes an argument the last member ---
+let c6 = try {
+  class Both {
+    drop() {
+      nil
+    }
+    next(a) {
+      a
+    }
+    drop(b) {
+      b
+    }
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c6.message, says('next', 'a `for` calls it for each element'))
+assert_eq(at(c6), [97, 5])
+
+# --- an object literal: at the key, not at the brace ---
+let c7 = try {
+  let chain = {name: 'auth', next: fn (req) {
+    req
+  }}
+  chain
+} catch e {
+  e
+}
+assert_eq(c7.message, says('next', 'a `for` calls it for each element'))
+assert_eq(at(c7), [113, 30])
+
+# --- a trait default: at its name ---
+let c8 = try {
+  trait Stepper {
+    tag() -> Long
+    next(by) {
+      by
+    }
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c8.message, says('next', 'a `for` calls it for each element'))
+assert_eq(at(c8), [127, 5])
+
+# --- it is the declaration that raises: one that never runs raises nothing,
+#     and `*rest` alone is no parameter of a class method ---
+if false {
+  class Never {
+    next(a) {
+      a
+    }
+  }
+}
+class Rest {
+  next(*rest) {
+    rest.size()
+  }
+}
+assert_eq(Rest().next(), 0)

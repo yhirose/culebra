@@ -64,8 +64,8 @@ while i < 300 {
 println(i)
 
 # The errors: the well-known-property contract, an unhashable key (both
-# positionless in the runtime, backfilled to the literal), and a non-Object
-# spread source.
+# positionless in the runtime, backfilled to the key and to the literal), and
+# a non-Object spread source.
 try {
     {next: fn (a) { a }}
 } catch err {

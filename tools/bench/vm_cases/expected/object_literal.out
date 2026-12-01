@@ -9,8 +9,8 @@
 true
 {outer: {inner: [1, 2], t: (3, 4)}}
 300
-DropContractError: type error: 'next' must be a Function taking no arguments.
-DropContractError: type error: 'has_next' must be a Function taking no arguments.
+DropContractError: type error: 'next' must be a Function taking no arguments: a `for` calls it for each element. Give a function that takes arguments another name.
+DropContractError: type error: 'has_next' must be a Function taking no arguments: a `for` calls it before each element. Give a function that takes arguments another name.
 TypeError: unhashable type: 'Array'
 TypeError: cannot spread Array into an object (Object only)
 TypeError: cannot spread Long into an object (Object only)

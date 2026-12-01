@@ -1,7 +1,7 @@
 # A well-known protocol name carrying an overload set can never satisfy the
 # 0-argument contract: the dispatcher replaces the arms, so the declaration
-# raises where it would have rejected a single parameterized method — after
-# the static field initializers ran.
+# raises as it does for a single parameterized method: after the static
+# field initializers ran, at the arm that takes the argument.
 fn trace(n) {
   println('static field ran')
   n

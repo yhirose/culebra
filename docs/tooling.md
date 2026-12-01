@@ -383,6 +383,14 @@ What it reports today:
     or reads `__ARGS__` keeps the extras, and an overloaded `fn`, a
     generic class, a name written to after its declaration and a method
     call (`x.f(…)`, which may reach a free function) are left alone.
+  - **A protocol name given a function with parameters** — a class
+    method, a trait default or an object literal's key named `drop`,
+    `iter`, `has_next` or `next` that takes arguments. The runtime calls
+    those with none, so the declaration raises `DropContractError` when
+    it runs ([`language.md` §17](language.md#17-memory-model)); the warning says what the
+    name is for, at the member. It is a warning because the error is one
+    the program can catch, and a declaration that never runs raises
+    nothing.
 
   A leading underscore (`_x`, or the bare sink `_`) marks a binding as
   intentionally unused and is never flagged. **Parameters are not

@@ -3406,12 +3406,28 @@ inline std::string field_checked_annotation(std::string_view type) {
   return out;
 }
 
+// What the runtime does with a well-known name, as the contract error and
+// lint say it: a method written under one for another purpose is told why
+// the name is taken.
+inline std::string_view well_known_prop_use(std::string_view name) {
+  if (name == "drop") return "the runtime calls it when the object is released";
+  if (name == "iter") return "a `for` calls it for the iterator it walks";
+  if (name == "has_next") return "a `for` calls it before each element";
+  if (name == "next") return "a `for` calls it for each element";
+  return {};  // not one of is_well_known_prop's names
+}
+
+inline std::string well_known_prop_contract_text(std::string_view name) {
+  return culebra::format(
+      "'{}' must be a Function taking no arguments: {}. Give a function that "
+      "takes arguments another name.",
+      name, well_known_prop_use(name));
+}
+
 [[noreturn]] inline void throw_well_known_prop_contract_error(
     std::string_view name) {
-  throw CulebraError(
-      "DropContractError",
-      culebra::format("type error: '{}' must be a Function taking no arguments.",
-                      name));
+  throw CulebraError("DropContractError",
+                     "type error: " + well_known_prop_contract_text(name));
 }
 
 // --- Iterator protocol diagnostics (docs/language.md §18.5) ---

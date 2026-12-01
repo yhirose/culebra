@@ -346,3 +346,10 @@ filecheck|{ let f = File.open("/dev/null", "w"); f.write("abcd"[1..3]) }
 # Float" for both. (A member write on anything but an Object, now "cannot set
 # 'x' on Array", reaches no case here.)
 ~ type error: expected Object, Array, or Tensor, got \w+ => type error: (expected Function, got Nil \('[^']+' is not a method of \w+\)|cannot read '[^']+' of \w+)
+
+# The well-known contract's error (a Function with parameters bound to
+# `drop`, `iter`, `has_next` or `next`) says what the runtime does with the
+# name and points at what breaks the contract: an object literal's key, a
+# class method's or a trait default's name. The baseline said only that it
+# must take no arguments, at the literal or the declaration.
+iterproto|let o = { has_next: fn (a) { a } }; o

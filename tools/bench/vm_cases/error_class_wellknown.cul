@@ -1,6 +1,6 @@
 # A well-known protocol name declared with parameters breaks its contract
-# when the declaration runs — a positionless runtime throw the declaration
-# node anchors.
+# when the declaration runs: a runtime throw at the method's name, saying
+# what the runtime does with it.
 class Bad {
   new() { }
   next(a) { a }

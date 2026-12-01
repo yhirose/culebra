@@ -5366,7 +5366,12 @@ nativeビルダー（`JSON.parse`等）、channel転送の受信側で再構築�
 実行時に`DropContractError`）、そしてtraitのデフォルト実装（適合
 する全インスタンスに届くため、`trait`宣言の位置で検査されます）。
 bodyを持たないtraitメソッドは要求を宣言するだけで値を束縛しないので
-検査対象外です。対象スロットがimmutableの場合は
+検査対象外です。メッセージは、ランタイムがその名前を何に使うかを
+伝えます。エラーは契約を破った場所を指します。classとtraitでは
+メソッドの名前、オブジェクトリテラルではキー、`o.name = f`では代入です。
+`culebra lint`は、classのメソッド、traitのデフォルト、オブジェクト
+リテラルのキーを、実行の前に警告として報告します。
+対象スロットがimmutableの場合は
 契約検査より`ImmutableError`が優先され、検査に失敗しても旧値は
 そのまま残ります。`static`メンバーは名前空間であってインスタンス
 プロトコルの一部ではありません: `drop`という名前のstatic（arity
@@ -5891,9 +5896,23 @@ inspect(prices.iter().map(|(k, v)| (v, k)).to_object())
 両者を区別したいときは`has_next()`で確認してください。
 
 **契約（プロパティ代入時に検査）**: `iter` / `has_next` / `next`を
-引数を取るFunctionに束縛すると、代入時点で
-`DropContractError: type error: '<name>' must be a Function taking no
-arguments.`が送出されます（§17の`drop`契約と同じ）。`Function`でない値は
+引数を取るFunctionに束縛すると、その名前を束縛した場所で
+`DropContractError`が送出されます。場所は、classとtraitではメソッドの
+名前、オブジェクトリテラルではキー、`o.name = f`では代入です（§17の`drop`
+契約と同じ）。メッセージは、ランタイムがその名前を何に使うかを伝えます
+（`next`なら、`for`が要素ごとに呼ぶこと）。これらはプロトコルの名前
+なので、引数を取るメソッドには別の名前を付けます。
+
+```culebra
+# !! DropContractError: type error: 'next' must be a Function taking no arguments
+class Machine {
+  next(state) {
+    state
+  }
+}
+```
+
+`Function`でない値は
 データであり、他のプロパティと同じように束縛できます。データは決して
 プロトコルのメンバーにならないので、`next`というキーを持つだけの
 `Object`はイテレータではなく、`iter`キーにデータを持つ`Object`はキーを

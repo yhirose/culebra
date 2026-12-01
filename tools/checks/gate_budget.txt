@@ -282,8 +282,11 @@
 # test_sys.cul is a known failure on Windows; 0.15 s under --vm, 0.17 s
 # under --jit). 388 since test_import_members.cul (a module's export Object
 # frozen, the members an importer reads bound at the import, sent alone to
-# an isolate; 0.01 s under --vm).
-tests.cul 388
+# an isolate; 0.01 s under --vm). 389 since test_wellknown_contract_error.cul
+# (the well-known contract's error points at the member that breaks it and
+# says what the runtime does with the name; 0.04 s under --vm, 0.28 s under
+# --jit).
+tests.cul 389
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
@@ -506,7 +509,9 @@ ctest.entries 46
 # runs.
 # 1278 since the mesh loaded with i16 positions (node.load's positions_as,
 # en and ja; skipped, it needs a window).
-docs.blocks 1278
+# 1280 since the class whose `next` takes an argument (language §18.5, en and
+# ja), a block that runs to its DropContractError.
+docs.blocks 1280
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

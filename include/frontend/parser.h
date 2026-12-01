@@ -2030,6 +2030,57 @@ inline size_t trait_method_arity(const peg::Ast& params,
   return arity;
 }
 
+// How many parameters a closure of this list takes: its arity, which is what
+// a well-known name's contract reads (lint, ahead of the run, by the same
+// count). `*` and `*args` take no slot; every other parameter does, a
+// `**rest` and a destructuring pattern included.
+inline size_t closure_arity(const peg::Ast& params) {
+  size_t n = 0;
+  for (const auto& p : params.nodes)
+    if (!is_kw_only_sep(*p) && !is_args_rest(*p)) n++;
+  return n;
+}
+
+// The class members that break a well-known name's contract (one Function
+// taking no arguments), in the order written: each method of that name that
+// takes a parameter, or the second arm of an overload set none of whose arms
+// does (a dispatcher replaces them, and it is no such Function). A `static`
+// member is the class object's, outside the contract. The compiler refuses
+// the first; lint reports them all.
+inline std::vector<const peg::Ast*> well_known_contract_breaches(
+    const peg::Ast& cls) {
+  std::vector<const peg::Ast*> methods;
+  for (size_t i = first_non_decorator_index(cls) + 1; i < cls.nodes.size();
+       i++) {
+    auto mv = view_method(*cls.nodes[i]);
+    if (mv.params && !mv.is_static && is_well_known_prop(mv.name))
+      methods.push_back(cls.nodes[i].get());
+  }
+  auto takes_args = [](const peg::Ast* m) {
+    return closure_arity(*view_method(*m).params) != 0;
+  };
+  std::vector<const peg::Ast*> out;
+  for (size_t i = 0; i < methods.size(); i++) {
+    auto same = [&](const peg::Ast* m) {
+      return view_method(*m).name == view_method(*methods[i]).name;
+    };
+    bool any_takes = std::any_of(methods.begin(), methods.end(),
+                                 [&](auto* m) { return same(m) && takes_args(m); });
+    auto earlier = std::count_if(methods.begin(), methods.begin() + i, same);
+    if (any_takes ? takes_args(methods[i]) : earlier == 1)
+      out.push_back(methods[i]);
+  }
+  return out;
+}
+
+// A trait default that breaks a well-known name's contract: any declared
+// parameter does, a lone `*rest` included (a class method's does not).
+inline bool trait_default_breaks_contract(const TraitMethodView& tv) {
+  bool has_param = false;
+  (void)trait_method_arity(*tv.params, &has_param);
+  return tv.body && has_param && is_well_known_prop(tv.name);
+}
+
 // A trait declaration reduced to the constant strings the compiled
 // backends hand to culebra_runtime_register_trait when the declaration
 // executes: `name:arity:has_default;...` and `Super;...`.
