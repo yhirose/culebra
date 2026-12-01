@@ -866,6 +866,8 @@ cat > scene_dmaj.cul <<'EOF'
 let view = Scene.View.new(160, 120, "scene dmaj")
 view.background(20, 24, 30)
 view.post_process(false)
+# the frame's pixels as the filter drew them, no downsample between
+view.supersample(1)
 let img = Scene.Image.new(64, 64)
 for y in 0..64 {
   for x in 0..64 {
@@ -905,7 +907,11 @@ println("a detail texture's majority keeps near texels pure and averages far: {p
 EOF
 
 cat > scene_pmip.cul <<'EOF'
-let view = Scene.View.new(160, 120, "scene pmip")
+# The frame is read pixel by pixel as the filters drew it: 320 x 240 at 1x,
+# so no downsample of the window's supersample greys a pixel a texel edge
+# crosses (the 2x window's 160 x 120, its own sample of each pixel)
+let W = 320
+let view = Scene.View.new(W, 240, "scene pmip")
 view.background(20, 24, 30)
 view.sun(0.0, -1.0, -0.3, 1.0, 255, 255, 255)
 view.ambient(0.6, 255, 255, 255)
@@ -921,7 +927,8 @@ let mat = view.add_material().texture(tex).unlit().uv(62.5, 62.5, 0.0, 0.0)
 view.add_plane(4000.0, 4000.0).material(mat)
 view.camera(0.0, 3.0, 0.0, 0.0, 0.0, 20.0, 0.0, 1.0, 0.0, 60.0)
 view.post_process(false)
-Canvas.init(160, 120)
+view.supersample(1)
+Canvas.init(W, 240)
 # pure (black or white) pixels in one row of the frame drawn with `mode`
 # (nil: the filter as it was left)
 fn pure_in_rows(mode) {
@@ -933,24 +940,24 @@ fn pure_in_rows(mode) {
   Canvas.Sprite.from_png(FS.read("pmip_{mode}.png")).draw(0, 0)
   fn pure(y) {
     mut n = 0
-    for x in 0..160 {
+    for x in 0..W {
       let r = Canvas.get_pixel(x, y) & 255
       if r <= 40 || r >= 215 { n += 1 }
     }
     n
   }
-  (pure(119), pure(55))
+  (pure(239), pure(111))
 }
 let (pm_near, pm_far) = pure_in_rows("point_mipmap")
 let (tri_near, tri_far) = pure_in_rows("trilinear")
 let (pt_near, pt_far) = pure_in_rows("point")
 let (pj_near, pj_far) = pure_in_rows("point_majority")
-println("majority keeps near texels pure and averages far: {pj_near == 160 && pj_far == 0}")
+println("majority keeps near texels pure and averages far: {pj_near == W && pj_far == 0}")
 let (pc_near, pc_far) = pure_in_rows("point_coverage")
 println("point_coverage near {pc_near} far {pc_far}")
-println("near stays sharp: {pm_near == 160 && pt_near == 160 && tri_near < 160}")
+println("near stays sharp: {pm_near == W && pt_near == W && tri_near < W}")
 println("far is averaged: {pm_far == 0 && tri_far == 0 && pt_far > 0}")
-println("coverage greys only the edges: {pc_near >= 120 && pc_near < 160 && pc_far == 0}")
+println("coverage greys only the edges: {pc_near >= W * 3 / 4 && pc_near < W && pc_far == 0}")
 tex.filter("no_such_mode")
 view.render_3d()
 view.present()
@@ -967,22 +974,22 @@ fn pure_at(n, y) {
   Canvas.clear(Canvas.rgba(0, 0, 0))
   Canvas.Sprite.from_png(FS.read("pmip_aniso.png")).draw(0, 0)
   mut k = 0
-  for x in 0..160 {
+  for x in 0..W {
     let r = Canvas.get_pixel(x, y) & 255
     if r <= 40 || r >= 215 { k += 1 }
   }
   k
 }
-let once = pure_at(1, 52)
-let along = pure_at(16, 52)
-println("anisotropy pure pixels in row 52: {once} once, {along} along")
-println("anisotropy keeps slanted stripes: {once == 0 && along >= 40}")
-println("anisotropy 1 reads as before: {pure_at(1, 119) == pc_near}")
+let once = pure_at(1, 105)
+let along = pure_at(16, 105)
+println("anisotropy pure pixels in row 105: {once} once, {along} along")
+println("anisotropy keeps slanted stripes: {once == 0 && along >= W / 4}")
+println("anisotropy 1 reads as before: {pure_at(1, 239) == pc_near}")
 # point_majority reads the majority only where a texel spans two pixels or
 # more along the long axis too: a slanted footprint shrunk along it is read
 # along it, as point_coverage reads it
 tex.filter("point_majority")
-println("majority reads a slanted footprint along it: {pure_at(16, 52) == along}")
+println("majority reads a slanted footprint along it: {pure_at(16, 105) == along}")
 tex.filter("point_coverage")
 fn refused(n) {
   try {
@@ -1624,6 +1631,13 @@ let default_target = view.render_target(8, 4)
 let bad_zero = err(fn () { view.render_target(16, 16, supersample: 0) })
 let bad_five = err(fn () { view.render_target(16, 16, supersample: 5) })
 let bad_size = err(fn () { view.render_target(1 << 16, 1 << 16, supersample: 2) })
+# The window's 2x with the post pass off: the same edge, half a pixel into
+# pixel 80 (120 pixels span 150 units at 10), is averaged down too, not one
+# of the pixel's samples taken (whichever the GPU's rounding picked)
+view.camera(0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 360.0 * Math.atan(7.5) / Math.pi)
+view.render_3d()
+view.screenshot("tss_window.png")
+view.present()
 view.drop()
 
 Canvas.init(160, 120)
@@ -1639,6 +1653,10 @@ println("1x edge is white or black: {grey_at(0, 8) == 255 && grey_at(0, 9) == 0}
 println("2x and 4x average the edge pixel: {grey_at(1, 8) > 100 && grey_at(1, 8) < 155 && grey_at(2, 8) > 100 && grey_at(2, 8) < 155}")
 println("solid inside, empty outside: {grey_at(2, 7) == 255 && grey_at(2, 10) == 0}")
 println("level 2 at 1x, 2x and 4x: {level_at(0) == [0, 0, 255] && level_at(1) == [0, 0, 255] && level_at(2) == [0, 0, 255]}")
+Canvas.clear(Canvas.rgba(0, 0, 0))
+Canvas.Sprite.from_png(FS.read("tss_window.png")).draw(0, 0)
+let w_edge = Canvas.get_pixel(80, 60) & 255
+println("the window's 2x averages the edge pixel without the post pass: {w_edge > 100 && w_edge < 155 && Canvas.get_pixel(79, 60) & 255 == 255 && Canvas.get_pixel(81, 60) & 255 == 0}")
 println(bad_zero)
 println(bad_five)
 println(bad_size)
@@ -2457,6 +2475,7 @@ run_pair vcolor "uncoloured stays white: true" "corners take their colour: true"
 echo "OK: vertex colours blend across a face, and an uncoloured mesh stays white"
 run_pair tss "a 4x target is 16.0x16.0 to its readers: true" "1x is the default: true" \
   "1x edge is white or black: true" "2x and 4x average the edge pixel: true" \
+  "the window's 2x averages the edge pixel without the post pass: true" \
   "solid inside, empty outside: true" "level 2 at 1x, 2x and 4x: true" \
   "ValueError: view.render_target: supersample must be 1 to 4, got 0" \
   "ValueError: view.render_target: supersample must be 1 to 4, got 5" \

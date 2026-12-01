@@ -3124,12 +3124,22 @@ class View {
     // With the post pass off the scene target is shown as is — with blending
     // off, since its alpha is depth, not coverage. The batch is flushed before
     // blending comes back so the state change lands after this draw.
-    if (!post_on_) rlDisableColorBlend();
+    // post_rt_ is bilinear, which makes this blit the average of the
+    // supersampled pixels; scene_rt_ is point-sampled (the post stack reads
+    // it by taps of its own), so it takes the filter for this blit alone.
+    if (!post_on_) {
+      rlDisableColorBlend();
+      SetTextureFilter(scene_rt_.texture, TEXTURE_FILTER_BILINEAR);
+    }
     DrawTexturePro((post_on_ ? post_rt_ : scene_rt_).texture,
                    Rectangle{0, 0, (float)sw, -(float)sh},
                    Rectangle{0, 0, (float)GetScreenWidth(), (float)GetScreenHeight()},
                    Vector2{0, 0}, 0.0f, WHITE);
-    if (!post_on_) { rlDrawRenderBatchActive(); rlEnableColorBlend(); }
+    if (!post_on_) {
+      rlDrawRenderBatchActive();
+      SetTextureFilter(scene_rt_.texture, TEXTURE_FILTER_POINT);
+      rlEnableColorBlend();
+    }
   }
   // Open a frame for 2D-only screens (menus / pause), with no 3D or shadow
   // passes — pair with present(). (render_3d() opens the frame for 3D scenes.)
