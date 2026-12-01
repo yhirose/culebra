@@ -84,6 +84,8 @@
 22. Command-line interface > Flags
 22. Command-line interface > Subcommands
 23. Known limitations
+# a doctest block is one file, which imports nothing: tests/test_import_members.cul runs it
+24. Modules > A module's members
 24. Modules > Backend equivalence
 24. Modules > Errors
 24. Modules > Evaluation rules
