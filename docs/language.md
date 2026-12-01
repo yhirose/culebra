@@ -5502,6 +5502,9 @@ library's handles are closed (`file.drop()`, `tx.drop()`). Both answer
 trait default) gets that member called, like any other, and releases
 early with `x.__drop__()`. One with neither a hook nor a `drop` has no
 such method: the call is the `TypeError` any missing method gives.
+The guard is on these calls without arguments: `x.__drop__(1)` is an
+ordinary call, which discards the extra argument as any call does and
+runs the hook each time, as calling the value `x.__drop__` does (below).
 
 ```culebra
 class Conn {
