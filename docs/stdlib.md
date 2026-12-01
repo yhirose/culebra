@@ -6694,11 +6694,12 @@ field see through glass to the solid geometry behind — the same reading a
 blob shadow or a windscreen wants. A transparent surface casts no shadow
 unless it is a cutout, whose shape is real.
 
-A transparent surface's coverage — its opacity times its texture's alpha, and
-for a line also the share of the pixel it takes — is how much of its blend a
-pixel gets: at 0 what is behind stays as it was, at a half it is halfway from
-there to the whole blend (`"multiply"` scales what is behind by
-`mix(1, colour, coverage)`). Fog takes its colour to the one its blend leaves
+A transparent surface's coverage — its opacity times its texture's alpha (the
+opacity alone under a `masked` detail texture; for a line, the opacity times
+the share of the pixel it takes) — is how much of its blend a pixel gets: at 0
+what is behind stays as it was, at a half it is halfway from there to the
+whole blend (`"multiply"` scales what is behind by `mix(1, colour, coverage)`).
+Fog takes its colour to the one its blend leaves
 what is behind unchanged by: under `"over"` the fog's colour, which the far
 scene behind it has come to as well, under `"add"` and `"screen"` black, under
 `"multiply"` white. So a glow or a multiplied shadow fades out in the haze

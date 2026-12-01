@@ -1258,7 +1258,7 @@ let plates = [flat("over"), flat("add"), flat("multiply"), flat("screen")]
 for i, m in plates.enumerate() {
   view.add_box(1.6, 1.6, 0.2).move(-3.0 + 2.0 * i, 0.0, 2.0).material(m)
 }
-view.add_lines(8.0).material(flat("multiply")).segment(-4.0, -2.5, 2.0, 4.0, -2.5, 2.0).build()
+view.add_lines(9.0).material(flat("multiply")).segment(-4.0, -2.5, 2.0, 4.0, -2.5, 2.0).build()
 Canvas.init(160, 120)
 fn shot() {
   view.render_3d()
@@ -1288,6 +1288,22 @@ row("coverage 0", 0, G, G, G, G)
 row("coverage half", 128, [150, 180, 80], [250, 255, 140], [139, 143, 69], [211, 197, 131])
 row("coverage 1", 255, [100, 200, 40], [255, 255, 160], [78, 125, 19], [222, 235, 141])
 check("a multiply line", 80, 100, [78, 125, 19])
+# Its smoothed edges are coverage too: down a column across it, every pixel is
+# the ground met by one share in all the channels (red gives it), some of them
+# part way.
+mut part_way = false
+mut one_share = true
+for y in 90..111 {
+  let v = Canvas.get_pixel(80, y)
+  let got = [v & 255, (v >> 8) & 255, (v >> 16) & 255]
+  let share = (G[0] - got[0]) / (G[0] * (1.0 - 100.0 / 255.0))
+  for i, c in [100, 200, 40].enumerate() {
+    let want = G[i] * (1.0 - share * (1.0 - c / 255.0))
+    one_share = false if Math.abs(got[i] - want) > 3.0
+  }
+  part_way = true if share > 0.2 && share < 0.8
+}
+println("a multiply line's edges: part way {part_way}, one share {one_share}")
 view.fog(1.0, 2.0, 40, 90, 220)
 row("fogged", 255, [40, 90, 220], G, G, G)
 check("a fogged multiply line", 80, 100, G)
@@ -2392,6 +2408,7 @@ for state in "coverage 0" "coverage half" "coverage 1" "fogged" "fogged, coverag
   for mode in over add multiply screen; do blend_want+=("$state, $mode: true"); done
 done
 run_pair blend "${blend_want[@]}" "a multiply line: true" "a fogged multiply line: true" \
+  "a multiply line's edges: part way true, one share true" \
   "brighter than 1, over: true"
 echo "OK: a blend meets what is behind it by its coverage, and fog carries it to that blend's identity"
 run_pair vcolor "uncoloured stays white: true" "corners take their colour: true" \
