@@ -1240,6 +1240,64 @@ view.fog(1.0e8, 2.0e8, 255, 255, 255)
 println("fog() takes over: {level() < 8}")
 EOF
 
+# Blends, judged by pixels: one plate per blend, colour (100, 200, 40), over a
+# ground (200, 160, 120) that takes no fog, at coverage 0, a half and 1, then
+# wholly in fog. Each meets the ground by its coverage, and fog carries it to
+# the colour that leaves the ground as it was: over to the fog's, add and screen
+# to black, multiply to white. A multiply line stands for the line shader, and
+# an over plate brighter than 1 is clipped before its coverage weighs it.
+cat > scene_blend.cul <<'EOF'
+let view = Scene.View.new(160, 120, "scene blend")
+view.background(20, 24, 30)
+view.post_process(false)
+view.camera(0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 50.0)
+let under = view.add_material().rgb(200, 160, 120).unlit().fog(false)
+view.add_box(30.0, 30.0, 0.2).material(under)
+fn flat(blend) { view.add_material().rgb(100, 200, 40).unlit().blend(blend) }
+let plates = [flat("over"), flat("add"), flat("multiply"), flat("screen")]
+for i, m in plates.enumerate() {
+  view.add_box(1.6, 1.6, 0.2).move(-3.0 + 2.0 * i, 0.0, 2.0).material(m)
+}
+view.add_lines(8.0).material(flat("multiply")).segment(-4.0, -2.5, 2.0, 4.0, -2.5, 2.0).build()
+Canvas.init(160, 120)
+fn shot() {
+  view.render_3d()
+  view.screenshot("blend.png")
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read("blend.png")).draw(0, 0)
+}
+fn check(label, x, y, want) {
+  let v = Canvas.get_pixel(x, y)
+  let got = [v & 255, (v >> 8) & 255, (v >> 16) & 255]
+  let near = [0, 1, 2].all(|i| Math.abs(got[i] - want[i]) <= 2)
+  println(near ? "{label}: true" : "{label}: {got}, want {want}")
+}
+fn row(label, opacity, over, add, multiply, screen) {
+  for m in plates {
+    m.opacity(opacity)
+  }
+  shot()
+  check("{label}, over", 31, 60, over)
+  check("{label}, add", 64, 60, add)
+  check("{label}, multiply", 96, 60, multiply)
+  check("{label}, screen", 129, 60, screen)
+}
+let G = [200, 160, 120]
+row("coverage 0", 0, G, G, G, G)
+row("coverage half", 128, [150, 180, 80], [250, 255, 140], [139, 143, 69], [211, 197, 131])
+row("coverage 1", 255, [100, 200, 40], [255, 255, 160], [78, 125, 19], [222, 235, 141])
+check("a multiply line", 80, 100, [78, 125, 19])
+view.fog(1.0, 2.0, 40, 90, 220)
+row("fogged", 255, [40, 90, 220], G, G, G)
+check("a fogged multiply line", 80, 100, G)
+row("fogged, coverage half", 128, [120, 125, 170], G, G, G)
+view.fog(1.0e8, 2.0e8, 0, 0, 0)
+plates[0].emissive(255, 255, 255, 4.0).opacity(128)
+shot()
+check("brighter than 1, over", 31, 60, [228, 208, 188])
+EOF
+
 # Scene.Image needs no window, so this program opens none: the one part of Scene
 # that runs with no display at all, and the one whose answers are exact pixels.
 cat > scene_image.cul <<'EOF'
@@ -2329,6 +2387,13 @@ echo "OK: node.load draws what vertex_uv pushes and refuses bad bytes"
 run_pair hfog "clear without fog: true" "down stays clear: true level hazes: true" \
   "bad arguments keep the fog: true" "falloff 0 is uniform: true" "fog() takes over: true"
 echo "OK: height_fog clears a view from above and hazes a far level one"
+blend_want=()
+for state in "coverage 0" "coverage half" "coverage 1" "fogged" "fogged, coverage half"; do
+  for mode in over add multiply screen; do blend_want+=("$state, $mode: true"); done
+done
+run_pair blend "${blend_want[@]}" "a multiply line: true" "a fogged multiply line: true" \
+  "brighter than 1, over: true"
+echo "OK: a blend meets what is behind it by its coverage, and fog carries it to that blend's identity"
 run_pair vcolor "uncoloured stays white: true" "corners take their colour: true" \
   "centre is the blend: true" "lit, white then blue: true"
 echo "OK: vertex colours blend across a face, and an uncoloured mesh stays white"

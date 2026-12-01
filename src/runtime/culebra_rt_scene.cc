@@ -136,23 +136,25 @@ void main() {
 )";
 
 // What every lit-pass fragment shader ends with, the lit one and the line one
-// alike: fog toward fogColor, and the alpha the pass wants. A line and a
-// surface at the same spot must fade and report depth the same way.
+// alike: the fog, and the output the pass wants. A line and a surface at the
+// same spot must fade and report depth the same way.
 static const char* kGLSL_FINISH = R"(
 uniform vec3 viewPos;     // camera position (specular + fog distance)
 uniform vec3 fogColor;
+uniform vec2 fogTo;       // fog carries a colour to fogColor * x + y (BlendRule)
 uniform float fogStart;   // fogStart huge => fog effectively off
 uniform float fogEnd;
 uniform vec2 heightFog;   // (density, falloff); density 0 => distance fog above
 uniform float fogOn;      // 0: fog does not reach this surface
 uniform float opacity;    // 0..1: node x material; a surface's texture alpha and a line's edges multiply it
 // Which pass: 0 = opaque, alpha carries depth for the post stack; 1 = the
-// transparent pass, alpha is coverage and the blend leaves the destination's
-// alpha (the depth) alone; 2 = opaque into a render target, alpha 1: what a
-// cutout keeps covers its pixel whole, whatever its texture's alpha there.
+// transparent pass, colour times coverage (BlendRule), and the blend leaves the
+// destination's alpha (the depth) alone; 2 = opaque into a render target,
+// alpha 1: what a cutout keeps covers its pixel whole, whatever its texture's
+// alpha there.
 uniform float alphaMode;
 vec4 finish(vec3 col, vec3 world, float cover) {
-  // Distance fog toward fogColor (off when fogStart is set very large).
+  // Distance fog (off when fogStart is set very large).
   float dist = length(world - viewPos);
   float fogF = clamp((dist - fogStart) / max(fogEnd - fogStart, 1.0), 0.0, 1.0);
   if (heightFog.x > 0.0) {
@@ -166,12 +168,13 @@ vec4 finish(vec3 col, vec3 world, float cover) {
     float tau = heightFog.x * dist * exp(min(-k * viewPos.y, 60.0)) * g;
     fogF = 1.0 - exp(-tau);
   }
-  col = mix(col, fogColor, fogF * fogOn);
+  col = mix(col, fogColor * fogTo.x + fogTo.y, fogF * fogOn);
   // Opaque pass: alpha carries linear camera depth (0=near .. 1=far) for the
   // post pass's SSAO + depth-of-field — packing it here avoids a second
-  // sampler on macOS. Transparent pass: alpha is the coverage the blend uses.
+  // sampler on macOS. Transparent pass: the colour is clipped to 0..1 before
+  // the coverage weighs it, as the target would clip it before blending.
   if (alphaMode < 0.5) return vec4(col, clamp(dist / 3000.0, 0.0, 1.0));
-  return alphaMode < 1.5 ? vec4(col, cover) : vec4(col, 1.0);
+  return alphaMode < 1.5 ? vec4(clamp(col, 0.0, 1.0) * cover, cover) : vec4(col, 1.0);
 }
 )";
 
@@ -600,12 +603,20 @@ static std::string with_finish(const char* body, const char* defs = "") {
 // the View sets the fog and the eye on every shader that ends with it.
 struct FinishLocs {
   int viewpos = -1, fogcol = -1, fogstart = -1, fogend = -1, heightfog = -1;
-  int fogon = -1, alphamode = -1, opacity = -1;
+  int fogon = -1, fogto = -1, alphamode = -1, opacity = -1;
   static FinishLocs of(const Shader& sh) {
     auto at = [&](const char* n) { return GetShaderLocation(sh, n); };
     return FinishLocs{at("viewPos"), at("fogColor"), at("fogStart"), at("fogEnd"),
-                      at("heightFog"), at("fogOn"), at("alphaMode"), at("opacity")};
+                      at("heightFog"), at("fogOn"), at("fogTo"), at("alphaMode"),
+                      at("opacity")};
   }
+};
+
+// What one draw tells kGLSL_FINISH besides its opacity: whether fog reaches it,
+// where fog carries it (its blend's) and which pass it is in (alphaMode).
+struct Ending {
+  float fog_on, alpha_mode;
+  Vector2 fog_to;
 };
 
 // A uniform of one program, sent only when its value changes. GL keeps a
@@ -660,7 +671,7 @@ struct SurfaceShader {
   int lodbias = -1;
   Uniform<1> metallic, rough, cutoff, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_filter, detail_bias, detail_aniso;
   Uniform<1> fogon, alphamode, opacity;
-  Uniform<2> fade;
+  Uniform<2> fade, fogto;
   Uniform<3> emissive;
   Uniform<4> uv, detail_uv;
   OptionalMap normal_map, detail_map;
@@ -680,7 +691,8 @@ struct SurfaceShader {
     detail_uv.loc = at("detailXform"), detail_k.loc = at("detailStrength");
     detail_masked.loc = at("detailMasked"), detail_filter.loc = at("detailFilter");
     detail_bias.loc = at("detailBias"), detail_aniso.loc = at("detailAniso");
-    fogon.loc = fin.fogon, alphamode.loc = fin.alphamode, opacity.loc = fin.opacity;
+    fogon.loc = fin.fogon, fogto.loc = fin.fogto;
+    alphamode.loc = fin.alphamode, opacity.loc = fin.opacity;
     // DrawMesh binds maps[i] to shader.locs[MAP_DIFFUSE + i]; raylib fills the
     // first three (texture0..2), so the other two slots are named here.
     sh.locs[SHADER_LOC_MAP_ROUGHNESS] = normal_map.loc = at("normalMap");
@@ -1150,13 +1162,30 @@ class Texture : public std::enable_shared_from_this<Texture> {
   }
 };
 
-// How a transparent surface's colour meets what is already there. Each is a
-// pair of RGB blend factors; the alpha factors are always (ZERO, ONE) so the
-// destination's alpha — the depth the post stack reads — is left as the
-// opaque pass wrote it. That is also the right answer: glass, a mirror plate
-// or a blob shadow contributes no depth, so SSAO and DoF key off the solid
-// geometry behind it.
+// How a transparent surface's colour meets what is already there. The alpha factors are always (ZERO, ONE) so the destination's alpha — the
+// depth the post stack reads — is left as the opaque pass wrote it. That is
+// also the right answer: glass, a mirror plate or a blob shadow contributes no
+// depth, so SSAO and DoF key off the solid geometry behind it.
 enum class Blend { Over, Add, Multiply, Screen };
+
+// All that differs between the blends. `src`, `dst` are the RGB factors for a
+// colour already times its coverage, which is the alpha (kGLSL_FINISH). Fog
+// carries the colour to fogColor * fog_to.x + fog_to.y: the one this blend
+// leaves what is behind unchanged by, or for `over` the fog's, as what is behind
+// is fogged to it too. An opaque surface is `over`.
+struct BlendRule {
+  int src, dst;
+  Vector2 fog_to;
+};
+static BlendRule blend_rule(Blend b) {
+  switch (b) {
+    case Blend::Over: break;
+    case Blend::Add: return {RL_ONE, RL_ONE, {0, 0}};
+    case Blend::Multiply: return {RL_DST_COLOR, RL_ONE_MINUS_SRC_ALPHA, {0, 1}};
+    case Blend::Screen: return {RL_ONE, RL_ONE_MINUS_SRC_COLOR, {0, 0}};
+  }
+  return {RL_ONE, RL_ONE_MINUS_SRC_ALPHA, {1, 0}};
+}
 
 // A reusable material: tint + optional texture + PBR-ish response (metallic
 // 0..1, roughness 0..1), plus what the surface opts out of. Defaults are a
@@ -2863,11 +2892,13 @@ class View {
         set_depth_bias(want_bias);
         depth_bias = want_bias;
       }
-      float fogon = m && !m->fog_ ? 0.0f : 1.0f;
-      float alpha_mode = it.transparent ? 1.0f : pass.depth_in_alpha ? 0.0f : 2.0f;
+      const Ending end{
+          m && !m->fog_ ? 0.0f : 1.0f,
+          it.transparent ? 1.0f : pass.depth_in_alpha ? 0.0f : 2.0f,
+          blend_rule(want_blend).fog_to};
       if (want_read != depth_read) { read_depth(pass.rt, want_read); depth_read = want_read; }
-      if (surface) draw_surface(it, ctx, fogon, alpha_mode);
-      else draw_lines(it, ctx, pass, fogon, alpha_mode);
+      if (surface) draw_surface(it, ctx, end);
+      else draw_lines(it, ctx, pass, end);
     }
     // Leave the state as the pass found it, for the 2D overlay and the next pass.
     if (depth_read) read_depth(pass.rt, false);
@@ -2879,7 +2910,7 @@ class View {
   }
   // One surface's uniforms and draw. A texture from a closed View samples as
   // white, the way a stale mesh draws nothing (see Texture).
-  void draw_surface(const DrawItem& it, const RenderCtx& ctx, float fogon, float alpha_mode) {
+  void draw_surface(const DrawItem& it, const RenderCtx& ctx, const Ending& end) {
     const Material* m = it.mat;
     const Texture* t = m && m->tex && m->tex->live() ? m->tex.get() : nullptr;
     float metallic = m ? m->metallic : 0.0f, roughness = m ? m->roughness : 0.85f;
@@ -2936,8 +2967,9 @@ class View {
     s.texbias.set(s.sh, &texbias);
     s.texaniso.set(s.sh, &texaniso);
     float opacity = it.opacity / 255.0f;
-    s.fogon.set(s.sh, &fogon);
-    s.alphamode.set(s.sh, &alpha_mode);
+    s.fogon.set(s.sh, &end.fog_on);
+    s.fogto.set(s.sh, &end.fog_to.x);
+    s.alphamode.set(s.sh, &end.alpha_mode);
     s.opacity.set(s.sh, &opacity);
     s.uv.set(s.sh, &uv.x);
     DrawMesh(*it.node->mesh_for(ctx), s.mat, it.draw);
@@ -2947,7 +2979,7 @@ class View {
   // target pixel, it is drawn one pixel wide and as much fainter, which keeps
   // what it adds to the picture and keeps it from breaking into dashes. The
   // depth it tests against is line_mat_'s diffuse map (read_depth).
-  void draw_lines(const DrawItem& it, const RenderCtx& ctx, const Pass& pass, float fogon, float alpha_mode) {
+  void draw_lines(const DrawItem& it, const RenderCtx& ctx, const Pass& pass, const Ending& end) {
     const Material* m = it.mat;
     float w = (float)it.node->line_width_ * pass.px_scale;
     float half_width = 0.5f * std::max(w, 1.0f);
@@ -2957,7 +2989,7 @@ class View {
     SetShaderValue(line_, loc_line_halfwidth_, &half_width, SHADER_UNIFORM_FLOAT);
     SetShaderValue(line_, loc_line_dtest_, &dtest, SHADER_UNIFORM_FLOAT);
     SetShaderValue(line_, loc_line_dbias_, &dbias, SHADER_UNIFORM_VEC2);
-    set_finish(line_, line_fin_, fogon, alpha_mode, it.opacity / 255.0f * std::min(w, 1.0f));
+    set_finish(line_, line_fin_, end, it.opacity / 255.0f * std::min(w, 1.0f));
     line_mat_.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
     DrawMesh(*it.node->mesh_for(ctx), line_mat_, it.draw);
   }
@@ -2981,14 +3013,8 @@ class View {
   }
   // RGB blend factors for a mode; alpha always (ZERO, ONE) — see Blend.
   void set_blend(Blend b) {
-    int src = RL_SRC_ALPHA, dst = RL_ONE_MINUS_SRC_ALPHA;
-    switch (b) {
-      case Blend::Over: break;
-      case Blend::Add: src = RL_SRC_ALPHA; dst = RL_ONE; break;
-      case Blend::Multiply: src = RL_DST_COLOR; dst = RL_ONE_MINUS_SRC_ALPHA; break;
-      case Blend::Screen: src = RL_ONE; dst = RL_ONE_MINUS_SRC_COLOR; break;
-    }
-    rlSetBlendFactorsSeparate(src, dst, RL_ZERO, RL_ONE, RL_FUNC_ADD, RL_FUNC_ADD);
+    BlendRule rule = blend_rule(b);
+    rlSetBlendFactorsSeparate(rule.src, rule.dst, RL_ZERO, RL_ONE, RL_FUNC_ADD, RL_FUNC_ADD);
     rlSetBlendMode(RL_BLEND_CUSTOM_SEPARATE);
   }
 
@@ -3435,11 +3461,11 @@ class View {
   void set_view_pos(Vector3 p) {
     for (auto [sh, at] : finishers()) SetShaderValue(sh, at.viewpos, &p, SHADER_UNIFORM_VEC3);
   }
-  // A fragment's per-draw ending: fog on or off, the pass's alpha, its opacity.
-  static void set_finish(const Shader& sh, const FinishLocs& at, float fog_on, float alpha_mode,
-                         float opacity) {
-    SetShaderValue(sh, at.fogon, &fog_on, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(sh, at.alphamode, &alpha_mode, SHADER_UNIFORM_FLOAT);
+  // A draw's ending and its opacity, on a shader whose uniforms are not cached.
+  static void set_finish(const Shader& sh, const FinishLocs& at, const Ending& end, float opacity) {
+    SetShaderValue(sh, at.fogon, &end.fog_on, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(sh, at.fogto, &end.fog_to, SHADER_UNIFORM_VEC2);
+    SetShaderValue(sh, at.alphamode, &end.alpha_mode, SHADER_UNIFORM_FLOAT);
     SetShaderValue(sh, at.opacity, &opacity, SHADER_UNIFORM_FLOAT);
   }
   std::array<std::pair<Shader, FinishLocs>, kSurfVariants + 1> finishers() const {

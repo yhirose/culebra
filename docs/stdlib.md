@@ -6694,6 +6694,16 @@ field see through glass to the solid geometry behind — the same reading a
 blob shadow or a windscreen wants. A transparent surface casts no shadow
 unless it is a cutout, whose shape is real.
 
+A transparent surface's coverage — its opacity times its texture's alpha, and
+for a line also the share of the pixel it takes — is how much of its blend a
+pixel gets: at 0 what is behind stays as it was, at a half it is halfway from
+there to the whole blend (`"multiply"` scales what is behind by
+`mix(1, colour, coverage)`). Fog takes its colour to the one its blend leaves
+what is behind unchanged by: under `"over"` the fog's colour, which the far
+scene behind it has come to as well, under `"add"` and `"screen"` black, under
+`"multiply"` white. So a glow or a multiplied shadow fades out in the haze
+instead of laying the fog's colour on what is behind it.
+
 ### Post-processing
 
 `render_3d()` runs the frame through a post pass: depth of field, ambient
@@ -6853,7 +6863,7 @@ Lighting is set on the view:
 | `view.sky(tr,tg,tb, br,bg,bb)` | zenith → horizon gradient (also the reflected environment) |
 | `view.sun(dx,dy,dz, intensity, r,g,b)` | directional light (two-cascade shadows); `(0, 0, 0)` names no direction and is refused |
 | `view.ambient(intensity, r, g, b)` | fill light |
-| `view.fog(start, end, r, g, b)` | distance fog: surfaces fade to the colour between `start` and `end` metres |
+| `view.fog(start, end, r, g, b)` | distance fog: surfaces fade to the colour between `start` and `end` metres (a `blend` other than `"over"` fades out instead, as Materials, lighting, textures says); `height_fog` does the same |
 | `view.height_fog(density, falloff, r, g, b)` | exponential height fog: the density at world height `y` is `density * exp(-falloff * y)` per metre (`y = 0` is sea level), and a surface fades by `1 - exp(-tau)`, `tau` being that density integrated along the line from the eye. It pools near the ground and thins with altitude, so looking down from high up stays clear while a far horizontal view hazes. `falloff = 0` is a uniform fog. Replaces `fog()` until `fog()` is called again; a negative or non-finite argument is logged and the fog is unchanged |
 | `view.screenshot(path)` | save the frame being drawn to a PNG — call it after `render_3d()` / `begin_2d()` and before `present()`; afterwards the shown buffer is gone and the shot would be a frame or two stale |
 
