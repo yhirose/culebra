@@ -280,8 +280,10 @@
 # runs the statement as written; 0.01 s under --vm, 0.9 s under --jit).
 # 387 since test_sys_memory.cul (Sys.memory_footprint, its own file as
 # test_sys.cul is a known failure on Windows; 0.15 s under --vm, 0.17 s
-# under --jit).
-tests.cul 387
+# under --jit). 388 since test_import_members.cul (a module's export Object
+# frozen, the members an importer reads bound at the import, sent alone to
+# an isolate; 0.01 s under --vm).
+tests.cul 388
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
