@@ -5,54 +5,50 @@
 import dep from './test_import_helpers/members_dep.cul'
 import plain from './test_import_helpers/members_plain_dep.cul'
 
-test('members/a module adds no property', fn () {
-  assert_throws('ImmutableError', fn () {
-    dep.added = 1
-  }, message: "cannot add property 'added' to a module")
-  assert_throws('ImmutableError', fn () {
-    dep['added'] = 1
-  }, message: "cannot add property 'added' to a module")
-  # an alias is the same Object
-  let alias = dep
-  assert_throws('ImmutableError', fn () {
-    alias.added = 1
-  })
-  assert_eq(dep.keys(), ['plain', 'cached', 'me', 'K'])
+# --- A module adds no property ---
+assert_throws('ImmutableError', fn () {
+  dep.added = 1
+}, message: "cannot add property 'added' to a module")
+assert_throws('ImmutableError', fn () {
+  dep['added'] = 1
+}, message: "cannot add property 'added' to a module")
+# an alias is the same Object
+let alias = dep
+assert_throws('ImmutableError', fn () {
+  alias.added = 1
 })
+assert_eq(dep.keys(), ['plain', 'cached', 'me', 'K'])
 
-test('members/a module removes no property', fn () {
-  assert_throws(
-    'ImmutableError',
-    || dep.remove('plain'),
-    message: "cannot remove property 'plain' from a module",
-  )
-  assert_eq(dep.plain(1), 2)
-})
+# --- A module removes no property ---
+assert_throws(
+  'ImmutableError',
+  || dep.remove('plain'),
+  message: "cannot remove property 'plain' from a module",
+)
+assert_eq(dep.plain(1), 2)
 
-test('members/a member reads as the namespace holds it', fn () {
-  assert_throws('ImmutableError', fn () {
-    dep.plain = 1
-  })
-  assert_eq(dep.plain(1), 2)
-  assert_eq(dep.cached(), 42)
-  assert_eq(dep.K, 3)
-  assert_eq(dep.missing, nil)
-  # a member that reads `self` is bound to the namespace, read or called
-  assert_true(dep.me() == dep)
-  let me = dep.me
-  assert_true(me() == dep)
-  # read once at the import: the one bound method, where `o.f == o.f` is false
-  assert_true(dep.me == dep.me)
+# --- A member reads as the namespace holds it ---
+assert_throws('ImmutableError', fn () {
+  dep.plain = 1
 })
+assert_eq(dep.plain(1), 2)
+assert_eq(dep.cached(), 42)
+assert_eq(dep.K, 3)
+assert_eq(dep.missing, nil)
+# a member that reads `self` is bound to the namespace, read or called
+assert_true(dep.me() == dep)
+let me = dep.me
+assert_true(me() == dep)
+# read once at the import: the one bound method, where `o.f == o.f` is false
+assert_true(dep.me == dep.me)
 
 fn reads_plain(x) {
   dep.plain(x)
 }
 
-test('members/an isolate is sent the members a function reads', fn () {
-  assert_eq(Parallel.map([1, 2, 3], reads_plain), [2, 3, 4])
-  assert_eq(Parallel.map([1, 2], |x| dep.plain(x) + dep.K), [5, 6])
-})
+# --- An isolate is sent the members a function reads ---
+assert_eq(Parallel.map([1, 2, 3], reads_plain), [2, 3, 4])
+assert_eq(Parallel.map([1, 2], |x| dep.plain(x) + dep.K), [5, 6])
 
 fn reads_cached(_) {
   dep.cached()
@@ -63,10 +59,9 @@ fn reads_whole(_) {
   m.plain(1)
 }
 
-test("members/a member holding the module's mut is not sent, nor the module whole", fn () {
-  assert_throws('SendError', || Parallel.map([1], reads_cached))
-  assert_throws('SendError', || Parallel.map([1], reads_whole))
-})
+# --- A member holding the module's mut is not sent, nor the module whole ---
+assert_throws('SendError', || Parallel.map([1], reads_cached))
+assert_throws('SendError', || Parallel.map([1], reads_whole))
 
 fn adds(_) {
   let m = plain
@@ -78,9 +73,5 @@ fn adds(_) {
   }
 }
 
-test('members/a module sent whole arrives frozen', fn () {
-  assert_eq(
-    Parallel.map([1], adds),
-    ["cannot add property 'added' to a module"],
-  )
-})
+# --- A module sent whole arrives frozen ---
+assert_eq(Parallel.map([1], adds), ["cannot add property 'added' to a module"])
