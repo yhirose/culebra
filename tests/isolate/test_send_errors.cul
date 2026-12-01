@@ -184,12 +184,12 @@ inspect("test_send_errors: instance-send assertions passed")
 # A method closure can capture a container holding instances of its own
 # class; those relink while the meta's entries are still landing. The drop
 # gate ships with each instance (sender-side has_drop), so it can't depend
-# on the class's member declaration order (`drop` declared after `peek`).
+# on the class's member declaration order (`__drop__` declared after `peek`).
 class DropOrder {
   peek() {
     drop_registry
   }
-  drop() {
+  __drop__() {
     inspect('dropped ' + to_string(self.x))
   }
   new(x) {

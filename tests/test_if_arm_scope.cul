@@ -342,7 +342,7 @@ class IasNoisy {
   new(tag) {
     self.tag = tag
   }
-  drop() {
+  __drop__() {
     ias_log.push(self.tag)
   }
 }

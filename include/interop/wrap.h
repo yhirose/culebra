@@ -456,7 +456,7 @@ JitObject* jit_wrapped_meta(bool borrow) {
       _jit_handle_bind_method(m, method.name, method.thunk,
                               method.arity, method.meta);
     }
-    _jit_handle_bind_method(m, "drop",
+    _jit_handle_bind_method(m, culebra::kDropHook,
                             borrow ? _jit_native<&jit_borrow_drop_thunk<T>>
                                    : _jit_native<&jit_drop_thunk<T>>,
                             0);

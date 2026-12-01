@@ -2,10 +2,10 @@
 # (docs/internals/vm.md §5.4): a literal whose keys are all identifiers
 # stores each property by slot index (Op::SlotInit), a class's
 # initializer-less declared fields land in one step (Op::FieldsInit), and a
-# class meta answers its special-method and `drop` questions from a table
+# class meta answers its special-method and `__drop__` questions from a table
 # filled once at the declaration. Each of those replaces a name lookup, so
 # what these pin down is that every observable the lookup decided — a
-# duplicate key's slot, the well-known-name contract, `drop` registration,
+# duplicate key's slot, the well-known-name contract, `__drop__` registration,
 # declaration order and what an initializer sees of it, an instance's own
 # slot shadowing the class's dunder — is decided the same way.
 #
@@ -27,7 +27,7 @@ assert_throws('ImmutableError', fn () {
   flags.k = 20
 })
 
-# --- literals: the well-known contract and `drop` registration ---
+# --- literals: the well-known contract and `__drop__` registration ---
 
 assert_eq({next: 1}.next, 1)  # not a Function: data, bound like any key
 assert_throws('DropContractError', fn () {
@@ -40,7 +40,7 @@ mut dropped = []
 fn scope() {
   let r = {
     name: 'r',
-    drop: fn () {
+    __drop__: fn () {
       dropped.push('r')
     },
   }
@@ -186,13 +186,13 @@ let plain = {
 }
 assert_eq(plain + 2, 3)
 
-# `drop` declared on the class registers each instance
+# `__drop__` declared on the class registers each instance
 mut order = []
 class Res {
   new(n) {
     self.n = n
   }
-  drop() {
+  __drop__() {
     order.push(self.n)
   }
 }

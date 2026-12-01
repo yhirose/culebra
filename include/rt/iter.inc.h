@@ -4002,7 +4002,7 @@ inline void _jit_object_remove(JitObject* obj, JitKeyName key) {
   _culebra_value_release_impl(obj->slots[idx].value.tag,
                               obj->slots[idx].value.data);
   obj->erase(key);
-  if (key.view() == "drop") _jit_owned_unbind_drop(obj);
+  if (key.view() == culebra::kDropHook) _jit_owned_unbind_drop(obj);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_remove(

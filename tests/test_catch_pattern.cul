@@ -448,7 +448,7 @@ assert_eq(try {
 mut dropped = []
 class Held {
   new(@name) {}
-  drop() {
+  __drop__() {
     dropped.push(self.name)
   }
 }

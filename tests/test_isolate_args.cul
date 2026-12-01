@@ -83,13 +83,13 @@ assert_eq(rx3.recv(), nil)
 assert_eq(sender3.join(), 'done')
 
 # An argument is rebuilt as the Object it was, not by writing its fields one
-# by one: a typed field still refuses another type, and its class's `drop`
+# by one: a typed field still refuses another type, and its class's `__drop__`
 # runs on the worker's copy alone, never on the class's methods.
 let (tx4, rx4) = Channel.new(4)
 class Typed {
   n: Long
   new(@n) {}
-  drop() {
+  __drop__() {
     tx4.send(self.keys())
   }
 }

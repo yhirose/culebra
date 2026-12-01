@@ -378,7 +378,7 @@ The same patterns bind (`let (a, b) = pair`); without `let` they assign
 to *existing* variables, right-hand side evaluated first — `(a, b) =
 (b, a)` swaps, `(x, y) = match … { … }` writes both.
 
-### 2.8 Errors, `defer`, `drop`
+### 2.8 Errors, `defer`, `__drop__`
 
 Any value can be thrown, and `try` is an expression.
 
@@ -439,7 +439,7 @@ inspect(try {
 ```
 
 `defer` runs on every exit path from the enclosing block, in LIFO
-order. An Object with a no-arg `drop` property has it called when the
+order. An Object with a no-arg `__drop__` property has it called when the
 last reference goes away.
 
 ```culebra
@@ -460,7 +460,7 @@ last reference goes away.
 
 ```culebra
 {
-  r = {drop: fn () {
+  r = {__drop__: fn () {
     inspect('released')
   }}
   inspect('in scope')
@@ -475,8 +475,8 @@ inspect('after')
 ### 2.9 Classes, UFCS, multimethods, traits
 
 Fields are reached through `self` (not `this`). Calling the class is
-shorthand for `.new`. A class can define `drop()` for RAII cleanup, the
-same way an object literal does (2.8) — it fires when the last
+shorthand for `.new`. A class can define `__drop__()` for RAII cleanup,
+the same way an object literal does (2.8) — it fires when the last
 reference to an instance goes away.
 
 ```culebra
@@ -485,7 +485,7 @@ class Car {
   new(@mpr, @wheels?) {  # field parameters: stored into self.mpr / self.wheels
     self.miles = 0
   }
-  drop() {}  # cleanup resources when the last reference goes away
+  __drop__() {}  # cleanup resources when the last reference goes away
   run(n) {
     self.miles += self.mpr * n
   }
@@ -677,6 +677,7 @@ produces something else, in Culebra.
 | `'text {x}'` interpolating | only `"..."` interpolates; `'...'` is literal |
 | `puts` / `console.log` / `print(x)` adding a newline | `inspect(x)` quoted debug form, `println(x)` raw + newline, `print(x)` raw |
 | `this` | `self` |
+| a destructor named `drop()` / `__del__` | `__drop__()`; `drop` is an ordinary method name |
 | `x \|> f()` on one term | `x.f()`; `\|>` is a low `.`, for going on after an operator: `a * b \|> f()` is `(a * b).f()` |
 | `{1, 2}` / `{3}` as a Set | Braces are an Object's. A Set is `Set(1, 2)`, `Set(x)`, `Set()` |
 | `a \| b`, `a & b` on sets | methods: `a.union(b)`, `a.intersect(b)`, `a.diff(b)` |

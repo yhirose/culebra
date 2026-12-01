@@ -286,7 +286,7 @@ special support for them.
    next step.
 2. `transform_effects_in`: the effects lowering, below.
 3. `reject_orphan_yield`: a `yield` outside the body of a function or
-   method (the top level, a `|...|` lambda, `new`, `drop`) is refused.
+   method (the top level, a `|...|` lambda, `new`, `__drop__`) is refused.
 4. `reject_sized_spread_mix`, `reject_brace_set`,
    `reject_or_pattern_binding`, `reject_invalid_new`: structural
    rejections that live in `parser.h`.

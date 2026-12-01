@@ -1,4 +1,4 @@
-# Phase 2-4: the GC backstop fires `drop` exactly once on resources whose
+# Phase 2-4: the GC backstop fires `__drop__` exactly once on resources whose
 # owner was orphaned — the narrow residue deterministic scope-exit drop
 # cannot reach (the "option 2 backstop", PEP 442 style).
 #
@@ -17,7 +17,7 @@ let ev1 = []
 make_lam = fn () {
   let res = {
     id: 'lam',
-    drop: fn () {
+    __drop__: fn () {
       ev1.push('lam')
     },
   }
@@ -44,7 +44,7 @@ let ev2 = []
 make_nf = fn () {
   let res = {
     id: 'nf',
-    drop: fn () {
+    __drop__: fn () {
       ev2.push('nf')
     },
   }
@@ -77,7 +77,7 @@ let ev4 = []
 make_each = fn (tag) {
   let res = {
     id: tag,
-    drop: fn () {
+    __drop__: fn () {
       ev4.push(tag)
     },
   }
@@ -110,10 +110,10 @@ let ev5 = []
 mut a = nil
 mut b = nil
 fn build_pair() {
-  a = {drop: fn () {
+  a = {__drop__: fn () {
     ev5.push('ta')
   }}
-  b = {drop: fn () {
+  b = {__drop__: fn () {
     ev5.push('tb')
   }}
   a.other = b
@@ -136,13 +136,13 @@ for t in seen2 {
 # --- 6) A LIVE resource must never be touched by the backstop, even when
 # its holder sits next to garbage in the same collection.
 let ev6 = []
-let keeper = {drop: fn () {
+let keeper = {__drop__: fn () {
   ev6.push('live')
 }}
 fn run_cyc() {
   {
     let cyc = {
-      drop: fn () {
+      __drop__: fn () {
         ev6.push('dead')
       },
       keep: keeper,

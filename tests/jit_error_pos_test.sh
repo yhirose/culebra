@@ -74,7 +74,7 @@ check_same "yield in lambda"      'let f = |x| if x { yield 1 }
 f(true)'
 check_same "yield in new"         'class B { new() { yield 1 } }
 B.new()'
-check_same "yield in drop"        'class B { drop() { yield 1 } }
+check_same "yield in drop"        'class B { __drop__() { yield 1 } }
 B.new()'
 
 # `self` in a generator's body is what it is in a plain fn: the receiver of
@@ -255,7 +255,7 @@ check_same "tensor reshape nested"   'let x = 1 + Tensor.zeros([6]).reshape([4])
 # What a generator refuses, word for word and where: the rules date from the
 # state-machine lowering and outlived it, so nothing else holds their text.
 GEN_IN_DEFER="SyntaxError: yield cannot appear inside a defer block: a defer runs as its scope is left, including when the generator is closed there, so it cannot suspend. Yield before the scope ends."
-GEN_ORPHAN="SyntaxError: yield can only appear inside the body of a function or a method (not \`new\` or \`drop\`): the top level of a file, a \`|...|\` lambda, a constructor and \`drop\` cannot be generators. Move the yield into a named fn and call it instead."
+GEN_ORPHAN="SyntaxError: yield can only appear inside the body of a function or a method (not \`new\` or \`__drop__\`): the top level of a file, a \`|...|\` lambda, a constructor and \`__drop__\` cannot be generators. Move the yield into a named fn and call it instead."
 check_eq "yield in defer"         'fn g() {
   defer { yield 1 }
   yield 2
@@ -274,7 +274,7 @@ check_eq "yield in new, the text" 'class B {
   }
 }' "$GEN_ORPHAN at 3:5."
 check_eq "yield from in drop"     'class B {
-  drop() {
+  __drop__() {
     yield from [1]
   }
 }' "$GEN_ORPHAN at 3:5."
@@ -346,9 +346,9 @@ x.typo'
 # the interp stamped the CLASS_DECL node.
 check_same "wk contract proto method"  'class P { new() { self.x = 1 }
   next(n) { n } }'
-check_same "wk contract overload set"  'class P { drop() { nil }
-  drop(a) { a } }'
-check_same "wk contract ctor slot"     'class P { new() { self.drop = fn (a) { a } } }
+check_same "wk contract overload set"  'class P { __drop__() { nil }
+  __drop__(a) { a } }'
+check_same "wk contract ctor slot"     'class P { new() { self.__drop__ = fn (a) { a } } }
 P.new()'
 check_same "wk contract trait default" 'trait P { tag() -> Long
   next(x) { x } }'
@@ -742,7 +742,7 @@ v.zz = 4'
 DROP_CLASS='class R {
   n = 0
   new(k) { self.n = k }
-  drop() { println("drop " + to_string(self.n)) }
+  __drop__() { println("drop " + to_string(self.n)) }
 }'
 check_eq "top-level binding leaks"     "$DROP_CLASS
 let a = R.new(1)
@@ -929,10 +929,10 @@ check_eq "value field, a trait named Vector2" "trait Vector2 {
 }" 'SyntaxError: @value class `Body`: field `shape` has non-value type `Vector2` (expected Long, Float, Bool, or another @value class) at 5:3.'
 check_same "value drop method"         "@value class A {
   x: Long
-  drop() { 1 }
+  __drop__() { 1 }
 }"
 check_same "value drop field"          "@value class A {
-  drop: Long
+  __drop__: Long
 }"
 check_same "value and packable"        "@value @packable class A {
   x: Int32

@@ -452,7 +452,7 @@ assert_eq(
 let td_log = []
 class TdRes {
   new() {}
-  drop() {
+  __drop__() {
     td_log.push("dropped")
   }
 }

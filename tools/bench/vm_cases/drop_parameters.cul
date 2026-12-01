@@ -1,12 +1,13 @@
-# The two dispatches that sit ahead of an ordinary method call: explicit
-# `x.drop()` (the at-most-once guard) and the synthesized `x.parameters()`
-# (the walker over a class instance's fields). Both decide against the same
-# receiver gate the UFCS arm uses, so a free function of either name can
-# still claim the receivers that resolve nothing.
+# The two dispatches that sit ahead of an ordinary method call: an explicit
+# release (`x.__drop__()`, and `x.drop()` on a receiver with a release hook
+# and no `drop` of its own: the at-most-once guard) and the synthesized
+# `x.parameters()` (the walker over a class instance's fields). A receiver
+# neither answers for takes the ordinary dispatch, so a free function of
+# either name can still claim the receivers that resolve nothing.
 
 class R {
     new(v) { @n = v }
-    drop() { println('  drop ' + to_string(@n)) }
+    __drop__() { println('  drop ' + to_string(@n)) }
 }
 class Plain {
     new(v) { @n = v }
@@ -20,6 +21,16 @@ class Nested {
         @a = Plain.new(1)
         @b = 3
     }
+}
+mut quiet_drops = 0
+class Quiet {
+    new(v) { @n = v }
+    __drop__() { quiet_drops = quiet_drops + 1 }
+}
+class Both {
+    new() { @calls = 0 }
+    drop() { @calls = @calls + 1; println('  method ' + to_string(@calls)); @calls }
+    __drop__() { println('  hook') }
 }
 let say = fn (v) { println('  = ' + to_string(v)) }
 
@@ -44,20 +55,41 @@ let twice = fn () {
     r.drop()
 }
 twice()
+println('the hook by its own name')
+let named = fn () {
+    let r = R.new(4)
+    say(r.__drop__())
+    say(r.drop())
+}
+named()
 
-# A receiver with no drop of its own is a silent no-op yielding nil.
+# `drop` is an ordinary member name: a receiver with neither a release hook
+# nor a `drop` of its own gives the miss any method gives.
 say(try { Plain.new(4).drop() } catch e { e.kind + '|' + e.message })
 say(try { {'a': 1}.drop() } catch e { e.kind + '|' + e.message })
 say(try { [1, 2].drop() } catch e { e.kind + '|' + e.message })
 say(try { 'ab'.drop() } catch e { e.kind + '|' + e.message })
 say(try { (5).drop() } catch e { e.kind + '|' + e.message })
 say(try { nil.drop() } catch e { e.kind + '|' + e.message })
-say(try { Math.drop() } catch e { e.kind + '|' + e.message })  # no receiver of the guard: a missing member
-# A dict whose own `drop` is a function still goes through the guard, which
-# answers nil whatever the body returned.
+say(try { Math.drop() } catch e { e.kind + '|' + e.message })  # a closed namespace: a missing member
+say(try { Plain.new(4).__drop__() } catch e { e.kind + '|' + e.message })
+# An own `drop` is the member the call means: an ordinary call, whose value
+# is the body's, every time. The hook beside it runs once, when the object
+# goes.
 say(try { {'drop': fn () { println('  own drop'); 7 }}.drop() }
     catch e { e.kind + '|' + e.message })
-# With an argument it is an ordinary method call again.
+println('a method and a hook')
+let both = fn () {
+    let b = Both.new()
+    say(b.drop())
+    say(b.drop())
+    println('  after')
+}
+both()
+# A hook under a quoted key is a hook all the same.
+say(try { {'__drop__': fn () { println('  literal hook') }}.drop() }
+    catch e { e.kind + '|' + e.message })
+# With an argument it is an ordinary method call: a miss on both of these.
 say(try { R.new(5).drop(1) } catch e { e.kind + '|' + e.message })
 say(try { Plain.new(6).drop(1) } catch e { e.kind + '|' + e.message })
 
@@ -78,10 +110,11 @@ say(try { {'parameters': fn () { 'dict parameters' }}.parameters() }
 # a missing drop rather than as a wrong answer.
 mut n = 0
 for i in 0..2000 {
-    let p = Plain.new(i)
+    let p = Quiet.new(i)
     p.drop()
-    p.drop()
+    p.__drop__()
     n = n + Nested.new().parameters().size()
-    n = n + to_long({'a': i}.drop() ?? 1)
+    n = n + to_long(Quiet.new(i).drop() ?? 1)
 }
 println(to_string(n))
+println(to_string(quiet_drops))

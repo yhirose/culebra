@@ -1,12 +1,12 @@
 # A throw that escapes a frame releases the frame's slots on the way out, so
-# a value with a `drop` dies deterministically there — the frame cleanup
+# a value with a `__drop__` dies deterministically there — the frame cleanup
 # ladder, whose normal-path twin is the scope ladders the compiler emits.
 # Order: the frame's pending defers first, then its slots in reverse.
 
 class R {
   n = 0
   new(k) { @n = k }
-  drop() { println('drop ' + to_string(@n)) }
+  __drop__() { println('drop ' + to_string(@n)) }
 }
 
 # --- Plain locals, innermost frame first ---------------------------------
@@ -48,7 +48,7 @@ class Holder {
   a = nil
   b = nil
   new(x, y) { @a = x ; @b = y }
-  drop() { println('drop holder') }
+  __drop__() { println('drop holder') }
 }
 fn cascade() {
   let h = Holder.new(R.new(7), R.new(8))
@@ -102,7 +102,7 @@ class M {
     let local = R.new(41)
     throw 'x'
   }
-  drop() { println('drop instance') }
+  __drop__() { println('drop instance') }
 }
 fn usemethod() {
   M.new().boom()
@@ -114,7 +114,7 @@ println('--- ctor')
 class D {
   x = 1
   new(a: Long) { @x = a }
-  drop() { println('drop D') }
+  __drop__() { println('drop D') }
 }
 println(try { D.new() } catch e { e.kind })
 println(try { D.new('x') } catch e { e.kind })
@@ -176,7 +176,7 @@ println(try { captured() } catch e { 'caught' })
 # global the body's own throw would otherwise overwrite).
 println('--- noisy drop')
 class Noisy {
-  drop() { println('drop noisy') ; throw 'from drop' }
+  __drop__() { println('drop noisy') ; throw 'from drop' }
 }
 fn noisy() {
   let n = Noisy.new()
@@ -220,7 +220,7 @@ println('--- set members')
 class H {
   n = 0
   new(k) { @n = k }
-  drop() { println('drop ' + to_string(@n)) }
+  __drop__() { println('drop ' + to_string(@n)) }
   hash() { @n }
   eq(other) { @n == other.n }
 }
@@ -237,7 +237,7 @@ mut dropped = 0
 class Q {
   n = 0
   new(k) { @n = k }
-  drop() { dropped = dropped + 1 }
+  __drop__() { dropped = dropped + 1 }
 }
 fn churn() {
   let a = Q.new(1)

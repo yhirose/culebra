@@ -181,7 +181,7 @@ class DeepHolder {
   new(v) {
     self.v = v
   }
-  drop() {
+  __drop__() {
     holder_fired = true
   }
 }

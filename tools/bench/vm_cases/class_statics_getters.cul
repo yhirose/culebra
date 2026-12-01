@@ -1,5 +1,5 @@
 # Statics and getters. Statics live on the class namespace object (bound
-# raw, so a static named `drop` stays an ordinary function); getters live on
+# raw, so a static named `__drop__` stays an ordinary function); getters live on
 # the meta beside the methods, registered so a bare `obj.name` read invokes
 # them. A static body is a receiver frame whose `self` is the class object.
 

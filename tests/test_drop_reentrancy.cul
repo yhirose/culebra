@@ -15,7 +15,7 @@ let ev1 = []
 make_lam = fn () {
   let res = {
     id: 'lam',
-    drop: fn () {
+    __drop__: fn () {
       GC.stat()
       ev1.push('lam')
     },
@@ -42,7 +42,7 @@ make_self = fn () {
   let cyc = {
     id: 'c',
     mut me: nil,
-    drop: fn () {
+    __drop__: fn () {
       self.me = nil
       ev2.push('d')
     },
@@ -71,7 +71,7 @@ fn make_replace(tag) {
   mut use_res = nil
   let res = {
     id: tag,
-    drop: fn () {
+    __drop__: fn () {
       ev3.push(use_res())
     },
   }
@@ -100,7 +100,7 @@ fn make_forget() {
   {
     let res = {
       id: 'r',
-      drop: fn () {
+      __drop__: fn () {
         ev4.push('drop')
         if depth < 1 {
           depth = depth + 1
@@ -132,7 +132,7 @@ fn run_array_holder() {
     keep5,
     {
       id: 'a',
-      drop: fn () {
+      __drop__: fn () {
         GC.stat()
         ev5.push('a')
       },
@@ -143,7 +143,7 @@ fn run_array_holder() {
 fn run_cell_holder() {
   let res = {
     id: 'c',
-    drop: fn () {
+    __drop__: fn () {
       GC.stat()
       ev5.push('c')
     },
@@ -172,7 +172,7 @@ class K6 {
   eq(o) {
     o is K6 && o.k == @k
   }
-  drop() {
+  __drop__() {
     if armed6 {
       armed6 = false
       t6.remove(stored6)

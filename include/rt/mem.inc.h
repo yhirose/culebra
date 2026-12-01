@@ -17,11 +17,11 @@
 
 inline void _culebra_cell_release(JitCell* c);
 
-// RAII drop: if `o` has a 0-arg `drop` Function property, invoke it
-// with `self` bound to `o` before any child values are released.
-// Called from the normal refcount-0 path and from the cycle collector.
-// The contract (drop must be a 0-arg Function) is validated at
-// assignment time, so a mis-shaped drop is silently skipped here as a
+// RAII drop: if `o` has a 0-arg `__drop__` Function property (its release
+// hook), invoke it with `self` bound to `o` before any child values are
+// released. Called from the normal refcount-0 path and from the cycle
+// collector. The contract (the hook must be a 0-arg Function) is validated
+// at assignment time, so a mis-shaped one is silently skipped here as a
 // belt-and-braces check.
 //
 // The call is an ordinary one: `self` goes to the body's frame at +1, as a
@@ -48,15 +48,15 @@ inline bool _culebra_call_drop_if_present(JitObject* o) {
     culebra::_jit_shared_val_drop(o);
     return true;
   }
-  // Walks proto so class-sugar instances find their inherited `drop`.
-  // Held: a body may replace its own `drop` slot, whose reference is then
+  // Walks proto so class-sugar instances find their inherited hook.
+  // Held: a body may replace its own hook slot, whose reference is then
   // the only other one.
-  auto cls = _protocol_member(o, "drop");
+  auto cls = _protocol_member(o, culebra::kDropHook);
   if (!cls || cls->arity != 0) return false;
 
   o->dropped = true;  // set before running: re-entrancy-safe, at-most-once
 
-  // Everywhere but at zero — an explicit `obj.drop()`, a scope's exit, the
+  // Everywhere but at zero — an explicit release, a scope's exit, the
   // collector's finalize pass — references remain, each caller holding one
   // of its own.
   const bool dying = o->refcount == 0;
@@ -83,12 +83,12 @@ inline bool _culebra_call_drop_if_present(JitObject* o) {
     culebra::rearm_interrupt();
   } catch (const CulebraException& e) {
     // Same line the interpreter logs for a user throw (str_display).
-    std::cerr << "drop: " << _culebra_uncaught_display(e.tag, e.data)
-              << std::endl;
+    std::cerr << culebra::kDropHook << ": "
+              << _culebra_uncaught_display(e.tag, e.data) << std::endl;
   } catch (const std::exception& e) {
-    std::cerr << "drop: " << e.what() << std::endl;
+    std::cerr << culebra::kDropHook << ": " << e.what() << std::endl;
   } catch (...) {
-    std::cerr << "drop: unknown error" << std::endl;
+    std::cerr << culebra::kDropHook << ": unknown error" << std::endl;
   }
   culebra_runtime_restore_thrown(saved_flag, saved_tag, saved_data);
   cls = {};
@@ -100,26 +100,34 @@ inline bool _culebra_call_drop_if_present(JitObject* o) {
   return true;
 }
 
-// Explicit `obj.drop()` from JIT-compiled code: route through the at-most-once
-// guard so an explicit drop suppresses the later auto-drop (mirrors the interp
-// eval_call path). A no-op (the call site yields nil) on a non-Object or a
-// drop-less receiver. Does not consume the receiver reference — the caller
-// releases it per the method-call ownership convention.
+// An explicit release from compiled code (`obj.__drop__()`, or `obj.drop()`
+// where takes_drop_guard says so): the at-most-once guard, so the release
+// suppresses the automatic one later. Does not consume the receiver
+// reference — the caller releases it per the method-call ownership
+// convention.
 extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_explicit_drop(
     int8_t tag, int64_t data) {
   if (tag == TAG_OBJECT)
     _culebra_call_drop_if_present(reinterpret_cast<JitObject*>(data));
 }
 
-// Whether `recv.drop()` is the guard above at all. What a declaration binds
-// — a class object, an enum's, a namespace — stands outside the instance
-// protocol (§17: a static `drop` is an ordinary function), so the call there
-// is an ordinary member call.
+// Whether a call with no arguments is the guard above: `recv.__drop__()`
+// on an instance with a release hook, and `recv.drop()` (`via_drop`) on one
+// that resolves no `drop` of its own besides. Everything else is an ordinary
+// member call. What a declaration binds — a class object, an enum's, a
+// namespace — stands outside the instance protocol (§17: a static
+// `__drop__` is an ordinary function). The hook is asked for as a Function,
+// not by the flag: data under the name registers the object too.
 extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool
-culebra_runtime_takes_drop_guard(int8_t tag, int64_t data) {
-  if (tag != TAG_OBJECT) return true;
+culebra_runtime_takes_drop_guard(int8_t tag, int64_t data, bool via_drop) {
+  if (tag != TAG_OBJECT) return false;
   auto* o = reinterpret_cast<JitObject*>(data);
-  return !o->is_class && !o->is_enum && !o->is_namespace;
+  if (o->is_class || o->is_enum || o->is_namespace || !o->has_drop)
+    return false;
+  if (!o->is_shared_val && !_has_protocol_member(o, culebra::kDropHook))
+    return false;
+  return !via_drop ||
+         !culebra_runtime_object_has_or_trait_default(o, culebra::kDropCall);
 }
 
 // --- Deterministic drop: scope-exit resolution ---

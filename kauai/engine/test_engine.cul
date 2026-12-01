@@ -25,7 +25,7 @@ class Made {
     FS.mkdir(@dir)
     @data = synthetic.made_into(@dir).data
   }
-  drop() {
+  __drop__() {
     FS.remove(@dir, recursive: true) if FS.exists(@dir)
   }
 }

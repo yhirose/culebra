@@ -1,6 +1,6 @@
 # Replacing what a container holds stores the new value before it releases
 # the old one (docs/language.md §17), the order a variable's reassignment
-# already had. A `drop` run by that release finds the new value in place,
+# already had. A `__drop__` run by that release finds the new value in place,
 # and one that grows or rewrites the container cannot aim the store at
 # memory it moved.
 
@@ -8,7 +8,7 @@ mut seen = []
 let tracked = fn (id, look) {
   {
     id: id,
-    drop: fn () {
+    __drop__: fn () {
       seen.push("{id}:{look()}")
     },
   }
@@ -54,7 +54,7 @@ mut grown = [nil]
 let grow_arr = fn (id) {
   {
     id: id,
-    drop: fn () {
+    __drop__: fn () {
       for n in 0..1000 {
         grown.push(n)
       }
@@ -69,7 +69,7 @@ mut wide = {mut v: nil}
 let grow_obj = fn (id) {
   {
     id: id,
-    drop: fn () {
+    __drop__: fn () {
       for n in 0..50 {
         wide["k{n}"] = n
       }
@@ -87,7 +87,7 @@ assert_eq([wide.v.id, wide.k49], ['c', 49])
 # --- a drop that rewrites the slot being replaced keeps its own write ---
 
 mut again = [nil]
-again[0] = {drop: fn () {
+again[0] = {__drop__: fn () {
   again[0] = 'from drop'
 }}
 again[0] = 'replacement'

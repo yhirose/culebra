@@ -48,7 +48,7 @@ import math2 from './test_import_helpers/math_utils.cul'
 math.state.seen = true
 assert_eq(math2.state.seen, true)
 
-# --- Exports carrying `drop` are released at teardown without running it ---
+# --- Exports carrying `__drop__` are released at teardown without running it ---
 # (the process segfaulted at exit otherwise; see drop_export.cul)
 assert_eq(dropmod.keeper(), 1)
 assert_eq(dropmod.kept.n, 1)

@@ -123,7 +123,7 @@ out=$(session "1 + 'a'" "undefined_name" "let z = 1" "z = 2" "z" \
 
 # The echoed value's own lifetime: a resource bound to nothing drops right
 # after the echo, not one line later.
-out=$(session "class R {" "  new(n) { self.n = n }" "  drop() { println('DROP') }" "}" \
+out=$(session "class R {" "  new(n) { self.n = n }" "  __drop__() { println('DROP') }" "}" \
               "R.new(9)" "println('after')")
 [[ "$out" == *"DROP"$'\n'"after" ]] || { echo "FAIL drop: $out"; fail=1; }
 
@@ -131,7 +131,7 @@ out=$(session "class R {" "  new(n) { self.n = n }" "  drop() { println('DROP') 
 # throws or raises is the line's failure, the value still drops before the
 # next prompt, and the prompt goes on. An error the echo itself raises names
 # no position, where the last op an earlier line ran would otherwise show.
-out=$(session "class T {" "  drop() { println('DROP') }" \
+out=$(session "class T {" "  __drop__() { println('DROP') }" \
               "  __str__() { throw 'boom' }" "}" "T()" \
               "class Z { __str__() { 1 / 0 } }" "Z()" \
               "class W { __str__() { 42 } }" "let w = W()" \

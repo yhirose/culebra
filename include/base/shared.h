@@ -3250,8 +3250,16 @@ inline uint64_t derive_random_seed(uint64_t base, uint64_t i) {
 
 // --- Well-known property contract ---
 
+// The release hook's name, and the method call that reaches it early. These
+// are the only spellings of either in the runtime and the compiler
+// (check_protocol_member_door.sh). `drop` itself is an ordinary member name:
+// `x.drop()` releases only a receiver that has the hook and no `drop` of its
+// own (Compiler::compile_release_call).
+inline constexpr const char kDropHook[] = "__drop__";
+inline constexpr const char kDropCall[] = "drop";
+
 // Property names the runtime invokes behind the scenes:
-//   drop      - RAII destructor (called on last release / cycle break)
+//   __drop__  - release hook (called on last release / cycle break)
 //   iter      - iterator constructor (returns an Iterator Object)
 //   has_next  - iterator gate (Bool, called before each next)
 //   next      - iterator advance (returns the next element)
@@ -3270,16 +3278,17 @@ inline uint64_t derive_random_seed(uint64_t base, uint64_t i) {
 // cast happens off a bare key lookup — check_protocol_member_door.sh fails
 // a probe that names one of these keys anywhere else.
 inline bool is_well_known_prop(std::string_view name) {
-  return name == "drop" || name == "iter" || name == "has_next" ||
+  return name == kDropHook || name == "iter" || name == "has_next" ||
          name == "next";
 }
 
 // The two name-keyed answers a property store owes, packed for a site whose
 // key is a compile-time literal: bit 0 — the well-known contract applies;
-// bit 1 — the name is `drop`, so the store registers the object for it.
+// bit 1 — the name is the release hook's, so the store registers the object
+// for it.
 inline int8_t prop_key_kind(std::string_view name) {
   return static_cast<int8_t>((is_well_known_prop(name) ? 1 : 0) |
-                             (name == "drop" ? 2 : 0));
+                             (name == kDropHook ? 2 : 0));
 }
 
 // The effects transform (effects_transform.h) rewrites a body into a
@@ -3410,7 +3419,8 @@ inline std::string field_checked_annotation(std::string_view type) {
 // lint say it: a method written under one for another purpose is told why
 // the name is taken.
 inline std::string_view well_known_prop_use(std::string_view name) {
-  if (name == "drop") return "the runtime calls it when the object is released";
+  if (name == kDropHook)
+    return "the runtime calls it when the object is released";
   if (name == "iter") return "a `for` calls it for the iterator it walks";
   if (name == "has_next") return "a `for` calls it before each element";
   if (name == "next") return "a `for` calls it for each element";
@@ -3428,6 +3438,18 @@ inline std::string well_known_prop_contract_text(std::string_view name) {
     std::string_view name) {
   throw CulebraError("DropContractError",
                      "type error: " + well_known_prop_contract_text(name));
+}
+
+// A trait default under the release hook's name would never run: a class
+// releases by its own hook, and no default stands in for one (a trait is
+// declared, and redeclared, after instances exist). Refused where it is
+// declared (a DropContractError, "type error: " and this) instead of being
+// accepted and silent.
+inline std::string drop_hook_trait_default_text() {
+  const std::string hook = kDropHook;
+  return "'" + hook +
+         "' cannot be a trait default: the runtime runs a class's own `" +
+         hook + "`, never a default. Define it on the class.";
 }
 
 // --- Iterator protocol diagnostics (docs/language.md §18.5) ---

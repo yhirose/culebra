@@ -1,4 +1,4 @@
-# How a for-in tears down: whose `drop` fires before the iterator is closed,
+# How a for-in tears down: whose `__drop__` fires before the iterator is closed,
 # and what a `dispose` that throws does on each exit path. Its own file
 # because a cursor run is twelve slots and one chunk has 256.
 
@@ -6,7 +6,7 @@
 class Res {
   id: String
   new(id) { @id = id }
-  drop() { inspect('drop ' + @id) }
+  __drop__() { inspect('drop ' + @id) }
 }
 class Source {
   n: Long
@@ -34,7 +34,7 @@ class Sour {
   has_next() { @n < 2 }
   next() { let v = @n; @n = v + 1; v }
   dispose() { throw 'from dispose' }
-  drop() { inspect('drop sour') }
+  __drop__() { inspect('drop sour') }
 }
 try { for v in Sour.new() { inspect(v) } } catch e { inspect('drain caught ' + e) }
 try { for v in Sour.new() { break } } catch e { inspect('break caught ' + e) }

@@ -83,7 +83,7 @@ assert_eq(o == o, true)
 # reach the dying enum through a variant.
 mut dying = []
 class Probe {
-  drop() {
+  __drop__() {
     dying.push(class_of(dying[0]))
   }
 }

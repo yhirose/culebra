@@ -1,5 +1,5 @@
 # Conformance: `@value` classes (docs/language.md §21). A value has no
-# identity: its fields are declared and scalar, it defines no `drop`, it is
+# identity: its fields are declared and scalar, it defines no `__drop__`, it is
 # frozen once `new` returns, and it compares by field rather than by object.
 #
 # Run: ./build/culebra tests/test_value_class.cul

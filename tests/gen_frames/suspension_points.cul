@@ -3,7 +3,7 @@
 
 mut log = []
 res = fn (name) {
-  {name: name, drop: fn () { log.push("drop {name}") }}
+  {name: name, __drop__: fn () { log.push("drop {name}") }}
 }
 
 // 1. every for-in cursor kind, suspended mid-walk

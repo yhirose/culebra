@@ -43,10 +43,10 @@ the other:
   ARC, generated entirely by the compiler with no room for
   programmer error, leaks retain cycles routinely. It is the standard
   counterexample to "systematic RC suffices."
-- **Tracing alone cannot give deterministic `drop`.** A tracing
+- **Tracing alone cannot give deterministic `__drop__`.** A tracing
   collector discovers that an object is dead only when it runs a
   collection. Between the last reference disappearing and the next
-  collection, the object is inert but not yet finalized — so `drop`
+  collection, the object is inert but not yet finalized — so `__drop__`
   fires late, and in whatever order the collector's sweep happens to
   visit objects. Go and Java's finalizers behave exactly this way,
   which is why neither language offers deterministic destruction.
@@ -56,7 +56,7 @@ the other:
   released.
 
 So the two mechanisms answer two different questions. RC decides *when*
-an object dies and drives `drop` timing. The tracing collector
+an object dies and drives `__drop__` timing. The tracing collector
 answers *what RC cannot*: it reclaims cycles, and — as a backstop —
 anything a reference-counting placement bug would otherwise leak
 permanently.
@@ -164,16 +164,16 @@ they keep from `malloc` (a closure's captures, an array's buffer);
 sees them all. `just asan`, which CI runs as linux-asan, sets it for its
 sweeps (vm.md §5.3).
 
-Deterministic `drop` rides on the same count: an object whose refcount
-reaches zero runs its `drop` before its children are released. Objects
-that have a `drop` are also registered on a per-`Runtime` *owned stack*
-(`rt/owned.inc.h`) from the moment `drop` is bound; a scope exit resolves
+Deterministic `__drop__` rides on the same count: an object whose refcount
+reaches zero runs its `__drop__` before its children are released. Objects
+that have a `__drop__` are also registered on a per-`Runtime` *owned stack*
+(`rt/owned.inc.h`) from the moment `__drop__` is bound; a scope exit resolves
 the entries above its mark, so a drop-having object that escaped into a
 cycle inside the scope is still dropped at the scope boundary
 (`culebra_runtime_owned_scope_exit`). The full contract — timing, order,
 suppression at program exit — is `language.md` §17.
 
-Every path that fires a `drop` goes through one function
+Every path that fires a `__drop__` goes through one function
 (`_culebra_call_drop_if_present`), and the call it makes is an ordinary
 one: `self` goes to the body's frame at `+1` and the frame consumes it,
 whether the body is compiled or one of the runtime's own handle methods.
@@ -188,7 +188,7 @@ the body kept the object: the teardown, which had released nothing yet,
 is called off (`Heap::abort_teardown`) and the object lives on, dropped
 and never dropped again. The collector's finalize pass takes its pins off
 after the bodies have run and looks again (§6.3). The body's closure is
-held across the call the same way, since a body may replace the `drop`
+held across the call the same way, since a body may replace the `__drop__`
 slot it was read from.
 
 At program exit no body runs. `Runtime::drop_suppressed` is raised around
@@ -196,7 +196,7 @@ the top level's own release and the teardown collect, and the `~Runtime`
 of the Runtime an entry ran on (the thread's default, a test unit's)
 raises it for good before it destroys the tables: what the module table,
 the trait default table and the rest still hold is released without
-`drop`, whichever table held it. That Runtime outlives the program's
+`__drop__`, whichever table held it. That Runtime outlives the program's
 code, and a closure's body is bytecode or machine code the program
 owned. A worker's Runtime (an isolate's, a `Parallel` task's, a server
 pool thread's) is the other case, and is constructed as one: it ends
@@ -228,7 +228,7 @@ conflating them is what makes a naive "this retain looks redundant,
 remove it" edit dangerous:
 
 1. **Ownership / release** decides *when* an object is freed
-   (release-to-zero, which is also what fires `drop`).
+   (release-to-zero, which is also what fires `__drop__`).
 2. **Rooting / liveness** decides *what stays alive across a
    collection*.
 
@@ -549,7 +549,7 @@ has the identical limitation). Without a reclaiming mechanism for
 cycles, a leak of this shape is permanent: a single long-running
 program that repeatedly builds and discards cyclic structures grows
 without bound. Pure tracing (discarding manual RC entirely) would
-give up deterministic `drop`, for the reason given in §1. So RC stays primary, and this collector's only
+give up deterministic `__drop__`, for the reason given in §1. So RC stays primary, and this collector's only
 job is reclaiming what RC structurally cannot — plus strings, which are
 traced-only (§3).
 
@@ -660,7 +660,7 @@ Because conservative roots are pinned in place — nothing moves — there
 is no pointer-update pass afterward.
 
 **Finalize, then sweep.** Before anything is freed, the runtime's
-finalize hook runs each unmarked object's `drop` exactly once, with the
+finalize hook runs each unmarked object's `__drop__` exactly once, with the
 whole dead set still intact and its refcounts pinned so a drop body
 cannot free a sibling ahead of its sweep (`language.md` §17 states the
 contract). A body is user code, and it may hand a dead object to the
@@ -672,7 +672,7 @@ every object outside the dead set as a root beside the roots proper:
 what anything outside the set references stays, already finalized, with
 everything it references, and only the rest is swept (CPython's
 `handle_resurrected_objects`). No surviving object is then left pointing
-at a swept one. A collection whose dead set had no `drop` to run pays
+at a swept one. A collection whose dead set had no `__drop__` to run pays
 nothing for this. Then every object still dead
 has its destructor run and its slot reclaimed. A full mark-and-sweep
 from the actual root set reclaims any unreachable object regardless of
@@ -684,22 +684,22 @@ without releasing its edges, since the object at the other end is
 reclaimed by its own sweep entry. That is right between two dead
 objects and wrong for an edge that leaves the set: a survivor a dead
 cycle pointed at would keep a count nobody holds, never reach zero,
-never run its `drop`, and be a root of every refcount-seeded
+never run its `__drop__`, and be a root of every refcount-seeded
 collection. Those edges are read off the dead set before the sweep,
 with the multiplicity the child enumerator reports, and released after
 it (`Heap::set_release_fn`), as `tp_clear` gives back what CPython's
 garbage held. A release is an ordinary one: a survivor that only a
-stale stack word had kept reaches zero there and is torn down, `drop`
+stale stack word had kept reaches zero there and is torn down, `__drop__`
 included. The exactness this relies on is the one the refcount-seeded
 roots already need (§6.2).
 
 One window needs care under both root sources: an object whose
 refcount just reached zero is still registered while its release runs
-— it frees children and fires `drop`, user code that can collect. Until
+— it frees children and fires `__drop__`, user code that can collect. Until
 its `forget()` the heap keeps it a root and leaves its edges out of the
 refcount accounting (`Heap::begin_teardown`, the role CPython's
 `GC_UnTrack` plays at the top of `tp_dealloc`); otherwise a collection
-from inside that `drop` would sweep the corpse under its own release,
+from inside that `__drop__` would sweep the corpse under its own release,
 or discount live children through edges it has already dropped.
 
 **A suspended generator frame.** A generator's registers live on the
@@ -733,11 +733,11 @@ list is a stack; a collection copies it into the headers
 also holds a count on the object for the run, since a body can let go
 of the last reference to its own iterator.
 
-A frame dies with its object. The iterator's `drop` is bound when the
+A frame dies with its object. The iterator's `__drop__` is bound when the
 object goes out to the program, and it closes the frame: the body's
 `defer`s run and its locals are released, as by a `return` (`vm.md`
 §5.7). An object whose count reaches zero with its frame still
-suspended — its `drop` was suppressed, as at program exit — releases
+suspended — its `__drop__` was suppressed, as at program exit — releases
 what the frame owns without running the body's defers. A swept one
 only frees the frame, its references being the sweep's own to reclaim.
 

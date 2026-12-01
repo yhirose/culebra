@@ -1,4 +1,4 @@
-# What a `drop` body does to the reference count of its own object is what it
+# What a `__drop__` body does to the reference count of its own object is what it
 # did. The runtime holds a reference of its own across the call, as any caller
 # does, instead of writing the count it found back afterwards: so a reference
 # to the object the body lets go of is gone (the object can then die by its
@@ -22,7 +22,7 @@ fn dsc_left(f) {
 mut dsc_keep = []
 class DscKeeper {
   new(@id) {}
-  drop() {
+  __drop__() {
     dsc_keep.push(self)
   }
 }
@@ -45,7 +45,7 @@ class DscKeptCycle {
   new(@id) {
     self.me = nil
   }
-  drop() {
+  __drop__() {
     dsc_keep2.push(self)
   }
 }
@@ -67,7 +67,7 @@ class DscCutter {
   new() {
     self.me = nil
   }
-  drop() {
+  __drop__() {
     self.me = nil
   }
 }
@@ -97,7 +97,7 @@ class DscThrower {
   new() {
     self.me = nil
   }
-  drop() {
+  __drop__() {
     self.me = nil
     throw 'dsc boom'
   }
@@ -125,7 +125,7 @@ class DscPlain {
   new() {
     self.n = 0
   }
-  drop() {
+  __drop__() {
     let again = self
     self.n = again.n + 1
   }
@@ -142,7 +142,7 @@ mut dsc_fired = 0
 fn dsc_literal() {
   let r = {
     id: 1,
-    drop: fn () {
+    __drop__: fn () {
       dsc_fired += 1
     },
   }
@@ -189,7 +189,7 @@ class DscLast {
   new() {
     self.tag = 'last'
   }
-  drop() {
+  __drop__() {
     dsc_slot = nil
     dsc_last_seen = self.tag
   }

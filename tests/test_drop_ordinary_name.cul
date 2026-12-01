@@ -1,0 +1,197 @@
+# Conformance: `drop` is an ordinary member name, and the release hook is
+# `__drop__` (docs/language.md §17).
+#   - a member named `drop` is never run for the object, takes what
+#     parameters it likes, and runs on every call, with its value;
+#   - `__drop__` runs once when the object is released;
+#   - `x.__drop__()` releases early, and so does `x.drop()` when `x` has a
+#     hook and no `drop` of its own; either way the hook runs once, and a name
+#     in scope does not take the call.
+
+mut log = []
+fn logged(f) {
+  log = []
+  let r = f()
+  [r, log]
+}
+
+# --- (1) a method named `drop` ---
+class Basket {
+  new() {
+    @n = 3
+  }
+  drop() {
+    @n -= 1
+    log.push("drop {@n}")
+    @n
+  }
+}
+assert_eq(logged(fn () {
+  let b = Basket()
+  'left alone'
+}), ['left alone', []])
+assert_eq(logged(fn () {
+  let b = Basket()
+  [b.drop(), b.drop(), b.drop()]
+}), [[2, 1, 0], ['drop 2', 'drop 1', 'drop 0']])
+
+# --- (2) a `drop` that takes arguments ---
+class Inventory {
+  new() {
+    @items = ['axe', 'rope', 'map']
+  }
+  drop(item) {
+    @items = @items.filter(|x| x != item)
+    @items.size()
+  }
+}
+assert_eq(Inventory().drop('rope'), 2)
+mut bag = {mut held: 2}
+bag.drop = fn (count, where) {
+  "{count} {where}"
+}
+assert_eq(bag.drop(1, 'here'), '1 here')
+
+# --- (3) a literal's `drop` (a handler, say) is not run at scope exit ---
+assert_eq(logged(fn () {
+  let handlers = {drag: fn () {
+    'dragging'
+  }, drop: fn () {
+    log.push('handler ran')
+  }}
+  handlers.drag()
+}), ['dragging', []])
+
+# --- (4) the hook: once, when the object is released ---
+class Res {
+  new(id) {
+    @id = id
+  }
+  __drop__() {
+    log.push("released {@id}")
+  }
+}
+assert_eq(logged(fn () {
+  let r = Res(1)
+  'body'
+}), ['body', ['released 1']])
+
+# --- (5) early release, by either spelling, once ---
+assert_eq(logged(fn () {
+  let r = Res(2)
+  [r.drop(), r.drop()]
+}), [[nil, nil], ['released 2']])
+assert_eq(logged(fn () {
+  let r = Res(3)
+  [r.__drop__(), r.__drop__(), r.drop()]
+}), [[nil, nil, nil], ['released 3']])
+assert_eq(logged(fn () {
+  let o = {__drop__: fn () {
+    log.push('literal released')
+  }}
+  o.drop()
+}), [nil, ['literal released']])
+
+# --- (6) a class with both: `drop` is the method, the hook runs once ---
+class Both {
+  new() {
+    @calls = 0
+  }
+  drop() {
+    @calls += 1
+    log.push("method {@calls}")
+    @calls
+  }
+  __drop__() {
+    log.push('hook')
+  }
+}
+assert_eq(logged(fn () {
+  let b = Both()
+  [b.drop(), b.drop()]
+}), [[1, 2], ['method 1', 'method 2', 'hook']])
+assert_eq(logged(fn () {
+  let b = Both()
+  b.__drop__()
+  [b.__drop__(), b.drop()]
+}), [[nil, 1], ['hook', 'method 1']])
+
+# --- (7) a name in scope does not take the release from a receiver that
+#         has a hook: a callback, a flag, a free function ---
+fn with_callback(drop) {
+  let r = Res(4)
+  r.drop()
+}
+assert_eq(logged(fn () {
+  with_callback(fn (x) {
+    log.push('the callback was called')
+  })
+}), [nil, ['released 4']])
+assert_eq(logged(fn () {
+  with_callback(true)
+}), [nil, ['released 4']])
+fn with_channel(drop) {
+  let (tx, rx) = Channel.new(1)
+  tx.drop()
+  rx.recv()
+}
+assert_eq(with_channel(fn (x) {
+  'the callback was called'
+}), nil)
+
+# --- (8) neither a `drop` nor a hook: the miss any method gives ---
+class Plain {
+  new() {}
+}
+fn miss(f) {
+  try {
+    f()
+    'no error'
+  } catch e {
+    "{e.kind}: {e.message}"
+  }
+}
+assert_eq(
+  miss(fn () {
+    Plain().drop()
+  }),
+  "TypeError: type error: expected Function, got Nil ('drop' is not a method of Plain)",
+)
+assert_eq(
+  miss(fn () {
+    (5).drop()
+  }),
+  "TypeError: type error: expected Function, got Nil ('drop' is not a method of Long)",
+)
+assert_eq(
+  miss(fn () {
+    Plain().__drop__()
+  }),
+  "TypeError: type error: expected Function, got Nil ('__drop__' is not a method of Plain)",
+)
+
+# --- (9) read as values: `drop` is nothing on an object without one, the
+#         hook is its function ---
+assert_eq(logged(fn () {
+  let r = Res(5)
+  [r.drop == nil, r.__drop__ is Function]
+}), [[true, true], ['released 5']])
+
+# --- (10) a `@value` class may have a `drop`, and a generator may be named
+#          `drop` ---
+@value
+class Card {
+  rank: Long
+  new(@rank) {}
+  drop() {
+    @rank
+  }
+}
+assert_eq(Card(7).drop(), 7)
+class Deck {
+  new() {}
+  drop() {
+    yield 1
+    yield 2
+  }
+}
+assert_eq(Deck().drop().collect(), [1, 2])

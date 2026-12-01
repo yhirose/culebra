@@ -307,7 +307,7 @@ mut fh_dropped = 0
 class FhDrop {
   new() {
   }
-  drop() {
+  __drop__() {
     fh_dropped += 1
   }
   run(k) {

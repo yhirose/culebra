@@ -6,7 +6,7 @@ mut dropped = 0
 mut keep = []
 
 fn res(k) {
-  {id: k, pad: [k, k, k], drop: fn () { dropped += 1 }}
+  {id: k, pad: [k, k, k], __drop__: fn () { dropped += 1 }}
 }
 fn add3(a, b, c) { a.id + b + c.id }
 

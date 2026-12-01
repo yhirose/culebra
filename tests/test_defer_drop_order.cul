@@ -17,7 +17,7 @@ class Res {
   new(n) {
     self.n = n
   }
-  drop() {
+  __drop__() {
     log.push("drop" + self.n.to_string())
   }
 }

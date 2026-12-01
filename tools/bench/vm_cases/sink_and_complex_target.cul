@@ -6,7 +6,7 @@
 
 class R {
   new(id) { @id = id }
-  drop() { println(['drop', @id]) }
+  __drop__() { println(['drop', @id]) }
 }
 fn f() {
   println('ran')

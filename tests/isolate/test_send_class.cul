@@ -179,7 +179,7 @@ assert_eq(Isolate.spawn(|| (v2 + v2).x).join(), 2.0)
 let v4 = Isolate.spawn(|| v2 + v2).join()
 assert_eq([v4 == Vector2(2.0, 4.0), (v4 + v2).y], [true, 6.0])
 
-# A static `next` that takes an argument and a static `drop` are ordinary
+# A static `next` that takes an argument and a static `__drop__` are ordinary
 # functions on the copy, as on the class: no contract checked, no drop run.
 let (dtx, drx) = Channel.new(4)
 class Statics {
@@ -192,7 +192,7 @@ class Statics {
   static next(x) {
     x + 1
   }
-  static drop() {
+  static __drop__() {
     dtx.send('a static drop ran')
   }
 }

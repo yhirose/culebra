@@ -261,7 +261,7 @@ JITとAOTのレーンは、ビルド時にパースしてコンパイルしたpr
    effectの本体は次の段に任せる。
 2. `transform_effects_in`: effectsの書き換え（下記）。
 3. `reject_orphan_yield`: 関数やメソッドの本体の外（トップレベル、`|...|`ラムダ、
-   `new`、`drop`）の`yield`を拒否する。
+   `new`、`__drop__`）の`yield`を拒否する。
 4. `reject_sized_spread_mix`、`reject_brace_set`、`reject_or_pattern_binding`、
    `reject_invalid_new`: `parser.h`にある構造的な拒否。
 

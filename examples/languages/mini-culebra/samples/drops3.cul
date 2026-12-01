@@ -13,15 +13,15 @@ class R {
   new(id) {
     self.id = id
   }
-  drop() {
+  __drop__() {
     println("drop {self.id}")
   }
 }
 
 # --- a literal with a drop key is a resource ---
 fn lit() {
-  let a = {name: 'a', drop: fn () { println('lit drop a') }}
-  let b = {drop: fn () { println('lit drop b') }, name: 'b'}
+  let a = {name: 'a', __drop__: fn () { println('lit drop a') }}
+  let b = {__drop__: fn () { println('lit drop b') }, name: 'b'}
   println('lit body')
 }
 lit()
@@ -57,11 +57,11 @@ fn make_iter(tag) {
      R.new("{tag}-e{i}")
    },
    dispose: fn () { println("dispose {tag}") },
-   drop: fn () { println("drop iter {tag}") },
+   __drop__: fn () { println("drop iter {tag}") },
    iter: fn () { self }}
 }
 fn iterable(tag) {
-  {iter: fn () { make_iter(tag) }, drop: fn () { println("drop iterable {tag}") }}
+  {iter: fn () { make_iter(tag) }, __drop__: fn () { println("drop iterable {tag}") }}
 }
 println('== drain ==')
 for x in iterable('D') {
@@ -132,7 +132,7 @@ class C {
   new(lg) {
     self.log = lg
   }
-  drop() {
+  __drop__() {
     self.log.push(1)
   }
 }
@@ -182,8 +182,10 @@ show('no leak across churn', || GC.stat().live_objects - base < 20)
 # --- the protocol contract on the well-known keys ---
 show('has_next long', fn () { let o = {has_next: 1}; o })
 show('next 1-arg', fn () { let o = {next: fn (a) { a }}; o })
-show('drop long', fn () { let o = {drop: 1}; o })
-show('drop added later', fn () { mut o = {}; o.drop = 2; o })
+show('hook long', fn () { let o = {__drop__: 1}; o })
+show('hook added later', fn () { mut o = {}; o.__drop__ = 2; o })
+show('hook 1-arg', fn () { let o = {__drop__: fn (a) { a }}; o })
+show('drop is free', fn () { let o = {drop: fn (a) { a }}; o.drop(3) })
 show('dispose is free', fn () { let o = {dispose: 1}; o.dispose })
 
 # --- callback arity ---
@@ -213,6 +215,22 @@ show('block fn', fn () {
   }
   h()
 })
+
+# --- a generator is released by the hook it was armed with ---
+fn counted() {
+  defer { println('generator closed') }
+  yield 1
+  yield 2
+}
+let g1 = counted()
+println(g1.next())
+g1.drop()
+println('after drop')
+let g2 = counted()
+println(g2.next())
+g2.__drop__()
+g2.__drop__()
+println('after __drop__')
 
 # --- top-level bindings are kept to the end, without drop ---
 let top = R.new('top')

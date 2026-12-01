@@ -1,9 +1,9 @@
 # GAP1: break / continue must release the abandoned
-# iteration's owned slots and fire `drop` at the loop-control point — exactly
+# iteration's owned slots and fire `__drop__` at the loop-control point — exactly
 # as fall-through does — not leak them to the GC backstop until frame exit.
 # Before the fix the JIT's compile_break / compile_continue ran only the
 # iteration's defers and jumped, so a drop-bearing binding in the iteration
-# that broke/continued never fired `drop` (the stale slot alloca kept it
+# that broke/continued never fired `__drop__` (the stale slot alloca kept it
 # conservatively rooted). The interpreter released the same slots automatically
 # through its BreakSignal/ContinueSignal shared_ptr unwinding, so this was a
 # backend asymmetry in drop *timing* — invisible to the leak-fuzzer (a one-shot
@@ -20,7 +20,7 @@ class R {
   new(lg) {
     self.log = lg
   }
-  drop() {
+  __drop__() {
     self.log.push(1)
   }
 }

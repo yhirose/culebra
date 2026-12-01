@@ -13,7 +13,7 @@ class R {
   new(lg) {
     self.log = lg
   }
-  drop() {
+  __drop__() {
     self.log.push(1)
   }
 }
@@ -42,10 +42,11 @@ fn double_explicit() {
 double_explicit()
 assert_eq(log.size(), 3)
 
-# `drop` is a reserved well-known name, so a no-arg `.drop()` is a uniform
-# no-op yielding nil on a non-droppable value — identical on both backends.
-assert_eq([1, 2].drop(), nil)
-assert_eq({a: 1}.drop(), nil)
+# `drop` is an ordinary member name: on a value with no release hook and no
+# `drop` of its own, `.drop()` is the miss any method gives — identical on
+# both backends.
+assert_eq(try { [1, 2].drop() } catch e { e.kind }, 'TypeError')
+assert_eq(try { {a: 1}.drop() } catch e { e.kind }, 'TypeError')
 
 # Explicitly-dropped objects remain LIVE objects (dropped, not freed):
 # using one afterwards — reads, writes, further method calls — must be

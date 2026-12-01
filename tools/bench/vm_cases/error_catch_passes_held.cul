@@ -3,7 +3,7 @@
 # the report, as it is for a thrown value.
 class Held {
   new(@name) {}
-  drop() {
+  __drop__() {
     println("dropped {@name}")
   }
 }

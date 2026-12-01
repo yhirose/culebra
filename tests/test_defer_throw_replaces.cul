@@ -8,7 +8,7 @@
 
 mut log = []
 fn res(name) {
-  {drop: fn () {
+  {__drop__: fn () {
     log.push("drop {name}")
   }}
 }

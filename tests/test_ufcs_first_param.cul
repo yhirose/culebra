@@ -192,14 +192,28 @@ class Own {
 }
 assert_eq(Own().one(), 'own')
 
-# `x.drop()` sits below the gate: a free `drop` that does not accept the
-# receiver leaves the call where no candidate at all would — the explicit
-# drop, a no-op on a receiver with no `drop` of its own.
+# `drop` is a name like any other at the gate: a free `drop` that does not
+# accept the receiver leaves the call where no candidate at all would, the
+# miss of a receiver with no `drop` of its own. One with a release hook
+# answers before the gate is asked.
 fn drop(x: C) {
   'free drop'
 }
 assert_eq(C().drop(), 'free drop')
-assert_eq(Bob().drop(), nil)
-assert_eq({a: 1}.drop(), nil)
+assert_eq(try { Bob().drop() } catch e { e.kind }, 'TypeError')
+assert_eq(try { {a: 1}.drop() } catch e { e.kind }, 'TypeError')
+mut hook_ran = 0
+class CHook {
+  new() {}
+  __drop__() {
+    hook_ran += 1
+  }
+}
+fn release_twice() {
+  let c = CHook()
+  [c.drop(), c.drop()]
+}
+assert_eq(release_twice(), [nil, nil])
+assert_eq(hook_ran, 1)
 
 println('ok')

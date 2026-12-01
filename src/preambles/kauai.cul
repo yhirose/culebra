@@ -3463,7 +3463,7 @@ let _kauai_module = fn () {
       @_events.map(|e| ({at: e.at, len: e.len, by: e.by, pitch: e.pitch, vol: e.vol}))
     }
 
-    drop() {
+    __drop__() {
       _Audio.schedule_free(@_schedule) if @_schedule != nil
     }
   }

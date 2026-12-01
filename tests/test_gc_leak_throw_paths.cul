@@ -54,7 +54,7 @@ fn replaced_droppable() {
   defer {
     throw 'from defer'
   }
-  throw {drop: fn () {
+  throw {__drop__: fn () {
     dropped += 1
   }}
 }

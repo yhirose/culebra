@@ -1,12 +1,12 @@
 # An uncaught throw at the module top level is program exit. The top level's
 # own bindings leak un-dropped there (docs §17 — the same exit that suppresses
-# `drop` when the program ends normally), while every scope the throw passes
+# `__drop__` when the program ends normally), while every scope the throw passes
 # through still releases deterministically, its defers first.
 
 class R {
   n = 0
   new(k) { @n = k }
-  drop() { println('drop ' + to_string(@n)) }
+  __drop__() { println('drop ' + to_string(@n)) }
 }
 
 let top = R.new(1)  # never dropped: a top-level binding

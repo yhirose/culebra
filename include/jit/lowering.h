@@ -2369,8 +2369,10 @@ struct Lowering {
               j.make_bool(j.emit_call(
                   j.module_->getOrInsertFunction(rt::takes_drop_guard,
                                                  b.getInt1Ty(), b.getInt8Ty(),
-                                                 i64Ty),
-                  {j.extract_tag(recv), j.extract_data(recv)}, "vdc.guard")),
+                                                 i64Ty, b.getInt1Ty()),
+                  {j.extract_tag(recv), j.extract_data(recv),
+                   b.getInt1(in.c != 0)},
+                  "vdc.guard")),
               slots[in.a]);
           break;
         }

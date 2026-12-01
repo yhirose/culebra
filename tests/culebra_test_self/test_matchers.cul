@@ -392,7 +392,7 @@ fn assert_close_rejects_nan_tol() {
 # dedicated file under tests/culebra_test_throw_self/ produces a
 # test_fail event with kind from the thrown payload).
 
-# Class `drop` fires when the per-test fixture cache releases its
+# Class `__drop__` fires when the per-test fixture cache releases its
 # ref at test end. Observed via a counter that holds no ref back.
 class DropCounter {
   new() {
@@ -408,7 +408,7 @@ class Probe {
   new() {
     self.open = true
   }
-  drop() {
+  __drop__() {
     drop_count.inc()
   }
 }

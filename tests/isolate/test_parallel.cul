@@ -106,7 +106,7 @@ assert_eq(settled[1], {ok: true, value: 'ZeroDivisionError', error: nil})
 # An error a clause declined leaves the worker with its element: what the
 # guard hung on it is dropped before the next element starts.
 fn hangs_on(e, tx) {
-  e.held = {drop: fn () {
+  e.held = {__drop__: fn () {
     tx.send('dropped')
   }}
   false

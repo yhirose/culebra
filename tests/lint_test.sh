@@ -821,15 +821,15 @@ expect_lint_warns "wk class method" 'class Machine {
   next(state) { state }
 }
 Machine' "l.cul:2:3: warning: 'next' must be a Function taking no arguments: a \`for\` calls it for each element."
-expect_lint_warns "wk drop method" 'class Basket {
-  drop(item) { item }
+expect_lint_warns "wk hook method" 'class Basket {
+  __drop__(item) { item }
 }
-Basket' "l.cul:2:3: warning: 'drop' must be a Function taking no arguments: the runtime calls it when the object is released. Give a function that takes arguments another name. (DropContractError when it runs)"
+Basket' "l.cul:2:3: warning: '__drop__' must be a Function taking no arguments: the runtime calls it when the object is released. Give a function that takes arguments another name. (DropContractError when it runs)"
 expect_lint_warns "wk overload arm" 'class Pool {
-  drop() { nil }
-  drop(conn) { conn }
+  __drop__() { nil }
+  __drop__(conn) { conn }
 }
-Pool' "l.cul:3:3: warning: 'drop' must be"
+Pool' "l.cul:3:3: warning: '__drop__' must be"
 # An overload set no arm of which takes a parameter is a dispatcher all the
 # same: the compiler refuses its second arm, and lint reads the same rule.
 expect_lint_warns "wk overload of rest" 'class It {
@@ -845,14 +845,59 @@ expect_lint_warns "wk trait default" 'trait Stepper {
   tag() -> Long
   has_next(by) { by }
 }' "l.cul:3:3: warning: 'has_next' must be"
+# A trait default under the release hook's name would never run: refused
+# where it is declared, whatever it takes.
+expect_lint_warns "wk hook as a trait default" 'trait Closes {
+  tag() -> Long
+  __drop__() { nil }
+}' "l.cul:3:3: warning: '__drop__' cannot be a trait default: the runtime runs a class's own \`__drop__\`, never a default. Define it on the class. (DropContractError when it runs)"
 # Sound-negatives: what the contract accepts, and names it does not cover.
+# `drop` is one of those: a method, a static, a key, with any parameters.
 expect_lint_clean "wk zero-arg method" 'class It {
   iter() { self }
   has_next() { false }
   next() { nil }
-  drop() { nil }
+  __drop__() { nil }
 }
 It'
+expect_lint_clean "drop with a parameter" 'class Basket {
+  drop(item) { item }
+}
+Basket'
+expect_lint_clean "drop beside the hook" 'class Res {
+  drop() { 1 }
+  __drop__() { nil }
+}
+Res'
+expect_lint_clean "drop handler beside the hook" 'fn f() { {drop: fn () { 1 }, __drop__: fn () { nil }} }
+f'
+expect_lint_clean "trait requires the hook" 'trait Closes {
+  __drop__()
+}'
+expect_lint_clean "trait default named drop" 'trait Closes {
+  drop() { nil }
+}'
+# Migration (to go with the check, a release after the rename): a `drop`
+# that takes no arguments beside no `__drop__` may be a hook written before
+# the rename, which no longer runs.
+expect_lint_warns "old hook method" 'class Res {
+  drop() { nil }
+}
+Res' "l.cul:2:3: warning: 'drop' is no longer called when the object is released: the release hook is \`__drop__\`. Rename this one if that is what it is for."
+expect_lint_warns "old hook key" 'fn f() { {id: 1, drop: fn () { nil }} }
+f' "l.cul:1:18: warning: 'drop' is no longer called when the object is released"
+# Not an old hook: a `@value` class never could have one, and a hook is
+# beside the `drop` whichever way its key is spelled.
+expect_lint_clean "drop in a @value class" '@value
+class Card {
+  rank: Long
+  drop() { @rank }
+}
+Card'
+expect_lint_clean "drop beside a shorthand hook" 'fn f(__drop__) { {__drop__, drop: fn () { 1 }} }
+f'
+expect_lint_clean "drop beside a quoted hook" "fn f() { {'__drop__': fn () { nil }, drop: fn () { 1 }} }
+f"
 expect_lint_clean "wk rest-only method" 'class It {
   next(*rest) { rest }
 }

@@ -1837,7 +1837,7 @@ inline JitValue _culebra_invoke_method2(JitClosure* cls, JitValue self,
 }
 
 // The protocol member `obj` carries under one of the well-known names
-// (`drop` / `iter` / `has_next` / `next`), or null: a Function there is a
+// (`__drop__` / `iter` / `has_next` / `next`), or null: a Function there is a
 // member, anything else is data that happens to use the name (a parsed
 // `{"next": "…"}`). The ONE place that question is answered — every
 // protocol consumer asks here (or one of the two named questions below)
@@ -4399,7 +4399,7 @@ inline void _jit_object_set_declared(
     _jit_overwrite_slot(obj->slots[idx], key, tag, data, mut, is_init, line,
                         col, /*check_wk=*/true);
   }
-  if (key.view() == "drop") _jit_owned_bind_drop(obj);
+  if (key.view() == culebra::kDropHook) _jit_owned_bind_drop(obj);
 }
 }  // extern "C++"
 
@@ -4553,13 +4553,13 @@ struct JitIdHandle final : JitHandle {
 };
 
 // The Object of `handle` on `spec`'s meta (built the first time it is asked
-// for). One whose meta carries a `drop` registers on the owned stack.
+// for). One whose meta carries a `__drop__` registers on the owned stack.
 inline JitValue _jit_make_spec_handle(JitHandle* handle,
                                       const JitIdHandleSpec& spec) {
   auto* meta = _jit_pinned_meta(culebra::kSlotIdHandleMetas, &spec, [&] {
     auto* m = culebra_runtime_object_new();
     spec.fill(m);
-    m->methods_drop = _has_protocol_member(m, "drop");
+    m->methods_drop = _has_protocol_member(m, culebra::kDropHook);
     return m;
   });
   JitValue v = _jit_make_handle(handle, meta);

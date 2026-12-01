@@ -316,7 +316,7 @@ inline JitObject* _jit_gen_meta() {
     _jit_handle_bind_method(meta, "next", _jit_native<_jit_gen_next_fn>, 0);
     _jit_handle_bind_method(meta, "dispose", _jit_native<_jit_gen_dispose_fn>,
                             0);
-    _jit_handle_bind_method(meta, "drop", _jit_native<_jit_gen_dispose_fn>, 0);
+    _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_gen_dispose_fn>, 0);
     _jit_fill_specials(meta);
   });
 }

@@ -310,7 +310,7 @@ let _dir_module = fn () {
       @_id = nil
       @bytes = nil
     }
-    drop() {
+    __drop__() {
       _Dir.zip_close(@_id) if @_id != nil
     }
   }

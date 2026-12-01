@@ -345,17 +345,17 @@ enum class Op : uint8_t {
                // (culebra_runtime_ufcs_takes): a free function whose
                // annotation rejects the receiver is no candidate, so the
                // call is the ordinary method miss. Nothrow.
-  Drop,        // regs[a] = nil, running regs[b]'s `drop` through the
+  Drop,        // regs[a] = nil, running regs[b]'s release hook through the
                // at-most-once guard (culebra_runtime_explicit_drop). The
-               // receiver is borrowed; a receiver with no `drop` is a no-op.
-               // Explicit `x.drop()` only — the automatic one rides the
-               // scope ladder.
-  DropChk,     // regs[a] = Bool: does `regs[b].drop()` take the guard above?
-               // Everything does but what a declaration binds (a class
-               // object, an enum's, a namespace): those are
-               // no part of the instance protocol, so a `drop` there is a
-               // member like any other and the call is an ordinary one.
-               // Nothrow.
+               // receiver is borrowed. An explicit release only (DropChk
+               // said yes) — the automatic one rides the scope ladder.
+  DropChk,     // regs[a] = Bool: is `regs[b].__drop__()` (c = 0) or
+               // `regs[b].drop()` (c = 1) the guard above? An instance with
+               // a release hook says yes to the first, and to the second
+               // when it resolves no `drop` of its own. What a declaration
+               // binds (a class object, an enum's, a namespace) is no part
+               // of the instance protocol, and everything that says no gets
+               // an ordinary member call. Nothrow.
   ClsParamsChk,  // regs[a] = Bool: is regs[b] a class instance with no
                // `parameters` of its own (own/proto slot or trait default)?
                // That is exactly when the synthesized walker below answers,
@@ -523,7 +523,7 @@ enum class Op : uint8_t {
                // its +1; regs[b] = nil) — object_new + mark_class
   BindStatic,  // bind regs[c] into class object regs[a] under name consts[b]
                // (object_bind_static — the raw emplace the class namespace
-               // uses, so a member named `drop` stays an ordinary function
+               // uses, so a member named `__drop__` stays an ordinary function
                // and the well-known contract does not apply). The slot
                // absorbs the +1; regs[c] = nil.
   MakeInst,    // regs[a] = a fresh instance (+1) of class consts[c]:
@@ -4483,8 +4483,8 @@ namespace owned_detail {
 // Which OwnedMark/OwnedExit pairs bracket a region that provably registers
 // nothing on the owned stack (rt/owned.inc.h §14.3 — deterministic drop for
 // what refcounting alone cannot reclaim). Registration happens the moment a
-// `drop` method is bound: instance construction, or a property write named
-// `drop` (fixed.inc.h's _jit_owned_bind_drop call sites). A Call stays OFF
+// `__drop__` method is bound: instance construction, or a property write named
+// `__drop__` (fixed.inc.h's _jit_owned_bind_drop call sites). A Call stays OFF
 // the whitelist below, and the tempting argument for putting it on — a callee
 // drains its own frame-level bracket (establish_frame_owned_mark) before
 // returning, so nothing it registers outlives the call — holds only for what
@@ -8773,7 +8773,7 @@ class Compiler {
       forget_temp(m);  // the class object absorbed the +1
     }
     // The class namespace: `new`, then the statics and their fields. The raw
-    // bind is deliberate — a static named `drop` is an ordinary function
+    // bind is deliberate — a static named `__drop__` is an ordinary function
     // here, so neither the well-known contract nor the drop registration
     // applies (the JIT's emit_bind_static).
     emit(Op::BindStatic, cls, name_const("new"), owned_src(ast, {ctor, true}));
@@ -8899,8 +8899,16 @@ class Compiler {
       // A default reaches every conforming instance without passing the
       // object_set chokepoint, so the well-known contract is enforced at
       // the declaration — before the closure exists for a +1 to strand on.
-      if (culebra::trait_default_breaks_contract(tv))
+      // A default under the release hook's name would never run, so it is
+      // refused whatever it takes.
+      if (culebra::is_drop_hook_trait_default(tv)) {
+        StampGuard pos(*this, m);
+        emit_raise("DropContractError",
+                   "type error: " + culebra::drop_hook_trait_default_text(),
+                   tv.name_line, tv.name_col);
+      } else if (culebra::trait_default_breaks_contract(tv)) {
         emit_wk_err(m, tv.name, tv.name_line, tv.name_col);
+      }
       // A default is a method: its frame owns the ABI receiver as `self`.
       int32_t idx =
           compile_fn_chunk(m, tv.params, *tv.body, {.receiver = true});
@@ -14369,8 +14377,8 @@ class Compiler {
   //     inline tag dispatch (compile_builtin_method); `Math.keys()` is the
   //     dict builtin on a namespace object, not the closed-member read the
   //     property path would do
-  //   - `drop` / `parameters` have their own dispatches (explicit_drop, the
-  //     synthesized class walker)
+  //   - `drop` / `__drop__` / `parameters` have their own dispatches (the
+  //     release guard, the synthesized class walker)
   //   - a name that resolves as a free function is a UFCS candidate:
   //     `3.dbl()` is `dbl(3)`, decided by a runtime has-property gate — so it
   //     is rejected even when the table implements the built-in, whose own
@@ -14514,33 +14522,31 @@ class Compiler {
     return true;
   }
 
-  // The at-most-once explicit drop. The guard only reads the receiver, so the
-  // op borrows it — but this call is still the receiver's last reader on its
-  // path, so an owned one is released here rather than left to the statement
-  // sweep. It has to be: inside the UFCS dispatch the candidate arm hands the
-  // same receiver to the call, and that Take drops the temp from the sweep
-  // list for every arm, so a borrow here stranded the +1 whenever the drop
-  // arm was the one that ran (`let drop = 5; ([1, 2]).drop()` leaked the
-  // array). Consuming unconditionally keeps one rule for every arm instead of
-  // one per dispatch shape. The call's value is nil whatever the drop body
-  // returned.
+  // An explicit release, `x.__drop__()` or `x.drop()` with no arguments: the
+  // at-most-once guard when the receiver is an instance with a release hook
+  // (and, for `drop`, no `drop` of its own: a method, a property or a trait
+  // default of that name is what the call means then), and the ordinary
+  // dispatch otherwise. compile_class_parameters' shape: one check, the
+  // synthesized arm, and the general tail for everything the check rules out,
+  // so a free `drop` in scope never takes the call from a receiver the guard
+  // answers for.
   //
-  // A class object or a namespace is no receiver of the guard (DropChk): its
-  // `drop` is a member like any other, and the call takes the ordinary
-  // property tail — compile_class_parameters' shape, the other arm consuming
-  // the receiver as that one does.
-  ExprResult emit_explicit_drop(const peg::Ast& at, const peg::Ast& post,
-                                const peg::Ast& args, ExprResult r) {
+  // The guard only reads the receiver, so the op borrows it — but this arm is
+  // still the receiver's last reader, and the other arm consumes it, so an
+  // owned one is released here rather than left to the statement sweep. The
+  // call's value is nil whatever the hook's body returned.
+  ExprResult compile_release_call(const peg::Ast& at, const peg::Ast& post,
+                                  const peg::Ast& args, ExprResult recv) {
     StampGuard pos(*this, at);
     int32_t out = alloc_temp(at);
     int32_t gate = alloc_temp(at);
-    emit(Op::DropChk, gate, r.slot);
-    size_t to_member = emit(Op::JumpIfFalse, gate);
-    emit(Op::Drop, out, r.slot);
-    if (r.owned) emit(Op::Release, r.slot);
+    emit(Op::DropChk, gate, recv.slot, post.token == culebra::kDropCall ? 1 : 0);
+    size_t to_normal = emit(Op::JumpIfFalse, gate);
+    emit(Op::Drop, out, recv.slot);
+    if (recv.owned) emit(Op::Release, recv.slot);
     size_t done = emit(Op::Jump);
-    patch_to_here(to_member);
-    store_into(out, compile_property_call(at, post, args, r),
+    patch_to_here(to_normal);
+    store_into(out, compile_method_tail(at, post, args, recv),
                /*dst_is_fresh=*/true);
     patch_to_here(done);
     return {out, true};
@@ -14595,6 +14601,9 @@ class Compiler {
     // own slot, a trait default, or a namespace).
     if (post.token == "parameters" && !has_kwargs(args))
       return compile_class_parameters(at, post, args, recv);
+    if (args.nodes.empty() && (post.token == culebra::kDropCall ||
+                               post.token == culebra::kDropHook))
+      return compile_release_call(at, post, args, recv);
     return compile_method_tail(at, post, args, recv);
   }
 
@@ -14604,17 +14613,11 @@ class Compiler {
     // arguments a built-in's shape is written in.
     const BMethSpec* spec =
         bmeth_lookup(post.token, positional_args(args).size());
-    // Explicit `x.drop()` runs the at-most-once guard rather than a method:
-    // an explicit drop suppresses the automatic one. interp's UFCS block sits
-    // ABOVE it, so a receiver resolving no `drop` of its own hands the call to
-    // a free `drop`, and a non-Function binding of the name comes back here.
-    bool is_drop = post.token == "drop" && args.nodes.empty();
     // The call a receiver that DOES resolve this name gets: the built-in when
     // the table carries this shape, otherwise the diagnostic those receivers
     // owe (arity check first) and
     // then the ordinary property read.
     auto resolved_call = [&](ExprResult r) -> ExprResult {
-      if (is_drop) return emit_explicit_drop(at, post, args, r);
       // A built-in method binds positionally; the one keyword it takes names
       // a keyword-only parameter, and the spec carries that slot. A keyword
       // it cannot bind dooms the call for every receiver that resolves the
@@ -14632,10 +14635,8 @@ class Compiler {
       emit_builtin_arity_check(at, post, args, r);
       return compile_property_call(at, post, args, r);
     };
-    // What a declined candidate leaves behind. For `drop` that is the guard
-    // again (the JIT hands compile_resolved_or_ufcs the same body twice).
+    // What a declined candidate leaves behind.
     auto declined_call = [&](ExprResult r) -> ExprResult {
-      if (is_drop) return emit_explicit_drop(at, post, args, r);
       return compile_property_call(at, post, args, r);
     };
     // The candidate: a binding of the name, else the stdlib global.
@@ -18689,7 +18690,8 @@ struct Exec {
           const JitValue& recv = regs[in.b];
           regs[in.a] = JitValue{
               TAG_BOOL, culebra_runtime_takes_drop_guard(
-                            static_cast<int8_t>(recv.tag), recv.data)
+                            static_cast<int8_t>(recv.tag), recv.data,
+                            in.c != 0)
                             ? 1
                             : 0};
           ++ip;

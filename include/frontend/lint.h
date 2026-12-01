@@ -584,7 +584,7 @@ inline void RuleWalker::walk(const peg::Ast& node) {
         // destructor tells one instance from another, which is the identity
         // the contract removes.
         const bool value_member = is_value && !mv.is_static;
-        if (value_member && mv.name == "drop") {
+        if (value_member && mv.name == culebra::kDropHook) {
           diags_.push_back(Diagnostic{
               "SyntaxError", culebra::value_drop_message(class_name),
               static_cast<long>(mv.name_line),
@@ -1622,50 +1622,101 @@ inline void analyze_module(const peg::Ast& ast, std::vector<Diagnostic>& diags) 
 
 }  // namespace idiom
 
-// A function with parameters under a name the runtime calls with none (`drop`,
-// `iter`, `has_next`, `next`): it raises DropContractError when the
-// declaration or the literal runs. A warning and not a load error, because
-// the raise is the program's to catch and code that never runs raises
-// nothing. Only what the file settles is read: a class's members and a
-// trait's defaults, by the compiler's own rule, and an object literal's bare
-// key holding a function literal.
+// A function with parameters under a name the runtime calls with none
+// (`__drop__`, `iter`, `has_next`, `next`), or a trait default under the
+// release hook's name: it raises DropContractError when the declaration or
+// the literal runs. A warning and not a load error, because the raise is the
+// program's to catch and code that never runs raises nothing. Only what the
+// file settles is read: a class's members and a trait's defaults, by the
+// compiler's own rule, and an object literal's bare key holding a function
+// literal.
 namespace protocol_names {
 
-inline void report(std::string_view name, size_t line, size_t col,
+inline void report(std::string text, size_t line, size_t col,
                    std::vector<Diagnostic>& diags) {
   diags.push_back(Diagnostic{
-      "WellKnownMemberParams",
-      culebra::well_known_prop_contract_text(name) +
-          " (DropContractError when it runs)",
+      "WellKnownMemberParams", text + " (DropContractError when it runs)",
       static_cast<long>(line), static_cast<long>(col), Severity::Warning});
+}
+
+// Migration, to remove once the release after the rename has shipped: the
+// hook was named `drop` until then, so a `drop` that takes no arguments
+// beside no `__drop__` may be one that has stopped running. It may as well
+// be an ordinary method, which is why this is temporary.
+inline void report_renamed(size_t line, size_t col,
+                           std::vector<Diagnostic>& diags) {
+  diags.push_back(Diagnostic{
+      "DropHookRenamed",
+      std::format("'{}' is no longer called when the object is released: the "
+                  "release hook is `{}`. Rename this one if that is what it "
+                  "is for.",
+                  culebra::kDropCall, culebra::kDropHook),
+      static_cast<long>(line), static_cast<long>(col), Severity::Warning});
+}
+
+// The parameters of the function literal `v` is, or null.
+inline const peg::Ast* literal_fn_params(const peg::Ast& v) {
+  if (v.name == "FUNCTION") return culebra::view_function(v).params;
+  if (v.name == "LAMBDA") return culebra::view_lambda(v).params;
+  return nullptr;
 }
 
 inline void analyze_walk(const peg::Ast& node, std::vector<Diagnostic>& diags) {
   if (node.name == "CLASS_DECL") {
     for (const auto* m : culebra::well_known_contract_breaches(node)) {
       auto mv = culebra::view_method(*m);
-      report(mv.name, mv.name_line, mv.name_col, diags);
+      report(culebra::well_known_prop_contract_text(mv.name), mv.name_line,
+             mv.name_col, diags);
     }
+    // A `@value` class could never have a hook (the old name was refused
+    // there too), so its `drop` is no leftover of one.
+    const size_t head = culebra::first_non_decorator_index(node);
+    bool has_hook = false;
+    for (size_t d = 0; d < head; d++)
+      if (culebra::is_value_decorator(*node.nodes[d])) has_hook = true;
+    std::vector<culebra::MethodView> old_hooks;
+    for (size_t i = head + 1; i < node.nodes.size(); i++) {
+      auto mv = culebra::view_method(*node.nodes[i]);
+      if (!mv.params || mv.is_static) continue;
+      if (mv.name == culebra::kDropHook) has_hook = true;
+      if (mv.name == culebra::kDropCall &&
+          culebra::closure_arity(*mv.params) == 0)
+        old_hooks.push_back(mv);
+    }
+    if (!has_hook)
+      for (const auto& mv : old_hooks)
+        report_renamed(mv.name_line, mv.name_col, diags);
   } else if (node.name == "TRAIT_DECL") {
     culebra::for_each_trait_method(
         node, [&](const culebra::TraitMethodView& tv) {
-          if (culebra::trait_default_breaks_contract(tv))
-            report(tv.name, tv.name_line, tv.name_col, diags);
+          if (culebra::is_drop_hook_trait_default(tv))
+            report(culebra::drop_hook_trait_default_text(), tv.name_line,
+                   tv.name_col, diags);
+          else if (culebra::trait_default_breaks_contract(tv))
+            report(culebra::well_known_prop_contract_text(tv.name),
+                   tv.name_line, tv.name_col, diags);
         });
   } else if (node.name == "OBJECT") {
+    const peg::Ast* old_hook = nullptr;
+    bool has_hook = false;
     for (const auto& prop : node.nodes) {
       if (prop->name != "OBJECT_PROPERTY") continue;
       auto pv = culebra::view_object_property(*prop);
-      const peg::Ast& v = *pv.value;
-      if (pv.key->name != "IDENTIFIER" || pv.is_shorthand ||
-          !culebra::is_well_known_prop(pv.key->token))
-        continue;
-      if (v.name != "FUNCTION" && v.name != "LAMBDA") continue;
-      auto fv = v.name == "FUNCTION" ? culebra::view_function(v)
-                                     : culebra::view_lambda(v);
-      if (culebra::closure_arity(*fv.params) != 0)
-        report(pv.key->token, pv.key->line, pv.key->column, diags);
+      // A hook under any spelling of the key (`{__drop__}`, `'__drop__':`).
+      if (pv.key->token.find(culebra::kDropHook) != std::string_view::npos)
+        has_hook = true;
+      if (pv.key->name != "IDENTIFIER" || pv.is_shorthand) continue;
+      const peg::Ast* params = literal_fn_params(*pv.value);
+      if (!params) continue;
+      const bool takes_args = culebra::closure_arity(*params) != 0;
+      if (culebra::is_well_known_prop(pv.key->token) && takes_args)
+        report(culebra::well_known_prop_contract_text(pv.key->token),
+               pv.key->line, pv.key->column, diags);
+      if (pv.key->token == culebra::kDropCall && !takes_args)
+        old_hook = pv.key;
     }
+    if (old_hook && !has_hook)
+      report_renamed(old_hook->line, old_hook->column, diags);
   }
   for (const auto& c : node.nodes) analyze_walk(*c, diags);
 }

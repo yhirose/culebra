@@ -1512,7 +1512,7 @@ inspect(Sys.memory_footprint() / 1_048_576)  # メガバイト。例: 12
 
 このコレクションは根をスタック走査ではなく参照カウント（CPythonの
 `gc_refs`）から決めるので、プログラムのどのオブジェクトが生き残るか、
-つまりどの孤児の`drop`が発火するかは参照カウントだけで決まり、どの
+つまりどの孤児の`__drop__`が発火するかは参照カウントだけで決まり、どの
 backendでも毎回同じになります。したがって`rc_objects`は同じプログラムなら
 決定的な値で、executorと`--jit`は同じ値を返します。
 `live_objects`は保守的なスタック走査でトレースされるStringも数えるので
@@ -1528,7 +1528,7 @@ inspect(GC.stat().live_objects - base)  # 構造が保持しているオブジ�
 
 これはリーク回帰テストの土台になります。多数の反復をまたいでdeltaが有界に
 留まることをassertします。メモリはそれ以外は自動管理です。メモリモデルと
-確定的`drop`は言語仕様を参照してください。
+確定的`__drop__`は言語仕様を参照してください。
 
 `shapes`はヒープ上のオブジェクトの数ではありません。プログラムのObjectが
 これまでに必要とした固定スロット配置の数で、配置はプロセスが終わるまで
@@ -3699,9 +3699,12 @@ viewの`for`とviewのイテレータは、凍結した木を自分で保持し�
 dropしても走査は終わりません。
 
 view自身のメソッド名（`size`、`has`、`get`、`contains`、`index_of`、
-`keys`、`values`、`copy`、`iter`、`map`、`filter`、`drop`）は、`view.name`でもパターンでも
+`keys`、`values`、`copy`、`iter`、`map`、`filter`、`__drop__`）は、`view.name`でもパターンでも
 そのメソッドとして読まれます。凍結したObjectが同じ名前のキーを持っていても、
-そのキーは`view['name']`で読めます。
+そのキーは`view['name']`で読めます。`drop`はこの中に入りません。
+`view.drop()`は、解放フックを持つほかの値と同じようにviewを解放します。
+ただし凍結したObjectが自前の`drop`キーを持つときは、`view.drop`はその
+キーを読みます（`view.__drop__()`なら、どちらの場合も解放します）。
 
 viewの表示、`JSON.stringify(view)`、`TOML.stringify(view)`、展開
 （`{...view}`と`[...view]`）は、凍結した値そのもの（`view.copy()`が返す
@@ -5871,8 +5874,8 @@ Canvas.run(320, 240, fn () {
 
 スプライトを自分自身に描くこと（blitが自分の書き込みを読んでしまいます）は
 `ValueError`になります。いま描画先になっているスプライトの解放も拒否されますが、
-`drop`のエラーは投げられずログに出るので、プログラムには標準エラーへの
-`drop: cannot free the sprite currently drawn to`が見え、呼び出しは`nil`を返します。
+`__drop__`のエラーは投げられずログに出るので、プログラムには標準エラーへの
+`__drop__: cannot free the sprite currently drawn to`が見え、呼び出しは`nil`を返します。
 どちらも他のCanvasエラーと同じくbackend対称です。
 
 ### 画像の保存

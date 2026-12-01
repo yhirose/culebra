@@ -1,7 +1,7 @@
 # What a message rebuilds is the Object that was sent: the facts the runtime
 # keeps beside an Object's entries cross with it, and the receiver adds none of
 # its own. It used to rebuild each Object by writing its entries one by one, so
-# the declared types of a typed field were lost, a meta registered the `drop`
+# the declared types of a typed field were lost, a meta registered the `__drop__`
 # method it holds as its own, and a drop that had run ran again. Each case
 # declares its own classes. Runs under both engines.
 
@@ -13,14 +13,14 @@ fn caught(thunk) {
   }
 }
 
-# (That a class's `drop` runs on the received instance alone, never on the
+# (That a class's `__drop__` runs on the received instance alone, never on the
 # class's methods, is in test_isolate_args.cul, which every lane runs.)
 
 # --- a drop that already ran does not run again on the other side ------------
 let (dd_tx, dd_rx) = Channel.new(16)
 class DdRes {
   new(@name) {}
-  drop() {
+  __drop__() {
     dd_tx.send(self.name)
   }
 }
@@ -30,11 +30,11 @@ assert_eq(dd_rx.drain(), ["once"])
 assert_eq(Isolate.spawn(|r| r.name, dd).join(), "once")
 assert_eq(dd_rx.drain(), [])
 
-# --- a plain Object holding a `drop` is still a resource there ---------------
+# --- a plain Object holding a `__drop__` is still a resource there ---------------
 let (od_tx, od_rx) = Channel.new(16)
 let od = {
   name: "obj",
-  drop: fn () {
+  __drop__: fn () {
     od_tx.send("dropped")
   },
 }

@@ -120,8 +120,8 @@ Within one test, each fixture is evaluated **once** — multiple mentions
 (direct + transitive) share the same instance. Across tests, fixtures are
 fresh.
 
-**Cleanup via class `drop`.** Resources needing teardown wrap themselves
-in a class with a `drop` method
+**Cleanup via class `__drop__`.** Resources needing teardown wrap themselves
+in a class with a `__drop__` method
 ([`language.md` §17](language.md#17-memory-model)). The runtime's
 ref-count finalization fires when the per-test fixture cache is released
 at test end.
@@ -132,7 +132,7 @@ class TestDB {
   new() {
     self.conn = Database.connect("memory")
   }
-  drop() {
+  __drop__() {
     self.conn.close()
   }
   users() {
@@ -153,7 +153,7 @@ fn user_count(db) {
 ```
 
 `defer` inside a fixture body would fire when the fixture fn returns
-(before the test runs), so class `drop` is the right tool for cleanup.
+(before the test runs), so class `__drop__` is the right tool for cleanup.
 Long-lived state shared across files (e.g. a model loaded once) goes at
 module top level instead, since the module system caches the binding
 for the rest of the process (under `--jobs`, each file's own process).
@@ -384,13 +384,20 @@ What it reports today:
     generic class, a name written to after its declaration and a method
     call (`x.f(…)`, which may reach a free function) are left alone.
   - **A protocol name given a function with parameters** — a class
-    method, a trait default or an object literal's key named `drop`,
+    method, a trait default or an object literal's key named `__drop__`,
     `iter`, `has_next` or `next` that takes arguments. The runtime calls
     those with none, so the declaration raises `DropContractError` when
     it runs ([`language.md` §17](language.md#17-memory-model)); the warning says what the
     name is for, at the member. It is a warning because the error is one
     the program can catch, and a declaration that never runs raises
-    nothing.
+    nothing. A trait default named `__drop__` is reported the same way,
+    whatever it takes: no default is ever a release hook.
+  - **A `drop` that may be a release hook from before the rename** — a
+    method, or an object literal's function, named `drop` that takes no
+    arguments, beside no `__drop__`. The release hook was called `drop`
+    through 0.8, and one written then no longer runs. A `drop` that is an
+    ordinary method gets the same warning, which is why this check is
+    temporary: it goes in the release after the rename.
 
   A leading underscore (`_x`, or the bare sink `_`) marks a binding as
   intentionally unused and is never flagged. **Parameters are not

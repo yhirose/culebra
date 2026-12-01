@@ -214,12 +214,12 @@ assert_eq(news, 2)
 assert_eq(String.unpack(Counted, cb).map(|c| c.v), [7, 8])
 assert_eq(news, 2)
 
-# a record's `drop` runs for one read back, as for one built by `new`
+# a record's `__drop__` runs for one read back, as for one built by `new`
 mut drops = 0
 @packable
 class Dropped {
   v: Byte
-  drop() {
+  __drop__() {
     drops += 1
   }
 }

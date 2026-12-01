@@ -38,7 +38,7 @@ for x in [] {
 class Res {
   id: String
   new(id) { @id = id }
-  drop() { inspect('drop ' + @id) }
+  __drop__() { inspect('drop ' + @id) }
 }
 class Src {
   n: Long

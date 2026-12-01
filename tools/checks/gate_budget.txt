@@ -285,8 +285,11 @@
 # an isolate; 0.01 s under --vm). 389 since test_wellknown_contract_error.cul
 # (the well-known contract's error points at the member that breaks it and
 # says what the runtime does with the name; 0.04 s under --vm, 0.28 s under
-# --jit).
-tests.cul 389
+# --jit). 390 since test_drop_ordinary_name.cul (`drop` is an ordinary member
+# name and the release hook is `__drop__`: a `drop` is never run for the
+# object, the hook runs once, `x.drop()` reaches it only where there is no
+# `drop` of the receiver's own; 0.05 s under --vm, 0.70 s under --jit).
+tests.cul 390
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
@@ -511,7 +514,9 @@ ctest.entries 46
 # en and ja; skipped, it needs a window).
 # 1280 since the class whose `next` takes an argument (language §18.5, en and
 # ja), a block that runs to its DropContractError.
-docs.blocks 1280
+# 1282 since the early release beside an ordinary `drop` method (language
+# §17, en and ja), a block that runs.
+docs.blocks 1282
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

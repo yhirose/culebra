@@ -1,5 +1,5 @@
 # An iterator the standard library makes cannot be stepped again while one
-# of its steps is running — from a callback, an inner iterator, a `drop` or a
+# of its steps is running — from a callback, an inner iterator, a `__drop__` or a
 # handler's clause that the step runs. That raises `ValueError: iterator
 # already running`, as resuming a running generator does, at the call that
 # stepped it again. Same across the executor, --jit and an AOT binary.

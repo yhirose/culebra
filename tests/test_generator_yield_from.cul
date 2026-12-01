@@ -126,7 +126,7 @@ class YfRes {
   new(name) {
     self.name = name
   }
-  drop() {
+  __drop__() {
     yf_log.push("drop {self.name}")
   }
 }

@@ -143,7 +143,7 @@ let _canvas_module = fn () {
     # Sprites free their native pixels when the last reference drops, so a
     # program that creates them per frame doesn't grow the registry. A
     # constructor that threw (bad PNG bytes) drops before _id was ever set.
-    drop() {
+    __drop__() {
       _Canvas.sprite_free(@_id) if @_id != nil
     }
     width() {
@@ -269,7 +269,7 @@ let _canvas_module = fn () {
     # A font's native memory frees when the last reference drops, mirroring
     # Sprite. A constructor that threw (bad font bytes) drops before _id was
     # ever set.
-    drop() {
+    __drop__() {
       _Canvas.ttf_free(@_id) if @_id != nil
     }
     # Pixel ascent at `size`: how far the tallest glyph reaches above the

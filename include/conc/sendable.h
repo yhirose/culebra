@@ -757,9 +757,10 @@ inline void _jit_rebuilt_put(JitObject* o, const culebra::ObjectFacts& f,
     o->append_slot(key, v, mut);
   }
   ++nth;
-  // A plain Object's `drop` registers it where the sender's key did, so the
+  // A plain Object's `__drop__` registers it where the sender's key did, so the
   // copies' drops run in the sender's order.
-  if ((f.bits & kFactHasDrop) && key == "drop") _jit_owned_bind_drop(o);
+  if ((f.bits & kFactHasDrop) && key == culebra::kDropHook)
+    _jit_owned_bind_drop(o);
 }
 
 // What the rebuilt Object is besides its entries, once they are in: a meta
@@ -1290,7 +1291,7 @@ inline JitObject* _jit_isolate_meta() {
     auto* meta = culebra_runtime_object_new();
     _jit_view_method(meta, "join", _jit_native<_jit_isolate_join>);
     _jit_view_method(meta, "poll", _jit_native<_jit_isolate_poll>);
-    _jit_view_method(meta, "drop", _jit_native<_jit_isolate_drop>);
+    _jit_view_method(meta, culebra::kDropHook, _jit_native<_jit_isolate_drop>);
     return meta;
   });
 }
@@ -1619,12 +1620,12 @@ inline JitObject* _jit_channel_meta(int role) {
     auto* meta = culebra_runtime_object_new();
     switch (role) {
       case 0:
-        _jit_view_method(meta, "drop", _jit_native<_jit_chan_drop>);
+        _jit_view_method(meta, culebra::kDropHook, _jit_native<_jit_chan_drop>);
         _jit_view_method(meta, "clone", _jit_native<_jit_chan_clone>);
         _jit_view_method(meta, "send", _jit_native<_jit_chan_send>);
         break;
       case 1:
-        _jit_view_method(meta, "drop", _jit_native<_jit_chan_drop>);
+        _jit_view_method(meta, culebra::kDropHook, _jit_native<_jit_chan_drop>);
         _jit_view_method(meta, "clone", _jit_native<_jit_chan_clone>);
         _jit_view_method(meta, "recv", _jit_native<_jit_chan_recv>);
         _jit_view_method(meta, "iter", _jit_native<_jit_chan_iter>);
@@ -1639,7 +1640,7 @@ inline JitObject* _jit_channel_meta(int role) {
       case 3:
         _jit_view_method(meta, "recv", _jit_native<_jit_merged_recv>);
         _jit_view_method(meta, "iter", _jit_native<_jit_merged_iter>);
-        _jit_view_method(meta, "drop", _jit_native<_jit_merged_drop>);
+        _jit_view_method(meta, culebra::kDropHook, _jit_native<_jit_merged_drop>);
         _jit_view_method(meta, "join", _jit_native<_jit_merged_join>);
         break;
     }
@@ -2662,7 +2663,7 @@ inline void _jit_sv_copy(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t 
 
 // A view's drop: it stops being counted on its hold. Once: clearing the slot
 // is what says so. The runtime's drop paths come here directly
-// (_culebra_call_drop_if_present); the method is for `view.drop` as a value.
+// (_culebra_call_drop_if_present); the method is for `view.__drop__` as a value.
 inline void _jit_shared_val_drop_impl(JitObject* view) {
   if (auto* hold = _jit_sv_hold(view)) {
     view->slots[kSvHoldSlot].value.data = 0;
@@ -2823,7 +2824,7 @@ inline JitObject* _jit_shared_val_meta() {
     _jit_view_method(meta, "iter", _jit_native<_jit_sv_iter>);
     _jit_view_method(meta, "map", _jit_native<_jit_sv_map>);
     _jit_view_method(meta, "filter", _jit_native<_jit_sv_filter>);
-    _jit_view_method(meta, "drop", _jit_native<_jit_sv_drop>);
+    _jit_view_method(meta, culebra::kDropHook, _jit_native<_jit_sv_drop>);
     // No view exists before the first meta does, so this is where the
     // generic paths learn how to read one (rt_runtime.inc.h).
     static constexpr SharedValOps ops{
@@ -2876,7 +2877,7 @@ inline JitValue _jit_shared_val_root(const culebra::SharedValCore* core,
 inline JitObject* _jit_shared_buffer_meta(bool file) {
   return _jit_pinned_meta(culebra::kSlotSharedBufferMetas, int{file}, [&] {
     auto* meta = culebra_runtime_object_new();
-    _jit_view_method(meta, "drop", _jit_native<_jit_shared_buffer_drop>);
+    _jit_view_method(meta, culebra::kDropHook, _jit_native<_jit_shared_buffer_drop>);
     _jit_view_method(meta, "with_lock", _jit_native<_jit_shared_buffer_with_lock>);
     if (file) _jit_view_method(meta, "flush", _jit_native<_jit_shared_buffer_flush>);
     return meta;

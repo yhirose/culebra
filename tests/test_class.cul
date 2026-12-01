@@ -663,7 +663,7 @@ test_member_default_sees_receiver()
 
 fn test_ctor_binding_error_drops_instance() {
   # The instance is allocated before its arguments bind, so a call that never
-  # reaches the body still leaves a half-built instance behind — its `drop`
+  # reaches the body still leaves a half-built instance behind — its `__drop__`
   # runs, like the one for a body or field-initializer throw.
   mut dropped = 0
   class D {
@@ -671,7 +671,7 @@ fn test_ctor_binding_error_drops_instance() {
     new(a: Long) {
       self.x = a
     }
-    drop() {
+    __drop__() {
       dropped = dropped + 1
     }
   }

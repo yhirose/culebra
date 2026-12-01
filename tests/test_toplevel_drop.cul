@@ -1,4 +1,4 @@
-// Top-level bindings must NOT run `drop` at program exit on any backend:
+// Top-level bindings must NOT run `__drop__` at program exit on any backend:
 // each one suppresses drop where the top-level scope is released — the
 // interpreter around its top-level scope-exit pass, the JIT/AOT around
 // __culebra_main's exit ladder. Inner-scope drops MUST still fire.
@@ -16,7 +16,7 @@ class R {
   new(n) {
     self.name = n
   }
-  drop() {
+  __drop__() {
     drop_count = drop_count + 1
     inspect("DROP:" + self.name)
   }
@@ -43,7 +43,7 @@ assert_eq(drop_count, 1)  // still 1: no top-level drop ran before exit
 // built inside a function that returns, leaving it unreachable garbage with
 // no enclosing scope to exit. Both backends PARK such cycles (the interp
 // force-pins the self-captured env; the JIT parks the dispatcher cycle for
-// the backstop), so neither fires `drop` mid-program. At exit the JIT used
+// the backstop), so neither fires `__drop__` mid-program. At exit the JIT used
 // to finalize it via its mandatory teardown collect while the interp has no
 // teardown collect at all — a `DROP:orphan` line on the JIT/AOT only. The
 // teardown collect now suppresses drop (program exit is the same point §16

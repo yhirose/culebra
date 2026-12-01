@@ -1,5 +1,5 @@
 # `@value` — a class whose instances have no identity. Declared scalar
-# fields, no `drop`, frozen once `new` returns, compared by field. The
+# fields, no `__drop__`, frozen once `new` returns, compared by field. The
 # representation is unchanged, so everything else about a class instance
 # (proto dispatch, operators, `match`, display) reads the same.
 

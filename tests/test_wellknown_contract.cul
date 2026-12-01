@@ -1,4 +1,4 @@
-# Conformance: well-known property contract (drop/iter/has_next/next).
+# Conformance: well-known property contract (__drop__/iter/has_next/next).
 # See docs/language.md §Auto-drop and §Iteration protocol. The bind-time
 # contract — a Function bound to one of the names takes no arguments — must
 # hold on every write surface, with the immutable gate checked first. A value
@@ -9,7 +9,7 @@
 # --- (1) dynamic and literal subscript keys ---
 let r1 = try {
   mut o = {mut x: 1}
-  let k = "drop"
+  let k = "__drop__"
   o[k] = fn (a) {
     a
   }
@@ -20,7 +20,7 @@ let r1 = try {
 assert_eq(r1.kind, 'DropContractError')
 assert_eq(
   r1.message,
-  "type error: 'drop' must be a Function taking no arguments: the runtime " +
+  "type error: '__drop__' must be a Function taking no arguments: the runtime " +
     'calls it when the object is released. Give a function that takes ' +
     'arguments another name.',
 )
@@ -38,7 +38,7 @@ assert_eq(r1b.kind, 'DropContractError')
 
 # a conforming function through a dynamic key is accepted
 mut o1 = {mut x: 1}
-let k1 = "dro" + "p"
+let k1 = "__dro" + "p__"
 o1[k1] = fn () {
   nil
 }
@@ -46,16 +46,16 @@ assert_eq(o1.x, 1)
 
 # --- (2) native builders route through the same chokepoint: what they
 #     build is data, so the names bind like any key ---
-assert_eq(JSON.parse('{"drop": 42}').drop, 42)
+assert_eq(JSON.parse('{"__drop__": 42}').__drop__, 42)
 assert_eq(JSON.parse('{"has_next": true}').has_next, true)
 assert_eq(JSON.parse('{"x": 7}').x, 7)
 
 # --- (3) check order: immutable gate wins over the contract ---
 let r3 = try {
-  let o = {drop: fn () {
+  let o = {__drop__: fn () {
     nil
   }}
-  o.drop = 42
+  o.__drop__ = 42
   nil
 } catch e {
   e
@@ -65,11 +65,11 @@ assert_eq(r3.kind, 'ImmutableError')
 # a mutable well-known slot: the contract still rejects a bad overwrite,
 # and the old value stays in place (failed check must not clobber it)
 mut log3 = []
-mut o3 = {mut drop: fn () {
+mut o3 = {mut __drop__: fn () {
   log3.push("old")
 }}
 let r3b = try {
-  o3.drop = fn (a) {
+  o3.__drop__ = fn (a) {
     a
   }
   nil
@@ -86,7 +86,7 @@ let r4 = try {
     new() {
       self.x = 1
     }
-    drop(a) {
+    __drop__(a) {
       a
     }
   }
@@ -109,10 +109,10 @@ assert_eq(r4b.kind, 'DropContractError')
 # an overload set can't satisfy the 0-arg contract either
 let r4c = try {
   class B4c {
-    drop() {
+    __drop__() {
       nil
     }
-    drop(a) {
+    __drop__(a) {
       a
     }
   }
@@ -125,7 +125,7 @@ assert_eq(r4c.kind, 'DropContractError')
 let r4d = try {
   class B4d {
     new() {
-      self.drop = fn (a) {
+      self.__drop__ = fn (a) {
         a
       }
     }
@@ -137,13 +137,13 @@ let r4d = try {
 }
 assert_eq(r4d.kind, 'DropContractError')
 
-# a legit 0-arg drop method still runs at scope exit
+# a legit 0-arg __drop__ method still runs at scope exit
 mut log4 = []
 class OK4 {
   new() {
     self.x = 1
   }
-  drop() {
+  __drop__() {
     log4.push("dropped")
   }
 }
@@ -154,25 +154,25 @@ fn scope4() {
 scope4()
 assert_eq(log4, ["dropped"])
 
-# --- (5) statics are a namespace: no contract, no drop protocol ---
+# --- (5) statics are a namespace: no contract, no __drop__ protocol ---
 class S5 {
   new() {
     self.x = 1
   }
-  static drop(a) {
+  static __drop__(a) {
     a + 1
   }
 }
-assert_eq(S5.drop(1), 2)
+assert_eq(S5.__drop__(1), 2)
 
-# a 0-arg static drop is never auto-called (not an instance destructor)
+# a 0-arg static __drop__ is never auto-called (not an instance destructor)
 mut log5 = []
 fn scope5() {
   class T5 {
     new() {
       self.x = 1
     }
-    static drop() {
+    static __drop__() {
       log5.push("static")
     }
   }
@@ -182,37 +182,37 @@ fn scope5() {
 scope5()
 assert_eq(log5, [])
 
-# ...and is called like any other static: `C.drop()` is a member call, not the
+# ...and is called like any other static: `C.__drop__()` is a member call, not the
 # at-most-once guard, which belongs to instances
 class U5 {
-  static drop() {
+  static __drop__() {
     log5.push('static')
-    'from static drop'
+    'from static __drop__'
   }
-  drop() {
+  __drop__() {
     log5.push('instance')
   }
 }
-assert_eq(U5.drop(), 'from static drop')
-assert_eq(U5.drop(), 'from static drop')
+assert_eq(U5.__drop__(), 'from static __drop__')
+assert_eq(U5.__drop__(), 'from static __drop__')
 let u5 = U5()
-assert_eq(u5.drop(), nil)
-assert_eq(u5.drop(), nil)
+assert_eq(u5.__drop__(), nil)
+assert_eq(u5.__drop__(), nil)
 assert_eq(log5, ['static', 'static', 'instance'])
 
-# a free `drop` in scope does not claim the class's own
+# a free `__drop__` in scope does not claim the class's own
 fn static_over_free() {
-  let drop = fn (x) {
-    'free drop'
+  let __drop__ = fn (x) {
+    'free __drop__'
   }
-  U5.drop()
+  U5.__drop__()
 }
-assert_eq(static_over_free(), 'from static drop')
+assert_eq(static_over_free(), 'from static __drop__')
 
 # a class object, an enum or a namespace without one answers as for any
 # missing member
 class V5 {
-  drop() {
+  __drop__() {
     log5.push('never')
   }
 }
@@ -222,7 +222,7 @@ enum W5 {
 }
 assert_eq(
   try {
-    V5.drop()
+    V5.__drop__()
   } catch e {
     e.kind
   },
@@ -234,7 +234,7 @@ assert_eq(
 )
 assert_eq(
   try {
-    W5.drop()
+    W5.__drop__()
   } catch e {
     e.kind
   },
@@ -245,23 +245,31 @@ assert_eq(
   },
 )
 assert_eq(try {
-  Math.drop()
+  Math.__drop__()
 } catch e {
   e.kind
 }, 'AttributeError')
 
-# what is no part of either still answers nil
-assert_eq(5.drop(), nil)
-assert_eq({a: 1}.drop(), nil)
+# a value with no hook has no such member: the miss any method gives
+assert_eq(try {
+  5.__drop__()
+} catch e {
+  e.kind
+}, 'TypeError')
+assert_eq(try {
+  {a: 1}.__drop__()
+} catch e {
+  e.kind
+}, 'TypeError')
 
-# --- (6) channel transfer: the receiver copy keeps the drop protocol ---
+# --- (6) channel transfer: the receiver copy keeps the __drop__ protocol ---
 # (captures are deep-copied on send, so observe the drops via a channel)
 let (ntx6, nrx6) = Channel.new(2)
 fn roundtrip6() {
   let (tx, rx) = Channel.new(1)
   tx.send({
     x: 1,
-    drop: fn () {
+    __drop__: fn () {
       ntx6.send("dropped")
     },
   })
@@ -298,7 +306,7 @@ assert_eq(
 let r7b = try {
   trait T7b {
     tag() -> Long
-    drop(*args) {
+    has_next(*args) {
       1
     }
   }
@@ -349,16 +357,16 @@ assert_eq(r7d, 'ok')
 # --- (8) a value that is not a Function is data, whatever its key ---
 # Parsed text decides its own keys: `{"next": "<url>"}` is what a paginated
 # API answers with. Such an Object is not a protocol member of anything.
-let page = JSON.parse('{"drop": 1, "iter": 2, "has_next": 3, "next": "/page/2"}')
+let page = JSON.parse('{"__drop__": 1, "iter": 2, "has_next": 3, "next": "/page/2"}')
 assert_eq(page.next, '/page/2')
-assert_eq(page.keys(), ['drop', 'iter', 'has_next', 'next'])
+assert_eq(page.keys(), ['__drop__', 'iter', 'has_next', 'next'])
 # a `for` walks it by its keys, like any Object — the `iter` key is not an
 # iterator constructor
 mut seen8 = []
 for k, v in page {
   seen8.push(k)
 }
-assert_eq(seen8, ['drop', 'iter', 'has_next', 'next'])
+assert_eq(seen8, ['__drop__', 'iter', 'has_next', 'next'])
 # copying it key by key, and spreading it, bind the same names again
 let copy8 = {}
 for k, v in page {
@@ -368,7 +376,7 @@ assert_eq(copy8, page)
 assert_eq({...page}, page)
 # nothing fires when it goes away, and nothing is there to call
 {
-  let gone = {drop: 'not a function'}
+  let gone = {__drop__: 'not a function'}
 }
 assert_eq(try {
   page.next()
@@ -377,14 +385,14 @@ assert_eq(try {
 }, 'TypeError')
 # the literal and the assignment forms agree with the parsed one
 assert_eq({next: 1}.next, 1)
-mut o8 = {mut drop: 1}
-o8.drop = 2
-assert_eq(o8.drop, 2)
-# data first, a real drop later: the Function is the member
+mut o8 = {mut __drop__: 1}
+o8.__drop__ = 2
+assert_eq(o8.__drop__, 2)
+# data first, a real __drop__ later: the Function is the member
 mut log8 = []
 {
-  let late = {mut drop: 'data'}
-  late.drop = fn () {
+  let late = {mut __drop__: 'data'}
+  late.__drop__ = fn () {
     log8.push('dropped')
   }
 }

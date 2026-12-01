@@ -9,11 +9,11 @@ class SceLive {
   new() {
     self.tag = 'live'
   }
-  drop() {
+  __drop__() {
     sce_dropped += 1
   }
 }
-# No `drop`, so a scope's exit leaves the cycle to the collector.
+# No `__drop__`, so a scope's exit leaves the cycle to the collector.
 class SceNode {
   new(@held) {
     self.me = nil
@@ -86,7 +86,7 @@ assert_eq(sce_left(sce_every_edge), 0)
 mut sce_only_dropped = 0
 class SceOnly {
   new() {}
-  drop() {
+  __drop__() {
     sce_only_dropped += 1
   }
 }

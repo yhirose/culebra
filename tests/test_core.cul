@@ -966,14 +966,14 @@ test_shadow_rules = fn () {
 }
 
 // Auto-drop (RAII). Cross-checks that scope-exit drop fires in both
-// backends and that the well-known-property contract for `drop` is
+// backends and that the well-known-property contract for `__drop__` is
 // enforced at assignment time.
 test_drop = fn () {
   // Use a captured `mut` counter to observe drop firings without
   // depending on stdout ordering.
   mut events = []
   make_thing = fn (id) {
-    {drop: fn () {
+    {__drop__: fn () {
       events.push(id)
     }}
   }
@@ -992,7 +992,7 @@ test_drop = fn () {
     {
       c1: c1,
       c2: c2,
-      drop: fn () {
+      __drop__: fn () {
         events.push('p')
       },
     }
@@ -1006,13 +1006,13 @@ test_drop = fn () {
   assert_true(events[1] == 'c1' && events[2] == 'c2' ||
     events[1] == 'c2' && events[2] == 'c1')
 
-  // `drop` declared as a class-sugar method.
+  // `__drop__` declared as a class-sugar method.
   events = []
   class CSDrop {
     new(id) {
       self.id = id
     }
-    drop() {
+    __drop__() {
       events.push(self.id)
     }
   }
@@ -1055,13 +1055,13 @@ test_drop = fn () {
     mut b = nil
     a = {
       id: 'cyc-a',
-      drop: fn () {
+      __drop__: fn () {
         events.push('cyc-a')
       },
     }
     b = {
       id: 'cyc-b',
-      drop: fn () {
+      __drop__: fn () {
         events.push('cyc-b')
       },
     }

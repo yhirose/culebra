@@ -1154,13 +1154,13 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_set_ic(
 // is created, and the drop-registration hook after — since a repeat call
 // at this site (a warm loop constructing many instances, say) takes THIS
 // path, not object_set / object_set_ic, so those checks have to live here
-// too or a reassigned `drop`/`iter`/... contract violation, or a `drop`
+// too or a reassigned `__drop__`/`iter`/... contract violation, or a `__drop__`
 // slot's owned-stack registration, would silently go unenforced once the
 // cache warms up.
 //
 // Both obligations key off the *name*, which every caller spells as a
 // compile-time literal, so `key_kind` carries the two answers as constants
-// (bit 0: is_well_known_prop, bit 1: the name is `drop`) instead of
+// (bit 0: is_well_known_prop, bit 1: the name is `__drop__`) instead of
 // re-deriving them per write. The write path is hot — a `self.x = v` in a
 // loop reached this function twice through `strlen` on a string the emitter
 // already knew.
@@ -1285,7 +1285,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_fields_init(
   // registration the fast path does not repeat.
   bool drop = false;
   for (int64_t i = 0; i < n_keys; i++)
-    if (std::string_view(keys[i]) == "drop") drop = true;
+    if (std::string_view(keys[i]) == culebra::kDropHook) drop = true;
   if (!obj->is_dict && !obj->key_order && obj->shape && !drop &&
       obj->slots.size() == n_before + static_cast<size_t>(n_keys)) {
     std::atomic_ref<void*>(*shape_cache)
@@ -1354,7 +1354,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_set_ic(
                         col, /*check_wk=*/true);
     ic->prime(before, idx, before);
   }
-  if (name.view() == "drop") _jit_owned_bind_drop(obj);
+  if (name.view() == culebra::kDropHook) _jit_owned_bind_drop(obj);
 }
 
 // Build a structured Error Object for a C++ exception that has reached a
@@ -1874,7 +1874,7 @@ inline void _jit_fill_specials(JitObject* meta) {
   meta->specials->eq_by_fields =
       _has_protocol_member(meta, special_key(Special::EqTrait)) &&
       !meta->specials->fn[static_cast<size_t>(Special::EqTrait)];
-  meta->methods_drop = _has_protocol_member(meta, "drop");
+  meta->methods_drop = _has_protocol_member(meta, culebra::kDropHook);
 }
 
 // The kClassMeta* flags a meta was made with, read back off it.
@@ -1978,7 +1978,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_build_class_meta(
   }
   // The meta isn't an instance; undo the `has_drop` side-effect (and the
   // owned-stack registration) that `culebra_runtime_object_set` applied
-  // when binding the "drop" method.
+  // when binding the `__drop__` method.
   _jit_owned_unbind_drop(meta);
   _jit_seal_class_meta(meta, class_name, {}, flags, /*dir_kind=*/0,
                        culebra_runtime_class_decl_id(decl_slot));

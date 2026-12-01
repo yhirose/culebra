@@ -41,12 +41,12 @@ this essay and `language.md` disagree, `language.md` wins.
 
 ## What you don't write
 
-Start from the user's side. An object with a zero-argument `drop` property
+Start from the user's side. An object with a zero-argument `__drop__` property
 has it called when the last reference goes away:
 
 ```culebra
 {
-  r = {drop: fn () {
+  r = {__drop__: fn () {
     inspect('released')
   }}
   inspect('in scope')
@@ -64,7 +64,7 @@ interesting once you build a cycle:
 ```culebra
 let closed = []
 make_node = fn (name) {
-  {name: name, children: [], drop: fn () {
+  {name: name, children: [], __drop__: fn () {
     closed.push(name)
   }}
 }
@@ -79,10 +79,10 @@ inspect(closed)  # => ['leaf', 'root']
 
 `leaf.parent` is a reference cycle. Build the same shape with plain
 `shared_ptr`, or in Swift without a `weak var parent`, and neither node is
-ever released, so `drop` never runs.
+ever released, so `__drop__` never runs.
 
 In culebra, this cycle is released at the `}` where the block ends, and
-`drop` runs there. Not "collected at some point" as in a GC language, but
+`__drop__` runs there. Not "collected at some point" as in a GC language, but
 deterministically finished. The order among cycle members is **newest
 binding first**, which is why `leaf` closes before `root` here — it was
 created second. (An ordinary, non-cyclic cascade goes the other way, parent
@@ -91,7 +91,7 @@ before child; §17 has the exact rules.)
 The same property matters more when you look at it from the resource side.
 File descriptors and database connections — unlike memory, these are
 scarce, and a few hundred milliseconds of delay in releasing one is an
-observable failure. culebra's standard library puts them on top of `drop`,
+observable failure. culebra's standard library puts them on top of `__drop__`,
 and only a handle you never close falls through to the GC backstop:
 
 ```culebra
@@ -126,6 +126,22 @@ So the things a culebra user doesn't write are: `weak` and `unowned`;
 ownership vessels like `Rc<RefCell<...>>`; and the double bookkeeping of
 "the GC looks after memory but I close the files myself."
 
+One thing you do write is the hook's name, and it is `__drop__` rather
+than `drop`. It was `drop` at first, after Rust's trait, and the plain
+word turned out to be the problem: `drop` is also what a game does with an
+item, a queue with a message, a mouse with what it drags. A class that
+wrote `drop()` for one of those had it run at every scope exit without a
+word, and a second explicit call did nothing, since the hook runs once.
+Python (`__del__`), Swift (`deinit`), Rust (`impl Drop`) and JavaScript
+(`Symbol.dispose`) each keep the name the runtime calls out of the reach
+of an ordinary method, and culebra already wrote its operators that way
+(`__add__`, `__str__`), so the hook joined them. `x.drop()` still releases
+a handle early, but only for a receiver that has a hook and no `drop` of
+its own. A standard function `drop(x)` reached through UFCS was tried
+first and given up: UFCS looks at the names in scope before the standard
+library's, so a parameter called `drop` would have taken `tx.drop()` away
+from the channel.
+
 ## Why there's no `weak`
 
 Adding `weak` would have been the easier road to implement. It wasn't taken
@@ -148,13 +164,13 @@ no amount of rigor in an RC discipline unties a cycle by itself.
 
 So culebra inverted it. Cycles are **the language's problem**. The user
 declares no ownership shapes and worries about no phrasing that would keep
-`drop` from running. In exchange, cycle reclamation alone is delegated to a
+`__drop__` from running. In exchange, cycle reclamation alone is delegated to a
 mechanism outside RC — a tracing collector.
 
 What matters here is which one leads. **RC decides "when," and tracing takes
 on only what RC cannot do.** Never the reverse. Going pure tracing (dropping
 hand-written RC entirely) was considered, but that means giving up
-deterministic `drop`, and with it everything above — the file closing at the
+deterministic `__drop__`, and with it everything above — the file closing at the
 `}`. Under shared ownership, strict reference counting is the only thing
 that can give deterministic finalization: the count reaching zero *is* the
 signal, and it happens at the instant the last reference is released. A GC
@@ -167,7 +183,7 @@ which is the default, and the LLVM lowering behind `--jit` and
 `culebra build`. They are not two implementations of the language. One
 compiler turns the program into bytecode, and the retains and releases are
 instructions *in* that bytecode, so the two lanes execute one placement
-rather than each deciding its own. The same program produces the same `drop`
+rather than each deciding its own. The same program produces the same `__drop__`
 at the same point on both, and the shapes that miss the deterministic window
 — closure-only cycles, oversized cascades, top-level bindings — are the same
 on both; §17 lists them.
@@ -245,7 +261,7 @@ ones (internals §4.3 has the full stack):
   branch and dropped on another, move into a scope slot. The existing scope
   unwind machinery releases it on *every* exit path: ordinary fall-through,
   `break` / `continue`, early `return`, exception unwind. This closed a leak
-  class that had actually shipped — the `drop` of a scope-owned local used
+  class that had actually shipped — the `__drop__` of a scope-owned local used
   to never run at all when the scope was left by a `throw`.
 - **Borrowed values have no release operation.** The borrowed handle type
   has no release method, so "released something I only borrowed" is not
@@ -325,7 +341,7 @@ default collectors are all non-moving. What moving uniquely buys —
 compaction, and a collection cost proportional to survivors rather than heap
 size — is a second-order concern for culebra as it stands.
 
-A dead object's `drop` runs before its memory is reclaimed, while the
+A dead object's `__drop__` runs before its memory is reclaimed, while the
 structure is still intact. That's the same spirit as CPython's PEP 442, and
 it guarantees a finalizer never observes a half-torn object graph.
 
@@ -397,8 +413,8 @@ of timing surface deterministically (the same idea as SpiderMonkey's
 
 The position isn't free.
 
-**Top-level bindings are not dropped.** Bind an object with a `drop` at the
-top level and it survives to program exit on every lane, with `drop` never
+**Top-level bindings are not dropped.** Bind an object with a `__drop__` at the
+top level and it survives to program exit on every lane, with `__drop__` never
 running. Program exit releases the top level's bindings with finalization
 deliberately suppressed. The behavior began as something that was merely
 true of the tree-walking interpreter — its top-level environment was one
@@ -420,7 +436,7 @@ with `GC.stat()`. The same applies to the whole batch when a single scope
 releases more cycle-owned objects at once than the scope-exit check's size
 cap (tuned to keep ordinary programs synchronous) allows. Finalization order is
 unspecified for both, and an orphan that survives to program exit has its
-memory reclaimed without `drop` running at all. Determinism comes with a
+memory reclaimed without `__drop__` running at all. Determinism comes with a
 footnote naming the shapes in this section.
 
 **Conservative scanning over-retains, and moving collection is off the table

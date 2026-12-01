@@ -540,10 +540,11 @@ assert_eq(ns_miss_col(fn () { Math.zzz.a = 1 }), 31)
 assert_eq(ns_miss_col(fn () { (Math).zzz.a = 1 }), 31)
 assert_eq(ns_miss_col(fn () { mut Math.zzz.a = 1 }), 31)
 
-# --- Phase 7 (J): `drop`'s at-most-once guard sits below UFCS ---
+# --- Phase 7 (J): `drop` is an ordinary name, and a release hook answers it
+#     ahead of UFCS ---
 
-# A free `drop` claims every receiver that carries no `drop` of its own, just
-# as the interpreter's UFCS block does before reaching the guard.
+# A free `drop` claims every receiver that carries neither a `drop` nor a
+# release hook of its own, as any free function does.
 fn drop(o) { "ufcs drop" }
 
 assert_eq({a: 1}.drop(), "ufcs drop")
@@ -555,23 +556,43 @@ fn drop_through_nested(r) { return r.drop() }
 assert_eq(drop_through_nested({b: 2}), "ufcs drop")
 assert_eq(drop_through_nested(7), "ufcs drop")
 
-# An own `drop` resolves the name, so the guard runs it — once.
+# A receiver with a release hook answers `drop()` itself, ahead of the free
+# function: the guard runs the hook — once.
 mut own_drop_runs = 0
-let dropper = {drop: fn () { own_drop_runs = own_drop_runs + 1 }}
+let dropper = {__drop__: fn () { own_drop_runs = own_drop_runs + 1 }}
 assert_eq(dropper.drop(), nil)
 assert_eq(dropper.drop(), nil)
+assert_eq(own_drop_runs, 1)
+
+# An own `drop` is what the call means, hook or no hook: it runs every time,
+# and the hook is not what it reaches.
+mut own_method_runs = 0
+let both = {
+  drop: fn () { own_method_runs = own_method_runs + 1; own_method_runs },
+  __drop__: fn () { own_drop_runs = own_drop_runs + 10 },
+}
+assert_eq([both.drop(), both.drop()], [1, 2])
 assert_eq(own_drop_runs, 1)
 
 # A closed namespace resolves every name, so the free `drop` never claims it —
 # and it is no receiver of the guard either: `drop` is a member it lacks.
 assert_eq(try { Math.drop() } catch e { e.kind }, 'AttributeError')
 
-# A non-Function binding is not a callee: the guard answers instead.
+# A non-Function binding is not a callee: what is left is the ordinary miss...
 fn drop_shadowed_by_value() {
   let drop = 5
-  return {a: 1}.drop()
+  return try { {a: 1}.drop() } catch e { e.kind }
 }
-assert_eq(drop_shadowed_by_value(), nil)
+assert_eq(drop_shadowed_by_value(), 'TypeError')
+# ...and neither it nor a callback of the name takes the call from a receiver
+# with a hook.
+fn hook_under_shadow(drop) {
+  let d = {__drop__: fn () { own_drop_runs = own_drop_runs + 100 }}
+  return d.drop()
+}
+assert_eq(hook_under_shadow(5), nil)
+assert_eq(hook_under_shadow(fn (x) { 'callback' }), nil)
+assert_eq(own_drop_runs, 201)
 
 # --- Phase 7 (K): synthesized `parameters()` outranks a free `parameters` ---
 

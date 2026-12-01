@@ -1010,7 +1010,7 @@ inline constexpr const char* CANVAS_MODULE_SOURCE = R"=culpre=(let _canvas_modul
     # Sprites free their native pixels when the last reference drops, so a
     # program that creates them per frame doesn't grow the registry. A
     # constructor that threw (bad PNG bytes) drops before _id was ever set.
-    drop() {
+    __drop__() {
       _Canvas.sprite_free(@_id) if @_id != nil
     }
     width() {
@@ -1136,7 +1136,7 @@ inline constexpr const char* CANVAS_MODULE_SOURCE = R"=culpre=(let _canvas_modul
     # A font's native memory frees when the last reference drops, mirroring
     # Sprite. A constructor that threw (bad font bytes) drops before _id was
     # ever set.
-    drop() {
+    __drop__() {
       _Canvas.ttf_free(@_id) if @_id != nil
     }
     # Pixel ascent at `size`: how far the tallest glyph reaches above the
@@ -1960,7 +1960,7 @@ inline constexpr const char* AUDIO_MODULE_SOURCE = R"=culpre=(let _audio_module 
       @_id = _Audio.bus_new(channels)
       @channels = channels
     }
-    drop() {
+    __drop__() {
       _Audio.bus_free(@_id) if @_id != nil
     }
   }
@@ -2194,7 +2194,7 @@ inline constexpr const char* AUDIO_MODULE_SOURCE = R"=culpre=(let _audio_module 
     now() {
       _Audio.graph_now(@_id)
     }
-    drop() {
+    __drop__() {
       _Audio.graph_free(@_id) if @_id != nil
     }
   }
@@ -2240,7 +2240,7 @@ inline constexpr const char* AUDIO_MODULE_SOURCE = R"=culpre=(let _audio_module 
     }
     # Free the decoded sample with the last reference (a constructor that
     # threw drops before _id was ever set).
-    drop() {
+    __drop__() {
       _Audio.sound_free(@_id) if @_id != nil
     }
   }
@@ -2279,7 +2279,7 @@ inline constexpr const char* AUDIO_MODULE_SOURCE = R"=culpre=(let _audio_module 
     pan(p: Long | Float) {
       _Audio.music_pan(@_id, p)
     }
-    drop() {
+    __drop__() {
       _Audio.music_free(@_id) if @_id != nil
     }
   }
@@ -2330,7 +2330,7 @@ inline constexpr const char* AUDIO_MODULE_SOURCE = R"=culpre=(let _audio_module 
     pan(p: Long | Float) {
       _Audio.pcm_pan(@_id, p)
     }
-    drop() {
+    __drop__() {
       _Audio.pcm_free(@_id) if @_id != nil
     }
   }
@@ -2363,7 +2363,7 @@ inline constexpr const char* AUDIO_MODULE_SOURCE = R"=culpre=(let _audio_module 
     read(frames = nil) {
       _Audio.capture_read(@_id, frames == nil ? -1 : frames)
     }
-    drop() {
+    __drop__() {
       _Audio.capture_free(@_id) if @_id != nil
     }
   }
@@ -5930,7 +5930,7 @@ let _kauai_module = fn () {
       @_events.map(|e| ({at: e.at, len: e.len, by: e.by, pitch: e.pitch, vol: e.vol}))
     }
 
-    drop() {
+    __drop__() {
       _Audio.schedule_free(@_schedule) if @_schedule != nil
     }
   }
@@ -7874,7 +7874,7 @@ let _midi_module = fn () {
       _Audio.midi_dropped(@_id)
     }
     # Closes it; a wait or a read after it is a TypeError.
-    drop() {
+    __drop__() {
       _Audio.midi_free(@_id) if @_id != nil
       @_id = nil
     }
@@ -7898,7 +7898,7 @@ let _midi_module = fn () {
       __raise("ValueError", "MIDI.Output.send: {wrong}") if !wrong.empty()
     }
     # Closes it; a send after it is a TypeError.
-    drop() {
+    __drop__() {
       _Audio.midi_free(@_id) if @_id != nil
       @_id = nil
     }
@@ -10253,7 +10253,7 @@ let _dir_module = fn () {
       @_id = nil
       @bytes = nil
     }
-    drop() {
+    __drop__() {
       _Dir.zip_close(@_id) if @_id != nil
     }
   }

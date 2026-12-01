@@ -252,7 +252,7 @@ for id in 2..34 {
 
 // --- Nor does a scope's exit, and it keeps what is held from outside ---
 
-// The walk that decides whether a `drop` holder is still reachable counts each
+// The walk that decides whether a `__drop__` holder is still reachable counts each
 // entry once: keys of one hash, and a key under two hashes.
 mut dropped = []
 class Res {
@@ -260,7 +260,7 @@ class Res {
     self.name = name
     self.entries = nil
   }
-  drop() {
+  __drop__() {
     dropped.push(self.name)
   }
 }

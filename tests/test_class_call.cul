@@ -189,7 +189,7 @@ class KwOnlyCall {
 mut holder_dropped = 0
 class Holder {
   new(@m) {}
-  drop() {
+  __drop__() {
     holder_dropped += 1
   }
 }
@@ -210,7 +210,7 @@ class KwOnlyAdder {
   __call__(*, k = 1) {
     self.n + k
   }
-  drop() {
+  __drop__() {
     adder_dropped += 1
   }
 }

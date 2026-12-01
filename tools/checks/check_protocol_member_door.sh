@@ -2,7 +2,7 @@
 # Protocol-member door gate.
 #
 # Four property names are protocols the runtime drives behind the scenes:
-# `drop`, `iter`, `has_next`, `next`. A Function bound to one must take no
+# `__drop__`, `iter`, `has_next`, `next`. A Function bound to one must take no
 # arguments; anything else bound there is data that happens to use the name —
 # `JSON.parse('{"next": "…"}')` is an ordinary Object. So the PRESENCE of one
 # of those keys says nothing. The only question a consumer may ask is "is a
@@ -17,6 +17,11 @@
 # mild form is a wrong diagnostic (`for k, v in parsed` failing on an `iter`
 # key); the severe one has happened — a `has_next` that was not a Function
 # reached a raw closure cast in the JIT, a jump through a Long payload.
+#
+# The release hook's name is written once, as kDropHook (base/shared.h), and
+# so is `drop`, the member call that reaches the hook (kDropCall): `drop` is
+# an ordinary member name everywhere else, and a second literal of either is
+# a second place that decides what the hook is called.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -28,7 +33,7 @@ import door_gate
 LABEL = 'protocol-member-door'
 PROBE = re.compile(r'\b(?:culebra_runtime_object_has\w*|emit_object_has\w*|'
                    r'_find_property|find_slot|get_or_create_global_str)\s*\(')
-NAME = re.compile(r'"(?:drop|iter|has_next|next)"')
+NAME = re.compile(r'"(?:iter|has_next|next)"|\bkDropHook\b')
 
 match = lambda stmt: PROBE.search(stmt) and NAME.search(stmt)
 door_gate.require_scanner(
@@ -54,6 +59,10 @@ population = [
      use('include/jit/lowering.h', 'emit_is_iterator_shaped(') >= 1),
     ('the JIT for-in head asks has_iter_method',
      use('include/jit/jit.h', 'emit_has_iter_method(') >= 2),  # def + use
+    ('the release hook is named once (kDropHook)',
+     sum(t.count('"__drop__"') for t in text.values()) == 1),
+    ('`drop` is spelled once (kDropCall)',
+     sum(t.count('"drop"') for t in text.values()) == 1),
 ]
 
 door_gate.report(

@@ -10,7 +10,7 @@ class Res {
   new(id) {
     self.id = id
   }
-  drop() {
+  __drop__() {
     ev.push("drop {self.id}")
   }
 }
@@ -186,14 +186,14 @@ try {
 assert_eq(ev, [81, 'drop 81', 'drop 80', 'caught'])
 ev = []
 
-# 8c. a `drop` body that throws is logged and swallowed, and the error already
+# 8c. a `__drop__` body that throws is logged and swallowed, and the error already
 # unwinding survives it — the compiled backends carry the thrown payload in a
 # global the body's own throw would otherwise overwrite.
 class Noisy {
   new(id) {
     self.id = id
   }
-  drop() {
+  __drop__() {
     ev.push("drop noisy")
     throw "from drop"
   }

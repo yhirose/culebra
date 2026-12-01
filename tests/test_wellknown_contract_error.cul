@@ -1,7 +1,7 @@
 # Conformance: what the well-known contract's error says and where it points.
-# A Function with parameters under drop / iter / has_next / next is refused at
-# the member that breaks the contract, in words that say what the runtime does
-# with the name. tests/test_wellknown_contract.cul pins which writes are
+# A Function with parameters under __drop__ / iter / has_next / next is refused
+# at the member that breaks the contract, in words that say what the runtime
+# does with the name. tests/test_wellknown_contract.cul pins which writes are
 # checked; this file pins the report. The positions below are this file's own
 # lines: a case added above them moves them.
 
@@ -19,7 +19,7 @@ let c1 = try {
     new() {
       self.n = 3
     }
-    drop(item) {
+    __drop__(item) {
       item
     }
   }
@@ -28,7 +28,7 @@ let c1 = try {
   e
 }
 assert_eq(c1.kind, 'DropContractError')
-assert_eq(c1.message, says('drop', 'the runtime calls it when the object is released'))
+assert_eq(c1.message, says('__drop__', 'the runtime calls it when the object is released'))
 assert_eq(at(c1), [22, 5])
 
 let c2 = try {
@@ -73,10 +73,10 @@ assert_eq(at(c4), [62, 5])
 # --- an overload set: at the arm that takes the argument ---
 let c5 = try {
   class Pool {
-    drop() {
+    __drop__() {
       nil
     }
-    drop(conn) {
+    __drop__(conn) {
       conn
     }
   }
@@ -87,17 +87,17 @@ let c5 = try {
 assert_eq(c5.kind, 'DropContractError')
 assert_eq(at(c5), [79, 5])
 
-# --- the first member that breaks it, in the order written: `drop` is the
-#     first name here, and its arm that takes an argument the last member ---
+# --- the first member that breaks it, in the order written: `__drop__` is
+#     the first name here, and its arm that takes an argument the last member ---
 let c6 = try {
   class Both {
-    drop() {
+    __drop__() {
       nil
     }
     next(a) {
       a
     }
-    drop(b) {
+    __drop__(b) {
       b
     }
   }
@@ -150,3 +150,24 @@ class Rest {
   }
 }
 assert_eq(Rest().next(), 0)
+
+# --- a trait default under the release hook's name: refused at its name,
+#     whatever it takes (it would never run) ---
+let c9 = try {
+  trait Closes {
+    tag() -> Long
+    __drop__() {
+      nil
+    }
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c9.kind, 'DropContractError')
+assert_eq(
+  c9.message,
+  "type error: '__drop__' cannot be a trait default: the runtime runs a " +
+    "class's own `__drop__`, never a default. Define it on the class.",
+)
+assert_eq(at(c9), [159, 5])

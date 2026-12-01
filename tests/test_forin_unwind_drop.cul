@@ -9,7 +9,7 @@ mut ev = []
 
 # Keys branch: plain object, body throws.
 fn run_keys() {
-  for k in {a: 1, b: 2, drop: fn () {
+  for k in {a: 1, b: 2, __drop__: fn () {
     ev.push("keys: iterable dropped")
   }} {
     throw "boom"
@@ -41,12 +41,12 @@ fn mk_proto() {
         dispose: fn () {
           ev.push("proto: disposed")
         },
-        drop: fn () {
+        __drop__: fn () {
           ev.push("proto: iter dropped")
         },
       }
     },
-    drop: fn () {
+    __drop__: fn () {
       ev.push("proto: iterable dropped")
     },
   }
@@ -82,12 +82,12 @@ fn mk_throwing() {
         dispose: fn () {
           throw "dboom"
         },
-        drop: fn () {
+        __drop__: fn () {
           ev.push("dthrow: iter dropped")
         },
       }
     },
-    drop: fn () {
+    __drop__: fn () {
       ev.push("dthrow: iterable dropped")
     },
   }
@@ -127,7 +127,7 @@ ev = []
 # too. The JIT used to strand it (one leaked element per throw) because the
 # cursor's element guard was outside the loop's cleanup pad.
 fn mk_elem(n) {
-  {at: n, drop: fn () {
+  {at: n, __drop__: fn () {
     ev.push("elem: dropped " + self.at.to_string())
   }}
 }
@@ -189,7 +189,7 @@ ev = []
 class Res {
   id = ""
   new(id) { self.id = id }
-  drop() { ev.push("drop " + self.id) }
+  __drop__() { ev.push("drop " + self.id) }
 }
 
 fn mk_source() {

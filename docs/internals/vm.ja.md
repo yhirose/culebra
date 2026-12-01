@@ -188,7 +188,7 @@ release-diffの検査（§10.3）で、そこでは既定そのものが対象�
 ## 3. ランタイム層
 
 `rt.h`は両消費者が立つ土台である。固定順で、値表現
-（`rt/value.inc.h`）、決定的な`drop`のためのowned-resourceスタック
+（`rt/value.inc.h`）、決定的な`__drop__`のためのowned-resourceスタック
 （`rt/owned.inc.h`）、文字列（`rt/string.inc.h`）、中核の`extern "C"`
 ヘルパー（`rt/runtime.inc.h`）、固定レイアウトのビューとクラス構築
 （`rt/fixed.inc.h`）、マルチメソッドdispatchとキーワード呼び出し機構
@@ -273,7 +273,7 @@ VMが必要とするヒープオブジェクトはランタイムの既存のも
 込み）、添字・プロパティアクセス、コンテナ構築、マルチメソッド
 レジストリ、クラスmetaとインスタンス構築、キーワード引数の解決
 （`JitParamMeta`）、イテレータプロトコル、`throw`/`try`の変換と
-deferスタック、`drop`の解決。ヘルパーは自分が投げる診断 — kind、
+deferスタック、`__drop__`の解決。ヘルパーは自分が投げる診断 — kind、
 メッセージ、どの位置を報告するかの方針 — を自分で持つので、両レーン
 は同じ関数を呼ぶ結果として同じエラーを報告する。
 
@@ -552,7 +552,7 @@ mark、handlerのcaught slot）をどこでもliveに固定する。ふつうの
 その読みはslotが最後に持っていた値を見ることになる）は、`OwnedMark`
 から同じ深さの最初の`OwnedExit`までの区間が次の2つを満たすときに
 死んでいる。drop可能なオブジェクトを登録しうるもの（インスタンス構築、
-`drop`を束縛するプロパティ書き込み（`fixed.inc.h`の
+`__drop__`を束縛するプロパティ書き込み（`fixed.inc.h`の
 `_jit_owned_bind_drop`呼び出し箇所）、呼び出し。呼び先はこの対だけが
 dropできる循環を返しうる）が一切ないこと。そしてその`OwnedExit`以外に
 出口がないこと、つまり区間内の分岐が前方へ飛ぶジャンプとテストだけで、
@@ -580,7 +580,7 @@ producerを経ずに到達するので、jump先は決して候補にしない�
 
 **転送になる借用**が4つ目。`MoveRetain X, Y`の直後に`Release Y`が続く
 ときは、コピーの`+1`と解放の`-1`が打ち消し合う（その間に値が最後の参照に
-なることはないので`drop`は走らない）ので、2命令をまとめて1つの
+なることはないので`__drop__`は走らない）ので、2命令をまとめて1つの
 `Take X, Y`にする。`Y`は`Release`のときと同じくnilになる。関数が引数を
 そのまま返すときの形がこれである。
 
@@ -628,7 +628,7 @@ testsと言語front endを合わせたコーパス全体では、4つのpassが
 | パターン | `TypeMatch` `SeqChk` `SeqGet` `SeqRest` `ObjGet` `ObjPlain` `ObjRest` `DestrErr` `JumpIfTag` | `match`の腕とdestructuring。テストが失敗すると次の腕へジャンプし、その時点で何も生きていない。値が読まれないdestructuringの文で、右辺が左辺と同じ数の要素を持つリテラル、左辺が名前（`_`を除く）か代入先だけのもの（`(a, b) = (b, a)`）は、これらを使わない。リテラルの要素をそのまま左辺へ書き、Tupleを作らない |
 | 制御フロー | `Jump` `JumpIfFalse` `JumpIfTrue` `JumpIfNil` `JumpIfNotNil` `Halt` | `JumpIfFalse`は共有のtruthiness変換を運ぶ（非Bool条件はTypeError） |
 | ループ | `ForPrep` `ForLoop` `ForOpen` `ForNext` `ForDispose` `Safepoint` | Long範囲の数え上げ`for`は融合されたペア（sinkの`for _ in 0..n`も含む）。それ以外は12個のslotからなるカーソル（`ForSlot`）でプロトコルを歩く |
-| 例外とdefer | `Throw` `Rethrow` `CaughtPos` `RaiseErr` `DeferMark` `DeferPush` `DeferRunTo` `OwnedMark` `OwnedExit` `DropSuppress` `Drop` `DropChk` | §5.5。`OwnedMark`/`OwnedExit`は決定的`drop`のためowned-resourceスタック上でスコープを括る |
+| 例外とdefer | `Throw` `Rethrow` `CaughtPos` `RaiseErr` `DeferMark` `DeferPush` `DeferRunTo` `OwnedMark` `OwnedExit` `DropSuppress` `Drop` `DropChk` | §5.5。`OwnedMark`/`OwnedExit`は決定的`__drop__`のためowned-resourceスタック上でスコープを括る |
 | 文字列と出力 | `Fmt` `StrCat` `Disp` `Println` `SetOpPos` | 補間、および`println(<引数1個>)`のpeephole |
 | namespace関数 | `NsCall` `ToFloat` | 直接の`Math.f(args)` / `to_float(x)`はresolverもclosureも経ずにhelperへ届く（§5.4） |
 | セッションとデバッグ | `ReplCell` `ReplBind` `DbgStmt` | §8.1、§8.3 |
@@ -762,8 +762,8 @@ rootedでない形で呼ぶので、wasmでもその下で回収は走らない�
 ファイルごとに数えるので、新しい借用は着地の前に人の目を通る。
 
 関数に限らず、ネイティブのコードが参照を持たずに読んだ値（配列、欄、cellから）を、
-プログラムのコードを走らせうる呼び出し（閉包の呼び出し、`drop`を走らせる解放、
-回収が`drop`を走らせる確保）をまたいで持つときも、規則は同じである。
+プログラムのコードを走らせうる呼び出し（閉包の呼び出し、`__drop__`を走らせる解放、
+回収が`__drop__`を走らせる確保）をまたいで持つときも、規則は同じである。
 `tools/checks/check_gc_hazard.sh`が、ランタイムをclangで解析してそうした保持を
 見つける（V8のgcmoleと同じ形）。借りた値を呼ぶ先にする、借りた値を
 `std::function`や欄に持つ、借りた値がそうした呼び出しの後まで生きる、の3つである。
@@ -1256,7 +1256,7 @@ runに評価される。文ならそれで正しい。その値は誰も読ま�
 **リテラルのスロットは番号である。** `{class: 'V', x: a, y: b}`は最終
 Shapeを一度に確保していた（`ObjectNewShaped`）が、各プロパティの格納は
 `object_set`経由で、Shapeの名前列を走査してスロットを探し、名前に依存する
-2つの契約検査（well-known名、`drop`）をキー文字列から導き直していた。
+2つの契約検査（well-known名、`__drop__`）をキー文字列から導き直していた。
 Shapeを構築したキー列そのものが各キーの番号を与えるので、キーが全て
 識別子のリテラルは番号で格納する: `SlotInit`はスロット番号・プロパティの
 可変性・2つの答え（`culebra::prop_key_kind`）を1オペランドに載せ、ランタイム
@@ -1287,7 +1287,7 @@ shape遷移を1回ずつ払うことはしない。初期化子を持たない
 （`v + w`、`a == b`、`str(x)`）は`_lookup_special`を通ってクラスのdunderに
 達する。`build_class_meta`は`Special`の全集合（演算子dunder、
 `hash`/`cmp`/`eq`、`__str__`、`__call__`、`__index__`/`__setindex__`）をmetaが
-所有する`JitSpecialTable`に一度だけ解決し、クラスが`drop`を束縛しているか
+所有する`JitSpecialTable`に一度だけ解決し、クラスが`__drop__`を束縛しているか
 （`methods_drop`）も同時に答える。これで、dunderの検索も構築も
 メソッド名を走査しない。インスタンス側の優先順位は保たれる: Shapeは自分の名前列に
 特殊名が含まれるかを記録し（`Shape::any_special`）、自分のShapeがそれを
@@ -1341,7 +1341,7 @@ pinしないとtrial-deletionが「metaの参照数はインスタンスから�
 これがあるおかげで、識別を問う経路 — 名前・`==`・演算子・クラス型の引数・
 多重ディスパッチの採点・traitの適合 — はmetaだけを読めばよい。
 ラップしたクラスはmetaを2つ持ち（所有ハンドル用と借用ハンドル用。違うのは
-`drop`だけ）、インスタンスではなくクラスについて真であることをそこに置く:
+`__drop__`だけ）、インスタンスではなくクラスについて真であることをそこに置く:
 どのC++型か、インスタンスが別のisolateへ渡せないこと、そして列挙すべき
 フィールドを持たないこと（`keys()`・`size()`・spread・JSON・表示は、id表へ
 届くための管理情報を一切見せない）。
@@ -1400,7 +1400,7 @@ runを、PropSetが値を格納するのと同じように、フィールドが�
 クラスのインスタンスとして格納する。PropSetがそのインスタンスを置き換えるだけで
 あるとき（フィールドのスロットがそのサイトのキャッシュの知る書き換えられる
 スロットで、フィールドと文のレジスタのほかにインスタンスを持つものがなく、
-`drop`を持たないとき）は、インスタンスがその場で新しいフィールドを受け取り、
+`__drop__`を持たないとき）は、インスタンスがその場で新しいフィールドを受け取り、
 インスタンスは作られない。
 
 **周りのローカル。** 1つ目の版がrunとして使うローカル（`b.vel + g * k`の`g`）を
@@ -1614,7 +1614,7 @@ LIFO deferスタックに積まれる（`DeferPush`）。マークはフレー�
 payloadの参照も終わらせ）ており、handlerが読むのはキャリアだけである。
 唯一それを見ないhandlerはそのスコープ自身のもの — `try`本体のdeferは、
 正常な出口と同じく、throwでの出口でも自分の`catch`の外にある。
-プログラム終了はトップレベルの束縛を`drop`を発火させ
+プログラム終了はトップレベルの束縛を`__drop__`を発火させ
 ずに解放する（`suppress_frame_drop`、`language.md` §17）。
 
 ### 5.6 コンパイラが拒否するもの
@@ -1679,7 +1679,7 @@ throwが起きたら解放されるものと同じである: そこで途中に�
 
 `yield`を拒否する場所は今も2種類ある（`generator_rules.h`）: `defer`
 （closeがそれを走らせるので、再び中断できない）と、関数やメソッドの本体
-でない場所（トップレベル、`|...|`ラムダ、`new`、`drop`）である。`try`や
+でない場所（トップレベル、`|...|`ラムダ、`new`、`__drop__`）である。`try`や
 `catch`の中の`yield`はフレームの普通のコードである: 領域はhandlerつきの
 pc範囲で、resumeは同じpcからそこへ戻り、closeは`return`と同じように
 そこを抜ける。yieldするメソッドは、フレームにレシーバを持つ普通のメソッド
@@ -1820,7 +1820,7 @@ carrierしか読まないので、JITのpadにC++の再検査は要らない。�
 反復の起動のすべての周り）、そこへ到達しうる入口はどれも先に自分のop位置を
 公開する — 演算子と添字のヘルパーは自分の`line`/`col`から、ネイティブの
 trampolineと組み込みメソッドの腕は呼び出しから、`Disp`・getterの読み出し・
-`ForNext`は命令から。deferの本体と`drop`は位置を貸さない: それを囲む
+`ForNext`は命令から。deferの本体と`__drop__`は位置を貸さない: それを囲む
 ライブラリのフレームが付け替える。
 
 ### 6.3 safepoint
@@ -1870,7 +1870,7 @@ owned stackは何も要らない: そのmarkは高さでなくidである。デ�
 （§6.4）ので、本体の中で止まると、本体がresumeした側の上に見える。
 
 イテレータのメソッド（`iter`、`has_next`、`next`、`dispose`、および
-オブジェクトがプログラムに出ていくときに束縛される`drop`）は、すべての
+オブジェクトがプログラムに出ていくときに束縛される`__drop__`）は、すべての
 generatorが共有する1つのmeta（`_jit_gen_meta`）上のnativeで、それぞれ
 レシーバから自分のフレームを引く。`has_next()`は本体をresumeして値を
 1つ先読みする。`--jit`でもビルドしたバイナリでも同じもので、違うのは
@@ -2305,9 +2305,9 @@ mutabilityモードで宣言/代入する）を通じて束縛する。これに
 で、stdlib名も含む — 実測でクロージャの生成1回あたり約30ns/キャプチャ。
 
 破棄は構築と逆順に走る。セッションのcellは、保持されたプログラムより先、
-`Runtime`より先に返される。cellの解放はculebraのコード（`drop`の本体）
+`Runtime`より先に返される。cellの解放はculebraのコード（`__drop__`の本体）
 を走らせ得て、そのコードはプログラムを指すdescriptorを通じてバイトコード
-に到達するからである。`release_all`はマップを走査せずdrainする。`drop`が
+に到達するからである。`release_all`はマップを走査せずdrainする。`__drop__`が
 カーソルの手前にcellを鋳造し得るためである。
 
 REPL（`cli/repl.h`）は1行ずつ`Session`に送り込まれるものであり、
@@ -2325,7 +2325,7 @@ throwを説明する。そして`VmTestHost`（`cli/test_engine.h`）は自分�
 セッション単位としてコンパイルされ、これがランナーが実行後にその
 ファイルへコールバックできる理由である。値はホスト自身のstoreへの
 インデックスとしてインターフェースを越え、使用したテストが終わると
-マークまで解放されるので、fixtureの`drop`はそのテストが捕捉した
+マークまで解放されるので、fixtureの`__drop__`はそのテストが捕捉した
 出力の中で正しく発火する。
 
 **ファイルは1つのプログラムである。** 各ファイルは自分の`Runtime`

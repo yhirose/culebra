@@ -13,20 +13,20 @@
 # benign cycles). These entries stay; a "no longer leaks" report for one
 # means the corpus or the collector changed, which is worth looking at
 # either way.
-jit	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; a.list = [a] }; g
-jit	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; a.me = a }; g
-jit	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; a.me = a; a.drop() }; g
-jit	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; let b = {drop: fn () { g.push(2) }}; a.p = b; b.p = a }; g
-jit	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; let b = {drop: fn () { g.push(2) }}; a.p = b; b.p = a }; let n = g.size(); n
-jit	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; let k = {hash: fn () { 42 }, eq: fn () { true }, back: a}; a[k] = 1 }; g
-jit	drop|mut g = []; { mut x = {drop: fn () { g.push(1) }}; x.me = x; x = nil }; g
-vm	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; a.list = [a] }; g
-vm	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; a.me = a }; g
-vm	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; a.me = a; a.drop() }; g
-vm	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; let b = {drop: fn () { g.push(2) }}; a.p = b; b.p = a }; g
-vm	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; let b = {drop: fn () { g.push(2) }}; a.p = b; b.p = a }; let n = g.size(); n
-vm	drop|mut g = []; { let a = {drop: fn () { g.push(1) }}; let k = {hash: fn () { 42 }, eq: fn () { true }, back: a}; a[k] = 1 }; g
-vm	drop|mut g = []; { mut x = {drop: fn () { g.push(1) }}; x.me = x; x = nil }; g
+jit	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.list = [a] }; g
+jit	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.me = a }; g
+jit	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.me = a; a.drop() }; g
+jit	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let b = {__drop__: fn () { g.push(2) }}; a.p = b; b.p = a }; g
+jit	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let b = {__drop__: fn () { g.push(2) }}; a.p = b; b.p = a }; let n = g.size(); n
+jit	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let k = {hash: fn () { 42 }, eq: fn () { true }, back: a}; a[k] = 1 }; g
+jit	drop|mut g = []; { mut x = {__drop__: fn () { g.push(1) }}; x.me = x; x = nil }; g
+vm	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.list = [a] }; g
+vm	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.me = a }; g
+vm	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.me = a; a.drop() }; g
+vm	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let b = {__drop__: fn () { g.push(2) }}; a.p = b; b.p = a }; g
+vm	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let b = {__drop__: fn () { g.push(2) }}; a.p = b; b.p = a }; let n = g.size(); n
+vm	drop|mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let k = {hash: fn () { 42 }, eq: fn () { true }, back: a}; a[k] = 1 }; g
+vm	drop|mut g = []; { mut x = {__drop__: fn () { g.push(1) }}; x.me = x; x = nil }; g
 # A closure stored on the instance whose `self` it captures is `a.me = a`
 # in another spelling (instance -> closure -> self cell -> instance): the
 # program wrote the cycle, and a weak `self` would change what `cb()` sees.

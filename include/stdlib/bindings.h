@@ -2924,7 +2924,7 @@ inline void _jit_proc_fill(JitObject* meta) {
   _jit_handle_bind_method(meta, "wait", _jit_native<_jit_handle_wait>, 0);
   _jit_handle_bind_method(meta, "poll", _jit_native<_jit_handle_poll>, 0);
   _jit_handle_bind_method(meta, "kill", _jit_native<_jit_handle_kill>, 0);
-  _jit_handle_bind_method(meta, "drop", _jit_native<_jit_handle_drop>, 0);
+  _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_handle_drop>, 0);
 }
 
 inline JitValue _culebra_proc_build_handle(int64_t pid, int out_fd, int err_fd,
@@ -3156,7 +3156,7 @@ inline void _jit_file_fill(JitObject* meta) {
   _jit_handle_bind_method(meta, "lines", _jit_native<_jit_file_lines>, 0);
   _jit_handle_bind_method(meta, "chunks", _jit_native<_jit_file_chunks>, 1, chunks_meta);
   _jit_handle_bind_method(meta, "close", _jit_native<_jit_file_close>, 0);
-  _jit_handle_bind_method(meta, "drop", _jit_native<_jit_file_drop>, 0);
+  _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_file_drop>, 0);
 }
 
 inline JitValue _culebra_file_build_handle(int64_t id) {
@@ -3219,7 +3219,7 @@ inline void _jit_watch_drop(JitValue* __ret, JitClosure*, int8_t self_tag,
 inline void _jit_watch_fill(JitObject* meta) {
   _jit_handle_bind_method(meta, "iter", _jit_native<_jit_watch_iter>, 0);
   _jit_handle_bind_method(meta, "close", _jit_native<_jit_watch_close>, 0);
-  _jit_handle_bind_method(meta, "drop", _jit_native<_jit_watch_drop>, 0);
+  _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_watch_drop>, 0);
 }
 
 inline JitValue _culebra_watch_build_handle(int64_t id) {
@@ -3508,7 +3508,7 @@ inline void _jit_sqlite_stmt_fill(JitObject* meta) {
   _jit_handle_bind_method(meta, "run", _jit_native<_jit_sqlite_stmt_run>, 0, params_meta);
   _jit_handle_bind_method(meta, "query", _jit_native<_jit_sqlite_stmt_query>, 0, params_meta);
   _jit_handle_bind_method(meta, "finalize", _jit_native<_jit_sqlite_stmt_finalize>, 0);
-  _jit_handle_bind_method(meta, "drop", _jit_native<_jit_sqlite_stmt_drop>, 0);
+  _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_sqlite_stmt_drop>, 0);
 }
 
 // `db_handle` is borrowed: the Statement keeps a count of its own on it.
@@ -3607,7 +3607,7 @@ inline void _jit_sqlite_db_fill(JitObject* meta) {
   _jit_handle_bind_method(meta, "transaction", _jit_native<_jit_sqlite_db_transaction>, 1,
                           fn_meta);
   _jit_handle_bind_method(meta, "close", _jit_native<_jit_sqlite_db_close>, 0);
-  _jit_handle_bind_method(meta, "drop", _jit_native<_jit_sqlite_db_drop>, 0);
+  _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_sqlite_db_drop>, 0);
 }
 
 inline JitValue _culebra_sqlite_build_db_handle(int64_t db_id) {
@@ -3707,7 +3707,7 @@ inline void _jit_net_fill_common(JitObject* meta) {
   _jit_handle_bind_method(meta, "set_timeout", _jit_native<_jit_net_set_timeout>, 1, ms_meta);
   _jit_handle_bind_method(meta, "is_open", _jit_native<_jit_net_is_open>, 0);
   _jit_handle_bind_method(meta, "close", _jit_native<_jit_net_close>, 0);
-  _jit_handle_bind_method(meta, "drop", _jit_native<_jit_net_drop>, 0);
+  _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_net_drop>, 0);
 }
 
 // A Listener's or UdpSocket's address, which a program reads as fields: the
@@ -5206,7 +5206,7 @@ inline void _jit_llama_model_fill(JitObject* h) {
   _jit_handle_bind_method(h, "n_ctx", _jit_native<_jit_llama_model_n_ctx>, 0);
   _jit_handle_bind_method(h, "device", _jit_native<_jit_llama_model_device>, 0);
   _jit_handle_bind_method(h, "close", _jit_native<_jit_llama_model_close>, 0);
-  _jit_handle_bind_method(h, "drop", _jit_native<_jit_llama_model_close>, 0);
+  _jit_handle_bind_method(h, culebra::kDropHook, _jit_native<_jit_llama_model_close>, 0);
 }
 
 inline JitValue _culebra_llama_build_model_handle(int64_t id) {
@@ -7467,7 +7467,7 @@ inline void _jit_ws_fill(JitObject* meta) {
 }
 inline void _jit_ws_owned_fill(JitObject* meta) {
   _jit_ws_fill(meta);
-  _jit_handle_bind_method(meta, "drop", _jit_native<_jit_ws_drop>, 0);
+  _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_ws_drop>, 0);
 }
 
 inline JitValue _jit_make_ws_handle(int64_t ws_id, bool owns) {
@@ -7771,7 +7771,7 @@ inline void _jit_http_client_fill(JitObject* h) {
   _jit_handle_bind_method(h, "request", _jit_native<_jit_http_client_request>, 2,
                           request_meta);
   _jit_handle_bind_method(h, "close", _jit_native<_jit_http_client_close>, 0);
-  _jit_handle_bind_method(h, "drop", _jit_native<_jit_http_client_close>, 0);
+  _jit_handle_bind_method(h, culebra::kDropHook, _jit_native<_jit_http_client_close>, 0);
 }
 
 inline JitValue _culebra_http_build_client_handle(int64_t id) {
@@ -8476,7 +8476,7 @@ inline JitObject* _jit_http_server_meta() {
                             _jit_native<_jit_http_server_listen_async>, 1, listen_meta);
     _jit_handle_bind_method(meta, "stop", _jit_native<_jit_http_server_stop>, 0);
     _jit_handle_bind_method(meta, "close", _jit_native<_jit_http_server_close>, 0);
-    _jit_handle_bind_method(meta, "drop", _jit_native<_jit_http_server_close>, 0);
+    _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_http_server_close>, 0);
     return meta;
   });
 }
@@ -11479,7 +11479,7 @@ inline void _jit_search_segmenter_drop(JitValue* __ret, JitClosure*,
 
 inline void _jit_search_segmenter_fill(JitObject* meta) {
   _jit_handle_bind_method(meta, "close", _jit_native<_jit_search_segmenter_close>, 0);
-  _jit_handle_bind_method(meta, "drop", _jit_native<_jit_search_segmenter_drop>, 0);
+  _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_search_segmenter_drop>, 0);
 }
 
 // `Search.segmenter(model)`: a loaded segmentation model as a handle the
@@ -11512,7 +11512,7 @@ inline JitObject* _jit_search_index_meta() {
                             search_meta);
     _jit_handle_bind_method(meta, "save", _jit_native<_jit_search_save>, 1, path_meta);
     _jit_handle_bind_method(meta, "close", _jit_native<_jit_search_close>, 0);
-    _jit_handle_bind_method(meta, "drop", _jit_native<_jit_search_close>, 0);
+    _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_search_close>, 0);
     return meta;
   });
 }

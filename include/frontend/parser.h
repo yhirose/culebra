@@ -1470,10 +1470,10 @@ inline std::string value_field_type_message(std::string_view class_name,
                      class_name, name, type);
 }
 inline std::string value_drop_message(std::string_view class_name) {
-  return std::format("@value class `{}` cannot define `drop` (a destructor "
+  return std::format("@value class `{}` cannot define `{}` (a release hook "
                      "observes which instance died, and a value has no "
                      "identity to tell one from a copy)",
-                     class_name);
+                     class_name, kDropHook);
 }
 // Rejected rather than silently skipped, for the same reason @derive is: a
 // variant's positional payload has no declaration for the contract to read.
@@ -1635,7 +1635,7 @@ inline void require_value_member(
                         static_cast<long>(mv.name_line),
                         static_cast<long>(mv.name_col));
   };
-  if (mv.name == "drop") throw at(value_drop_message(class_name));
+  if (mv.name == culebra::kDropHook) throw at(value_drop_message(class_name));
   if (mv.is_typed_field &&
       !is_value_field_type(value_field_annotation(mv.type_annotation, type_params),
                            declared))
@@ -2079,6 +2079,12 @@ inline bool trait_default_breaks_contract(const TraitMethodView& tv) {
   bool has_param = false;
   (void)trait_method_arity(*tv.params, &has_param);
   return tv.body && has_param && is_well_known_prop(tv.name);
+}
+
+// A trait default under the release hook's name: refused whatever it takes
+// (drop_hook_trait_default_text). A body-less one only states a requirement.
+inline bool is_drop_hook_trait_default(const TraitMethodView& tv) {
+  return tv.body && tv.name == kDropHook;
 }
 
 // A trait declaration reduced to the constant strings the compiled

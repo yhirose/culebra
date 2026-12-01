@@ -7,18 +7,31 @@ automatic only
   drop 2
 explicit twice
   drop 3
+the hook by its own name
+  drop 4
   = nil
   = nil
-  = nil
-  = nil
-  = nil
-  = nil
+  = TypeError|type error: expected Function, got Nil ('drop' is not a method of Plain)
+  = TypeError|type error: expected Function, got Nil ('drop' is not a method of Object)
+  = TypeError|type error: expected Function, got Nil ('drop' is not a method of Array)
+  = TypeError|type error: expected Function, got Nil ('drop' is not a method of String)
+  = TypeError|type error: expected Function, got Nil ('drop' is not a method of Long)
+  = TypeError|type error: expected Function, got Nil ('drop' is not a method of Nil)
   = AttributeError|namespace 'Math' has no member 'drop'
+  = TypeError|type error: expected Function, got Nil ('__drop__' is not a method of Plain)
   own drop
+  = 7
+a method and a hook
+  method 1
+  = 1
+  method 2
+  = 2
+  after
+  hook
+  literal hook
   = nil
   drop 5
-  drop 5
-  = nil
+  = TypeError|type error: expected Function, got Nil ('drop' is not a method of R)
   = TypeError|type error: expected Function, got Nil ('drop' is not a method of Plain)
   = []
   = [Plain {mut n: 1}]
@@ -29,4 +42,5 @@ explicit twice
   = TypeError|type error: expected Function, got Nil ('parameters' is not a method of Long)
   = AttributeError|namespace 'Math' has no member 'parameters'
   = dict parameters
+4000
 4000

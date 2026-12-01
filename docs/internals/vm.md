@@ -201,7 +201,7 @@ whose subject *is* the default.
 
 `rt.h` is what both consumers stand on. It includes, in a fixed order,
 the value model (`rt/value.inc.h`), the owned-resource stack for
-deterministic `drop` (`rt/owned.inc.h`), strings (`rt/string.inc.h`), the core
+deterministic `__drop__` (`rt/owned.inc.h`), strings (`rt/string.inc.h`), the core
 `extern "C"` helpers (`rt/runtime.inc.h`), fixed-layout views and class
 construction (`rt/fixed.inc.h`), multimethod dispatch and the keyword-call
 machinery (`rt/dispatch.inc.h`), the iterator protocol (`rt/iter.inc.h`),
@@ -291,7 +291,7 @@ Compiled code and the executor reach the language's semantics through
 construction, the multimethod registry, class meta and instance
 construction, the keyword-argument resolver (`JitParamMeta`), the
 iterator protocol, `throw`/`try` translation and the defer stack, and
-`drop` resolution. A helper owns the diagnostic it raises — kind,
+`__drop__` resolution. A helper owns the diagnostic it raises — kind,
 message and the policy for which position it reports — so both lanes
 report the same error because they call the same function.
 
@@ -590,7 +590,7 @@ pair (never the frame's own, at depth 0 — the throw path reads
 leave that read looking at whatever the slot last held) is dead when the
 run from its `OwnedMark` to the first `OwnedExit` of its depth holds
 nothing that can register a droppable object — instance construction, a
-property write that binds `drop` (`fixed.inc.h`'s `_jit_owned_bind_drop`
+property write that binds `__drop__` (`fixed.inc.h`'s `_jit_owned_bind_drop`
 call sites), or a call, whose callee can return a cycle that only this
 bracket would drop — and no way out but that `OwnedExit`: the only
 branches in it are jumps and tests that go forward, no further than the
@@ -620,7 +620,7 @@ so a jump target is never a candidate.
 
 **The borrow that is a transfer** is the fourth. When `MoveRetain X, Y`
 is followed by `Release Y`, the copy's `+1` and the release's `-1`
-cancel — the value is never its last reference in between, so no `drop`
+cancel — the value is never its last reference in between, so no `__drop__`
 can run — and the two become one `Take X, Y`, which leaves `Y` nil just
 as the `Release` did. That is how a function returns a parameter as is.
 
@@ -672,7 +672,7 @@ of almost every scope.
 | patterns | `TypeMatch` `SeqChk` `SeqGet` `SeqRest` `ObjGet` `ObjPlain` `ObjRest` `DestrErr` `JumpIfTag` | `match` arms and destructuring; a failed test jumps to the next arm with nothing live. A destructuring statement whose value nothing reads, with a literal of the targets' own count on the right and only names (not `_`) or places as targets (`(a, b) = (b, a)`), uses none of these: the literal's elements go to the targets directly, and no Tuple is built |
 | control flow | `Jump` `JumpIfFalse` `JumpIfTrue` `JumpIfNil` `JumpIfNotNil` `Halt` | `JumpIfFalse` carries the shared truthiness coercion (a non-Bool condition is a TypeError) |
 | loops | `ForPrep` `ForLoop` `ForOpen` `ForNext` `ForDispose` `Safepoint` | a counted `for` over a Long range is the fused pair, a sink (`for _ in 0..n`) included; anything else walks a 12-slot cursor (`ForSlot`) through the protocol |
-| exceptions and defer | `Throw` `Rethrow` `CaughtPos` `RaiseErr` `DeferMark` `DeferPush` `DeferRunTo` `OwnedMark` `OwnedExit` `DropSuppress` `Drop` `DropChk` | §5.5; `OwnedMark`/`OwnedExit` bracket a scope on the owned-resource stack for deterministic `drop` |
+| exceptions and defer | `Throw` `Rethrow` `CaughtPos` `RaiseErr` `DeferMark` `DeferPush` `DeferRunTo` `OwnedMark` `OwnedExit` `DropSuppress` `Drop` `DropChk` | §5.5; `OwnedMark`/`OwnedExit` bracket a scope on the owned-resource stack for deterministic `__drop__` |
 | strings and output | `Fmt` `StrCat` `Disp` `Println` `SetOpPos` | interpolation, and the `println(<one arg>)` peephole |
 | namespace functions | `NsCall` `ToFloat` | a direct `Math.f(args)` / `to_float(x)` reaches its helper without the resolver or a closure (§5.4) |
 | sessions and debug | `ReplCell` `ReplBind` `DbgStmt` | §8.1, §8.3 |
@@ -819,7 +819,7 @@ at before it lands.
 
 The rule is the same for any value native code reads without a count
 (out of an array, a slot, a cell) and then holds across a call that can
-run program code: a closure call, a release that runs a `drop`, an
+run program code: a closure call, a release that runs a `__drop__`, an
 allocation whose collection runs one. `tools/checks/check_gc_hazard.sh`
 finds such holds with a clang analysis of the runtime (the shape of V8's
 gcmole): a borrowed callee, a borrowed value kept in a `std::function` or
@@ -1328,7 +1328,7 @@ construction.
 allocated its final Shape in one step (`ObjectNewShaped`), but then
 stored each property through `object_set`, which found the slot by
 scanning the Shape's names and re-derived the two name-keyed contract
-checks (the well-known names, `drop`) from the key string. The key list
+checks (the well-known names, `__drop__`) from the key string. The key list
 that built the Shape is the one that gives each key its index, so a
 literal whose keys are all identifiers stores by index instead:
 `SlotInit` carries the slot, the property's mutability and the two
@@ -1361,7 +1361,7 @@ on an instance (`v + w`, `a == b`, `str(x)`) reaches the class's dunder
 through `_lookup_special`. `build_class_meta` resolves the whole
 `Special` set once — the operator dunders, `hash`/`cmp`/`eq`, `__str__`,
 `__call__`, `__index__`/`__setindex__` — into a `JitSpecialTable` the meta
-owns, and whether the class binds a `drop` (`methods_drop`), so neither a
+owns, and whether the class binds a `__drop__` (`methods_drop`), so neither a
 dunder lookup nor a construction scans the method names. The instance side
 keeps its precedence: a Shape records whether any of its names is a
 special (`Shape::any_special`), and only an instance whose own Shape
@@ -1418,7 +1418,7 @@ meta's count fully explained by the instances pointing at it. That is what
 lets every question about identity — the name, `==`, an operator, a
 class-typed parameter, multimethod scoring, trait conformance — read the
 meta and nothing else. A wrapped class keeps two, an owning handle's and a
-borrowing handle's, which differ in `drop` alone, and states on them what
+borrowing handle's, which differ in `__drop__` alone, and states on them what
 is true of the class rather than of an instance: which C++ type it is,
 that its instances cannot be sent to another isolate, and that they have
 no fields to enumerate (so `keys()`, `size()`, spread, JSON and the
@@ -1483,7 +1483,7 @@ version only when the new value is the field's own instance's arithmetic —
 stores the run as PropSet stores a value, an instance of the class of the
 instance the field held. When PropSet would only replace that instance — the
 field's slot is a mutable one the site's cache knows, nothing but the field
-and the statement's register holds the instance, and it has no `drop` — the
+and the statement's register holds the instance, and it has no `__drop__` — the
 instance takes the new fields in place instead, and no instance is made.
 
 **The locals around it.** A local the first version consumes as a run
@@ -1711,7 +1711,7 @@ took it. `defer_run_to` has already put the replacement in the carrier
 handler reads. The one handler that does not look is the scope's own —
 a `try` body's defers stay outside its `catch` on the throw exit as on
 the normal one. Program exit releases
-the top level's bindings without firing their `drop`
+the top level's bindings without firing their `__drop__`
 (`suppress_frame_drop`, `language.md` §17).
 
 ### 5.6 What the compiler rejects
@@ -1781,7 +1781,7 @@ frame.
 Two kinds of place still refuse a `yield` (`generator_rules.h`): a
 `defer`, which a close would have to run and could not suspend again, and
 what is not the body of a function or a method (the top level, a `|...|`
-lambda, `new`, `drop`). A `yield` inside a `try` or `catch` is ordinary
+lambda, `new`, `__drop__`). A `yield` inside a `try` or `catch` is ordinary
 code of the frame: the region is a pc range with a handler, which a
 resume re-enters at the same pc, and a close leaves it as a `return`
 does. A method that yields is compiled like any method, with the
@@ -1947,7 +1947,7 @@ published op position as the call site (`JitBorrowedCallSite`, around every
 reach one publishes its op first — the operator and subscript helpers from
 their own `line`/`col`, a native's trampoline and the built-in-method arm
 from the call, and `Disp`, a getter read and `ForNext` from the instruction.
-A defer body or a `drop` lends no site: the library frame around it
+A defer body or a `__drop__` lends no site: the library frame around it
 re-anchors.
 
 ### 6.3 Safepoints
@@ -2001,7 +2001,7 @@ debug session the resumed window is pushed as a `DbgFrame` (§6.4), so
 a stop inside the body shows the body above its resumer.
 
 The iterator's methods (`iter`, `has_next`, `next`, `dispose`, and the
-`drop` bound when the object goes out to the program) are natives on
+`__drop__` bound when the object goes out to the program) are natives on
 one meta every generator shares (`_jit_gen_meta`), each reading its
 frame from the receiver; `has_next()` resumes the body to pull one
 value ahead. They are the same under `--jit` and in a built binary,
@@ -2487,9 +2487,9 @@ included — measured at ~30 ns per capture per closure instantiation.
 
 Teardown runs the other way round from construction: a session's cells go
 back before its retained programs and before the `Runtime`, because
-releasing a cell can run Culebra code — a `drop` body — and that code
+releasing a cell can run Culebra code — a `__drop__` body — and that code
 reaches its bytecode through a descriptor pointing into a program.
-`release_all` drains its map rather than walking it, since a `drop` can
+`release_all` drains its map rather than walking it, since a `__drop__` can
 mint a cell behind the cursor.
 
 The REPL (`cli/repl.h`) is one `Session` fed line by line, with the last
@@ -2506,7 +2506,7 @@ is an ordinary Array the program built. Each file compiles as a session
 unit, which is what lets the runner call back into it after it has
 returned. Values cross the interface as indices into the host's own
 store, released to a mark when the test that used them ends, so a
-fixture's `drop` fires into the right test's captured output.
+fixture's `__drop__` fires into the right test's captured output.
 
 **A file is a program.** Each gets its own `Runtime` — where the
 namespace caches and the class and overload registries live — its own

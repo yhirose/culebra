@@ -8,7 +8,7 @@ mut dropped = 0
 mut keep = []
 
 fn res(k) {
-  {id: k, pad: [k, k, k], drop: fn () { dropped += 1 }}
+  {id: k, pad: [k, k, k], __drop__: fn () { dropped += 1 }}
 }
 
 // A: suspended at a yield, the cycle through a parameter.

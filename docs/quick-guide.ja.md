@@ -373,7 +373,7 @@ inspect(describe({name: 'z'}))  # => 'named z'
 変数**への代入になり、右辺を先に全部評価します。`(a, b) = (b, a)`で
 入れ替え、`(x, y) = match … { … }`で2つ同時に書き込めます。
 
-### 2.8 エラー・`defer`・`drop`
+### 2.8 エラー・`defer`・`__drop__`
 
 throwできる値に制限はなく、`try`は式です。
 
@@ -434,7 +434,7 @@ inspect(try {
 ```
 
 `defer`は囲むブロックのあらゆる脱出経路でLIFO順に走ります。引数
-なしの`drop`プロパティを持つObjectは、最後の参照が消えた時点で
+なしの`__drop__`プロパティを持つObjectは、最後の参照が消えた時点で
 それが呼ばれます。
 
 ```culebra
@@ -455,7 +455,7 @@ inspect(try {
 
 ```culebra
 {
-  r = {drop: fn () {
+  r = {__drop__: fn () {
     inspect('released')
   }}
   inspect('in scope')
@@ -471,7 +471,7 @@ inspect('after')
 
 フィールドには`self`でアクセスします (`this`ではありません)。
 クラス自体の呼び出しは`.new`の短縮形です。クラスもObjectリテラルと
-同じ規則で`drop()`を定義でき (2.8)、インスタンスへの最後の参照が
+同じ規則で`__drop__()`を定義でき (2.8)、インスタンスへの最後の参照が
 消えた時点でそれが呼ばれます。
 
 ```culebra
@@ -480,7 +480,7 @@ class Car {
   new(@mpr, @wheels?) {  # field parameter: self.mpr / self.wheelsにも格納
     self.miles = 0
   }
-  drop() {}  # 最後の参照が消えた時点でリソースを後始末
+  __drop__() {}  # 最後の参照が消えた時点でリソースを後始末
   run(n) {
     self.miles += self.mpr * n
   }
@@ -668,6 +668,7 @@ inspect(show('hi'))  # => 'hi'
 | `'text {x}'`の補間 | 補間されるのは`"..."`のみ。`'...'`はリテラル |
 | `puts` / `console.log` / 改行付きの`print(x)` | `inspect(x)`はクォート付きデバッグ形式、`println(x)`は生+改行、`print(x)`は生 |
 | `this` | `self` |
+| `drop()` / `__del__`という名前のデストラクタ | `__drop__()`。`drop`はふつうのメソッド名 |
 | 1つの項に`x \|> f()` | `x.f()`。`\|>`は演算子の後に続ける: `a * b \|> f()`は`(a * b).f()` |
 | Setとして`{1, 2}`・`{3}` | 波括弧はObjectのもの。Setは`Set(1, 2)`・`Set(x)`・`Set()` |
 | 集合の`a \| b` / `a & b` | メソッド: `a.union(b)` / `a.intersect(b)` / `a.diff(b)` |

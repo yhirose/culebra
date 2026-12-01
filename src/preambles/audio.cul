@@ -268,7 +268,7 @@ let _audio_module = fn () {
       @_id = _Audio.bus_new(channels)
       @channels = channels
     }
-    drop() {
+    __drop__() {
       _Audio.bus_free(@_id) if @_id != nil
     }
   }
@@ -502,7 +502,7 @@ let _audio_module = fn () {
     now() {
       _Audio.graph_now(@_id)
     }
-    drop() {
+    __drop__() {
       _Audio.graph_free(@_id) if @_id != nil
     }
   }
@@ -548,7 +548,7 @@ let _audio_module = fn () {
     }
     # Free the decoded sample with the last reference (a constructor that
     # threw drops before _id was ever set).
-    drop() {
+    __drop__() {
       _Audio.sound_free(@_id) if @_id != nil
     }
   }
@@ -587,7 +587,7 @@ let _audio_module = fn () {
     pan(p: Long | Float) {
       _Audio.music_pan(@_id, p)
     }
-    drop() {
+    __drop__() {
       _Audio.music_free(@_id) if @_id != nil
     }
   }
@@ -638,7 +638,7 @@ let _audio_module = fn () {
     pan(p: Long | Float) {
       _Audio.pcm_pan(@_id, p)
     }
-    drop() {
+    __drop__() {
       _Audio.pcm_free(@_id) if @_id != nil
     }
   }
@@ -671,7 +671,7 @@ let _audio_module = fn () {
     read(frames = nil) {
       _Audio.capture_read(@_id, frames == nil ? -1 : frames)
     }
-    drop() {
+    __drop__() {
       _Audio.capture_free(@_id) if @_id != nil
     }
   }

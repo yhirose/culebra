@@ -197,7 +197,7 @@ mut holder = [nil, 0]
 let grower = fn (id) {
   {
     id: id,
-    drop: fn () {
+    __drop__: fn () {
       for n in 0..1000 {
         holder.push(n)
       }

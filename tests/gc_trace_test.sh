@@ -24,8 +24,8 @@ let ev = []
 mut a = nil
 mut b = nil
 fn build_pair() {
-  a = {drop: fn () { ev.push(GC.stat().live_objects) }}
-  b = {drop: fn () { ev.push(1) }}
+  a = {__drop__: fn () { ev.push(GC.stat().live_objects) }}
+  b = {__drop__: fn () { ev.push(1) }}
   a.other = b
   b.other = a
   nil

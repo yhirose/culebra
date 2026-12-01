@@ -65,7 +65,7 @@ drop 60
 caught
 --- noisy drop
 drop noisy
-drop: from drop
+__drop__: from drop
 caught original
 --- args interrupted
 drop 71

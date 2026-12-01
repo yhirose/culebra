@@ -1,7 +1,7 @@
 # A defer that throws while its scope unwinds replaces the exception in
 # flight; the unwind goes on from that scope outward with the replacement.
 fn res(name) {
-  {drop: fn () { println("drop {name}") }}
+  {__drop__: fn () { println("drop {name}") }}
 }
 fn t() {
   defer { println("outer defer") }

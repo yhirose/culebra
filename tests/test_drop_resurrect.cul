@@ -1,4 +1,4 @@
-# A `drop` body that stores a reference to the object it is dropping keeps
+# A `__drop__` body that stores a reference to the object it is dropping keeps
 # that object, whichever path fired the drop: the stored reference is a
 # reference like any other. The object stays whole for whoever holds it,
 # dropped and never dropped again. The two paths that used to reclaim it
@@ -30,7 +30,7 @@ class RsrZero {
     self.payload = [n, n + 1]
     self.name = "zero-{n}"
   }
-  drop() {
+  __drop__() {
     rsr_drops += 1
     rsr_keep.push(self)
   }
@@ -80,7 +80,7 @@ class RsrCycle {
     self.name = "cycle-{n}"
     self.kid = {tag: "kid-{n}"}
   }
-  drop() {
+  __drop__() {
     rsr_cycle_drops += 1
     rsr_kept_cycle.push(self)
   }
@@ -113,7 +113,7 @@ class RsrParts {
     self.name = "parts-{n}-{n * 7}"
     self.kid = {tag: "kid-{n}", of: [n]}
   }
-  drop() {
+  __drop__() {
     rsr_kids.push(self.kid)
     rsr_names.push(self.name)
   }
@@ -140,7 +140,7 @@ class RsrMixed {
   new(@keep) {
     self.me = nil
   }
-  drop() {
+  __drop__() {
     rsr_mixed.push(self) if self.keep
   }
 }
@@ -173,14 +173,14 @@ rsr_two_cycles()  # once unmeasured: what a first run costs stays out of the cou
 rsr_let_go()
 assert_eq(rsr_count_two_cycles(), [1, true, 0])  # the kept one, then nothing
 
-# --- 5) A body that replaces its own `drop` slot is still running the
+# --- 5) A body that replaces its own `__drop__` slot is still running the
 # closure the slot held: what that closure captured stays until it returns.
 let rsr_log = []
 fn rsr_replacing(tag) {
   let secret = ["cap-{tag}"]
   let o = {id: tag}
-  o.drop = fn () {
-    o.drop = fn () {
+  o.__drop__ = fn () {
+    o.__drop__ = fn () {
       nil
     }
     rsr_churn()
@@ -206,7 +206,7 @@ class RsrBoxed {
   new(@n) {
     self.me = nil
   }
-  drop() {
+  __drop__() {
     rsr_boxed_drops += 1
     self.extra = {back: self, tag: "x-{self.n}"}
   }
@@ -225,7 +225,7 @@ rsr_left(rsr_boxed_rounds)  # once unmeasured, as above
 assert_eq(rsr_left(rsr_boxed_rounds), 0)
 assert_eq(rsr_boxed_drops, 20)
 
-# --- 7) The same, the new object a cycle with a `drop` of its own: when the
+# --- 7) The same, the new object a cycle with a `__drop__` of its own: when the
 # next collection runs that body, what it holds is still whole.
 mut rsr_seen = []
 class RsrHeld {
@@ -233,11 +233,11 @@ class RsrHeld {
     self.me = nil
     self.payload = [n, n + 1]
   }
-  drop() {
+  __drop__() {
     let box = {}
     box.me = box
     box.held = self
-    box.drop = fn () {
+    box.__drop__ = fn () {
       rsr_seen.push(box.held.payload[0])
     }
     nil

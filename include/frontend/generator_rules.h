@@ -80,7 +80,7 @@ inline bool fn_body_has_yield(const peg::Ast& node) {
 // property's among them), a class method, a trait's default method. What is
 // left: the top level of a file, a `|...|` lambda (its body is an expression),
 // a `defer` body, a constructor `new` (it hands back the instance) and
-// `drop` (the runtime calls it, and its result goes nowhere). The tag is
+// `__drop__` (the runtime calls it, and its result goes nowhere). The tag is
 // enough: YIELD / YIELD_FROM are never collapsed away
 // (ast_optimizer_keep_rules), and a parent collapsing onto one takes its tag.
 inline const peg::Ast* find_orphan_yield(const peg::Ast& node,
@@ -92,7 +92,7 @@ inline const peg::Ast* find_orphan_yield(const peg::Ast& node,
     owned = true;
   } else if (node.tag == "METHOD"_) {
     auto name = view_method(node).name;
-    owned = name != "new" && name != "drop";
+    owned = name != "new" && name != culebra::kDropHook;
   } else if (node.tag == "CLASS_DECL"_ || node.tag == "TRAIT_DECL"_ ||
              node.tag == "LAMBDA"_ || node.tag == "DEFER"_) {
     owned = false;
@@ -164,12 +164,13 @@ inline void check_generators_in(const peg::Ast& ast, const std::string& src) {
 // and the yields it re-parses into fragments are covered too.
 inline void reject_orphan_yield(const peg::Ast& ast) {
   if (auto* y = find_orphan_yield(ast)) {
+    const std::string hook = kDropHook;
     throw CulebraError(
         "SyntaxError",
         "yield can only appear inside the body of a function or a method "
-        "(not `new` or `drop`): the top level of a file, a `|...|` lambda, "
-        "a constructor and `drop` cannot be generators. Move the yield into "
-        "a named fn and call it instead.",
+        "(not `new` or `" + hook + "`): the top level of a file, a `|...|` "
+        "lambda, a constructor and `" + hook + "` cannot be generators. Move "
+        "the yield into a named fn and call it instead.",
         static_cast<long>(y->line), static_cast<long>(y->column));
   }
 }

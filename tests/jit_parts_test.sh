@@ -42,7 +42,7 @@ class Point {
 }
 
 class Noisy {
-  drop() { println("dropped") }
+  __drop__() { println("dropped") }
 }
 
 fn naturals(n) {

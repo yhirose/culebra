@@ -438,7 +438,7 @@ let over = try {
 assert_eq(over, "DispatchError: no matching method for `narrow`")
 
 # A dispatcher is minted and forgotten once per activation of its
-# declaration, and its teardown runs the captured object's `drop` — so the
+# declaration, and its teardown runs the captured object's `__drop__` — so the
 # record every consumer reads through the dispatcher has to be gone at
 # exactly the moment the registry entry is.
 mut released = 0
@@ -447,7 +447,7 @@ class Held {
   new(tag) {
     self.tag = tag
   }
-  drop() {
+  __drop__() {
     released += 1
   }
 }

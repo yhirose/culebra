@@ -1553,7 +1553,7 @@ the code under test rather than an absolute count.
 
 The collection finds its roots from the reference counts (CPython's
 `gc_refs`), not from a scan of the stack, so which of the program's
-objects survive it — and which orphaned `drop`s it fires — is decided by
+objects survive it — and which orphaned `__drop__`s it fires — is decided by
 the reference counts alone: the same on every backend and every run.
 `rc_objects` is therefore deterministic for a given program, and the
 executor and `--jit` report the same figure. `live_objects` also counts
@@ -1571,7 +1571,7 @@ inspect(GC.stat().live_objects - base)  # objects retained by the structure
 This is the foundation for leak-regression tests: assert that a delta
 stays bounded across many iterations. Memory is otherwise managed
 automatically — see the language spec for the memory model and
-deterministic `drop`.
+deterministic `__drop__`.
 
 `shapes` is not a count of heap objects. It is the number of fixed-slot
 layouts the program's Objects have needed so far, and a layout is kept
@@ -3116,7 +3116,7 @@ single source is a pass-through.
 The all-in-one form: spawn one producer isolate per item, running `fn(item, tx)`,
 and merge their streams. `fn` sends to its own `tx`; fan_in creates the channels,
 drops the parent's senders, and owns the producer handles — so the consumer
-writes **no `tx`, no `drop`, and no handle** at all. `fn` and every item must be
+writes **no `tx`, no `drop()`, and no handle** at all. `fn` and every item must be
 Sendable.
 
 ```culebra
@@ -3808,9 +3808,12 @@ A `for` over a view, and an iterator of one, hold the frozen tree
 themselves: dropping the view part-way does not end the walk.
 
 The view's own methods (`size`, `has`, `get`, `contains`, `index_of`,
-`keys`, `values`, `copy`, `iter`, `map`, `filter`, `drop`) are what those
+`keys`, `values`, `copy`, `iter`, `map`, `filter`, `__drop__`) are what those
 names read as `view.name` and in a pattern. A key of the frozen Object by
-one of those names is still there under `view['name']`.
+one of those names is still there under `view['name']`. `drop` is not
+one of them: `view.drop()` releases the view as it does any value with a
+release hook, unless the frozen Object has a `drop` key of its own, which
+`view.drop` then reads (`view.__drop__()` releases it either way).
 
 Printing a view, `JSON.stringify(view)`, `TOML.stringify(view)` and a
 spread (`{...view}`, `[...view]`) read the value that was frozen, the one
@@ -6074,9 +6077,9 @@ Canvas.run(320, 240, fn () {
 ```
 
 Drawing a sprite onto itself (a blit would read its own writes) raises a
-`ValueError`. Freeing the sprite currently drawn to is refused too, but `drop`
+`ValueError`. Freeing the sprite currently drawn to is refused too, but `__drop__`
 errors are logged rather than raised, so the program sees
-`drop: cannot free the sprite currently drawn to` on stderr and the call returns
+`__drop__: cannot free the sprite currently drawn to` on stderr and the call returns
 `nil`. Both are backend-symmetric, like every Canvas error.
 
 ### Saving an image

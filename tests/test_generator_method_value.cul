@@ -73,11 +73,11 @@ fn gmv_held() {
 gmv_held()
 assert_eq(gmv_closed, 5)
 
-# --- 6) `drop` as a value closes once, like the call.
+# --- 6) `__drop__` as a value closes once, like the call.
 fn gmv_dropped() {
   let g = gmv_count(2)
   g.next()
-  let d = g.drop
+  let d = g.__drop__
   d()
   d()
   g.dispose()

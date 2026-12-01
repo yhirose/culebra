@@ -10,7 +10,7 @@ class Res {
   new(id) {
     self.id = id
   }
-  drop() {
+  __drop__() {
     ev.push("drop {self.id}")
   }
 }

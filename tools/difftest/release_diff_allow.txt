@@ -161,7 +161,7 @@ gen|fn gg() { yield 1; yield to_long("x"); yield 3 }; gg().collect()
 # iterator whose `has_next` or `next` is data is refused where it is opened
 # (TypeError) instead of where the data was bound.
 wkprop|*= 42; 0 } catch e { e.kind }
-wkprop|try { let _ = { drop: fn () { nil }, drop: 42 }; 0 } catch e { e.kind }
+wkprop|try { let _ = { __drop__: fn () { nil }, __drop__: 42 }; 0 } catch e { e.kind }
 wkprop|try { JSON.parse(*
 wkprop|try { class Wc { new() { self.drop = 42 } }; Wc.new(); 0 } catch e { e.kind }
 wkprop|try { class Wi { new() { self.iter = 1 } }; Wi.new(); 0 } catch e { e.kind }
@@ -250,7 +250,7 @@ gen|mut me = nil; fn gg() { yield 1; yield try { me.next() }*
 gen|fn gg() { yield 1; yield 2 }; let g = gg(); g.has_next(); g.dispose()*
 # - a local with a `drop` is dropped when its scope ends, as in a plain fn.
 #   The baseline dropped it when the generator went away;
-gen|mut log = []; fn gg() { if true { let r = {drop: fn () { log.push("drop") }}; yield 1 }*
+gen|mut log = []; fn gg() { if true { let r = {__drop__: fn () { log.push("drop") }}; yield 1 }*
 # - a statement block that is an expression's value may yield. The baseline
 #   refused the program when it was loaded ("unsupported control flow in a
 #   generator body").
@@ -353,3 +353,22 @@ filecheck|{ let f = File.open("/dev/null", "w"); f.write("abcd"[1..3]) }
 # class method's or a trait default's name. The baseline said only that it
 # must take no arguments, at the literal or the declaration.
 iterproto|let o = { has_next: fn (a) { a } }; o
+
+# The release hook is `__drop__`, and `drop` is an ordinary member name
+# (flight-break #351). The baseline ran a zero-argument `drop` as the hook
+# and has never heard of `__drop__`:
+#   - a `__drop__` runs for its object, and the contract checked is its own
+#     (a Function taking no arguments, and never a trait default);
+#   - a `drop` is never run for the object, takes what parameters it likes
+#     and runs on every call; `x.drop()` releases only a receiver that has a
+#     hook and no `drop` of its own, and a trait default named `drop` is
+#     called like any method;
+#   - on a receiver with neither a hook nor a `drop`, `x.drop()` is the miss
+#     any method gives, where the baseline answered nil.
+drop|*
+gen|*__drop__*
+wkprop|*drop*
+ufcsshadow|drop|*
+ufcsshadownest|drop|*
+ufcsshadow|__drop__|*
+ufcsshadownest|__drop__|*

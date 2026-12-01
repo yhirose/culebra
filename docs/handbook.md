@@ -997,16 +997,16 @@ demo(false)
 # 'cleanup A'
 ```
 
-### 7.4 RAII via `drop`
+### 7.4 RAII via `__drop__`
 
-If an Object has a no-arg Function-typed `drop` property, the runtime
-calls it when the last reference goes away. Define `drop` via a
+If an Object has a no-arg Function-typed `__drop__` property, the runtime
+calls it when the last reference goes away. Define `__drop__` via a
 factory and bind in a block scope so the refcount truly hits zero on
 scope exit.
 
 ```culebra
 make_resource = fn (id) {
-  {drop: fn () {
+  {__drop__: fn () {
     inspect("R{id} released")
   }}
 }
@@ -1022,8 +1022,8 @@ inspect('exit')
 # 'exit'
 ```
 
-`drop` cascades — when the outer object is released, its members
-(themselves holding refs to `drop`-bearing objects) release in turn.
+`__drop__` cascades — when the outer object is released, its members
+(themselves holding refs to `__drop__`-bearing objects) release in turn.
 Full memory model (RC + cycle collection): [language.md §17](language.md).
 
 ### 7.5 Scope guard pattern
@@ -1397,20 +1397,20 @@ inspect(add5(10))  # => 15
 inspect(add5(99))  # => 104
 ```
 
-### 9.6 `drop` for RAII cleanup
+### 9.6 `__drop__` for RAII cleanup
 
-`drop` is a well-known method, written like any other: a class that
-defines a no-arg `drop()` gets it called automatically when the last
+`__drop__` is a well-known method, written like any other: a class that
+defines a no-arg `__drop__()` gets it called automatically when the last
 reference to an instance goes away. It fires through the same auto-drop
-mechanism as object-literal `drop` (§7.4) — the `class` body is just
-where the closure that becomes the `drop` property lives.
+mechanism as object-literal `__drop__` (§7.4) — the `class` body is just
+where the closure that becomes the `__drop__` property lives.
 
 ```culebra
 class Resource {
   new(id) {
     self.id = id
   }
-  drop() {
+  __drop__() {
     inspect("R{self.id} released")
   }
 }
@@ -1425,6 +1425,13 @@ inspect('exit')
 # 'RX released'
 # 'exit'
 ```
+
+`r.drop()` releases an instance before its scope ends, and the hook
+still runs only once. The name `drop` is otherwise an ordinary one: a
+class may have a `drop` method of its own (taking arguments, returning
+a value), which is called like any method and never run for the
+object. Such a class releases early with `r.__drop__()`
+([language.md §17](language.md#17-memory-model)).
 
 ### Why support both `class` and closure-based OO?
 
@@ -1959,7 +1966,7 @@ culebra test --filter "Array/push"  # run a subset by name
 
 A test's parameters are resolved by name against the surrounding
 environment, so any function in scope can serve as a fixture, and a
-fixture that returns a class instance gets its `drop` called at test end
+fixture that returns a class instance gets its `__drop__` called at test end
 (Ch.7.4). The same runner also executes the examples in this guide —
 `culebra test --doc docs` — which is why every ` ```culebra ` block here
 carries its expected output.

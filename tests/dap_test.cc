@@ -409,7 +409,7 @@ static void scenario_code_run_for_debugger() {
       "}\n"                                  // 6
       "class Odd { __str__() { 42 } }\n"     // 7
       "class Res {\n"                        // 8
-      "  drop() { IO.inspect('gone') }\n"    // 9  <- breakpoint, never reached
+      "  __drop__() { IO.inspect('gone') }\n"  // 9  <- breakpoint, never reached
       "}\n"                                  // 10
       "let loud = Loud()\n"                  // 11
       "let odd = Odd()\n"                    // 12

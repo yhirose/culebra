@@ -561,7 +561,7 @@ let gens = ['fn gg() { yield 1; yield 2; yield 3 }; gg().collect()',
             # dispose() releases the value has_next() pulled ahead
             'fn gg() { yield 1; yield 2 }; let g = gg(); g.has_next(); g.dispose(); to_string([g.has_next(), g.next()])',
             # a local with a drop goes when its scope ends, not when the generator does
-            'mut log = []; fn gg() { if true { let r = {drop: fn () { log.push("drop") }}; yield 1 }; log.push("after"); yield 2 }; gg().collect(); to_string(log)',
+            'mut log = []; fn gg() { if true { let r = {__drop__: fn () { log.push("drop") }}; yield 1 }; log.push("after"); yield 2 }; gg().collect(); to_string(log)',
             # a statement block that is an expression's value may yield
             'fn gg() { let v = if true { yield 1; 5 } else { 6 }; yield v }; to_string(gg().collect())',
             # a body that holds what a plain fn holds: a named fn, an effect fn,
@@ -1282,20 +1282,20 @@ for r in interps {
 # array mutated by the drop bodies — the final log must match across
 # backends in both content and order.
 let drops = [
-  'mut g = []; { let r = {drop: fn () { g.push(1) }} }; g',
-  'mut g = []; { let a = {drop: fn () { g.push(1) }}; let b = {drop: fn () { g.push(2) }} }; g',
-  'mut g = []; { let a = {drop: fn () { g.push(1) }}; let b = {drop: fn () { g.push(2) }}; a.p = b; b.p = a }; g',
-  'mut g = []; { let a = {drop: fn () { g.push(1) }}; a.me = a }; g',
-  'mut g = []; { mut x = {drop: fn () { g.push(1) }}; x.me = x; x = nil }; g',
-  'mut g = []; let xs = []; { let f = {drop: fn () { g.push(1) }}; xs.push(f) }; g.size()',
-  'mut g = []; { let a = {drop: fn () { g.push(1) }}; a.drop(); a.drop() }; g',
-  'mut g = []; { let a = {drop: fn () { g.push(1) }}; let b = a }; g',
-  'mut g = []; { let t = [{drop: fn () { g.push(1) }}, {drop: fn () { g.push(2) }}] }; g',
-  'mut g = []; { let a = {drop: fn () { g.push(1) }}; a.list = [a] }; g',
-  'mut g = []; { let a = {drop: fn () { g.push(1) }}; a.me = a; a.drop() }; g',
-  'mut g = []; { let a = {mut p: nil, drop: fn () { g.push(1) }}; let b = {mut p: nil, drop: fn () { self.p = nil; g.push(2) }}; a.p = b; b.p = a }; g',
-  'mut g = []; { let a = {drop: fn () { g.push(1) }}; let k = {hash: fn () { 42 }, eq: fn () { true }, back: a}; a[k] = 1 }; g',
-  'mut g = []; { let a = {drop: fn () { g.push(1) }}; let b = {drop: fn () { g.push(2) }}; a.p = b; b.p = a }; let n = g.size(); n',
+  'mut g = []; { let r = {__drop__: fn () { g.push(1) }} }; g',
+  'mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let b = {__drop__: fn () { g.push(2) }} }; g',
+  'mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let b = {__drop__: fn () { g.push(2) }}; a.p = b; b.p = a }; g',
+  'mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.me = a }; g',
+  'mut g = []; { mut x = {__drop__: fn () { g.push(1) }}; x.me = x; x = nil }; g',
+  'mut g = []; let xs = []; { let f = {__drop__: fn () { g.push(1) }}; xs.push(f) }; g.size()',
+  'mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.drop(); a.drop() }; g',
+  'mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let b = a }; g',
+  'mut g = []; { let t = [{__drop__: fn () { g.push(1) }}, {__drop__: fn () { g.push(2) }}] }; g',
+  'mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.list = [a] }; g',
+  'mut g = []; { let a = {__drop__: fn () { g.push(1) }}; a.me = a; a.drop() }; g',
+  'mut g = []; { let a = {mut p: nil, __drop__: fn () { g.push(1) }}; let b = {mut p: nil, __drop__: fn () { self.p = nil; g.push(2) }}; a.p = b; b.p = a }; g',
+  'mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let k = {hash: fn () { 42 }, eq: fn () { true }, back: a}; a[k] = 1 }; g',
+  'mut g = []; { let a = {__drop__: fn () { g.push(1) }}; let b = {__drop__: fn () { g.push(2) }}; a.p = b; b.p = a }; let n = g.size(); n',
 ]
 for d in drops {
   case("drop|" + d, d)
@@ -2734,7 +2734,7 @@ for c in borrowthrow {
   case("borrowthrow|" + c, c)
 }
 
-# --- Dimension: well-known property contract (drop/iter/has_next/next) ----
+# --- Dimension: well-known property contract (__drop__/iter/has_next/next) ----
 # A Function bound to one of the names takes no arguments, enforced on every
 # write surface (literal prop, dynamic/literal subscript, native builder,
 # class decl) with the immutable gate checked first; a value that is not a
@@ -2742,37 +2742,37 @@ for c in borrowthrow {
 # exempt. See shared.h is_well_known_prop.
 let wkprop = [
   # dynamic + literal subscript keys reach the same chokepoint
-  'mut o = {mut x: 1}; let k = "drop"; try { o[k] = 42; 0 } catch e { e.kind }',
+  'mut o = {mut x: 1}; let k = "__drop__"; try { o[k] = 42; 0 } catch e { e.kind }',
   'mut o = {mut x: 1}; let k = "iter"; try { o[k] = 42; 0 } catch e { e.kind }',
   'mut o = {mut x: 1}; let k = "has_next"; try { o[k] = 42; 0 } catch e { e.kind }',
   'mut o = {mut x: 1}; let k = "next"; try { o[k] = 42; 0 } catch e { e.kind }',
-  'mut o = {mut x: 1}; try { o["drop"] = 42; 0 } catch e { e.kind }',
-  'mut o = {mut x: 1}; let k = "dro" + "p"; try { o[k] = fn () { nil }; 1 } catch e { e.kind }',
+  'mut o = {mut x: 1}; try { o["__drop__"] = 42; 0 } catch e { e.kind }',
+  'mut o = {mut x: 1}; let k = "__dro" + "p__"; try { o[k] = fn () { nil }; 1 } catch e { e.kind }',
   # native builder (JSON.parse) writes through the same chokepoint
-  'try { JSON.parse("\{\"drop\": 42}"); 0 } catch e { e.kind }',
+  'try { JSON.parse("\{\"__drop__\": 42}"); 0 } catch e { e.kind }',
   'try { JSON.parse("\{\"iter\": 1, \"x\": 2}"); 0 } catch e { e.kind }',
   'let o = JSON.parse("\{\"x\": 1}"); o.x',
   # ordering: the immutable gate wins over the contract check
-  'let o = {drop: fn () { nil }}; try { o.drop = 42; 0 } catch e { e.kind }',
-  'mut o = {mut drop: fn () { nil }}; try { o.drop = 42; 0 } catch e { e.kind }',
-  'mut o = {mut drop: fn () { nil }}; o.drop = fn () { nil }; 1',
+  'let o = {__drop__: fn () { nil }}; try { o.__drop__ = 42; 0 } catch e { e.kind }',
+  'mut o = {mut __drop__: fn () { nil }}; try { o.__drop__ = 42; 0 } catch e { e.kind }',
+  'mut o = {mut __drop__: fn () { nil }}; o.__drop__ = fn () { nil }; 1',
   # duplicate literal key: is_init overwrite still checks the contract
-  'try { let _ = { drop: fn () { nil }, drop: 42 }; 0 } catch e { e.kind }',
+  'try { let _ = { __drop__: fn () { nil }, __drop__: 42 }; 0 } catch e { e.kind }',
   # class decl: proto methods carry the bind contract (decl-time error)
-  'try { class Wd { new() { self.x = 1 } drop(a) { a } }; 0 } catch e { e.kind }',
+  'try { class Wd { new() { self.x = 1 } __drop__(a) { a } }; 0 } catch e { e.kind }',
   'try { class Wn { next(n) { n } }; 0 } catch e { e.kind }',
-  'try { class Wo { drop() { nil } drop(a) { a } }; 0 } catch e { e.kind }',
-  'class Wg { new() { self.x = 1 } drop() { nil } }; Wg.new(); 1',
-  # statics are a namespace: no contract, no drop protocol
-  'class Ws { static drop(a) { a + 1 } }; Ws.drop(1)',
+  'try { class Wo { __drop__() { nil } __drop__(a) { a } }; 0 } catch e { e.kind }',
+  'class Wg { new() { self.x = 1 } __drop__() { nil } }; Wg.new(); 1',
+  # statics are a namespace: no contract, no __drop__ protocol
+  'class Ws { static __drop__(a) { a + 1 } }; Ws.__drop__(1)',
   'class Wf { static next(n) { n * 2 } }; Wf.next(3)',
   # instance own-slot binds in a ctor stay checked
-  'try { class Wc { new() { self.drop = 42 } }; Wc.new(); 0 } catch e { e.kind }',
+  'try { class Wc { new() { self.__drop__ = 42 } }; Wc.new(); 0 } catch e { e.kind }',
   'try { class Wi { new() { self.iter = 1 } }; Wi.new(); 0 } catch e { e.kind }',
   # trait defaults reach every conforming instance without passing
   # `initialize`, so the contract is enforced where they are declared
   'try { trait Wta { tag() -> Long  next(x) { x } }; 0 } catch e { e.kind }',
-  'try { trait Wtb { tag() -> Long  drop(a) { a } }; 0 } catch e { e.kind }',
+  'try { trait Wtb { tag() -> Long  __drop__(a) { a } }; 0 } catch e { e.kind }',
   'try { trait Wtc { tag() -> Long  iter(x) { x } }; 0 } catch e { e.kind }',
   'try { trait Wtd { tag() -> Long  has_next(x) { x } }; 0 } catch e { e.kind }',
   # a rest/kwargs/defaulted/destructured param is still a param
@@ -2789,8 +2789,8 @@ let wkprop = [
   # a `for` walks the Object by its keys, and it copies like any property
   'let o = JSON.parse("\{\"next\": \"/p2\", \"iter\": 1}"); mut ks = []; for k, v in o { ks.push(k) }; ks',
   'let o = {has_next: 1, next: 2}; mut ks = []; for k, v in o { ks.push((k, v)) }; ks',
-  'let o = {drop: 1, iter: 2}; let c = {}; for k, v in o { c[k] = v }; [c == o, {...o} == o]',
-  'mut n = 0; { let o = {mut drop: 1}; o.drop = fn () { n += 1 } }; n',
+  'let o = {__drop__: 1, iter: 2}; let c = {}; for k, v in o { c[k] = v }; [c == o, {...o} == o]',
+  'mut n = 0; { let o = {mut __drop__: 1}; o.__drop__ = fn () { n += 1 } }; n',
   # ...and never a protocol member: a half-data iterator is refused where it
   # opens, not called through its payload
   'try { for x in {iter: fn () { {has_next: 1, next: fn () { 0 }} }} { x }; 0 } catch e { e.kind }',
@@ -2799,8 +2799,20 @@ let wkprop = [
   # a Function that takes a parameter is still refused on every write surface
   'mut o = {mut x: 1}; let k = "next"; try { o[k] = fn (a) { a }; 0 } catch e { e.kind }',
   'try { let _ = {has_next: fn (a) { a }}; 0 } catch e { e.kind }',
-  'mut o = {mut drop: fn () { nil }}; try { o.drop = fn (a) { a }; 0 } catch e { e.kind }',
-  'try { class Wp { new() { self.drop = fn (a) { a } } }; Wp.new(); 0 } catch e { e.kind }',
+  'mut o = {mut __drop__: fn () { nil }}; try { o.__drop__ = fn (a) { a }; 0 } catch e { e.kind }',
+  'try { class Wp { new() { self.__drop__ = fn (a) { a } } }; Wp.new(); 0 } catch e { e.kind }',
+  # `__drop__` is an ordinary name: any function binds under it, nothing runs it
+  # for the object, and a call runs it every time
+  'mut n = 0; { let o = {drop: fn () { n += 1 }} }; n',
+  'mut n = 0; { let o = {drop: fn () { n += 1; n }}; [o.drop(), o.drop()] }',
+  'class Wq { drop(a) { a + 1 } }; Wq().drop(1)',
+  'mut o = {mut x: 1}; o.drop = fn (a, b) { a + b }; o.drop(1, 2)',
+  'mut n = 0; class Wr { new() {} drop() { n += 1; n } __drop__() { n += 10 } }; fn wr() { let r = Wr(); [r.drop(), r.drop()] }; [wr(), n]',
+  'try { ({a: 1}).drop() } catch e { e.kind }',
+  # a trait default under the hook's name is refused; one named `__drop__` is a
+  # method like any other
+  'try { trait Wtn { tag() -> Long  __drop__() { nil } }; 0 } catch e { e.kind }',
+  'trait Wto { tag() -> Long  drop() { 7 } }; class Wtp { new() {} tag() { 1 } }; Wtp().drop()',
 ]
 for c in wkprop {
   case("wkprop|" + c, c)
@@ -2866,9 +2878,9 @@ let shadow_recvs = [
   'Sc.new()',
 ]
 # Name classes: array/dict builtins, Set's mutating `add`, String's
-# `to_string`, an iterator-only terminal, the two names with a dispatch of
-# their own (`drop`'s at-most-once guard, class `parameters()`), and a name
-# no builtin table holds.
+# `to_string`, an iterator-only terminal, the names with a dispatch of their
+# own (the release guard behind `drop` and `__drop__`, class `parameters()`),
+# and a name no builtin table holds.
 let shadow_names = [
   'size',
   'map',
@@ -2878,6 +2890,7 @@ let shadow_names = [
   'collect',
   'upper',
   'drop',
+  '__drop__',
   'parameters',
   'zzz',
 ]

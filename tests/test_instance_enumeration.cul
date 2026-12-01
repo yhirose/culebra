@@ -215,7 +215,7 @@ fn test_drop_runs_from_the_meta() {
       close() {
         log.push('close:' + self.t)
       }
-      drop() {
+      __drop__() {
         self.close()
       }
     }

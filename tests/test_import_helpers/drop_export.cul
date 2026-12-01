@@ -1,10 +1,10 @@
-// A module whose exports carry `drop` — an instance, and a closure capturing
+// A module whose exports carry `__drop__` — an instance, and a closure capturing
 // one. The runtime releases the module table at teardown without running the
 // drop bodies (the entry's own top-level bindings get the same treatment);
 // running them there took the process down at exit.
 class Kept {
   new(@n) {}
-  drop() {
+  __drop__() {
     nil
   }
 }

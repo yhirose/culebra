@@ -1,8 +1,8 @@
 # What the runtime's own tables still hold when the program exits goes the
 # way of the top level's bindings (test_toplevel_drop.cul): released without
-# `drop`. A trait's default method is held by such a table for as long as the
+# `__drop__`. A trait's default method is held by such a table for as long as the
 # Runtime lives, and one declared in a function captures that function's
-# locals; releasing it at exit used to run the captured object's `drop` after
+# locals; releasing it at exit used to run the captured object's `__drop__` after
 # the code a body runs on was gone, which crashed.
 #
 # Two guards: the count proves no drop ran before the exit, and the exit
@@ -18,7 +18,7 @@ class DxtGuard {
   label() {
     "guard {self.n}"
   }
-  drop() {
+  __drop__() {
     dxt_drops += 1
     inspect("DROP:{self.label()}")
   }
@@ -55,17 +55,17 @@ assert_eq(dxt_drops, 1)
 # --- A worker's Runtime ends in the middle of the program. The default its
 # trait declared is the last holder of what it captured, and letting go of it
 # drops that: a captured `tx` closes its channel, which the loop below waits
-# for, and a captured object's own `drop` runs.
+# for, and a captured object's own `__drop__` runs.
 let (dxt_tx, dxt_rx) = Channel.new(4)
 let dxt_worker = Isolate.spawn(fn () {
-  let g = {drop: fn () {
+  let g = {__drop__: fn () {
     dxt_tx.send('worker guard dropped')
     nil
   }}
   trait DxtWorkerNamed {
     dxt_id()
     dxt_name() {
-      g.has('drop') ? "n{self.dxt_id()}" : ''
+      g.has('__drop__') ? "n{self.dxt_id()}" : ''
     }
   }
   class DxtThing {

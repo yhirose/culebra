@@ -31,7 +31,7 @@ show('inst-size', fn () { NoEq.new(3).size() })
 show('to-string-inst', fn () { to_string(NoEq.new(2)) })
 class WithDrop {
   new() { nil }
-  drop() { println('dropped!') }
+  __drop__() { println('dropped!') }
 }
 show('drop-fires', fn () { { let d = WithDrop.new() }
                            'after-scope' })

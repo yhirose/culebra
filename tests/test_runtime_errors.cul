@@ -137,14 +137,14 @@ assert_eq(r_iwnc.message, 'type error: expected Array, got Long')
 # --- DropContractError ---
 # a Function under a well-known name must take no arguments; a value that is
 # not a Function is data and binds like any property
-let r9 = {drop: 42, next: 'page-2'}
-assert_eq(r9.drop, 42)
+let r9 = {__drop__: 42, next: 'page-2'}
+assert_eq(r9.__drop__, 42)
 assert_eq(r9.next, 'page-2')
 # (the absolute line numbers asserted further down count from here)
-assert_eq(r9.keys(), ['drop', 'next'])
+assert_eq(r9.keys(), ['__drop__', 'next'])
 
 let r10 = try {
-  let _ = {drop: fn (x) {
+  let _ = {__drop__: fn (x) {
     x
   }}
   nil

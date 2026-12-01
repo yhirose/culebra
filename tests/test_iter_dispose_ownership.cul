@@ -26,12 +26,12 @@ fn mk_distinct() {
         dispose: fn () {
           ev.push("distinct: disposed")
         },
-        drop: fn () {
+        __drop__: fn () {
           ev.push("distinct: iter dropped")
         },
       }
     },
-    drop: fn () {
+    __drop__: fn () {
       ev.push("distinct: iterable dropped")
     },
   }
@@ -96,7 +96,7 @@ fn mk_self() {
     dispose: fn () {
       ev.push("self: disposed")
     },
-    drop: fn () {
+    __drop__: fn () {
       ev.push("self: dropped")
     },
   }
@@ -215,7 +215,7 @@ class TermHeld {
   eq(o) {
     throw 'no eq'
   }
-  drop() {
+  __drop__() {
     term_dropped.push(self.name)
   }
 }

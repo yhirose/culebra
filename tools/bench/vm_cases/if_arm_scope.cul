@@ -107,7 +107,7 @@ run_defer(false)
 println('--- drop')
 class R {
   new(n) { @n = n }
-  drop() { println("drop {@n}") }
+  __drop__() { println("drop {@n}") }
 }
 let run = fn () {
   let first = R.new(1)

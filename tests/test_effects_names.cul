@@ -184,7 +184,7 @@ assert_eq(
 let pd_drops = []
 class PdRes {
   new(@id) {}
-  drop() {
+  __drop__() {
     pd_drops.push("drop {self.id}")
   }
 }

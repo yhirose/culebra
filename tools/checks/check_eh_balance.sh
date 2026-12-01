@@ -47,7 +47,7 @@ trap 'rm -rf "$TMP"' EXIT
 cat > "$TMP/full.cul" <<'CUL'
 class R {
   new(n) { self.n = n }
-  drop() { println("drop {self.n}") }
+  __drop__() { println("drop {self.n}") }
 }
 fn thrower(x) { if x == 2 { throw "boom" }; return x }
 fn gen() { yield 1; yield 2 }

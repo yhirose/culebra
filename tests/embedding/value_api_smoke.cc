@@ -468,7 +468,7 @@ int run() {
         "let mut guard_dropped = false\n"
         "class Guard {\n"
         "  new() {}\n"
-        "  drop() { guard_dropped = true }\n"
+        "  __drop__() { guard_dropped = true }\n"
         "}\n"
         "fn make_selfish() {\n"
         "  let guard = Guard()\n"

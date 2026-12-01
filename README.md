@@ -376,7 +376,7 @@ Design choices
   reasoning is written out in
   [`docs/essays/concurrency.md`](docs/essays/concurrency.md).
 - **Deterministic destruction, and no `weak`.** An object with a
-  `drop` property has it called when the last reference goes away,
+  `__drop__` property has it called when the last reference goes away,
   including for a reference cycle a scope leaves behind, so a
   back-reference to a parent needs no weak annotation. Reference
   counting drives the timing; a tracing collector backs it up for

@@ -41,7 +41,7 @@
 # dispatch on class and trait annotations, the operator dunders
 # (__add__/__sub__/__mul__/__neg__/__lt__/__eq__/__index__/__str__),
 # @derive accepted as a no-op (the default == is already structural), and
-# deterministic drop() -- carried to the VM's drop contract, which calls
+# deterministic __drop__() -- carried to the VM's drop contract, which calls
 # the destructor dropset gave the moment an instance's refcount reaches zero.
 # The generator batch adds: `yield` / `yield from` in named fns, the
 # iter/has_next/next/dispose protocol object, and for-in / yield-from
@@ -94,8 +94,8 @@
 # call), a dot store adding a key as a mutable one, and an assert's
 # optional label.
 # The drop-timing batch (with cpp-vmlib's owned stack, release lists and
-# entry-frame option) adds: a literal's drop key as a resource, the
-# protocol contract on drop / iter / has_next / next where they are
+# entry-frame option) adds: a literal's __drop__ key as a resource, the
+# protocol contract on __drop__ / iter / has_next / next where they are
 # bound, release in reverse declaration order on every exit with captured
 # bindings in their own turn, the for-in order (body locals, element,
 # dispose, iterator, iterable; a throwing dispose swallowed while an
@@ -719,7 +719,7 @@ fn __construct(cls, pos, kws, apos, line, col) {
       i = i + 1
     }
   }
-  if __objecthas(cls['methods'], 'drop') { __arm_drop(inst, cls['methods']['drop']) }
+  if __objecthas(cls['methods'], '__drop__') { __arm_drop(inst, cls['methods']['__drop__']) }
   __spread_self(picked[0], inst, picked[1], line, col)
   # a @value instance is frozen the moment new() returns
   if __objecthas(cls, 'value') { inst["\zv"] = true }
@@ -2402,23 +2402,35 @@ fn __is_space(c) {
   false
 }
 
+# Whether a call of name with no arguments is the release of v: v is armed,
+# and for drop it has no drop of its own (a method or a property of that name
+# is what the call means then).
+fn __releases(v, name) {
+  if __typeof(v) != 'object' { return false }
+  if !__objecthas(v, "\zdrop") { return false }
+  if name == '__drop__' { return true }
+  if __inst_dunder(v, 'drop') { return false }
+  !__objecthas(v, 'drop')
+}
+
 fn __method(recv, name, pos, kws, apos, line, col) {
   let t = __typeof(recv)
+  # an explicit release runs the hook once: x.__drop__(), and x.drop() on a
+  # receiver with a hook and no drop of its own
+  if name == 'drop' || name == '__drop__' {
+    if __len(pos) == 0 {
+      if __releases(recv, name) {
+        __drop_once(recv, recv["\zdrop"])
+        return nil
+      }
+    }
+  }
   # the global built-ins double as methods on anything that has no own
   # method of the name
-  if name == 'drop' || name == 'to_string' || name == 'inspect' ||
+  if name == 'to_string' || name == 'inspect' ||
      name == 'type_of' || name == 'to_long' || name == 'to_float' ||
      name == 'hash' {
     if !__inst_dunder(recv, name) {
-      if name == 'drop' {
-        # an explicit drop() on a plain resource runs its body once
-        if !__is_instance(recv) {
-          if __typeof(recv) == 'object' && __objecthas(recv, "\zdrop") {
-            __drop_once(recv, recv['drop'])
-          }
-          return nil
-        }
-      }
       if name == 'to_string' { return __to_string(recv, line, col) }
       if name == 'inspect' { return __inspect(recv, line, col) }
       if name == 'type_of' { return __type_of(recv, line, col) }
@@ -2467,10 +2479,6 @@ fn __method(recv, name, pos, kws, apos, line, col) {
       let cls = recv["\zc"]
       let ms = cls['methods']
       if __objecthas(ms, name) {
-        if name == 'drop' {
-          __drop_once(recv, ms[name])
-          return nil
-        }
         return __call_selfk(ms[name], recv, pos, kws, apos, line, col)
       }
       if __objecthas(recv, name) {
@@ -5429,10 +5437,11 @@ fn __fnval_println() { fn (v) { println(v) } }
 fn __fnval_print() { fn (v) { print(v) } }
 
 
-# "\zdrop" marks a resource for an explicit drop(); the destructor itself
-# is in dropset's slot, which no key reaches.
+# "\zdrop" marks a resource and holds its hook for an explicit release (the
+# one it was armed with: a class's or a literal's __drop__, a generator's
+# dispose); the destructor itself is in dropset's slot, which no key reaches.
 fn __arm_drop(o, dm) {
-  o["\zdrop"] = true
+  o["\zdrop"] = dm
   __dropset(o, fn (o2) { __drop_once(o2, dm) })
 }
 
@@ -5454,10 +5463,10 @@ fn __olit_put(o, key, v, is_mut, line, col) {
   o
 }
 
-# The well-known keys a literal may bind: drop installs the hook, and
+# The well-known keys a literal may bind: __drop__ installs the hook, and
 # iter / has_next / next must be zero-argument functions where bound.
 fn __with_contract(o, line, col) {
-  let keys = ['drop', 'iter', 'has_next', 'next']
+  let keys = ['__drop__', 'iter', 'has_next', 'next']
   mut i = 0
   while i < 4 {
     if __objecthas(o, keys[i]) { __bind_contract(o, keys[i], o[keys[i]], line, col) }
@@ -5467,13 +5476,13 @@ fn __with_contract(o, line, col) {
 }
 
 fn __is_protocol_key(pk) {
-  pk == 'drop' || pk == 'iter' || pk == 'has_next' || pk == 'next'
+  pk == '__drop__' || pk == 'iter' || pk == 'has_next' || pk == 'next'
 }
 
 # What the runtime does with a well-known key, as culebra's error says it
 # (\q is the backtick).
 fn __contract_use(key) {
-  if key == 'drop' { return 'the runtime calls it when the object is released' }
+  if key == '__drop__' { return 'the runtime calls it when the object is released' }
   if key == 'iter' { return "a \qfor\q calls it for the iterator it walks" }
   if key == 'has_next' { return "a \qfor\q calls it before each element" }
   "a \qfor\q calls it for each element"
@@ -5494,7 +5503,7 @@ fn __bind_contract(o, key, f, line, col) {
     __raise('DropContractError',
             "type error: '" + key + "' must be a Function taking no arguments: " + why, line, col)
   }
-  if key == 'drop' { __arm_drop(o, f) }
+  if key == '__drop__' { __arm_drop(o, f) }
   nil
 }
 
@@ -10058,7 +10067,7 @@ fn emit_expr(m, node, f) {
       for pair in node.nodes {
         let pkn = pair.nodes[0]
         if is_str_key(pkn) &&
-            (pkn.token == 'drop' ||
+            (pkn.token == '__drop__' ||
               pkn.token == 'iter' ||
               pkn.token == 'has_next' ||
               pkn.token == 'next') {

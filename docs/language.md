@@ -1511,14 +1511,12 @@ positional slot.
 
 Two names dispatch outside the built-in tables and still follow this
 order. A class instance's synthesized `parameters()` (§10) is a property
-for step 1, so a global `parameters` never claims one. The explicit-drop
-form `x.drop()` (§17) sits *below* step 2 instead: a receiver carrying
-no `drop` of its own hands the call to a free `drop` in scope that
-accepts it, and only a receiver that resolves the name — a handle with
-its own `drop`, or no such candidate in scope at all — reaches the
-at-most-once guard. A class
-object, an enum or a namespace never does: `C.drop()` is an ordinary
-call of the static `drop`.
+for step 1, so a global `parameters` never claims one. So is the early
+release `x.drop()` (§17) of a receiver that has a release hook
+(`__drop__`) and no `drop` of its own: a free `drop` in scope, or a
+variable of that name, never takes the call from it. A receiver with a
+`drop` of its own gets that member, and one with neither goes on to
+step 2 like any other name.
 
 #### The first parameter decides
 
@@ -1962,10 +1960,10 @@ Semantics:
   construction is a small runtime call — `new` itself is a regular
   JIT closure whose captures are the method closures plus the user's
   `new` body, and a runtime helper wires them into the fresh object.
-* Well-known methods like `drop` (§17) can be written as ordinary
+* Well-known methods like `__drop__` (§17) can be written as ordinary
   class methods. Under the JIT, methods are held on a shared per-class
   meta object via prototype delegation, but the auto-drop lookup walks
-  the proto chain — `class C { drop() { ... } }` fires as expected
+  the proto chain — `class C { __drop__() { ... } }` fires as expected
   with `self` bound to the instance.
 
 ### Operator overloading
@@ -2808,7 +2806,7 @@ do in a normal function — `return` ends the generation. A `defer` runs
 when its scope is left, as in a normal function (§15): a loop body's
 defer on every iteration, the body's own when the body finishes. A
 `for`-in in the body closes its iterator the same way, and a local
-with a `drop` (§17) is dropped when its scope is left.
+with a `__drop__` (§17) is dropped when its scope is left.
 
 ```culebra
 fn rows() {
@@ -2960,11 +2958,11 @@ inspect(b.has_next())
   the scope ends.
 * `yield` has to be in the body of a function or a method. At the top
   level of a file, in a `|...|` lambda (its body is an expression), in a
-  constructor `new` and in `drop`, it is rejected at parse time:
+  constructor `new` and in `__drop__`, it is rejected at parse time:
 
       SyntaxError: yield can only appear inside the body of a function
-      or a method (not `new` or `drop`): the top level of a file, a
-      `|...|` lambda, a constructor and `drop` cannot be generators.
+      or a method (not `new` or `__drop__`): the top level of a file, a
+      `|...|` lambda, a constructor and `__drop__` cannot be generators.
       Move the yield into a named fn and call it instead.
 
   The check runs when the file is loaded, so every backend rejects the
@@ -4303,12 +4301,16 @@ walks it:
     "{Twice()}"                      # → "x2.0"
 
 The names that say what a value is or when it is done with — `next`,
-`has_next`, `dispose` and `drop` — are the exception: a default of one
+`has_next` and `dispose` — are the exception: a default of one
 of those names is a method like any other, called by name (`x.next()`),
 but the runtime never calls it for the class. A class is an iterator,
-or runs a `dispose` or a `drop`, only by defining that method itself,
+or runs a `dispose`, only by defining that method itself,
 so a trait whose `next()` means something else (the `Counter` above)
-does not make its classes iterators.
+does not make its classes iterators. The release hook goes further: a
+class releases by its own `__drop__` and never by a default, and that
+name means nothing else, so a trait that gives `__drop__` a body is
+refused where it is declared (`DropContractError`). A trait may still
+require it (`__drop__()` with no body).
 
 Names that answer one question count as one: `__eq__`, `eq` and `hash`
 (equality, and the hash that must agree with it), and `__lt__`, `__le__`
@@ -4474,7 +4476,7 @@ primitives go through the `hash(v)` global builtin (companion to
 call. For Hashable user classes used as Object / Set keys the
 matching `eq(other)` method is required so the container's
 equality check stays consistent with the hash. An `eq` may change the
-very Object or Set being looked up (directly, or through a `drop` it
+very Object or Set being looked up (directly, or through a `__drop__` it
 lets run); the lookup then starts over, so its answer holds of the
 container as it was at some point during the call.
 
@@ -4948,7 +4950,7 @@ builds (unless noted).
 | `SendError` | A value that is not Sendable was passed across an isolate boundary (`Isolate.spawn` / `tx.send`) — a native handle, a `Tensor`, a closure capturing a `mut`, a standard library function as a value, a `@packable` class, or a cyclic value. | yes |
 | `ChannelError` | `tx.send` on a channel whose receivers/senders have all gone (closed). | yes |
 | `ParallelError` | A `Parallel.map` / `Parallel.each` element threw; carries the failing element's index and cause (fail-fast). | yes |
-| `DropContractError` | `drop` / `iter` / `has_next` / `next` property bound to a function that takes arguments. | yes |
+| `DropContractError` | `__drop__` / `iter` / `has_next` / `next` property bound to a function that takes arguments, or a trait default named `__drop__`. | yes |
 | `RecursionError` | Function-call depth exceeded the fixed limit of 1000 frames. Every user-function entry counts one frame (fn, lambda, method, constructor — field initializers run inside the constructor's frame); built-in helpers and multimethod dispatch do not. The limit and the reported depth are identical on every backend, and reported at the call site. The count unwinds with `throw`, so a `catch` regains the full budget. | yes |
 | `RuntimeError` | Fallback when the engine catches an unconverted `std::runtime_error` from a not-yet-migrated throw site. `e.line == 0` and `e.col == 0` are possible in this case only. | yes |
 
@@ -5447,11 +5449,17 @@ rather than infinite recursion (see §8).
 
 ### Auto-drop (RAII)
 
-If an `Object` has a `Function`-typed property named `drop` that takes
+If an `Object` has a `Function`-typed property named `__drop__` that takes
 no arguments, the runtime calls it automatically when the object's
-properties map is about to be released. The contract is enforced at
-assignment: binding `drop` to a non-function value, or to a function
-with non-zero arity, raises a `type error`.
+properties map is about to be released. `__drop__` is the object's
+**release hook**. The contract is enforced at assignment: binding
+`__drop__` to a function that takes arguments raises a
+`DropContractError`.
+
+The name `drop` itself is an ordinary one. A method or a property
+called `drop` takes what parameters it likes, is never run for the
+object, and runs every time it is called (see "Releasing early" below
+for the one thing `x.drop()` does on its own).
 
 ```culebra
 # doctest: skip
@@ -5461,7 +5469,7 @@ File.open = fn (path) {
     read: fn () {
       _native_read(h)
     },
-    drop: fn () {
+    __drop__: fn () {
       _native_close(h)
     },  # called on scope exit
   }
@@ -5474,15 +5482,61 @@ File.open = fn (path) {
 # f's drop ran here
 ```
 
-**Cascade**: when a parent's `drop` returns, its properties map is
+**Cascade**: when a parent's `__drop__` returns, its properties map is
 cleared, which decrements each child's reference count. Children
-whose count reaches zero have their own `drop` invoked, and so on.
+whose count reaches zero have their own `__drop__` invoked, and so on.
 Parent-before-child order is guaranteed, and siblings under a single
 parent release in property-declaration order (Array/Tuple/Set
 elements in element order) — the same on every backend and platform.
 
-**Exceptions**: an exception thrown from `drop` is logged to stderr
-and swallowed so that the rest of the cleanup cascade proceeds.
+**Exceptions**: an exception thrown from `__drop__` is logged to stderr
+(`__drop__: ` and the error) and swallowed so that the rest of the
+cleanup cascade proceeds.
+
+**Releasing early**: `x.__drop__()` runs the hook now, and the release
+that would have come later does not run it again: the hook runs at most
+once, whatever calls it. `x.drop()` does the same for a receiver that
+has a hook and no `drop` of its own, which is how the standard
+library's handles are closed (`file.drop()`, `tx.drop()`). Both answer
+`nil`. A receiver that does have a `drop` (a method, a property, a
+trait default) gets that member called, like any other, and releases
+early with `x.__drop__()`. One with neither a hook nor a `drop` has no
+such method: the call is the `TypeError` any missing method gives.
+
+```culebra
+class Conn {
+  new(id) {
+    @id = id
+  }
+  __drop__() {
+    inspect("closed {@id}")
+  }
+}
+class Basket {
+  new() {
+    @n = 2
+  }
+  drop() {  # an ordinary method: "drop one item"
+    @n -= 1
+    @n
+  }
+  __drop__() {
+    inspect('basket gone')
+  }
+}
+{
+  let c = Conn(1)
+  c.drop()           # => 'closed 1'
+  c.drop()           # already released: nothing runs
+  let b = Basket()
+  inspect(b.drop())  # => 1
+  inspect(b.drop())  # => 0
+}                    # => 'basket gone'
+```
+
+Read as a value, `x.__drop__` is the hook's function, and calling that
+value is an ordinary call, with no once-only guard. `x.drop` is `nil`
+unless the object has a `drop` of its own.
 
 **Failed construction**: a class instance exists from the moment
 `C.new(...)` is entered — before its arguments bind and before its
@@ -5492,18 +5546,18 @@ initializer, the body) still drops the half-built instance. A
 dispatch miss on an overloaded `new` throws before any instance is
 built, so nothing is dropped there.
 
-**Reentrant drop bodies**: a `drop` body may mutate the object's own
+**Reentrant drop bodies**: a `__drop__` body may mutate the object's own
 fields, including releasing a reference that is itself part of a
 cycle with the object being dropped (`self.other = nil`). This is
-safe — it cannot cause `drop` to fire a second time or corrupt the
-cascade; `drop` runs exactly once no matter what its own body
+safe — it cannot cause `__drop__` to fire a second time or corrupt the
+cascade; `__drop__` runs exactly once no matter what its own body
 releases.
 
 What the body does to the references to its own object stands once it
 returns or throws. A reference it lets go of is gone: an object whose
-`drop` breaks its own cycle is reclaimed as soon as nothing else holds
+`__drop__` breaks its own cycle is reclaimed as soon as nothing else holds
 it, without waiting for a collection. A reference it stores (`log.push(self)`)
-is a reference like any other, whatever fired the `drop`: an explicit
+is a reference like any other, whatever fired the `__drop__`: an explicit
 `x.drop()`, a scope's exit, the last reference going away, or a
 collection that found the object unreachable. The object stays for
 whoever holds it, whole, dropped and never dropped again. The same goes
@@ -5511,20 +5565,20 @@ for anything the body takes out of the object, such as a field's value.
 
 **Replacement order**: overwriting what a slot holds — `a[i] = v`,
 `o.x = v`, `o[k] = v`, or reassigning a variable — stores the new
-value first and releases the old one after. A `drop` that the release
+value first and releases the old one after. A `__drop__` that the release
 runs therefore finds the new value in that slot, never the value being
 dropped, and it may grow or rewrite the container freely: if it assigns
 to the same slot, its own write is the one that stays.
 
 ```culebra
 mut box = [nil]
-box[0] = {drop: fn () {
+box[0] = {__drop__: fn () {
   inspect(box[0])
 }}
 box[0] = 'next'  # => 'next'
 ```
 
-**Cycles**: a reference cycle does not block `drop`. A cycle whose
+**Cycles**: a reference cycle does not block `__drop__`. A cycle whose
 members are owned by a scope — created under it and unreachable from
 outside when it exits — is dropped **at that scope's exit**, newest
 member first, on both backends:
@@ -5532,7 +5586,7 @@ member first, on both backends:
 ```culebra
 let log = []
 make_thing = fn (id) {
-  {id: id, drop: fn () {
+  {id: id, __drop__: fn () {
     log.push(id)
   }}
 }
@@ -5565,7 +5619,7 @@ finalizes every orphan unreachable at that call, on every backend.
 Finalization order within one collection is unspecified. The
 collection at **program exit** is the
 exception: like top-level bindings (below), an orphan that survives to
-exit is *not* finalized — its memory is reclaimed but `drop` does not
+exit is *not* finalized — its memory is reclaimed but `__drop__` does not
 run, on every backend. When cleanup must happen at a known point,
 break the cycle manually before the last reference is released (e.g.
 `a.other = nil`), use an explicit `.drop()`, or `defer` (§15) at the
@@ -5580,15 +5634,15 @@ same unspecified-order, PEP-442-style finalization described above.
 Nothing is lost, only delayed; ordinary programs never approach this
 size.
 
-**Binding-scope caveat**: `drop` fires reliably when the object is
-held in a **block-scoped** binding whose `drop` function was produced
+**Binding-scope caveat**: `__drop__` fires reliably when the object is
+held in a **block-scoped** binding whose `__drop__` function was produced
 by a **factory function** (so the closure captures the factory's
 call env, not the surrounding scope). The idiom mirrors tutorial §5
 closures-as-objects and works out of the box:
 
 ```culebra
 make_thing = fn () {
-  {drop: fn () {
+  {__drop__: fn () {
     inspect('cleaned')
   }}  # captures make_thing's env
 }
@@ -5597,14 +5651,14 @@ make_thing = fn () {
 }  # drop fires here
 ```
 
-Binding a `drop`-bearing object at the **top level** leaves it alive
-until program exit *without* running `drop`, on every backend: every
-backend suppresses `drop` where the top-level scope is released, and
+Binding a `__drop__`-bearing object at the **top level** leaves it alive
+until program exit *without* running `__drop__`, on every backend: every
+backend suppresses `__drop__` where the top-level scope is released, and
 an **uncaught** error is the same exit — the scopes the error passes
 through release deterministically (each one's `defer`s, then its own
 bindings, innermost first), but the top level's own bindings still
 leak un-dropped. The same holds for an object something else keeps
-until exit, such as one a trait's default method captured: no `drop`
+until exit, such as one a trait's default method captured: no `__drop__`
 runs once the program is over. For script-wide resources, prefer
 `defer` (§15) or explicit cleanup, which run on both exits.
 
@@ -5613,7 +5667,7 @@ VM — at scope exit, cycle members included, closure-held shapes too
 (backstop-only shapes as above);
 top-level orphans go to the GC backstop on both, and top-level
 *bindings* still leak un-dropped at program exit. The well-known property contract
-(a `Function` bound to `drop`/`iter`/`has_next`/`next` takes no arguments) is enforced at
+(a `Function` bound to `__drop__`/`iter`/`has_next`/`next` takes no arguments) is enforced at
 assignment time on both backends, on every write surface: literal
 properties, computed subscript keys (`o[k] = v`), native builders
 (`JSON.parse` etc.), values rebuilt on the receiving side of a channel
@@ -5621,7 +5675,9 @@ transfer, class declarations (a class whose method template binds a
 well-known name to a non-conforming function — wrong arity, or an
 overload set — raises `DropContractError` when the declaration runs),
 and trait default implementations, which reach every conforming
-instance and are checked where the `trait` is declared. A body-less
+instance and are checked where the `trait` is declared (and a default
+under `__drop__` is refused there whatever it takes: no default is ever
+a release hook). A body-less
 trait method only states a requirement, so it binds nothing and is not
 checked.
 The error says what the runtime does with the name, and points at what
@@ -5632,22 +5688,22 @@ warning.
 When the target slot is immutable, `ImmutableError` wins over the
 contract check, and a failed check leaves the old value in place.
 `static` members are a namespace, not part of the instance protocol:
-a static named `drop` (any arity) is an ordinary function — it is not
-contract-checked and is never auto-invoked, and `C.drop()` calls it like
-any other static. The at-most-once guard of an explicit `x.drop()`
-belongs to instances: on a class object, an enum or a namespace, `drop`
-is a member name like any other, and one that is not there is the error
-any missing member gives.
+a static named `__drop__` (any arity) is an ordinary function — it is not
+contract-checked and is never auto-invoked, and `C.__drop__()` calls it
+like any other static. The at-most-once guard of an explicit release
+belongs to instances: on a class object, an enum or a namespace,
+`__drop__` and `drop` are member names like any other, and one that is
+not there is the error any missing member gives.
 
 ```culebra
 class Pool {
-  static drop() { 'pool emptied' }
-  drop() { inspect('connection closed') }
+  static __drop__() { 'pool emptied' }
+  __drop__() { inspect('connection closed') }
 }
-inspect(Pool.drop())    # => 'pool emptied'
+inspect(Pool.__drop__())  # => 'pool emptied'
 let c = Pool()
-c.drop()                # => 'connection closed'
-c.drop()                # already dropped: nothing runs
+c.drop()                  # => 'connection closed'
+c.drop()                  # already dropped: nothing runs
 ```
 
 The contract is about functions. A value that is not a `Function` is data
@@ -5685,7 +5741,7 @@ features. They are checked by name on both backends:
 |---|---|---|
 | `__add__`, `__sub__`, `__mul__`, `__div__`, `__mod__`, `__pow__`, `__matmul__`, `__neg__`, `__eq__`, `__lt__`, `__le__`, and the reflected `__radd__`, `__rsub__`, `__rmul__`, `__rdiv__`, `__rmod__`, `__rpow__`, `__rmatmul__` | Operator overloading | §10 |
 | `__str__` | Custom display form | §10 |
-| `drop` | RAII cleanup hook | §17 |
+| `__drop__` | RAII cleanup hook | §17 |
 | `iter`, `next` | Iterator protocol | §18.5 |
 
 Conventions:
@@ -6167,7 +6223,7 @@ perfectly good element, check `has_next()` to tell the two apart.
 `has_next` or `next` to a function that takes arguments raises a
 `DropContractError` where the name is bound: at the method's name in a
 class or a trait, at the key in an object literal, at the assignment for
-`o.name = f` (mirrors the `drop` contract — §17). The message says
+`o.name = f` (mirrors the `__drop__` contract — §17). The message says
 what the runtime does with the name (for `next`, that a `for` calls it
 for each element). The names are the protocol's, so a method that takes
 arguments needs another one:
@@ -6209,7 +6265,7 @@ an exception leaving the loop, whichever side raised it: the loop body,
 `has_next()` / `next()`, or a generator body that throws while suspended.
 Generators use it to run the defers registered inside a suspended body.
 It runs after the iteration's own bindings are released, so the loop
-variable's and the body's `drop`s precede it on every exit alike. A
+variable's and the body's `__drop__`s precede it on every exit alike. A
 `dispose` that itself throws while an exception is already unwinding is
 swallowed, so the enclosing `catch` still sees the original error — and
 a loop variable whose pattern did not match the element is such an
@@ -6233,7 +6289,7 @@ carries none itself.
 
 An iterator the standard library makes cannot be stepped again while one
 of its steps is running. If code the step runs (a callback, an inner
-iterator, a `drop`, a handler's clause) calls `has_next()` or `next()` on
+iterator, a `__drop__`, a handler's clause) calls `has_next()` or `next()` on
 the same iterator, or walks it, that call raises `ValueError: iterator
 already running`, as resuming a running generator does. The
 iterator steps on once the error has unwound. Stepping it twice in a row
@@ -7334,7 +7390,7 @@ observe an instance's identity:
 |---|---|
 | Every instance field is declared, and its type is `Long`, `Float`, `Bool`, or another `@value` class (a type parameter of the class reads as its bound, so `x: T` for a `T: Float` is a `Float`) | At the declaration (`SyntaxError`), and at each write in `new` (`TypeError`, §10) |
 | No member writes a field the class does not declare — two instances of one value class cannot differ in shape | At the declaration (`SyntaxError`), and while `new` runs (`ImmutableError`) |
-| No `drop` method or field — a destructor observes *which* instance died | At the declaration (`SyntaxError`) |
+| No `__drop__` method or field — a destructor observes *which* instance died | At the declaration (`SyntaxError`) |
 | Not also `@packable` — a packed instance aliases shared bytes | At the declaration (`SyntaxError`) |
 | Frozen once `new` returns: no field written, added, or removed | At the write (`ImmutableError`) |
 
@@ -7525,7 +7581,7 @@ three names a script does.
   Runtime `String` keys via `obj[k]` unify with the shape — `obj['x']`
   and `obj.x` reach the same slot. See §10 "Subscript assignment".
 * `yield` belongs in the body of a function or a method; at the top level
-  of a file, in a `|...|` lambda, in `new` and in `drop` it is a
+  of a file, in a `|...|` lambda, in `new` and in `__drop__` it is a
   parse-time `SyntaxError` (§11 "Generators").
 
 ---
@@ -7762,7 +7818,7 @@ These change how the program executes but not what it observes:
   non-generational mark-sweep on an adaptive threshold (re-armed
   from the surviving live set and live bytes), so the collect
   *timing* differs between runs. What a program observes does not:
-  cycle members still fire `drop` in the pre-sweep pass (§17).
+  cycle members still fire `__drop__` in the pre-sweep pass (§17).
 * **Forward-reference pre-allocation.** Both engines scan each
   function body and pre-allocate capture cells, so closures compiled
   before their `let` declaration still see the post-declaration
@@ -7788,8 +7844,8 @@ embedding Culebra should be aware:
 
 ### Top-level drop note (§17)
 
-Top-level bindings to `drop`-bearing objects live until program exit
-without running `drop`, on either engine (see §17 for the worked
+Top-level bindings to `__drop__`-bearing objects live until program exit
+without running `__drop__`, on either engine (see §17 for the worked
 example): the engines suppress drop at the top-level scope release.
 Use `defer` or a factory function for script-wide resources
 regardless of which lane you run on.

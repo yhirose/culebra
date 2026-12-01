@@ -172,7 +172,7 @@ class Res {
   new(name) {
     @name = name
   }
-  drop() {
+  __drop__() {
     log.push("drop {@name}")
   }
 }
@@ -308,7 +308,7 @@ assert_eq(index.search("quick").size(), 1)
 
 # An index keeps its analyzer's hooks for as long as it lives, as edges the
 # collector follows: a hook that reaches its index's owner leaves the two
-# garbage together, and the owner's `drop` runs.
+# garbage together, and the owner's `__drop__` runs.
 mut corpora_dropped = 0
 class Corpus {
   new() {
@@ -319,7 +319,7 @@ class Corpus {
     })
     @index.add('d', 'the quick fox')
   }
-  drop() {
+  __drop__() {
     corpora_dropped += 1
   }
 }
