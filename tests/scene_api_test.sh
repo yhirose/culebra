@@ -906,6 +906,64 @@ println("near: trilinear {tri_near}, point_majority {pj_near}; far: {tri_far}, {
 println("a detail texture's majority keeps near texels pure and averages far: {pj_near == 160 && pj_far == 0 && tri_near < 160}")
 EOF
 
+# reflect_sky on a plane seen from 3 m up: black where it is seen steeply
+# down, the sky's white (view.sky, drawn behind nothing) toward the horizon;
+# masked, only on the half of the texture whose alpha is 255. And a masked
+# detail texture's `outside`: the alpha 0 half takes that share of it.
+cat > scene_rsky.cul <<'EOF'
+let view = Scene.View.new(160, 120, "scene rsky")
+view.background(20, 24, 30)
+view.post_process(false)
+view.supersample(1)
+view.sky(255, 255, 255, 255, 255, 255, backdrop: false)
+let img = Scene.Image.new(2, 2)
+for y in 0..2 {
+  img.pixel(0, y, 0, 0, 0, 255)
+  img.pixel(1, y, 0, 0, 0, 0)
+}
+let tex = view.texture(img, false, false).filter("point_majority")
+let mat = view.add_material().texture(tex).unlit().fog(false)
+view.add_plane(4000.0, 4000.0).material(mat)
+view.camera(0.0, 3.0, 0.0, 0.0, 0.0, 20.0, 0.0, 1.0, 0.0, 60.0)
+Canvas.init(160, 120)
+fn shot(name) {
+  view.render_3d()
+  view.screenshot("rsky_{name}.png")
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read("rsky_{name}.png")).draw(0, 0)
+}
+let red = |x, y| Canvas.get_pixel(x, y) & 255
+# the two halves' red at row y: (the lower, the higher)
+let halves = |y| (Math.min(red(10, y), red(150, y)), Math.max(red(10, y), red(150, y)))
+mat.reflect_sky(strength: 1.0)
+shot('all')
+# the first row down that takes the sky: the plane seen glancingly, a few
+# rows under the horizon (the background above it is 20)
+let glancing = range(120).find(|y| red(80, y) > 200) ?? 0
+let (near, far) = (red(80, 119), red(80, glancing))
+println("steeply down keeps the colour, grazing takes the sky: {near < 40 && glancing > 0}")
+mat.reflect_sky(strength: 1.0, masked: true)
+shot('masked')
+let (dry, wet) = halves(glancing + 2)
+println("masked, the alpha 0 half reflects none: {dry < 30 && wet > 200}")
+mat.reflect_sky(strength: 0.0)
+shot('off')
+println("strength 0 reflects none: {red(80, glancing) < 30}")
+let refused = try {
+  mat.reflect_sky(f0: 1.5)
+  'no'
+} catch e {
+  e.kind
+}
+println("f0 past 1: {refused}")
+let white = view.texture(Scene.Image.new(4, 4).fill(255, 255, 255), false, false)
+mat.detail(white, 1.0, 1.0, strength: 1.0, masked: true, outside: 0.5)
+shot('outside')
+let (land, water) = halves(100)
+println("the alpha 0 half takes the outside share: {water > 115 && water < 140 && land > 55 && land < 75}")
+EOF
+
 cat > scene_pmip.cul <<'EOF'
 # The frame is read pixel by pixel as the filters drew it: 320 x 240 at 1x,
 # so no downsample of the window's supersample greys a pixel a texel edge
@@ -2465,6 +2523,8 @@ run_pair pmip "near stays sharp: true" "far is averaged: true" \
 echo "OK: point_mipmap keeps near texels sharp and averages far ones; point_coverage greys only their edges"
 run_pair pmaj "majority rounds the texel: true"
 run_pair dmaj "a detail texture's majority keeps near texels pure and averages far: true"
+run_pair rsky "steeply down keeps the colour, grazing takes the sky: true" "masked, the alpha 0 half reflects none: true" \
+  "strength 0 reflects none: true" "f0 past 1: ValueError" "the alpha 0 half takes the outside share: true"
 run_pair cutrt "a kept cutout is opaque in a target: true"
 echo "OK: a cutout drawn into a render target covers its pixels whole"
 echo "OK: point_majority draws a lone magnified texel round, not square"

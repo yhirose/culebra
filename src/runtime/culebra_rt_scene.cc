@@ -120,14 +120,19 @@ uniform mat4 matModel;
 uniform mat4 matNormal;
 uniform vec4 uvXform;     // per-material UV scale.xy + offset.zw (tiling, flips)
 uniform vec4 detailXform; // the detail texture's, from the mesh's own UVs
+uniform vec3 viewPos;     // the camera, as the fragment shader has it
 out vec3 fragNormal;
 out vec3 fragWorld;
+// The vertex from the camera: taken here, before it is interpolated, so a
+// fragment's neighbours differ by small numbers even far from the origin.
+out vec3 fragEye;
 out vec2 fragUV;
 out vec2 fragDetailUV;
 out vec4 fragColor;
 void main() {
   fragNormal = normalize((matNormal * vec4(vertexNormal, 0.0)).xyz);
   fragWorld = (matModel * vec4(vertexPosition, 1.0)).xyz;
+  fragEye = fragWorld - viewPos;
   fragUV = vertexTexCoord * uvXform.xy + uvXform.zw;
   fragDetailUV = vertexTexCoord * detailXform.xy + detailXform.zw;
   fragColor = vertexColor;
@@ -196,6 +201,7 @@ vec4 finish(vec3 col, vec3 world, float cover) {
 
 static const char* kFS = R"(
 in vec3 fragWorld;
+in vec3 fragEye;
 in vec2 fragUV;
 in vec2 fragDetailUV;
 in vec4 fragColor;
@@ -205,6 +211,7 @@ uniform sampler2D texture0;
 uniform sampler2D detailMap;
 uniform float detailStrength;   // 0 = no detail texture
 uniform float detailMasked;     // 1: texture0's alpha is the detail's strength, not coverage
+uniform float detailOutside;    // under detailMasked, the share of the strength where the alpha is 0
 uniform float detailFilter;     // detailMap sampled here, as texelFilter says of texture0
 uniform float detailBias;       // detailMap's mip_bias, as texelBias is texture0's
 uniform float detailAniso;      // detailMap's anisotropy, as texelAniso is texture0's
@@ -214,6 +221,11 @@ uniform float texelBias;        // texture0's mip_bias: levels added to the one 
 uniform float texelAniso;       // texture0's anisotropy: the most reads along a footprint
 uniform vec4 colDiffuse;
 uniform vec3 emissive;    // added after lighting, before fog
+uniform vec3 skyTop;      // zenith colour (also drives reflections)
+uniform vec3 skyBot;      // horizon colour
+// reflect_sky: (F0, strength, masked); strength 0 = none. Masked, texture0's
+// alpha is where the surface reflects, not its coverage.
+uniform vec3 skyReflect;
 #ifdef DISCARD
 // Per-material (see Material): the coverage a surface drops fragments by.
 uniform float cutoff;     // > 0: discard where coverage is below it (leaf cards)
@@ -240,8 +252,6 @@ uniform vec3 lightColor;
 uniform vec3 ambient;
 uniform float metallic;   // 0 dielectric .. 1 metal
 uniform float roughness;  // 0 glossy .. 1 matte
-uniform vec3 skyTop;      // zenith colour (also drives reflections)
-uniform vec3 skyBot;      // horizon colour
 
 // Analytic environment for image-based reflections: the same gradient sky we
 // draw behind the scene, evaluated in an arbitrary direction, plus a sun disc.
@@ -368,11 +378,12 @@ void main() {
   // texture0 defaults to a 1x1 white texture, so untextured shapes are
   // unaffected (white * colour). A material can swap in a real texture.
   vec4 tex = filtered(texture0, fragUV, texelFilter, texelBias, texelAniso);
-  float cover = opacity * (detailMasked > 0.5 ? 1.0 : tex.a);
+  bool masked = detailMasked > 0.5 || skyReflect.z > 0.5;
+  float cover = opacity * (masked ? 1.0 : tex.a);
   // Added about grey 128, so a pattern averaging it — as its far mip levels
   // do — leaves the colour's mean alone.
   if (detailStrength != 0.0) {
-    float k = detailStrength * (detailMasked > 0.5 ? tex.a : 1.0);
+    float k = detailStrength * (detailMasked > 0.5 ? mix(detailOutside, 1.0, tex.a) : 1.0);
     vec3 d = filtered(detailMap, fragDetailUV, detailFilter, detailBias, detailAniso).rgb - 128.0 / 255.0;
     tex.rgb = clamp(tex.rgb + d * k, 0.0, 1.0);
   }
@@ -438,6 +449,19 @@ void main() {
   // Unlit: the base colour as is, no light, shadow or reflection.
   vec3 col = base;
 #endif
+  // The sky the surface mirrors, by Schlick's Fresnel of the angle it is seen
+  // at: F0 head on, all of it at grazing. The surface's plane comes from the
+  // pixel's neighbours (fragEye's, which stay precise far from the origin),
+  // so an unlit mesh needs no normals; the sky is the gradient alone, with
+  // no sun in it.
+  if (skyReflect.y > 0.0) {
+    vec3 P = normalize(cross(dFdx(fragEye), dFdy(fragEye)));
+    vec3 V = normalize(-fragEye);
+    if (dot(P, V) < 0.0) P = -P;
+    float F = skyReflect.x + (1.0 - skyReflect.x) * pow(1.0 - clamp(dot(P, V), 0.0, 1.0), 5.0);
+    vec3 sky = mix(skyBot, skyTop, clamp(reflect(-V, P).y, 0.0, 1.0));
+    col = mix(col, sky, clamp(F * skyReflect.y * (skyReflect.z > 0.5 ? tex.a : 1.0), 0.0, 1.0));
+  }
   col += emissive;
   finalColor = finish(col, fragWorld, cover);
 }
@@ -670,12 +694,12 @@ struct SurfaceShader {
   FinishLocs fin;
   // The lit programs' alone: -1 in the other two, which SetShaderValue then
   // leaves out.
-  int dir = -1, lcol = -1, amb = -1, lvp0 = -1, lvp1 = -1, skytop = -1, skybot = -1;
-  int lodbias = -1;
-  Uniform<1> metallic, rough, cutoff, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_filter, detail_bias, detail_aniso;
+  int dir = -1, lcol = -1, amb = -1, lvp0 = -1, lvp1 = -1;
+  int skytop = -1, skybot = -1, lodbias = -1;
+  Uniform<1> metallic, rough, cutoff, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso;
   Uniform<1> fogon, alphamode, opacity;
   Uniform<2> fade, fogto;
-  Uniform<3> emissive;
+  Uniform<3> emissive, sky_reflect;
   Uniform<4> uv, detail_uv;
   OptionalMap normal_map, detail_map;
 
@@ -693,6 +717,7 @@ struct SurfaceShader {
     texfilter.loc = at("texelFilter"), texbias.loc = at("texelBias"), texaniso.loc = at("texelAniso"), uv.loc = at("uvXform"), nstrength.loc = at("normalStrength");
     detail_uv.loc = at("detailXform"), detail_k.loc = at("detailStrength");
     detail_masked.loc = at("detailMasked"), detail_filter.loc = at("detailFilter");
+    detail_outside.loc = at("detailOutside"), sky_reflect.loc = at("skyReflect");
     detail_bias.loc = at("detailBias"), detail_aniso.loc = at("detailAniso");
     fogon.loc = fin.fogon, fogto.loc = fin.fogto;
     alphamode.loc = fin.alphamode, opacity.loc = fin.opacity;
@@ -1216,7 +1241,9 @@ class Material : public std::enable_shared_from_this<Material> {
   std::shared_ptr<const Texture> detail_tex;
   Vector4 detail_uv{1, 1, 0, 0};   // scale.xy; the offset is 0
   float detail_strength = 0.0f;
+  float detail_outside = 0.0f;   // masked: the share of the strength where the alpha is 0
   bool detail_masked = false;
+  Vector3 sky_reflect_{0, 0, 0};   // (F0, strength, masked); strength 0: none
 
   Material& rgb(int64_t r, int64_t g, int64_t b) { color = col(r, g, b); return *this; }
   // A tangent-space normal map (Scene.Image.to_normal makes one); nil removes it.
@@ -1227,11 +1254,24 @@ class Material : public std::enable_shared_from_this<Material> {
   }
   // A second texture repeated at its own scale of the mesh's UVs, added to
   // the texture's colour about grey 128; nil removes it.
-  Material& detail(const Texture* t, double us, double vs, double strength, bool masked) {
+  Material& detail(const Texture* t, double us, double vs, double strength, bool masked,
+                   double outside) {
     detail_tex = t ? t->shared_from_this() : nullptr;
     detail_uv = Vector4{(float)us, (float)vs, 0, 0};
     detail_strength = t ? (float)strength : 0.0f;
     detail_masked = t && masked;
+    detail_outside = (float)outside;
+    return *this;
+  }
+  // The sky's colour in the direction the surface mirrors, mixed in by
+  // Schlick's Fresnel of the angle it is seen at (`f0` head on, all of it at
+  // grazing) times `strength`; `masked`: the texture's alpha is where.
+  Material& reflect_sky(double f0, double strength, bool masked) {
+    if (!(f0 >= 0.0 && f0 <= 1.0))
+      throw culebra::CulebraError("ValueError", "mat.reflect_sky: f0 must be 0 to 1", 0, 0);
+    if (!(strength >= 0.0))
+      throw culebra::CulebraError("ValueError", "mat.reflect_sky: strength must be 0 or more", 0, 0);
+    sky_reflect_ = Vector3{(float)f0, (float)strength, masked ? 1.0f : 0.0f};
     return *this;
   }
   Material& pbr(double m, double r) { metallic = (float)m; roughness = (float)r; return *this; }
@@ -2497,11 +2537,12 @@ class View {
     SetGamepadVibration((int)index, (float)left, (float)right, (float)sec);
   }
   void background(int64_t r, int64_t g, int64_t b) { bg_ = col(r, g, b); }
-  // Vertical sky gradient (top -> horizon), drawn behind the 3D scene.
-  void sky(int64_t tr, int64_t tg, int64_t tb, int64_t br, int64_t bg, int64_t bb) {
+  // Vertical sky gradient (top -> horizon): what surfaces reflect, and,
+  // with `backdrop`, drawn behind the 3D scene.
+  void sky(int64_t tr, int64_t tg, int64_t tb, int64_t br, int64_t bg, int64_t bb, bool backdrop) {
     sky_top_ = col(tr, tg, tb);
     sky_bot_ = col(br, bg, bb);
-    has_sky_ = true;
+    has_sky_ = backdrop;
     set_sky_uniform();
   }
   // Distance fog: surfaces fade to (r,g,b) between `start` and `end` metres.
@@ -2971,12 +3012,13 @@ class View {
       s.rough.set(s.sh, &roughness);
     }
     Texture2D dtex{};
-    float dstrength = 0.0f, dmasked = 0.0f, dfilter = 0.0f, dbias = 0.0f, daniso = 1.0f;
+    float dstrength = 0.0f, dmasked = 0.0f, doutside = 0.0f, dfilter = 0.0f, dbias = 0.0f, daniso = 1.0f;
     Vector4 duv{1, 1, 0, 0};
     if (m && m->detail_tex && m->detail_tex->live()) {
       dtex = m->detail_tex->tex;
       dstrength = m->detail_strength;
       dmasked = m->detail_masked ? 1.0f : 0.0f;
+      doutside = m->detail_outside;
       dfilter = float(m->detail_tex->texel_filter);
       dbias = m->detail_tex->mip_bias_;
       daniso = m->detail_tex->anisotropy_;
@@ -2986,6 +3028,9 @@ class View {
     s.detail_map.use(s.sh, dtex.id != 0);
     s.detail_k.set(s.sh, &dstrength);
     s.detail_masked.set(s.sh, &dmasked);
+    s.detail_outside.set(s.sh, &doutside);
+    Vector3 sky_reflect = m ? m->sky_reflect_ : Vector3{0, 0, 0};
+    s.sky_reflect.set(s.sh, &sky_reflect.x);
     s.detail_filter.set(s.sh, &dfilter);
     s.detail_bias.set(s.sh, &dbias);
     s.detail_aniso.set(s.sh, &daniso);
@@ -3659,7 +3704,8 @@ const bool registered = [] {
       .borrowed_method<&gfx::Material::blend>("blend", {"name"})
       .borrowed_method<&gfx::Material::uv>("uv", {"us", "vs", {"uo", 0.0}, {"vo", 0.0}})
       .borrowed_method<&gfx::Material::normal_map>("normal_map", {"tex", {"strength", 1.0}})
-      .borrowed_method<&gfx::Material::detail>("detail", {"tex", "us", "vs", {"strength", 1.0}, {"masked", false}});
+      .borrowed_method<&gfx::Material::detail>("detail", {"tex", "us", "vs", {"strength", 1.0}, {"masked", false}, {"outside", 0.0}})
+      .borrowed_method<&gfx::Material::reflect_sky>("reflect_sky", {{"f0", 0.02}, {"strength", 1.0}, {"masked", false}});
 
   culebra::wrap<gfx::Node>("Scene", "Node")
       .borrowed_method<&gfx::Node::move>("move", {"x", "y", "z"})
@@ -3769,7 +3815,7 @@ const bool registered = [] {
       .method<&gfx::View::joy>("joy", {"button", {"index", 0}})
       .method<&gfx::View::joy_hat>("joy_hat", {"hat", {"index", 0}})
       .method<&gfx::View::background>("background", {"r", "g", "b"})
-      .method<&gfx::View::sky>("sky", {"tr", "tg", "tb", "br", "bg", "bb"})
+      .method<&gfx::View::sky>("sky", {"tr", "tg", "tb", "br", "bg", "bb", {"backdrop", true}})
       .method<&gfx::View::fog>("fog", {"start", "end", "r", "g", "b"})
       .method<&gfx::View::height_fog>("height_fog", {"density", "falloff", "r", "g", "b"})
       .method<&gfx::View::screenshot>("screenshot", {"path"})

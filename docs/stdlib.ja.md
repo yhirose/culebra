@@ -6442,7 +6442,8 @@ lights.build()
 | `mat.texture(tex) -> Material` | サンプルする`Texture`。`nil`で無し |
 | `mat.uv(us, vs, uo = 0.0, vo = 0.0) -> Material` | テクスチャ座標の拡縮とオフセット（路面のタイル。`us`に`-1.0`で左右反転） |
 | `mat.normal_map(tex, strength = 1.0) -> Material` | タンジェント空間の法線マップ（`Scene.Image.to_normal`が作る）。タンジェント枠はピクセルごとに導出するのでメッシュにタンジェントは不要。`nil`で外す |
-| `mat.detail(tex, us, vs, strength = 1.0, masked = false) -> Material` | 細部のテクスチャ。`tex`をメッシュ自身のUVで`us` × `vs`回繰り返して貼り（`uv()`では動かない）、テクスチャの色に灰色128を中心として`strength`倍で足す。`masked`でテクスチャのαが効く所を決める（下記）。`nil`で外す |
+| `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | 細部のテクスチャ。`tex`をメッシュ自身のUVで`us` × `vs`回繰り返して貼り（`uv()`では動かない）、テクスチャの色に灰色128を中心として`strength`倍で足す。`masked`でテクスチャのαが効く所を決め、`outside`はαが0の所で受ける`strength`の割合（下記）。`nil`で外す |
+| `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false) -> Material` | 面が映す向きの空の色（`view.sky`のグラデーション。太陽は入らない）を、見る角度の浅さで混ぜる。Schlickのフレネルで、真上からは`f0`（既定は水の0.02）、すれすれでは全部、それに`strength`を掛ける。`masked`でテクスチャのαが効く所を決める（下記）。`strength`が0で切る |
 | `mat.opacity(a) -> Material` | 0–255。255未満で透過面になる |
 | `mat.cutout(threshold) -> Material` | 被覆（opacity × テクスチャalpha）がこれ未満のピクセルを捨てる（葉のカード）。0でoff |
 | `mat.distance_fade(gone, whole) -> Material` | 目からの距離で面をディザで消す。`gone`で画素を全部捨て、`whole`で全部残し、その間は4×4の組織的ディザ。`gone`が`whole`より遠ければ、遠ざかるほど消える（下）。等しければoff（既定は`0, 0`。影パスには効かない）。線のノードの線分も同じように消える |
@@ -6470,15 +6471,23 @@ let shadow = view.add_material().rgb(0, 0, 0).opacity(110).unlit().depth_write(f
 細部のテクスチャは別の`Texture`なので、`filter`（`"point_coverage"`と`"point_majority"`も）もミップマップもそれ自身のものです。平均が
 128の模様をミップマップ付きにすれば、遠くでは遠いレベルの灰色に溶け、遠くから見た色の
 平均を変えません。`masked`のときは、テクスチャのαが、その画素が細部をどれだけ受けるか
-（255で全部、0で受けない。地面の画像の水の所だけで、陸には効かせない）になり、被覆では
+（255で全部、0で`outside`の割合（既定は受けない）。地面の画像の水と陸）になり、被覆では
 なくなります。面の不透明さは不透明度だけで決まり、`cutout`もそれだけを読みます。
+
+`reflect_sky`は、光を受ける面にも`unlit()`の面にも、映す空を与えます。空は`view.sky`の
+グラデーション（`backdrop: false`なら景色の後ろには描かない）で、Schlickの近似のフレネルで
+混ぜるので、真下に見る水は自分の色のまま、地平線へ向かうほど空の色になります。面の向きは
+画素の隣との差から求めるので、メッシュに法線は要らず、太陽は入りません。`masked`のときは、
+`masked`の細部のテクスチャと同じく、テクスチャのαがその画素の受ける量（地面の画像の水）になり、
+被覆ではなくなります。霞より先に混ぜます。
 
 ```culebra
 # doctest: skip
 let ripples = view.texture(Scene.Image.new(64, 64).fill(128, 128, 128).noise(1, 4.0, 60))
 let ground = view.add_material().unlit()
   .texture(tile)                                # 水の所はα 255
-  .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true)
+  .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true, outside: 0.5)
+  .reflect_sky(strength: 0.8, masked: true)     # 水が空を映す
 ```
 
 距離のフェードは、1つの物の2つの細かさの段を、線で切り替えずに帯の中で混ぜます。
@@ -6512,7 +6521,7 @@ litパスは不透明な面を手前から奥へ先に描き、次に透過面�
 ウィンドスクリーンが望む読み方そのものです。透過面は影を落としませんが、cutoutは形が
 実体なので落とします。
 
-透過面の覆う割合（不透明度×テクスチャのアルファ。`masked`のdetailテクスチャがある面は
+透過面の覆う割合（不透明度×テクスチャのアルファ。`masked`のdetailテクスチャか`reflect_sky`がある面は
 不透明度だけ、線は不透明度×画素のうち線が占める分）は、画素がblendをどれだけ受けるか
 です。0なら背後は変わらず、0.5なら変わらない状態とblendを全部受けた状態の中間になります（`"multiply"`は背後を`mix(1, 色, 覆う割合)`倍します）。
 霞は透過面の色を、そのblendが背後を変えない色へ寄せます。`"over"`は霞の色（背後の遠景も
@@ -6665,7 +6674,7 @@ let road = view.add_material().texture(view.texture(asphalt)).pbr(0.0, 0.9)
 | メソッド | 効果 |
 | --- | --- |
 | `view.background(r, g, b)` | クリア色 |
-| `view.sky(tr,tg,tb, br,bg,bb)` | 天頂 → 地平のグラデーション（反射環境も兼ねる） |
+| `view.sky(tr,tg,tb, br,bg,bb, backdrop = true)` | 天頂 → 地平のグラデーション。反射環境で、`backdrop`なら景色の後ろにも描く |
 | `view.sun(dx,dy,dz, intensity, r,g,b)` | 指向性ライト（2カスケード影）。`(0, 0, 0)`は方向を指さないので拒否される |
 | `view.ambient(intensity, r, g, b)` | フィルライト |
 | `view.fog(start, end, r, g, b)` | 距離フォグ。`start`から`end`メートルにかけて色へ溶ける（`"over"`以外の`blend`は消えていく。「マテリアル・ライティング・テクスチャ」を参照）。`height_fog`も同じ |
