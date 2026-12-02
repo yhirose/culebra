@@ -817,6 +817,250 @@ struct Insn {
   int32_t a = 0, b = 0, c = 0, d = 0;
 };
 
+// --- What each op does to the frame's registers ------------------------------
+//
+// One row per op, in the enum's order (checked below), so a new op cannot
+// exist without saying what it does. The bytecode passes read their answers
+// here rather than keeping lists of their own: the refcount elision's
+// transfer, liveness and edges (rc_apply, rc_reads, rc_successors), the
+// coalescing that redirects a result, the version splice's purity check
+// (calls_nothing_since), the JIT lowering's block leaders, and the dump's
+// prop-site operand.
+//
+// Safety is in the conservative rows, not in coverage: an op whose effect was
+// not read off Exec's switch says Clobber (every slot may hold anything after
+// it) and kReadsAll (it may read every slot). Refine a row only after reading
+// what both lanes do for that op.
+
+// Where control goes after the op.
+enum class OpFlow : uint8_t {
+  Fall,     // the next instruction
+  Jump,     // a, never the next
+  Branch,   // b, or the next
+  Enter,    // b only (ForPrep: the loop's own test)
+  Exit,     // neither: the frame returns or throws
+  Suspend,  // leaves the function; a resume continues at the next
+};
+
+// What the op leaves in its destination, for the refcount elision's forward
+// half: whether a slot may hold a refcounted value.
+enum class OpOut : uint8_t {
+  Clobber,    // any slot may hold anything
+  None,       // no register is written
+  Scalar,     // a: a Bool, Long or Float (or the nil a Release leaves)
+  ScalarRun,  // a .. a+c: a flat layout's fields
+  Const,      // a: consts[b]
+  Copy,       // a: what b holds
+  Take,       // a: what b holds, b left nil
+  Arith,      // a: a number when b and c are not refcounted
+  Call,       // a: the result; the argument run left nil
+};
+
+// The registers the op reads, for the liveness half.
+enum : uint8_t {
+  kReadsNone = 0,
+  kReadsA = 1,
+  kReadsB = 2,
+  kReadsC = 4,
+  kReadsD = 8,
+  kReadsForRun = 16,   // the for-in cursor run at a (kForSlots)
+  kReadsCallRun = 32,  // the callee b and the argument run at c
+  kReadsAll = 64,
+};
+
+enum : uint8_t {
+  kWritesA = 1,   // a is written whatever happens (liveness may end there)
+  kDestOnly = 2,  // a is only written, so its result can go elsewhere
+  kRunsCode = 4,  // can run code the program wrote, whatever its operands
+  kPropSite = 8,  // c names a Chunk::PropSite rather than a const
+};
+
+struct OpEffect {
+  Op op;
+  OpFlow flow;
+  OpOut out;
+  uint8_t reads;
+  uint8_t flags;
+};
+
+inline constexpr OpEffect kOpEffects[] = {
+    {Op::LoadConst,       OpFlow::Fall,    OpOut::Const,     kReadsNone, kWritesA | kDestOnly},
+    {Op::Move,            OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA | kDestOnly},
+    {Op::Take,            OpFlow::Fall,    OpOut::Take,      kReadsB, kWritesA},
+    {Op::Release,         OpFlow::Fall,    OpOut::Scalar,    kReadsA, kWritesA},
+    {Op::Neg,             OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA | kDestOnly},
+    {Op::Not,             OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
+    {Op::Add,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Sub,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Mul,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Div,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Mod,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Pow,             OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::JumpIfSame,      OpFlow::Branch,  OpOut::None,      kReadsA | kReadsC, 0},
+    {Op::MatMul,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::BitAnd,          OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::BitOr,           OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::BitXor,          OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Shl,             OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Shr,             OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::BitNot,          OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
+    {Op::Eq,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Ne,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Lt,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Le,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Gt,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Ge,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::ArrayNew,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArrayAppend,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArrayPush,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArrayExtend,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArrayResize,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TupleNew,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TuplePush,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectNew,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectNewShaped, OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectSet,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::SlotInit,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectSetAny,    OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectMerge,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ModReg,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ModGet,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::RangeNew,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ChkLong,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ChkNum,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::NilChk,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::Index,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::IndexWr,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::IndexCo,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::IndexSet,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::PropSet,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
+    {Op::PropWr,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
+    {Op::PropCo,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
+    {Op::NsWrChk,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::PropVal,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
+    {Op::BareMethChk,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::MethGate,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
+    {Op::ChkParam,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::CallRecv,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::CbType,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArityChk,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::BMeth,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::PropRaw,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
+    {Op::HasProp,         OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
+    {Op::UfcsTakes,       OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Drop,            OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DropChk,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ClsParamsChk,    OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ClsParamsWalk,   OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::SeqChk,          OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
+    {Op::SeqGet,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::SeqRest,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjGet,          OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjPlain,        OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjRest,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DestrErr,        OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::Jump,            OpFlow::Jump,    OpOut::None,      kReadsNone, 0},
+    {Op::JumpIfFalse,     OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::JumpIfTrue,      OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::JumpIfNotNil,    OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::JumpIfNil,       OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::JumpIfTag,       OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::MakeClosure,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::Call,            OpFlow::Fall,    OpOut::Call,      kReadsCallRun, kDestOnly | kRunsCode},
+    {Op::CallM,           OpFlow::Fall,    OpOut::Call,      kReadsCallRun, kDestOnly | kRunsCode},
+    {Op::CallKw,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::RaiseErr,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::Ret,             OpFlow::Exit,    OpOut::None,      kReadsA, 0},
+    {Op::CellNew,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::CellGet,         OpFlow::Fall,    OpOut::Clobber,   kReadsB, kWritesA | kDestOnly},
+    {Op::CellSet,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::CellRelease,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::BindCapture,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ImmutErr,        OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::UnboundErr,      OpFlow::Fall,    OpOut::None,      kReadsA, 0},
+    {Op::MultifnReg,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::MfSelf,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ClsSelf,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::WkErr,           OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::ClassMeta,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DeriveFn,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::RegPack,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::EnumVariant,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TypeMatch,       OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
+    {Op::DeclMatch,       OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::ClassObj,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::BindStatic,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::MakeInst,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ValueBox,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::PropPeek,        OpFlow::Branch,  OpOut::Clobber,   kReadsD, kPropSite},
+    {Op::ValueUnbox,      OpFlow::Fall,    OpOut::ScalarRun, kReadsB, 0},
+    {Op::ValueStore,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kPropSite},
+    {Op::FieldsInit,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::FieldInit,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::SelfMerge,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TraitReset,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TraitDefault,    OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TraitReg,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::PosSnap,         OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
+    {Op::ChkTypeAt,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ChkArg,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArgTag,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::JumpIfFilled,    OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::ArgsRest,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::KwRest,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::RecEnter,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::RecLeave,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::NsGet,           OpFlow::Fall,    OpOut::Clobber,   kReadsNone, kWritesA | kDestOnly},
+    {Op::SetOpPos,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::BoundPos,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::Disp,            OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::Fmt,             OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::StrCat,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::Throw,           OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::Rethrow,         OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::CaughtPos,       OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
+    {Op::DeferMark,       OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
+    {Op::DeferPush,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DeferRunTo,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ForOpen,         OpFlow::Fall,    OpOut::Clobber,   kReadsForRun, 0},
+    {Op::ForNext,         OpFlow::Branch,  OpOut::Clobber,   kReadsForRun, 0},
+    {Op::ForDispose,      OpFlow::Fall,    OpOut::Clobber,   kReadsForRun, 0},
+    {Op::ForPrep,         OpFlow::Enter,   OpOut::Clobber,   kReadsForRun, 0},
+    {Op::ForLoop,         OpFlow::Branch,  OpOut::Clobber,   kReadsForRun, 0},
+    {Op::Println,         OpFlow::Fall,    OpOut::None,      kReadsA, kRunsCode},
+    {Op::ToFloat,         OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
+    {Op::NsCall,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::Safepoint,       OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::DropSuppress,    OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::BArity,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::LazyNsReg,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::FnHandle,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::OwnedMark,       OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::OwnedExit,       OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::ReplCell,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ReplBind,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DbgStmt,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::Halt,            OpFlow::Exit,    OpOut::None,      kReadsNone, 0},
+    {Op::MoveRetain,      OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA},
+    {Op::ReleaseMany,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::GenStart,        OpFlow::Suspend, OpOut::Clobber,   kReadsAll, 0},
+    {Op::Yield,           OpFlow::Suspend, OpOut::Clobber,   kReadsAll, 0},
+};
+
+static_assert(std::size(kOpEffects) == static_cast<size_t>(Op::Yield) + 1,
+              "one kOpEffects row per op");
+static_assert(
+    [] {
+      for (size_t i = 0; i < std::size(kOpEffects); ++i)
+        if (kOpEffects[i].op != static_cast<Op>(i)) return false;
+      return true;
+    }(),
+    "kOpEffects rows follow the Op enum's order");
+
+constexpr const OpEffect& op_effect(Op op) {
+  return kOpEffects[static_cast<size_t>(op)];
+}
+
 // A generic for-in's cursor: one contiguous slot run, allocated by
 // compile_for_generic and addressed by these offsets from its base. The
 // leading five hold Values the loop's scope owns, so the ordinary release
@@ -3698,14 +3942,7 @@ inline bool pos_index_agrees(const VmProgram& p) {
 
 // The instructions whose `c` names a Chunk::PropSite rather than a const.
 inline bool op_names_prop_site(Op op) {
-  switch (op) {
-    case Op::PropVal: case Op::PropRaw: case Op::PropSet: case Op::PropWr:
-    case Op::PropCo: case Op::MethGate: case Op::PropPeek:
-    case Op::ValueStore:
-      return true;
-    default:
-      return false;
-  }
+  return op_effect(op).flags & kPropSite;
 }
 
 // Does every one of them name a site of its own chunk? The assert lane's
@@ -3817,12 +4054,10 @@ struct Unsupported {
 // answer is keyed by pc and applied to the finished chunk (apply_rc_elision;
 // compile_unit says why that is a deletion pass and not a second emission).
 //
-// Safety is in the default, not the coverage. An op `rc_apply` does not model
-// clobbers EVERY slot to Unknown, so a new op — or one whose write set is not
-// plain from Exec's switch — costs precision and never correctness. Only ops
-// whose write set was read off that switch are modeled. That default is the
-// whole safety argument, so there is exactly one `default:` in the transfer
-// and every modeled op is named once.
+// Safety is in the conservative rows, not the coverage. Every op has a
+// kOpEffects row, and one whose write set was not read off Exec's switch is
+// a Clobber row: it sets EVERY slot to Unknown, so it costs precision and
+// never correctness. Only rows read off that switch say anything narrower.
 //
 // What it does NOT cover: an edge. The default protects against an unknown
 // effect, not against a branch this file does not know about — a missing edge
@@ -3881,45 +4116,24 @@ inline void rc_set(RcWords& w, size_t base, size_t slot, bool unknown) {
   else w[base + slot / 64] &= ~bit;
 }
 
-// Where control goes from an instruction. This mirrors the block leaders
-// Lowering::lower_chunk marks (its "Pass 1") op for op; the two are hand-kept
-// copies because lowering needs a third fact this encoding does not carry (it
-// opens a block after an unconditional terminator, for the dead code a
-// break/continue can leave, and does not after ForPrep). A branching op
-// missing HERE is the dangerous direction: the target's state stays
-// optimistic and a live refcount instruction can be dropped.
+// Where control goes from an instruction: its kOpEffects flow, which
+// Lowering::lower_chunk's block leaders (its "Pass 1") read too. A branch
+// the flow does not name is the dangerous direction: the target's state
+// stays optimistic and a live refcount instruction can be dropped.
 struct Succ {
   int32_t target = -1;
   bool fall = true;
 };
 inline Succ rc_successors(const Insn& in) {
-  switch (in.op) {
-    case Op::Jump: return {in.a, false};
-    case Op::Ret:
-    case Op::ImmutErr:
-    case Op::WkErr:
-    case Op::DestrErr:
-    case Op::Throw:
-    case Op::Rethrow:
-    case Op::Halt: return {-1, false};
-    case Op::JumpIfFalse:
-    case Op::JumpIfTrue:
-    case Op::JumpIfNotNil:
-    case Op::JumpIfNil:
-    case Op::JumpIfSame:
-    case Op::JumpIfTag:
-    case Op::JumpIfFilled:
-    case Op::SeqChk:
-    case Op::ObjGet:
-    case Op::ObjPlain:
-    case Op::TypeMatch:
-    case Op::DeclMatch:
-    case Op::ForNext:
-    case Op::PropPeek:
-    case Op::ForLoop: return {in.b, true};
-    case Op::ForPrep: return {in.b, false};
-    default: return {-1, true};
+  switch (op_effect(in.op).flow) {
+    case OpFlow::Jump: return {in.a, false};
+    case OpFlow::Branch: return {in.b, true};
+    case OpFlow::Enter: return {in.b, false};
+    case OpFlow::Exit: return {-1, false};
+    case OpFlow::Fall:
+    case OpFlow::Suspend: return {-1, true};
   }
+  return {-1, true};
 }
 
 // The pcs a jump can land on. Two passes need them for the same reason —
@@ -3932,8 +4146,9 @@ inline void mark_jump_targets(const Chunk& c, std::vector<char>& out) {
   }
 }
 
-// The transfer function: what one instruction does to the slot state. One
-// switch, one `default`, so the safety argument above has no second door.
+// The transfer function: what one instruction does to the slot state, by its
+// kOpEffects row. An op not read off Exec's switch is a Clobber row, so the
+// safety argument above has no second door.
 inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
                      size_t slots) {
   auto set = [&](int32_t s, bool unknown) {
@@ -3944,81 +4159,32 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
     return !(s >= 0 && static_cast<size_t>(s) < slots) ||
            rc_unknown(out, 0, static_cast<size_t>(s));
   };
-  switch (in.op) {
-    // `a` takes a Bool, Long or Float whatever the inputs were — or nil,
-    // which Release leaves behind (it is destructive by contract).
-    case Op::Not:
-    case Op::Eq:
-    case Op::Ne:
-    case Op::Lt:
-    case Op::Le:
-    case Op::Gt:
-    case Op::Ge:
-    case Op::HasProp:
-    case Op::UfcsTakes:
-    case Op::BitAnd:
-    case Op::BitOr:
-    case Op::BitXor:
-    case Op::Shl:
-    case Op::Shr:
-    case Op::BitNot:
-    case Op::ToFloat:
-    case Op::PosSnap:
-    case Op::CaughtPos:
-    case Op::DeferMark:
-    case Op::Release: set(in.a, false); break;
+  switch (op_effect(in.op).out) {
+    case OpOut::Clobber:
+      std::fill(out.begin(), out.end(), ~uint64_t{0});
+      break;
+    case OpOut::None: break;
+    // A Bool, Long or Float whatever the inputs were — or nil, which Release
+    // leaves behind (it is destructive by contract).
+    case OpOut::Scalar: set(in.a, false); break;
     // A flat layout's fields are Long, Float or Bool.
-    case Op::ValueUnbox:
+    case OpOut::ScalarRun:
       for (int32_t k = 0; k < in.c; ++k) set(in.a + k, false);
       break;
-    // Reads, checks, control flow, and side effects on state that is not a
-    // register — OwnedMark/OwnedExit write the mark array, not `regs`.
-    case Op::Jump:
-    case Op::JumpIfFalse:
-    case Op::JumpIfTrue:
-    case Op::JumpIfNotNil:
-    case Op::JumpIfNil:
-    case Op::JumpIfSame:
-    case Op::JumpIfTag:
-    case Op::JumpIfFilled:
-    case Op::DeclMatch:
-    case Op::Safepoint:
-    case Op::OwnedMark:
-    case Op::OwnedExit:
-    case Op::RecEnter:
-    case Op::RecLeave:
-    case Op::DropSuppress:
-    case Op::SetOpPos:
-    case Op::BoundPos:
-    case Op::DbgStmt:
-    case Op::Println:
-    case Op::UnboundErr:
-    case Op::ImmutErr:
-    case Op::WkErr:
-    case Op::DestrErr:
-    case Op::Throw:
-    case Op::Rethrow:
-    case Op::Ret:
-    case Op::Halt: break;
-    case Op::LoadConst:
+    case OpOut::Const:
       set(in.a, _is_refcounted_value_tag(
                     static_cast<int8_t>(c.consts[in.b].tag)));
       break;
-    case Op::Move:
-    case Op::MoveRetain:  // the retain changes a refcount, not a slot's class
-    case Op::Neg: set(in.a, unknown(in.b)); break;
-    case Op::Take:
+    // A MoveRetain's retain changes a refcount, not a slot's class.
+    case OpOut::Copy: set(in.a, unknown(in.b)); break;
+    case OpOut::Take:
       set(in.a, unknown(in.b));
       set(in.b, false);  // left nil
       break;
     // Arithmetic whose operands are both never refcounted either produces a
     // number or throws: the `__op__` dispatch and the in-place Tensor arm
     // each need a refcounted receiver to reach.
-    case Op::Add:
-    case Op::Sub:
-    case Op::Mul:
-    case Op::Div:
-    case Op::Mod: set(in.a, unknown(in.b) || unknown(in.c)); break;
+    case OpOut::Arith: set(in.a, unknown(in.b) || unknown(in.c)); break;
     // A call writes the caller's frame in exactly two places, and the
     // second one is the interesting half: the argument run is left NIL,
     // because the callee took each argument's `+1` (Exec's `Call`, and the
@@ -4032,20 +4198,18 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
     // drain happens as the call returns and the result is stored after it,
     // so the result wins. `CallM` runs one slot wider — the receiver sits
     // at `c`, ahead of the `d` arguments.
-    case Op::Call:
-    case Op::CallM: {
+    case OpOut::Call: {
       const int32_t last = in.c + in.d - (in.op == Op::Call ? 1 : 0);
       for (int32_t r = in.c; r <= last; ++r) set(r, false);  // nil
       set(in.a, true);
       break;
     }
-    default: std::fill(out.begin(), out.end(), ~uint64_t{0}); break;
   }
 }
 
-// What one instruction READS, for the liveness half. The mirror of rc_apply,
-// with the mirrored default: an op this does not model reads EVERY slot, so a
-// value it consumes is never mistaken for dead.
+// What one instruction READS, for the liveness half: its kOpEffects reads.
+// A row not read off Exec's switch is kReadsAll, so a value an op consumes is
+// never mistaken for dead.
 //
 // Reads are where a register machine stops being one instruction one slot.
 // A for-in cursor is a run of eleven slots addressed off a base (ForSlot), and
@@ -4054,168 +4218,44 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
 // just releasing it. Every For* op therefore reads its whole run.
 template <class Read, class ReadAll>
 inline void rc_reads(const Insn& in, Read read, ReadAll read_all) {
-  auto run = [&](int32_t base) {
-    for (int32_t k = 0; k < kForSlots; ++k) read(base + k);
-  };
-  switch (in.op) {
-    case Op::LoadConst:
-    case Op::Jump:
-    case Op::Safepoint:
-    case Op::OwnedMark:      // writes the mark array, reads no register
-    case Op::RecEnter:
-    case Op::RecLeave:
-    case Op::DropSuppress:
-    case Op::SetOpPos:
-    case Op::BoundPos:
-    case Op::DbgStmt:
-    case Op::DeferMark:
-    case Op::NsGet:    // the name is a constant, the +1 lands in `a`
-    case Op::Halt: break;
-    case Op::OwnedExit: break;  // marks[a], not regs[a]
-    case Op::Move:
-    case Op::MoveRetain:
-    case Op::Take:
-    case Op::Neg:
-    case Op::Not:
-    case Op::ToFloat:
-    case Op::CellGet:  // the cell pointer; the value inside is not a slot
-    case Op::BitNot: read(in.b); break;
-    case Op::Release:
-    case Op::Println:
-    case Op::Ret:
-    case Op::UnboundErr:
-    case Op::JumpIfFalse:
-    case Op::JumpIfTrue:
-    case Op::JumpIfNotNil:
-    case Op::JumpIfNil:
-    case Op::JumpIfTag:
-    case Op::JumpIfFilled:
-    case Op::DeclMatch: read(in.a); break;
-    case Op::PropPeek: read(in.d); break;
-    case Op::ValueUnbox: read(in.b); break;
-    case Op::Eq:
-    case Op::Ne:
-    case Op::Lt:
-    case Op::Le:
-    case Op::Gt:
-    case Op::Ge:
-    case Op::Add:
-    case Op::Sub:
-    case Op::Mul:
-    case Op::Div:
-    case Op::Mod:
-    case Op::BitAnd:
-    case Op::BitOr:
-    case Op::BitXor:
-    case Op::Shl:
-    case Op::Shr:
-    case Op::UfcsTakes: read(in.b), read(in.c); break;
-    case Op::HasProp: read(in.b); break;
-    case Op::JumpIfSame: read(in.a), read(in.c); break;
-    case Op::PosSnap:
-    case Op::CaughtPos: break;
-    case Op::ForOpen:
-    case Op::ForNext:
-    case Op::ForDispose:
-    case Op::ForPrep:
-    case Op::ForLoop: run(in.a); break;
-    // A call reads the callee and the run it hands over — the same two
-    // things rc_apply writes back (the result, and the run it leaves nil).
-    // `CallM`'s receiver sits at `c`, one ahead of its arguments, so its run
-    // is one wider. Nothing else of this frame reaches the callee: it runs
-    // on registers of its own.
-    case Op::Call:
-    case Op::CallM: {
-      read(in.b);
-      const int32_t last = in.c + in.d - (in.op == Op::Call ? 1 : 0);
-      for (int32_t r = in.c; r <= last; ++r) read(r);
-      break;
-    }
-    default: read_all(); break;
+  const uint8_t r = op_effect(in.op).reads;
+  if (r & kReadsAll) return read_all();
+  if (r & kReadsA) read(in.a);
+  if (r & kReadsB) read(in.b);
+  if (r & kReadsC) read(in.c);
+  if (r & kReadsD) read(in.d);
+  if (r & kReadsForRun)
+    for (int32_t k = 0; k < kForSlots; ++k) read(in.a + k);
+  // A call reads the callee and the run it hands over — the same two
+  // things rc_apply writes back (the result, and the run it leaves nil).
+  // `CallM`'s receiver sits at `c`, one ahead of its arguments, so its run
+  // is one wider. Nothing else of this frame reaches the callee: it runs
+  // on registers of its own.
+  if (r & kReadsCallRun) {
+    read(in.b);
+    const int32_t last = in.c + in.d - (in.op == Op::Call ? 1 : 0);
+    for (int32_t k = in.c; k <= last; ++k) read(k);
   }
 }
 
 // What one instruction WRITES, for the same walk: liveness has to know where
 // a value stops being live, and the only writes it may trust are the ones
-// rc_apply already models. Everything else is left live by rc_reads' default.
+// rc_apply already models (kWritesA). Everything else stays live.
 inline int32_t rc_single_write(const Insn& in) {
-  switch (in.op) {
-    case Op::Not:
-    case Op::Eq:
-    case Op::Ne:
-    case Op::Lt:
-    case Op::Le:
-    case Op::Gt:
-    case Op::Ge:
-    case Op::HasProp:
-    case Op::UfcsTakes:
-    case Op::BitAnd:
-    case Op::BitOr:
-    case Op::BitXor:
-    case Op::Shl:
-    case Op::Shr:
-    case Op::BitNot:
-    case Op::ToFloat:
-    case Op::PosSnap:
-    case Op::CaughtPos:
-    case Op::DeferMark:
-    case Op::LoadConst:
-    case Op::Move:
-    case Op::Neg:
-    case Op::Add:
-    case Op::Sub:
-    case Op::Mul:
-    case Op::Div:
-    case Op::Mod:
-    case Op::CellGet:
-    case Op::NsGet:
-    case Op::MoveRetain:
-    case Op::Release:  // nils it
-    case Op::Take: return in.a;
-    default: return -1;
-  }
+  return op_effect(in.op).flags & kWritesA ? in.a : -1;
 }
 
 // Is `.a` a pure destination for this op — a slot it only writes, never also
 // reads, and never a base some other slot is addressed off? Then handing it a
 // different destination is the whole of what redirecting the result means.
 //
-// Safety is in the default again: an op not named here is never coalesced.
-// Each of these was read off Exec's own switch. `Call`/`CallM` also nil their
-// argument run, which is why their case carries one extra condition at the
-// use site — everything else here writes `.a` and nothing more.
+// Safety is in the rows again: an op without kDestOnly is never coalesced,
+// and each kDestOnly row was read off Exec's own switch. `Call`/`CallM` also
+// nil their argument run, which is why their case carries one extra
+// condition at the use site — every other kDestOnly op writes `.a` and
+// nothing more.
 inline bool coalesce_dest_is_a(Op op) {
-  switch (op) {
-    case Op::LoadConst:
-    case Op::Move:
-    case Op::Neg:
-    case Op::Not:
-    case Op::ToFloat:
-    case Op::BitNot:
-    case Op::Add:
-    case Op::Sub:
-    case Op::Mul:
-    case Op::Div:
-    case Op::Mod:
-    case Op::Eq:
-    case Op::Ne:
-    case Op::Lt:
-    case Op::Le:
-    case Op::Gt:
-    case Op::Ge:
-    case Op::BitAnd:
-    case Op::BitOr:
-    case Op::BitXor:
-    case Op::Shl:
-    case Op::Shr:
-    case Op::HasProp:
-    case Op::UfcsTakes:
-    case Op::CellGet:
-    case Op::NsGet:
-    case Op::Call:
-    case Op::CallM: return true;
-    default: return false;
-  }
+  return op_effect(op).flags & kDestOnly;
 }
 
 // Scratch the chunk walk reuses across chunks, so a program of 147 chunks
@@ -13420,24 +13460,15 @@ class Compiler {
     pop_scope();
   }
 
-  // Whether the code from `from` on holds none of the instructions that can
-  // run code a program wrote whatever their operands are: a call, a
+  // Whether the code from `from` on holds no kRunsCode instruction, one that
+  // can run code a program wrote whatever its operands are: a call, a
   // property read or write (a getter, a setter), a subscript (`__index__`),
   // a string made of a value (`__str__`), a run reboxed for a consumer. An
   // operator can too, on an object; that its operands are numbers and runs
   // is pure_scalar's and pure_run's to promise, which no instruction says.
   bool calls_nothing_since(size_t from) const {
     for (size_t pc = from; pc < chunk_.code.size(); ++pc)
-      switch (chunk_.code[pc].op) {
-        case Op::Call: case Op::CallM: case Op::CallKw: case Op::CallRecv:
-        case Op::BMeth: case Op::MethGate: case Op::PropVal: case Op::PropRaw:
-        case Op::PropSet: case Op::PropWr: case Op::PropCo: case Op::Index:
-        case Op::IndexWr: case Op::IndexCo: case Op::IndexSet: case Op::Disp:
-        case Op::Fmt: case Op::StrCat: case Op::Println: case Op::ValueBox:
-          return false;
-        default:
-          break;
-      }
+      if (op_effect(chunk_.code[pc].op).flags & kRunsCode) return false;
     return true;
   }
 

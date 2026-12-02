@@ -1147,49 +1147,26 @@ struct Lowering {
     };
     for (size_t i = 0; i < c.code.size(); ++i) {
       const auto& in = c.code[i];
-      switch (in.op) {
-        case Op::Jump:
+      const int32_t next = static_cast<int32_t>(i) + 1;
+      switch (op_effect(in.op).flow) {
+        case OpFlow::Jump:
           mark(in.a);
-          mark(static_cast<int32_t>(i) + 1);
+          mark(next);
           break;
-        case Op::Ret:
-        case Op::GenStart:  // both leave the function
-        case Op::Yield:
-        case Op::ImmutErr:  // lowers to a noreturn call + unreachable
-        case Op::WkErr:
-        case Op::DestrErr:
-        case Op::Throw:
-        case Op::Rethrow:
-          mark(static_cast<int32_t>(i) + 1);
-          break;
-        case Op::JumpIfFalse:
-        case Op::JumpIfTrue:
-        case Op::JumpIfNotNil:
-        case Op::JumpIfNil:
-        case Op::JumpIfSame:
-        case Op::JumpIfTag:
-        case Op::JumpIfFilled:
-        case Op::SeqChk:   // pattern mismatch edges, same encoding
-        case Op::ObjGet:
-        case Op::ObjPlain:
-        case Op::TypeMatch:
-        case Op::DeclMatch:
-        case Op::PropPeek:
+        case OpFlow::Branch:
           mark(in.b);
-          mark(static_cast<int32_t>(i) + 1);
+          mark(next);
           break;
-        case Op::ForNext:  // the drained edge, and the step's own body
-          mark(in.b);
-          mark(static_cast<int32_t>(i) + 1);
-          break;
-        case Op::ForPrep:
+        case OpFlow::Enter:
           mark(in.b);
           break;
-        case Op::ForLoop:
-          mark(in.b);
-          mark(static_cast<int32_t>(i) + 1);  // done() falls through here
+        // A terminator (lowered to a return, or a noreturn call and
+        // unreachable) and a suspension both leave the function.
+        case OpFlow::Exit:
+        case OpFlow::Suspend:
+          mark(next);
           break;
-        default:
+        case OpFlow::Fall:
           break;
       }
     }

@@ -552,7 +552,16 @@ value there. A `LoadConst`
 of a non-refcounted constant, arithmetic on two non-refcounted operands,
 and similar — all read off the executor's own switch — lower the state to
 `NonRc`; anything unmodeled (a container op, a property write, …) raises
-every slot to `Unknown`.
+every slot to `Unknown`. What each op does is one row of `kOpEffects`,
+beside the `Op` enum and checked against its order at compile time, so no
+op is without one: where control goes, what it leaves in its destination,
+which registers it reads, and three facts other passes ask (its result can
+go elsewhere, it can run program code, its `c` is a property site). An op
+whose effect was not read off the executor's switch has the conservative
+row, Clobber and `kReadsAll`. The elision's transfer, liveness and edges,
+the coalescing, the version splice's purity check (§5.3.6) and the JIT
+lowering's block leaders all read the table, rather than each keeping a
+list of ops.
 
 A call is modeled rather than left unmodeled, and the interesting half is
 not its result. `Call a, b, c, d` writes the caller's frame in exactly
@@ -636,9 +645,10 @@ or three rungs, and at that length a second indirection costs more than
 the dispatches the fusion saved). A ladder may not be entered in the
 middle, so a run stops at any pc that is a jump target or a cleanup's
 start, end or handler — the ranges an unwind picks a ladder by. The
-refcount and owned-stack analyses need no arm for the new opcode: their
-`default` is clobber-all / read-all, the safe direction, so the
-postcondition they assert only gets more careful.
+refcount and owned-stack analyses need no arm for the new opcode: its
+`kOpEffects` row and the owned-stack analysis's `default` are clobber-all
+/ read-all, the safe direction, so the postcondition they assert only gets
+more careful.
 
 Deleting or rewriting an instruction is a pass over the finished `Chunk`,
 not a second emission: the eight pc-keyed tables (`code`'s jump operands,
