@@ -95,7 +95,7 @@ C++ 埋め込み例、各 OS のリリース構成。ローカルで回す価値
 build deps を入れる）。**両ジョブとも LTO ON ＝ 配布バイナリと同じ構成**で、window ON ビルドでの
 headless 動作と AOT の `culebra_rt_canvas` force-load を見る（Linux はさらに Xvfb 下の実窓生成と
 DT_NEEDED 検査）。`release.yml` も同じ構成だが `v*` tag でしか走らない — **タグでしか到達しない
-構成は、そこを変更したバッチが検証できない**（v0.1.0 と v0.3.0 のリリースが2回ともこれで落ちた）。
+構成は、そこを変更したバッチが検証できない**（v0.1.0、v0.3.0、v0.9.0 のリリースがこれで落ちた）。
 
 **`linux-assert` ジョブ**が Ubuntu で `just test-assert` を回す（`NDEBUG` なしビルド + 同じスイープ）。
 assert が本当に compile-in されたかを binary 内の assert 文字列 grep で検証してから走るので、

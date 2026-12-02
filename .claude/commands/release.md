@@ -81,12 +81,13 @@ Step 5 の版数書き換えは不要なので飛ばし、bump 種別の引数�
 
 ### 4. 専用 worktree を切る
 
-CLAUDE.md の worktree 必須ルールに従う（リリースも例外ではない）:
+CLAUDE.md の worktree 必須ルールに従う（リリースも例外ではない）: `EnterWorktree` を
+`name: release-vX.Y.Z` で呼び（branch は `worktree-release-vX.Y.Z`）、worktree の中で
 
-    git worktree add ~/Projects/culebra-release-vX.Y.Z -b release-vX.Y.Z
-    git -C ~/Projects/culebra-release-vX.Y.Z submodule update --init --recursive
+    git submodule update --init --recursive
 
-`EnterWorktree` に `path` でその worktree を渡し、以後のパスは全部その絶対パスで書く。
+を **`dangerouslyDisableSandbox: true`** で回す（submodule の中の `.claude/` や `.vscode/` への
+書き込みを sandbox が拒む）。以後のパスは全部その worktree の絶対パスで書く。
 
 ### 5. 版数を更新してコミット
 
@@ -97,7 +98,9 @@ CLAUDE.md の worktree 必須ルールに従う（リリースも例外ではな
    1 つ前のリリースタグなので、出力は `culebra X.Y.Z-<n>-g<hash> (vm+jit)` の形になる
    （作業中なら `-dirty` 付き）。この suffix は `cmake/gen_build_info.cmake` のもので、
    タグ付きのクリーンなチェックアウトをビルドしたときだけ消える。
-3. `just site-build` を実行して `site/playground/index.html` の版数表記を更新する。
+3. `just site-build` を実行して Playground のページ（`site/playground/` の `index.html` と
+   `studio.html`。どのページが版数を持つかは `playground/copy-frontend.sh` の `for page in` が正で、
+   古いままなら `just check-site-playground-sync` が落ちる）の版数表記を更新する。
    **これは省略できない** — `just check-site-version`（CI gate）が culebra.h と突き合わせるので、
    飛ばすと版数 bump のコミットで CI が落ちる。emsdk（`~/Projects/emsdk`）が無い環境なら
    そもそもリリースを進められないので、中断してユーザーに報告する。
@@ -106,7 +109,7 @@ CLAUDE.md の worktree 必須ルールに従う（リリースも例外ではな
    `site-build` は毎回 wasm を作り直す。その結果 `culebra-{basic,full}.{js,wasm}` に
    約 10 MB の付随的な差分が出て、さらに master 側で site コピーが古くなっていた例
    （`examples/` の一部）も一緒に書き換わることがある。**`site-build` の結果から
-   コミットするのは `site/playground/index.html` だけ**にして、それ以外は
+   コミットするのは版数表記だけが変わった HTML**（`git diff` で確かめる）にして、それ以外は
    `git checkout --` で戻す。
 4. `just sync-site-version` を実行して `site/index.html`（ランディングページ）の版数を
    更新する。ナビの `<span class="ver">` がここでしか更新されない — このページには
@@ -114,8 +117,8 @@ CLAUDE.md の worktree 必須ルールに従う（リリースも例外ではな
    `check-site-version` が両ページを見る）。emsdk は不要なので、直前の `site-build` が
    通った環境なら必ず通る。
 5. `git commit -m "Bump version to X.Y.Z"`（英語・trailer なし）。
-   このコミットに入るのは `include/culebra.h` / `site/playground/index.html` /
-   `site/index.html` の 3 ファイル。
+   このコミットに入るのは `include/culebra.h`、Step 3 の Playground のページ、`site/index.html`
+   （今は 4 ファイル）。コミット前に `just check-site-version check-site-playground-sync` を回す。
 
 `just test-dev` はここでは回さない — Step 6 の `just land` が rebase 後に実行する。
 
@@ -123,7 +126,7 @@ CLAUDE.md の worktree 必須ルールに従う（リリースも例外ではな
 
 手で rebase / merge しない。既存の着地機構を使う（`/ff-merge` と同じ）:
 
-1. `just land release-vX.Y.Z` を実行する（**`dangerouslyDisableSandbox: true` 必須**）。
+1. `just land worktree-release-vX.Y.Z` を実行する（**`dangerouslyDisableSandbox: true` 必須**）。
    内部で rebase → `just test-dev` → ff-only merge を machine-wide ロック下で 1 プロセス実行し、
    他セッションが先に着地しても自動リトライする。数分かかる。
    - `land: rebase conflict ...` で失敗 → 中断してユーザーに報告（手動で衝突解消が必要）。
@@ -214,6 +217,13 @@ LTO リンクできず、`duplicate section ... has different size` で ld が�
 通していない経路」だと読む。差分に理由があるなら、リリース前に `ci/<topic>` ブランチで
 1 回通しておく（このリポジトリは `ci/**` の push で全マトリクスが走る）。リリースのタグ push
 を初回実行にしない。
+
+v0.9.0 では、新しく足したスリム版の Windows job が 20 分のビルドの後、`gh release upload` で
+落ちた（msys2 の PATH に `gh` が無い。全部入りの job は `MSYS2_PATH_TYPE: inherit` を持っていた）。
+`gh release` の呼び出しは CI で走らない経路なので、release job を足したり分けたりしたときは
+`check_release_covered_by_ci.sh`（msys2 の step の `gh` も見る）が通るだけでなく、既存の job と
+同じ形かを目で比べる。直したら `gh workflow run release.yml -f tag=vX.Y.Z` で、master の
+workflow のまま同じタグの assets を作り直せる。
 
 ## sandbox について（実測済み 2026-07-30）
 
