@@ -83,6 +83,7 @@ SKILL.mdの原則と手順をculebraに当てはめるための事実。今のma
 - **後片付け**：リモートのci/ブランチの削除は自動判定に拒否されるので、まとめてuserに頼む。worktreeは`ExitWorktree`の`remove`で消す（`rm -rf`は使わない）。担当のworktreeは、担当が終わるまで消せない。
 - **別のworktreeのブランチの着地が衝突したとき**：`just land`は相手のworktreeでrebaseをabortして止まる。セッションのgitが自分のworktreeに閉じているときは、自分のworktreeに一時ブランチ（そのコミットから）を作ってrebaseし、衝突を解いて`just land <一時ブランチ>`で着地させる。元のworktreeは`git worktree remove --force`（submoduleがあるので要る、サンドボックスの外）で消す。
 - **pushの単位は束で、着地ごとではない。** 同じ話題の連続した着地（決定の追加、フォローアップ、`ci/`で検証済みの設定）は、ローカルのmasterに着地するだけにして、束が仕上がってからpushを1回にする。pushのたびに全ジョブのCI（macOSが約40分）が走るので、着地ごとにpushすると同じ木のCIが並ぶ（2026-11-11：3回のpushでCIが3本並び、1回で済んだ）。ローカルの着地は`just test-dev`を通っているので、pushを遅らせても壊れたmasterにはならない。着地のたびにpushするのは、後続の作業がその着地に依存する、ほかのセッションやuserが使う、赤になったときの切り分けが難しくなる大きさ、のどれかのとき。userの「着地ごとにpushしてよい」は許可であって、毎回pushする義務ではない。
+- **culebraの外のリポジトリを言語の変更に合わせるとき**：直す前に、そのリポジトリがどのculebraを相手にしているかを読む。cpp-vmlibはリリース版に固定（`test/languages.sh`、CIの`goldens`ジョブがその版で期待出力を確かめる）で、masterにしかない変更に合わせると赤になる。flight-breakはmasterの最新（取り込みは「land」の後に`just integrate`）。culebra-nesとLunar-Lander-CulebraはPATHのculebraで、Lunarのブラウザ版はPlaygroundのwasmを同梱しているので、ソースだけ直すと同梱の版とずれる。どれも手元の写しが古いことがあるので、`git fetch`してから直す（cpp-vmlibは400コミット遅れていた）。
 - pushしたら、CIの読むファイルが変わっていればCIを見る。pushの前に`git log origin/master..master`で、自分の分以外がないかを見る。後のpushが同じ木を含み、古いmasterのrunの結果が要らないときは、`gh run cancel <id>`で止めてよい（完了済みのrunは止められない）。
 
 ## 6. 担当に渡す決まり（brief-templateの「Project rules」に貼る）
