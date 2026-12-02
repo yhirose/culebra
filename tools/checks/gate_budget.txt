@@ -362,7 +362,9 @@ vm_cases 191
 # is the run the whole module gives, cold and from the cache; 5 s).
 # 46 since gc_trace_test (CULEBRA_GC_TRACE's line per collection, on both
 # lanes, and silence without it; 0.8 s).
-ctest.entries 46
+# 47 since proc_exec_test (Proc.exec replaces the process, on each engine and
+# AOT, and a program restarts itself; 0.8 s).
+ctest.entries 47
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.
@@ -516,7 +518,9 @@ ctest.entries 46
 # ja), a block that runs to its DropContractError.
 # 1282 since the early release beside an ordinary `drop` method (language
 # §17, en and ja), a block that runs.
-docs.blocks 1282
+# 1284 since Proc.exec's restart example (en and ja), a skipped block, as it
+# would replace the process.
+docs.blocks 1284
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

@@ -359,6 +359,7 @@ Proc.spawn(cmd: Array<String>, cwd=nil, env=nil, input="", share=nil, inherit_en
 h.wait()
 h.poll()
 h.kill(sig = 15)
+Proc.exec(cmd: Array<String>, env=nil, inherit_env=true) -> Nil
 Isolate.spawn(fn, *args) -> handle
 h.join()
 h.poll()

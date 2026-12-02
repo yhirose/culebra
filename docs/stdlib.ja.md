@@ -2645,6 +2645,49 @@ while job.poll() == nil {
 `input`はspawn時に一度だけ渡されてクローズされます。逐次streaming I/Oと
 パイプライン（`a | b`）は将来追加予定です。
 
+### `Proc.exec(cmd: Array<String>, env=nil, inherit_env=true) -> Nil`
+
+このプログラムを`cmd`に置き換えます。プロセスがそのコマンドになり、呼び出しは
+戻らないので、その後のコードは実行されません。`cmd`、`env`、`inherit_env`の
+意味は`Proc.run`と同じです（`cmd[0]`は、コマンドが受け取る環境の`PATH`で
+探します）。コマンドはこのプログラムの標準ストリームを引き継ぎ、呼び出しの前に
+このプログラムが書いたものは先に書き出されます。
+
+呼び出しの後、このプログラムは何も続きません。ウィンドウは閉じ、音は止まり、
+ほかのisolateはその場で終わります。`defer`は実行されず、`Sys.exit`が片付ける
+ものも片付けません。持っているもの（ウィンドウ、書き込み中のファイル、端末の
+モード）は先に閉じてください。`Proc.spawn`で起こしたコマンドはkillされず、
+POSIXでは新しいプログラムの子になります。
+
+- **POSIX**（macOS、Linux）：このプロセスで`execvp`し、プロセスIDは変わり
+  ません。このプログラムが開いていたファイルとソケットはexecで閉じます。
+- **Windows**にはexecがありません。コマンドはこのプログラムの標準ストリームを
+  持つ別のプロセスとして起動し、このプログラムはその後コード`0`で終わります。
+  このプログラムを待っていたシェルは`0`を受け取り、コマンドが動いている間に
+  先へ進みます。
+
+起動できないコマンド（プログラムが無い、権限が無い）は`ProcessError`をthrowし、
+プログラムはそのまま続きます。Arrayでない、String以外の要素を含む、空のコマンドは
+`Proc.run`と同じく`TypeError` / `ValueError`です。`culebra test`の中では、
+`Sys.exit`と同じく代わりに`ExitError`をthrowし、テストがランナーを置き換えない
+ようにします。
+
+プログラムが自分自身を再起動する（たとえば環境の設定を変えて）には、自分を
+起動したコマンドを実行します。`Sys.argv`はプログラム自身の引数だけを持つので、
+残りは書き出します。executorでは`Sys.executable`と`Sys.script`、JITでは
+エンジンのフラグも（`Sys.argv`には入りません）、`culebra build`で作ったバイナリでは
+`Sys.executable`だけです（`Sys.script`は`nil`）:
+
+```culebra
+# doctest: skip — プロセスを置き換える
+let me = if Sys.script == nil {
+  [Sys.executable]  # `culebra build`で作ったバイナリ
+} else {
+  [Sys.executable, "--jit", Sys.script]  # executorでは"--jit"を除く
+}
+Proc.exec(me + Sys.argv, env: {DETAIL: "high"})
+```
+
 ---
 
 ## 12. `Isolate`

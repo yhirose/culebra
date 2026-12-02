@@ -2578,6 +2578,13 @@ add_test(NAME proc_stdio_test
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/proc_stdio_test.sh
                  $<TARGET_FILE:culebra>)
 
+# Proc.exec seen from outside the program: the process becomes the command,
+# nothing after the call runs, and a program restarts itself, on each engine
+# and in a binary `culebra build` makes.
+add_test(NAME proc_exec_test
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/proc_exec_test.sh
+                 $<TARGET_FILE:culebra>)
+
 # The Kauai command line (kauai/cli/main.cul) against kauai/tools/play.cul:
 # the same streams, statuses and WAV bytes, run as a script and, where this
 # build can make one, as the binary `culebra build` makes of it.

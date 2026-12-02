@@ -791,11 +791,18 @@ inline constexpr CanonParam kCanonParams_Proc_spawn[] = {
   {"stderr", true, false, false, false, false, "String", CanonDefault::Str, 0, "pipe"},
 };
 
+inline constexpr CanonParam kCanonParams_Proc_exec[] = {
+  {"cmd", false, false, false, false, false, "Array", CanonDefault::None, 0, {}},
+  {"env", true, false, false, false, false, "Object?", CanonDefault::Nil, 0, {}},
+  {"inherit_env", true, false, false, false, false, "Bool", CanonDefault::Bool, 1, {}},
+};
+
 inline constexpr CanonSig kCanonSigs_Proc[] = {
   {"Proc", "", "run", kCanonParams_Proc_run, "Object"},
   {"Proc", "", "all", kCanonParams_Proc_all, "Array"},
   {"Proc", "", "race", kCanonParams_Proc_race, "Object"},
   {"Proc", "", "spawn", kCanonParams_Proc_spawn, "Object"},
+  {"Proc", "", "exec", kCanonParams_Proc_exec, ""},
 };
 
 inline constexpr CanonParam kCanonParams_Http_get[] = {

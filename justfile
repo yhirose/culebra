@@ -1215,6 +1215,8 @@ _run-tests BACKEND:
         # A child's "inherit" streams in a binary, as the executor and JIT
         # lanes of the same script see them.
         closes_ok proc_stdio_test {{nice_cmd}} bash tests/proc_stdio_test.sh "$BIN" --aot
+        # A binary that becomes another program, and restarts itself.
+        closes_ok proc_exec_test {{nice_cmd}} bash tests/proc_exec_test.sh "$BIN" --aot
         # The Kauai command line as an AOT binary (about a minute to build: the
         # instruments' recordings are embedded), against kauai/tools/play.cul.
         {{nice_cmd}} bash tests/kauai_cli_test.sh "$BIN" --aot || exit 1

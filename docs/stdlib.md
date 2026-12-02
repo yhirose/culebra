@@ -2727,6 +2727,53 @@ while job.poll() == nil {
 `input` is fed once at spawn time and then closed. Incremental streaming I/O
 and pipelines (`a | b`) are planned.
 
+### `Proc.exec(cmd: Array<String>, env=nil, inherit_env=true) -> Nil`
+
+Replaces this program with `cmd`: the process becomes the command and the
+call does not return, so nothing after it runs. `cmd`, `env` and
+`inherit_env` mean what they mean for `Proc.run` (`cmd[0]` is looked up on
+the `PATH` of the environment the command gets). The command keeps this
+program's standard streams; what this program wrote to them before the call
+is written out first.
+
+Nothing of this program goes on past the call. Its windows close, its audio
+stops, and its other isolates end where they are; `defer` statements are not
+run, and neither is what `Sys.exit` puts away. Close what you hold first —
+a window, a file being written, the terminal's mode. Commands started with
+`Proc.spawn` are not killed: on POSIX they become children of the new
+program.
+
+- **POSIX** (macOS, Linux): `execvp` in this process, which keeps its
+  process id. Files and sockets this program had open are closed at the
+  exec.
+- **Windows** has no exec: the command starts as a process of its own with
+  this program's standard streams, and this program then ends with code
+  `0`. A shell that waited for this program sees `0` and goes on while the
+  command still runs.
+
+A command that cannot start (no such program, no permission) throws
+`ProcessError`, and the program goes on as it was. A non-Array, a non-String
+element or an empty command throws `TypeError` / `ValueError`, as for
+`Proc.run`. Under `culebra test` the call throws `ExitError` instead, as
+`Sys.exit` does there, so a test cannot replace the runner.
+
+A program restarts itself — with a setting changed in the environment, say
+— by running the command that started it. `Sys.argv` holds the program's own
+arguments only, so the rest is spelled out: `Sys.executable` and
+`Sys.script` under the executor, the engine's flag too under the JIT (it is
+not in `Sys.argv`), and `Sys.executable` alone in a binary `culebra build`
+made, where `Sys.script` is `nil`:
+
+```culebra
+# doctest: skip — replaces the process
+let me = if Sys.script == nil {
+  [Sys.executable]  # a binary `culebra build` made
+} else {
+  [Sys.executable, "--jit", Sys.script]  # drop "--jit" under the executor
+}
+Proc.exec(me + Sys.argv, env: {DETAIL: "high"})
+```
+
 ---
 
 ## 12. `Isolate`

@@ -117,6 +117,15 @@ assert_throws("TypeError", fn () {
 assert_throws("ValueError", fn () {
   Proc.run([])
 })
+// Proc.exec checks its arguments before it replaces anything (what it does
+// past them is tests/proc_exec_test.sh's, as it would replace this runner).
+// The command is one that is not there, so a check that let it through could
+// not end this file either.
+assert_throws("TypeError", fn () { Proc.exec([1, 2]) })
+assert_throws("ValueError", fn () { Proc.exec([]) })
+assert_throws("TypeError", fn () {
+  Proc.exec(["culebra_no_such_cmd_xyzzy"], env: {A: 1})
+})
 
 // --- Proc.all: parallel, results in input order, error nil on success ---
 let rs = Proc.all([["echo", "a"], ["echo", "b"], ["echo", "c"]])

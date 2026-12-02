@@ -13,6 +13,8 @@
 //                 distinctly from a normal exit code.
 //   run_all     — N commands, <= limit concurrent, allSettled, input order.
 //   run_race    — N commands, first to finish wins; the rest are killed.
+//   exec_replace — this process becomes the command (Proc.exec); returns only
+//                 on failure.
 //
 // run_command / run_all / run_race share one spawn + drain + reap core
 // (the drain loop is the most deadlock-prone code, so it lives once).
@@ -31,6 +33,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <cstdlib>  // std::_Exit (exec_replace on Windows)
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -265,6 +268,17 @@ inline void set_nonblocking(int fd) {
   if (fl != -1) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 }
 
+// Where a scan of the fd table for "every fd from here up" stops: the open-file
+// limit, capped well above any fd count a script legitimately has open even if
+// RLIMIT_NOFILE itself is raised into the millions (containers commonly do
+// this) — otherwise each scan would walk the whole limit.
+inline long fd_scan_end() {
+  constexpr long kFallbackScanCap = 65536;
+  long end = ::sysconf(_SC_OPEN_MAX);
+  if (end < 0 || end > kFallbackScanCap) end = kFallbackScanCap;
+  return end;
+}
+
 // Close every fd >= 3 not in `keep` (sorted ascending), so a freshly forked
 // child never inherits a file/socket/pipe some unrelated part of the process
 // happened to have open. spawn_child is the process's one fork() site, so this
@@ -287,16 +301,8 @@ inline void close_unlisted_fds(const std::vector<int>& keep) {
     // (seen breaking CI with "no type named 'closefrom'"), and there's no
     // macOS hardware in this session to verify a guarded declaration against.
     // Reached on Linux too without close_range (old kernel, or a sandbox
-    // that blocks the syscall): a plain close() loop, capped well above any
-    // fd count a script legitimately has open even if RLIMIT_NOFILE itself is
-    // raised into the millions (containers commonly do this) — otherwise this
-    // fallback would scan the whole limit on every single Proc.run/spawn call.
-    long end = hi;
-    if (hi < 0) {
-      constexpr long kFallbackScanCap = 65536;
-      end = ::sysconf(_SC_OPEN_MAX);
-      if (end < 0 || end > kFallbackScanCap) end = kFallbackScanCap;
-    }
+    // that blocks the syscall): a plain close() loop up to fd_scan_end().
+    long end = hi < 0 ? fd_scan_end() : hi;
     for (int f = lo; f < end; f++) ::close(f);
   };
   int from = 3;
@@ -306,6 +312,50 @@ inline void close_unlisted_fds(const std::vector<int>& keep) {
     from = fd + 1;
   }
   close_span(from, -1);
+}
+
+// Marks every fd >= 3 close-on-exec, so a program this process becomes
+// (exec_replace) starts with the standard streams alone, as a spawned child
+// does through close_unlisted_fds. Unlike closing them, it changes nothing for
+// this process if the exec then fails.
+inline void cloexec_from_3() {
+#if defined(__linux__)
+  constexpr unsigned kCloseRangeCloexec = 1u << 2;  // CLOSE_RANGE_CLOEXEC, 5.11
+  if (::syscall(SYS_close_range, 3u, ~0u, kCloseRangeCloexec) == 0) return;
+#endif
+  const long end = fd_scan_end();
+  for (int f = 3; f < end; f++) {
+    int fl = fcntl(f, F_GETFD, 0);
+    if (fl >= 0 && !(fl & FD_CLOEXEC)) fcntl(f, F_SETFD, fl | FD_CLOEXEC);
+  }
+}
+
+// The environment `env` asks for, as an execve envp: its vars laid on this
+// process's environment when `env->inherit`, on nothing when not. False (and
+// both vectors left empty) when it asks for this process's own environment
+// unchanged. `storage` owns the strings `envp` points into.
+inline bool build_envp(const EnvSpec* env, std::vector<std::string>& storage,
+                       std::vector<char*>& envp) {
+  if (!env || env->is_default()) return false;
+  if (env->inherit) {
+    for (char** e = environ; e && *e; ++e) {
+      std::string entry(*e);
+      auto eq = entry.find('=');
+      std::string key = (eq == std::string::npos) ? entry : entry.substr(0, eq);
+      bool overridden = false;
+      for (const auto& kv : env->vars) {
+        if (kv.first == key) { overridden = true; break; }
+      }
+      if (!overridden) storage.push_back(std::move(entry));
+    }
+  }
+  for (const auto& kv : env->vars) {
+    storage.push_back(kv.first + "=" + kv.second);
+  }
+  envp.reserve(storage.size() + 1);
+  for (auto& s : storage) envp.push_back(const_cast<char*>(s.c_str()));
+  envp.push_back(nullptr);
+  return true;
 }
 
 // Monotonic milliseconds, for per-child timeout deadlines.
@@ -435,29 +485,9 @@ inline Child spawn_child(
   for (const auto& s : argv) cargv.push_back(const_cast<char*>(s.c_str()));
   cargv.push_back(nullptr);
 
-  const bool custom_env = env && !env->is_default();
   std::vector<std::string> env_storage;
   std::vector<char*> cenvp;
-  if (custom_env) {
-    if (env->inherit) {
-      for (char** e = environ; e && *e; ++e) {
-        std::string entry(*e);
-        auto eq = entry.find('=');
-        std::string key = (eq == std::string::npos) ? entry : entry.substr(0, eq);
-        bool overridden = false;
-        for (const auto& kv : env->vars) {
-          if (kv.first == key) { overridden = true; break; }
-        }
-        if (!overridden) env_storage.push_back(std::move(entry));
-      }
-    }
-    for (const auto& kv : env->vars) {
-      env_storage.push_back(kv.first + "=" + kv.second);
-    }
-    cenvp.reserve(env_storage.size() + 1);
-    for (auto& s : env_storage) cenvp.push_back(const_cast<char*>(s.c_str()));
-    cenvp.push_back(nullptr);
-  }
+  const bool custom_env = build_envp(env, env_storage, cenvp);
 
   int out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1};
   int in_pipe[2] = {-1, -1}, exec_pipe[2] = {-1, -1};
@@ -1629,6 +1659,31 @@ inline SpawnResult spawn_detached(
   return sr;
 }
 
+// Proc.exec: execvp in this process, `env` as spawn_child gives it to a child
+// (PATH looked up in it too). What this program buffered for its own streams is
+// written out first, and every fd beyond the standard three is close-on-exec.
+// Returns only on failure, with errno and the step, the process as it was.
+inline SpawnResult exec_replace(const std::vector<std::string>& argv,
+                                const EnvSpec* env) {
+  SpawnResult sr;
+  std::vector<char*> cargv;
+  cargv.reserve(argv.size() + 1);
+  for (const auto& s : argv) cargv.push_back(const_cast<char*>(s.c_str()));
+  cargv.push_back(nullptr);
+  std::vector<std::string> env_storage;
+  std::vector<char*> cenvp;
+  const bool custom_env = _detail::build_envp(env, env_storage, cenvp);
+  flush_own_output();
+  _detail::cloexec_from_3();
+  char** own_env = environ;
+  if (custom_env) environ = cenvp.data();
+  execvp(cargv[0], cargv.data());
+  sr.err_no = errno;
+  sr.err_what = "execvp";
+  environ = own_env;
+  return sr;
+}
+
 inline void kill_pid(int64_t pid, int sig, bool own_pgroup) {
   if (pid <= 0) return;
   if (own_pgroup) killpg(static_cast<pid_t>(pid), sig);
@@ -1752,6 +1807,24 @@ inline SpawnResult spawn_detached(
   sr.err_fd = -1;
   sr.own_pgroup = h.hJob != nullptr;
   return sr;
+}
+
+// Proc.exec where there is no exec: start the command on this program's own
+// standard streams, owned by nothing here that would end it, then end this
+// process with 0 at once, as the C runtime's _execv does (its _P_OVERLAY), so
+// what this process held is freed rather than kept while the command runs.
+// Returns only when the command could not start.
+inline SpawnResult exec_replace(const std::vector<std::string>& argv,
+                                const EnvSpec* env) {
+  SpawnResult sr;
+  const Stdio io{Stream::Inherit, Stream::Inherit, Stream::Inherit};
+  _detail::SpawnHandles h = _detail::spawn_process(argv, nullptr, env, io);
+  if (!h.ok) { sr.err_no = h.err_no; sr.err_what = h.err_what; return sr; }
+  // The job has no kill-on-close limit: closing it leaves the command running.
+  _detail::close_handle(h.hProcess);
+  _detail::close_handle(h.hJob);
+  flush_own_output();
+  std::_Exit(0);
 }
 
 // `own_pgroup` is unused here (Windows already knows from the registry

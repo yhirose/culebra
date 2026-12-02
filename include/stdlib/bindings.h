@@ -2153,6 +2153,35 @@ inline culebra::proc::Stdio _culebra_proc_stdio(
   return io;
 }
 
+// The argv of one command (Proc.run / spawn / exec's `cmd`): a non-empty
+// Array of String, else TypeError / ValueError naming `ctx`. Does not consume
+// `cmd`.
+inline std::vector<std::string> _culebra_proc_argv(
+    int8_t cmd_tag, int64_t cmd_data, const char* ctx,
+    int64_t line, int64_t col) {
+  if (cmd_tag != TAG_ARRAY) {
+    throw culebra::CulebraError("TypeError",
+        culebra::format("{}: cmd must be Array", ctx), line, col);
+  }
+  auto* cmd = reinterpret_cast<JitArray*>(cmd_data);
+  std::vector<std::string> argv;
+  argv.reserve(cmd->size);
+  for (size_t i = 0; i < cmd->size; i++) {
+    const JitValue& e = cmd->items[i];
+    if (e.tag != TAG_STRING && e.tag != TAG_STRINGVIEW) {
+      throw culebra::CulebraError("TypeError",
+          culebra::format("{}: command elements must be String", ctx),
+          line, col);
+    }
+    argv.emplace_back(_culebra_str_view(e.tag, e.data));
+  }
+  if (argv.empty()) {
+    throw culebra::CulebraError("ValueError",
+        culebra::format("{}: empty command", ctx), line, col);
+  }
+  return argv;
+}
+
 // Shared core for both Proc.run JIT paths (positional trampoline + kwarg
 // adapter). `cmd` must be a TAG_ARRAY of TAG_STRING; cwd/env_over may be
 // null. A spawn failure (or `check` on a non-ok result) throws ProcessError;
@@ -2165,26 +2194,7 @@ inline JitValue _culebra_proc_run_impl(
     int64_t line, int64_t col,
     const std::vector<int>* inherit_fds = nullptr,
     const culebra::proc::Stdio& io = {}) {
-  if (cmd_tag != TAG_ARRAY) {
-    throw culebra::CulebraError("TypeError",
-        "Proc.run: cmd must be Array", line, col);
-  }
-  auto* cmd = reinterpret_cast<JitArray*>(cmd_data);
-  std::vector<std::string> argv;
-  argv.reserve(cmd->size);
-  for (size_t i = 0; i < cmd->size; i++) {
-    const JitValue& e = cmd->items[i];
-    if (e.tag != TAG_STRING && e.tag != TAG_STRINGVIEW) {
-      throw culebra::CulebraError("TypeError",
-          "Proc.run: command elements must be String", line, col);
-    }
-    argv.emplace_back(_culebra_str_view(e.tag, e.data));
-  }
-  if (argv.empty()) {
-    throw culebra::CulebraError("ValueError",
-        "Proc.run: empty command", line, col);
-  }
-
+  auto argv = _culebra_proc_argv(cmd_tag, cmd_data, "Proc.run", line, col);
   auto oc = culebra::proc::run_command(argv, cwd, env_over, input,
                                        timeout > 0 ? timeout : 0, inherit_fds,
                                        io);
@@ -4089,25 +4099,7 @@ inline JitValue _culebra_proc_spawn_build(
     const std::string& input, int64_t line, int64_t col,
     const std::vector<int>* inherit_fds = nullptr,
     const culebra::proc::Stdio& io = {}) {
-  if (cmd_tag != TAG_ARRAY) {
-    throw culebra::CulebraError("TypeError",
-        "Proc.spawn: cmd must be Array", line, col);
-  }
-  auto* cmd = reinterpret_cast<JitArray*>(cmd_data);
-  std::vector<std::string> argv;
-  argv.reserve(cmd->size);
-  for (size_t i = 0; i < cmd->size; i++) {
-    const JitValue& e = cmd->items[i];
-    if (e.tag != TAG_STRING && e.tag != TAG_STRINGVIEW) {
-      throw culebra::CulebraError("TypeError",
-          "Proc.spawn: command elements must be String", line, col);
-    }
-    argv.emplace_back(_culebra_str_view(e.tag, e.data));
-  }
-  if (argv.empty()) {
-    throw culebra::CulebraError("ValueError",
-        "Proc.spawn: empty command", line, col);
-  }
+  auto argv = _culebra_proc_argv(cmd_tag, cmd_data, "Proc.spawn", line, col);
   auto sr = culebra::proc::spawn_detached(argv, cwd, env_over, input,
                                           inherit_fds, io);
   if (!sr.spawned) {
@@ -8731,6 +8723,26 @@ inline JitValue _ns_proc_spawn(JitValue* a, int64_t n) {
   return _culebra_proc_spawn_build(a[0].tag, a[0].data, cwd, env, input,
                                    0, 0, fds.empty() ? nullptr : &fds, io);
 }
+// Proc.exec: this process becomes `cmd`, so it returns only by throwing. Under
+// a test runner's exit guard it throws ExitError instead, as Sys.exit does: the
+// command would replace the runner.
+inline JitValue _ns_proc_exec(JitValue* a, int64_t n) {
+  // slab: cmd, env, inherit_env
+  auto argv = _culebra_proc_argv(a[0].tag, a[0].data, "Proc.exec", 0, 0);
+  culebra::proc::EnvSpec spec;
+  _proc_adapt::env_slot(_proc_adapt::at(a, n, 1), spec.vars, 0, 0);
+  spec.inherit = _proc_adapt::inherit_env_slot(_proc_adapt::at(a, n, 2));
+  if (test_exit_guard()) {
+    throw culebra::CulebraError(
+        "ExitError", culebra::format("Proc.exec({}) called", argv[0]));
+  }
+  auto sr = culebra::proc::exec_replace(
+      argv, spec.is_default() ? nullptr : &spec);
+  throw culebra::CulebraError(
+      "ProcessError",
+      culebra::format("Proc.exec: {} failed: {}.", sr.err_what,
+                      std::system_category().message(sr.err_no)));
+}
 
 // JSON.stringify(v, indent=0, sort_keys=false, lines=false): the resolver
 // fills a full 4-slot slab (defaults for omitted params); a bare positional
@@ -11681,8 +11693,7 @@ inline const CanonSig* _canon_sig(const NsMethod* m) {
 // still derived from the canonical params by `_ns_meta` (the single source).
 inline bool _ns_method_uses_kwarg_slab(const NsMethod* m) {
   std::string_view ns(m->ns ? m->ns : ""), nm(m->name);
-  if (ns == "Proc")     return nm == "run" || nm == "all" || nm == "spawn" ||
-                                nm == "race";
+  if (ns == "Proc")     return true;  // env/share/inherit_env bind by name
   if (ns == "FS")       return nm == "remove" || nm == "copy" ||
                                nm == "chown" || nm == "watch";
   if (ns == "File")     return nm == "open" || nm == "with";
@@ -11933,6 +11944,7 @@ inline const NsMethod kNsRows_Proc[] = {
   {"Proc",   "all",   1, &_ns_proc_all},
   {"Proc",   "race",  1, &_ns_proc_race},
   {"Proc",   "spawn", 1, &_ns_proc_spawn},
+  {"Proc",   "exec",  1, &_ns_proc_exec},
 };
 #if defined(CULEBRA_HTTP_ENABLED)
 inline const NsMethod kNsRows_Http[] = {
