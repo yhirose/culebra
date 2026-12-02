@@ -947,17 +947,24 @@ mat.reflect_sky(strength: 1.0, masked: true)
 shot('masked')
 let (dry, wet) = halves(glancing + 2)
 println("masked, the alpha 0 half reflects none: {dry < 30 && wet > 200}")
-mat.reflect_sky(strength: 0.0)
+# and masks nothing: cut out by coverage, the alpha 0 half is dropped again,
+# the background's 20 through it
+mat.reflect_sky(strength: 0.0, masked: true).cutout(0.5)
 shot('off')
 println("strength 0 reflects none: {red(80, glancing) < 30}")
-let refused = try {
-  mat.reflect_sky(f0: 1.5)
+let (solid, through) = halves(100)
+mat.cutout(0.0)
+println("strength 0 masks nothing: {solid < 8 && through > 14 && through < 30}")
+let refused = |f| try {
+  f()
   'no'
 } catch e {
   e.kind
 }
-println("f0 past 1: {refused}")
+println("f0 past 1: {refused(|| mat.reflect_sky(f0: 1.5))}")
 let white = view.texture(Scene.Image.new(4, 4).fill(255, 255, 255), false, false)
+println("outside under 0: {refused(|| mat.detail(white, 1.0, 1.0, masked: true, outside: -1.0))}")
+mat.reflect_sky(strength: 0.0)
 mat.detail(white, 1.0, 1.0, strength: 1.0, masked: true, outside: 0.5)
 shot('outside')
 let (land, water) = halves(100)
@@ -2524,7 +2531,7 @@ echo "OK: point_mipmap keeps near texels sharp and averages far ones; point_cove
 run_pair pmaj "majority rounds the texel: true"
 run_pair dmaj "a detail texture's majority keeps near texels pure and averages far: true"
 run_pair rsky "steeply down keeps the colour, grazing takes the sky: true" "masked, the alpha 0 half reflects none: true" \
-  "strength 0 reflects none: true" "f0 past 1: ValueError" "the alpha 0 half takes the outside strength: true"
+  "strength 0 reflects none: true" "strength 0 masks nothing: true" "f0 past 1: ValueError" "outside under 0: ValueError" "the alpha 0 half takes the outside strength: true"
 run_pair cutrt "a kept cutout is opaque in a target: true"
 echo "OK: a cutout drawn into a render target covers its pixels whole"
 echo "OK: point_majority draws a lone magnified texel round, not square"

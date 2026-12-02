@@ -1265,6 +1265,8 @@ class Material : public std::enable_shared_from_this<Material> {
   // the texture's colour about grey 128; nil removes it.
   Material& detail(const Texture* t, double us, double vs, double strength, bool masked,
                    double outside) {
+    if (!(outside >= 0.0))
+      throw culebra::CulebraError("ValueError", "mat.detail: outside must be 0 or more", 0, 0);
     detail_tex = t ? t->shared_from_this() : nullptr;
     detail_uv = Vector4{(float)us, (float)vs, 0, 0};
     detail_strength = t ? (float)strength : 0.0f;
@@ -1280,7 +1282,7 @@ class Material : public std::enable_shared_from_this<Material> {
       throw culebra::CulebraError("ValueError", "mat.reflect_sky: f0 must be 0 to 1", 0, 0);
     if (!(strength >= 0.0))
       throw culebra::CulebraError("ValueError", "mat.reflect_sky: strength must be 0 or more", 0, 0);
-    sky_reflect_ = Vector3{(float)f0, (float)strength, masked ? 1.0f : 0.0f};
+    sky_reflect_ = Vector3{(float)f0, (float)strength, strength > 0.0 && masked ? 1.0f : 0.0f};
     return *this;
   }
   Material& pbr(double m, double r) { metallic = (float)m; roughness = (float)r; return *this; }

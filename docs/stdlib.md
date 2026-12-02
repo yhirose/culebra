@@ -6730,7 +6730,10 @@ seen steeply down keeps its colour and toward the horizon takes the sky's. Its
 plane is worked out from each pixel's neighbours, so a mesh needs no normals,
 and the sun is not in it. With `masked`, as under a `masked` detail texture,
 the texture's alpha is how much of it a pixel takes (a ground image's water)
-and no longer its coverage. It comes before the fog.
+and no longer its coverage; with `strength` 0 it is none and masks nothing.
+A lit surface already mirrors that sky by its `pbr`, and this adds to it. It
+comes before the fog.
+
 ```culebra
 # doctest: skip
 let ripples = view.texture(Scene.Image.new(64, 64).fill(128, 128, 128).noise(1, 4.0, 60))
