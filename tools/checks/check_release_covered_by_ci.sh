@@ -16,8 +16,9 @@
 # It says nothing about which branches of those scripts run — only that a push
 # runs them at all, which is exactly what was missing both times.
 #
-# What it deliberately does not cover: `gh release` calls, the `prepare` job and
-# the tag input are release-only by nature, and none is a `misc/` script. The
+# What it deliberately does not cover: whether a `gh release` call works (only
+# that an msys2 step finds gh, below), the `prepare` job and the tag input are
+# release-only by nature, and none is a `misc/` script. The
 # remaining hole is a build command spelled inline in a workflow rather than in
 # a script — release.yml's Windows cmake line is the live example. Moving one
 # into misc/ brings it under this check; that is the argument for doing so.
@@ -53,12 +54,12 @@ fi
 # must set it.
 no_gh_path=$(awk '
   function flush() {
-    if (step != "" && msys && body ~ /(^|[ \t;|&(])gh / && body !~ /MSYS2_PATH_TYPE: inherit/ && body !~ /shell: (pwsh|bash|cmd)/)
+    if (step != "" && (msys || body ~ /shell: msys2/) && body ~ /(^|[ \t;|&(])gh / && body !~ /MSYS2_PATH_TYPE: inherit/ && body !~ /shell: (pwsh|bash|cmd)/)
       print job ": " step
     step = ""; body = ""
   }
   /^  [A-Za-z0-9_-]+:[ \t]*$/ { flush(); job = $1; sub(/:$/, "", job); msys = 0; next }
-  /^        shell: msys2/ { msys = 1 }
+  step == "" && /^        shell: msys2/ { msys = 1 }
   /^      - / { flush(); step = $0; sub(/^      - /, "", step) }
   /^[ \t]*#/ { next }
   step != "" { body = body "\n" $0 }

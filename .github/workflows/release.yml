@@ -532,7 +532,7 @@ jobs:
       - name: Build, check and package
         id: slim
         run: |
-          assets=$(misc/release_slim.sh windows x64 "$TAG") || exit 1
+          assets=$(misc/release_slim.sh windows x64 "$TAG")
           echo "assets=$(echo $assets)" >> "$GITHUB_OUTPUT"
       - name: Upload
         env:
