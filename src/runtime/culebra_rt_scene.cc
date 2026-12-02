@@ -2344,6 +2344,9 @@ class View {
   double dt() const { return GetFrameTime(); }
   double width() const { return GetScreenWidth(); }
   double height() const { return GetScreenHeight(); }
+  // The window's drawable is one pixel a point; the OS shows each point as
+  // this many pixels each way on the display the window is on now.
+  double display_density() const { return culebra::os_window::display_pixel_density(); }
   int64_t fps() const { return GetFPS(); }
   double time() const { return GetTime(); }
 
@@ -3707,6 +3710,7 @@ const bool registered = [] {
       .method<&gfx::View::dt>("dt")
       .method<&gfx::View::width>("width")
       .method<&gfx::View::height>("height")
+      .method<&gfx::View::display_density>("display_density")
       .method<&gfx::View::fps>("fps")
       .method<&gfx::View::time>("time")
       .method<&gfx::View::fullscreen>("fullscreen", {"on"})

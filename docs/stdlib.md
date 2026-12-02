@@ -6468,7 +6468,8 @@ or pure 2D (`begin_2d()` → draws → `present()`).
 | `view.closing() -> Bool` | the close box was clicked, or `quit()` was called (loop until true) |
 | `view.quit()` | end the loop from the script: `closing()` is true from now on |
 | `view.dt() -> Float` | seconds since the previous frame |
-| `view.width()` / `view.height() -> Float` | window size |
+| `view.width()` / `view.height() -> Float` | window size, in points |
+| `view.display_density() -> Float` | how many of the display's pixels each way the OS shows a point as, on the display the window is on now (2 on a Retina panel, 1 where a point is a pixel; below) |
 | `view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)` | eye position, look-at target, up vector, vertical FOV |
 | `view.render_3d()` | render the scene graph, then open the frame for a 2D overlay |
 | `view.begin_2d()` | open a pure-2D frame (no 3D pass) |
@@ -6486,6 +6487,17 @@ or pure 2D (`begin_2d()` → draws → `present()`).
 The 3D targets follow the window: once a resize or a fullscreen toggle has been
 noticed (at the `present()` after it), frames render at the new resolution
 rather than being stretched from the old.
+
+Sizes and positions (the window's, the 2D layer's and the mouse's) are in
+points, and the window draws one pixel a point: `render_3d`'s targets, a
+`screenshot` and a `sprite` of a `render_target` all count the same pixels as
+`width()` and `height()`. On a high-density display the OS then shows each
+point as `display_density()` × `display_density()` of the display's pixels, so
+a window `view.height()` points tall covers `view.height() * display_density()`
+of the screen's rows: a program that sizes its own frame by the screen's rows
+multiplies by it. The display is asked on every call, so a window moved to
+another display reads the new one's; the move changes no size in points, so
+`resized()` does not report it.
 
 ### Scene graph
 

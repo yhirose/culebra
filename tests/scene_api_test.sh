@@ -114,7 +114,7 @@ view.present()
 let r1 = view.resized()   # the edge is per frame; a Bool either way
 view.set_clipboard("scene")
 let clip = view.clipboard()
-println("window {view.width()}x{view.height()} fps>=0 {view.fps() >= 0} time>0 {view.time() > 0.0} resized {r1 == true || r1 == false} clipboard '{clip}'")
+println("window {view.width()}x{view.height()} density>=1 {view.display_density() >= 1.0} fps>=0 {view.fps() >= 0} time>0 {view.time() > 0.0} resized {r1 == true || r1 == false} clipboard '{clip}'")
 
 # --- the 2D layer: a font, shapes, sprites, a clip, paths ---
 let ttf = Sys.argv[0]
@@ -2561,7 +2561,7 @@ expect "keys false false false false false"
 expect "joy 0.0 false 0 0 true '' ''"
 expect "closing false -> true"
 expect "screenshot true"
-expect "window 320.0x240.0 fps>=0 true time>0 true resized true clipboard 'scene'"
+expect "window 320.0x240.0 density>=1 true fps>=0 true time>0 true resized true clipboard 'scene'"
 expect "fullscreen-was true"
 expect "mouse true dx true wheel 0.0 false false false"
 expect "resized frame drew: true"

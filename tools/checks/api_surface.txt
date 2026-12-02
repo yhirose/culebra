@@ -610,6 +610,7 @@ view.quit()
 view.dt() -> Float
 view.width()
 view.height() -> Float
+view.display_density() -> Float
 view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)
 view.render_3d()
 view.begin_2d()

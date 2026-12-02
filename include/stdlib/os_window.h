@@ -40,6 +40,16 @@ inline void set_fullscreen(bool on, SDL_Window* w = the()) {
   SDL_SyncWindow(w);
 }
 
+// The pixel density of the display the window is on now (2 on a Retina panel),
+// read off its current mode rather than the window: a window that did not ask
+// for high pixel density has a drawable of one pixel a point, and the OS
+// scales it up by this much. 1 when there is no window or SDL cannot tell.
+inline float display_pixel_density(SDL_Window* w = the()) {
+  if (w == nullptr) return 1.0f;
+  const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(w));
+  return mode != nullptr && mode->pixel_density > 0.0f ? mode->pixel_density : 1.0f;
+}
+
 // raylib's SDL backend starts text input on every window it opens, which
 // routes a held key through the platform's compose/IME (macOS's press-and-hold
 // accent picker, a CJK candidate window). A binding that only polls keys turns
