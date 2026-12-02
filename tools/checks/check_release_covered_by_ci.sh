@@ -46,4 +46,29 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
+# The `gh release` calls are release-only, so nothing else runs them. Under an
+# msys2 shell gh is found only with MSYS2_PATH_TYPE: inherit (windows-x64's
+# "Package and upload" says why); v0.9.0's windows-x64-slim built for 20
+# minutes and then could not upload. Every step that runs gh in an msys2 job
+# must set it.
+no_gh_path=$(awk '
+  function flush() {
+    if (step != "" && msys && body ~ /(^|[ \t;|&(])gh / && body !~ /MSYS2_PATH_TYPE: inherit/ && body !~ /shell: (pwsh|bash|cmd)/)
+      print job ": " step
+    step = ""; body = ""
+  }
+  /^  [A-Za-z0-9_-]+:[ \t]*$/ { flush(); job = $1; sub(/:$/, "", job); msys = 0; next }
+  /^        shell: msys2/ { msys = 1 }
+  /^      - / { flush(); step = $0; sub(/^      - /, "", step) }
+  /^[ \t]*#/ { next }
+  step != "" { body = body "\n" $0 }
+  END { flush() }
+' "$rel")
+
+if [ -n "$no_gh_path" ]; then
+  echo "release.yml runs gh in an msys2 step without MSYS2_PATH_TYPE: inherit:" >&2
+  echo "$no_gh_path" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 echo "release-covered-by-ci OK ($(scripts_in "$rel" | wc -l | tr -d ' ') scripts)"
