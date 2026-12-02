@@ -731,8 +731,10 @@ struct Lowering {
 
   // Maximal stretches of the ops below holding two or more operators. A Move
   // or Take inside carries an input's value to another slot, so a read of the
-  // copy is a read of the input. Generator chunks are left alone: their slots
-  // live in the suspended frame, not in allocas the pipeline promotes.
+  // copy is a read of the input. A typed op (AddF …) fits without counting:
+  // it has no tag test for a copy to fold. Generator chunks are left alone:
+  // their slots live in the suspended frame, not in allocas the pipeline
+  // promotes.
   static std::vector<ArithRun> arith_runs(
       const Chunk& c, const std::map<int32_t, llvm::BasicBlock*>& leaders) {
     auto is_operator = [](Op op) {
@@ -740,7 +742,7 @@ struct Lowering {
              op == Op::Mod || op == Op::Neg;
     };
     auto fits = [&](const Insn& in) {
-      if (is_operator(in.op)) return true;
+      if (is_operator(in.op) || untyped_arith(in.op) != in.op) return true;
       switch (in.op) {
         case Op::Move:
         case Op::MoveRetain:
@@ -1743,11 +1745,7 @@ struct Lowering {
         case Op::Mul:
         case Op::Div:
         case Op::Mod: {
-          const char* op = in.op == Op::Add   ? "+"
-                           : in.op == Op::Sub ? "-"
-                           : in.op == Op::Mul ? "*"
-                           : in.op == Op::Div ? "/"
-                                              : "%";
+          const char* op = arith_symbol(in.op);
           // d=1 (a compound step) picks the in-place `_borrow` twin — the
           // executor's dispatch above and emit_arith_step share the choice.
           auto r = j.emit_arith_step(load_slot(in.b), load_slot(in.c), op,
@@ -1755,6 +1753,35 @@ struct Lowering {
           b.CreateStore(r, slots[in.a]);
           break;
         }
+        // Operands the slot analysis proved both Float or both Long: the
+        // generic op's numeric arm and nothing around it.
+        case Op::AddF:
+        case Op::SubF:
+        case Op::MulF:
+        case Op::DivF:
+        case Op::ModF:
+        case Op::AddL:
+        case Op::SubL:
+        case Op::MulL:
+        case Op::DivL:
+        case Op::ModL: {
+          const char ope = arith_symbol(untyped_arith(in.op))[0];
+          auto l = load_slot(in.b), r = load_slot(in.c);
+          b.CreateStore(
+              float_arith_op(in.op)
+                  ? j.emit_float_arith(ope, j.extract_double(l),
+                                       j.extract_double(r))
+                  : j.emit_long_arith(ope, j.extract_data(l),
+                                      j.extract_data(r)),
+              slots[in.a]);
+          break;
+        }
+        case Op::NegF:
+          b.CreateStore(j.emit_float_neg(load_slot(in.b)), slots[in.a]);
+          break;
+        case Op::NegL:
+          b.CreateStore(j.emit_long_neg(load_slot(in.b)), slots[in.a]);
+          break;
         case Op::Pow: {
           // emit_arith_step's "**" arm, in-place when d=1.
           auto r = j.emit_arith_step(load_slot(in.b), load_slot(in.c), "**",

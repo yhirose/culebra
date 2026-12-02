@@ -558,7 +558,7 @@ enum class Op : uint8_t {
   ValueUnbox,  // regs[a .. a+c) = the c fields of the instance regs[b], its
                // slots in declaration order: the flat layout of the
                // declaration a DeclMatch just vouched for. Each is a scalar,
-               // so no refcount moves.
+               // so no refcount moves; value_unbox_tags[d] says which.
   ValueStore,  // regs[a] = what the field holds after the store (+1): the run
                // regs[b .. b+s.n) written to regs[s.recv].prop_sites[c] as an
                // instance of the class of regs[s.box], the field's instance
@@ -788,7 +788,10 @@ enum class Op : uint8_t {
                  // stop here. With a debug session attached the instruction
                  // hands it this frame; with none (a plain `--debug` run) a
                  // forced one drops into the same minimal break the JIT's
-                 // `debugger` compiles to.
+                 // `debugger` compiles to. A session reads and writes the
+                 // frame's registers here (evaluate, setVariable), so its
+                 // kOpEffects row reads every slot and leaves any kind in
+                 // each.
   Halt,
   MoveRetain,    // regs[a] = regs[b]; retain it. A borrowed copy with a +1
                  // of its own (store_into's not-owned arm): the only way a
@@ -810,7 +813,46 @@ enum class Op : uint8_t {
                  // On resume regs[b] = Bool, true when the generator is being
                  // closed: the compiler follows it with the frame's exit
                  // (Compiler::emit_gen_suspend)
+
+  // Arithmetic whose operands the slot analysis proved both Float (…F) or
+  // both Long (…L): the generic op's own numeric arm, with no tag test or
+  // dispatch around it. Never emitted, only retagged (rc_plan_for_chunk);
+  // same operands, and the one error the arm can raise, a zero divisor, at
+  // the same position.
+  AddF, SubF, MulF, DivF, ModF, NegF,
+  AddL, SubL, MulL, DivL, ModL, NegL,
 };
+
+// Whether a typed op is one of the Float ones.
+constexpr bool float_arith_op(Op op) {
+  switch (op) {
+    case Op::AddF: case Op::SubF: case Op::MulF: case Op::DivF:
+    case Op::ModF: case Op::NegF: return true;
+    default: return false;
+  }
+}
+
+// The generic op a typed one runs the numeric arm of.
+constexpr Op untyped_arith(Op op) {
+  switch (op) {
+    case Op::AddF: case Op::AddL: return Op::Add;
+    case Op::SubF: case Op::SubL: return Op::Sub;
+    case Op::MulF: case Op::MulL: return Op::Mul;
+    case Op::DivF: case Op::DivL: return Op::Div;
+    case Op::ModF: case Op::ModL: return Op::Mod;
+    case Op::NegF: case Op::NegL: return Op::Neg;
+    default: return op;
+  }
+}
+
+// The operator a binary arithmetic op spells in source, Add..Mod.
+constexpr const char* arith_symbol(Op op) {
+  return op == Op::Add   ? "+"
+         : op == Op::Sub ? "-"
+         : op == Op::Mul ? "*"
+         : op == Op::Div ? "/"
+                         : "%";
+}
 
 struct Insn {
   Op op;
@@ -842,8 +884,8 @@ enum class OpFlow : uint8_t {
   Suspend,  // leaves the function; a resume continues at the next
 };
 
-// What the op leaves in its destination, for the refcount elision's forward
-// half: whether a slot may hold a refcounted value.
+// What the op leaves in its destination, for the forward half of the slot
+// analysis: which kinds of value a slot may hold (rc_detail::Kind).
 enum class OpOut : uint8_t {
   Clobber,    // any slot may hold anything
   None,       // no register is written
@@ -852,7 +894,10 @@ enum class OpOut : uint8_t {
   Const,      // a: consts[b]
   Copy,       // a: what b holds
   Take,       // a: what b holds, b left nil
-  Arith,      // a: a number when b and c are not refcounted
+  Arith,      // a: by b's and c's kinds (rc_detail::arith_kinds)
+  Negate,     // a: by b's kinds
+  Float,      // a: a Float
+  Long,       // a: a Long
   Call,       // a: the result; the argument run left nil
   Any,        // a: anything (+1); no other register moves
   Field,      // a: a field read; a scalar of tag d when d names one
@@ -898,7 +943,7 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::Move,             OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA | kDestOnly},
     {Op::Take,             OpFlow::Fall,    OpOut::Take,      kReadsB, kWritesA},
     {Op::Release,          OpFlow::Fall,    OpOut::Scalar,    kReadsA, kWritesA},
-    {Op::Neg,              OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA | kDestOnly},
+    {Op::Neg,              OpFlow::Fall,    OpOut::Negate,    kReadsB, kWritesA | kDestOnly},
     {Op::Not,              OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
     {Op::Add,              OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
     {Op::Sub,              OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
@@ -1049,15 +1094,27 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::OwnedExit,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
     {Op::ReplCell,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ReplBind,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::DbgStmt,          OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::DbgStmt,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::Halt,             OpFlow::Exit,    OpOut::None,      kReadsNone, 0},
     {Op::MoveRetain,       OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA},
     {Op::ReleaseMany,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::GenStart,         OpFlow::Suspend, OpOut::Clobber,   kReadsAll, 0},
     {Op::Yield,            OpFlow::Suspend, OpOut::Clobber,   kReadsAll, 0},
+    {Op::AddF,             OpFlow::Fall,    OpOut::Float,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::SubF,             OpFlow::Fall,    OpOut::Float,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::MulF,             OpFlow::Fall,    OpOut::Float,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::DivF,             OpFlow::Fall,    OpOut::Float,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::ModF,             OpFlow::Fall,    OpOut::Float,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::NegF,             OpFlow::Fall,    OpOut::Float,     kReadsB, kWritesA | kDestOnly},
+    {Op::AddL,             OpFlow::Fall,    OpOut::Long,      kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::SubL,             OpFlow::Fall,    OpOut::Long,      kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::MulL,             OpFlow::Fall,    OpOut::Long,      kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::DivL,             OpFlow::Fall,    OpOut::Long,      kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::ModL,             OpFlow::Fall,    OpOut::Long,      kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::NegL,             OpFlow::Fall,    OpOut::Long,      kReadsB, kWritesA | kDestOnly},
 };
 
-static_assert(std::size(kOpEffects) == static_cast<size_t>(Op::Yield) + 1,
+static_assert(std::size(kOpEffects) == static_cast<size_t>(Op::NegL) + 1,
               "one kOpEffects row per op");
 static_assert(
     [] {
@@ -2946,6 +3003,11 @@ struct Chunk {
     std::vector<const char*> keys;
   };
   std::vector<ValueBoxSpec> value_box_specs;
+  // One entry per Op::ValueUnbox site (its d): the tag each field of the
+  // run holds, in the run's order — the declaration's flat layout admits
+  // one scalar type per field (FnAnalysis::FlatLayout::types), and the
+  // DeclMatch before the unbox vouched for the declaration.
+  std::vector<std::vector<int8_t>> value_unbox_tags;
   // One entry per Op::ValueStore site: the receiver's register, the one
   // holding the field's instance the statement began with (whose class and
   // layout the stored one has), the run's length, and the member's
@@ -4058,15 +4120,18 @@ struct Unsupported {
 // a Long the runtime call is a no-op — but the executor still fetches and
 // dispatches the instruction, and that is most of what a hot loop runs.
 //
-// This is the analysis half: a forward dataflow over the chunk with a
-// two-point lattice (NonRc < Unknown), answering whether the slot a Release
-// names, or a MoveRetain copies from, can hold a refcounted value there. The
-// answer is keyed by pc and applied to the finished chunk (apply_rc_elision;
-// compile_unit says why that is a deletion pass and not a second emission).
+// This is the analysis half: a forward dataflow over the chunk that knows,
+// per slot, which kinds of value it may hold (rc_detail::Kind), answering
+// whether the slot a Release names, or a MoveRetain copies from, can hold a
+// refcounted value there — and, from the same state, whether an arithmetic
+// operator's operands are both Float or both Long, which retags it to the
+// typed op (AddF, AddL …). The answer is keyed by pc and applied to the
+// finished chunk (apply_rc_elision; compile_unit says why that is a deletion
+// pass and not a second emission).
 //
 // Safety is in the conservative rows, not the coverage. Every op has a
 // kOpEffects row, and one whose write set was not read off Exec's switch is
-// a Clobber row: it sets EVERY slot to Unknown, so it costs precision and
+// a Clobber row: it lets EVERY slot hold anything, so it costs precision and
 // never correctness. Only rows read off that switch say anything narrower.
 //
 // What it does NOT cover: an edge. The default protects against an unknown
@@ -4092,7 +4157,8 @@ struct RcPlan {
   std::vector<std::vector<Coalesce>> coalesce;
   // Per chunk, the instructions whose op changes: a `MoveRetain` whose
   // retain does nothing into a `Move`, or one followed by its source's
-  // `Release` (which `dead` carries) into a `Take`.
+  // `Release` (which `dead` carries) into a `Take`; an arithmetic operator
+  // over two Floats or two Longs into its typed op.
   std::vector<std::vector<std::pair<uint32_t, Op>>> retag;
 
   bool any() const {
@@ -4111,10 +4177,9 @@ struct RcPlan {
 
 namespace rc_detail {
 
-// One bit per slot, `Unknown` set. The lattice is two points, so the state is
-// a bitmap and the join is `|=` — which keeps a big chunk's state in cache
-// (the worst chunk measured is 8898 instructions over 261 slots: 290 KB of
-// words against 2.3 MB of bytes) and makes ClobberAll a word-wise fill.
+// One bit per slot: the liveness walk keeps one such bitmap per pc, the
+// forward walk one per Kind (below). The join is `|=` and ClobberAll a
+// word-wise fill.
 using RcWords = std::vector<uint64_t>;
 inline size_t rc_words_for(size_t slots) { return (slots + 63) / 64; }
 inline bool rc_unknown(const RcWords& w, size_t base, size_t slot) {
@@ -4124,6 +4189,88 @@ inline void rc_set(RcWords& w, size_t base, size_t slot, bool unknown) {
   uint64_t bit = uint64_t{1} << (slot % 64);
   if (unknown) w[base + slot / 64] |= bit;
   else w[base + slot / 64] &= ~bit;
+}
+
+// The forward walk's state: the kinds of value a slot may hold. Each kind is
+// a two-point lattice of its own, a bitmap plane laid out as above, so the
+// state at a pc is kKinds planes of `words` and the join is still `|=`.
+// Refcounting asks the kRc plane; typing an operator asks whether a slot's
+// set is one kind.
+enum Kind : uint8_t { kNil, kBool, kLong, kFloat, kOther, kRc, kKinds };
+using Kinds = uint8_t;
+constexpr Kinds kind_bit(Kind k) { return static_cast<Kinds>(1u << k); }
+inline constexpr Kinds kAllKinds = (1u << kKinds) - 1;
+inline constexpr Kinds kNonRc = kAllKinds & ~kind_bit(kRc);
+inline constexpr Kinds kNumber = kind_bit(kLong) | kind_bit(kFloat);
+
+// A String is not refcounted (_is_refcounted_value_tag), so it is kOther.
+constexpr Kinds kind_of_tag(int8_t t) {
+  switch (t) {
+    case TAG_NIL: return kind_bit(kNil);
+    case TAG_BOOL: return kind_bit(kBool);
+    case TAG_LONG: return kind_bit(kLong);
+    case TAG_FLOAT: return kind_bit(kFloat);
+    default:
+      return _is_refcounted_value_tag(t) ? kind_bit(kRc) : kind_bit(kOther);
+  }
+}
+inline Kinds kinds_of_tags(CulebraTagSet tags) {
+  Kinds k = 0;
+  for (int8_t t = 0; t < 16; ++t)
+    if (_culebra_tag_set_has(tags, t)) k |= kind_of_tag(t);
+  return k;
+}
+
+inline Kinds kinds_at(const RcWords& w, size_t base, size_t words,
+                      size_t slot) {
+  Kinds k = 0;
+  for (size_t p = 0; p < kKinds; ++p)
+    if (rc_unknown(w, base + p * words, slot))
+      k |= static_cast<Kinds>(1u << p);
+  return k;
+}
+inline void set_kinds(RcWords& w, size_t base, size_t words, size_t slot,
+                      Kinds k) {
+  for (size_t p = 0; p < kKinds; ++p)
+    rc_set(w, base + p * words, slot, (k >> p) & 1);
+}
+
+// What an arithmetic operator leaves, by its operands' kinds. A refcounted
+// operand reaches `__op__` or a Tensor's arm, which may return anything.
+// Operands neither of which is refcounted give a value that is not either
+// (a number or a String) or throw; two numbers give a Long only from two
+// Longs (Long arithmetic wraps, and Long / Long is a Long) and a Float
+// wherever a Float is one of them.
+constexpr Kinds arith_kinds(Kinds l, Kinds r) {
+  if ((l | r) & kind_bit(kRc)) return kAllKinds;
+  if ((l | r) & ~kNumber) return kNonRc;
+  Kinds out = 0;
+  if (l & r & kind_bit(kLong)) out |= kind_bit(kLong);
+  if (((l & kind_bit(kFloat)) && r) || ((r & kind_bit(kFloat)) && l))
+    out |= kind_bit(kFloat);
+  return out;
+}
+constexpr Kinds negate_kinds(Kinds v) {
+  if (v & kind_bit(kRc)) return kAllKinds;
+  return v & ~kNumber ? kNonRc : v;
+}
+
+// The typed op an arithmetic operator becomes over operands proven both
+// Float or both Long; the operator itself otherwise. Mixed Long and Float
+// stays generic: its arm converts, which the typed ops do not.
+constexpr Op typed_arith(Op op, Kinds l, Kinds r) {
+  const bool both_float = l == kind_bit(kFloat) && r == kind_bit(kFloat);
+  const bool both_long = l == kind_bit(kLong) && r == kind_bit(kLong);
+  if (!both_float && !both_long) return op;
+  switch (op) {
+    case Op::Add: return both_float ? Op::AddF : Op::AddL;
+    case Op::Sub: return both_float ? Op::SubF : Op::SubL;
+    case Op::Mul: return both_float ? Op::MulF : Op::MulL;
+    case Op::Div: return both_float ? Op::DivF : Op::DivL;
+    case Op::Mod: return both_float ? Op::ModF : Op::ModL;
+    case Op::Neg: return both_float ? Op::NegF : Op::NegL;
+    default: return op;
+  }
 }
 
 // Where control goes from an instruction: its kOpEffects flow, which
@@ -4156,27 +4303,20 @@ inline void mark_jump_targets(const Chunk& c, std::vector<char>& out) {
   }
 }
 
-// Whether a value of one of these tags can be refcounted.
-inline bool rc_tags(CulebraTagSet tags) {
-  for (int8_t t = 0; t < 16; ++t)
-    if (_culebra_tag_set_has(tags, t) && _is_refcounted_value_tag(t))
-      return true;
-  return false;
-}
-
 // The transfer function: what one instruction does to the slot state, by its
 // kOpEffects row. An op not read off Exec's switch is a Clobber row, so the
 // safety argument above has no second door.
 inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
                      size_t slots) {
-  auto set = [&](int32_t s, bool unknown) {
-    if (s >= 0 && static_cast<size_t>(s) < slots)
-      rc_set(out, 0, static_cast<size_t>(s), unknown);
+  const size_t words = rc_words_for(slots);
+  auto ok = [&](int32_t s) { return s >= 0 && static_cast<size_t>(s) < slots; };
+  auto set = [&](int32_t s, Kinds k) {
+    if (ok(s)) set_kinds(out, 0, words, static_cast<size_t>(s), k);
   };
-  auto unknown = [&](int32_t s) {
-    return !(s >= 0 && static_cast<size_t>(s) < slots) ||
-           rc_unknown(out, 0, static_cast<size_t>(s));
+  auto get = [&](int32_t s) {
+    return ok(s) ? kinds_at(out, 0, words, static_cast<size_t>(s)) : kAllKinds;
   };
+  constexpr Kinds nil_kind = kind_bit(kNil);
   switch (op_effect(in.op).out) {
     case OpOut::Clobber:
       std::fill(out.begin(), out.end(), ~uint64_t{0});
@@ -4184,33 +4324,42 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
     case OpOut::None: break;
     // A Bool, Long or Float whatever the inputs were — or nil, which Release
     // leaves behind (it is destructive by contract).
-    case OpOut::Scalar: set(in.a, false); break;
-    // A flat layout's fields are Long, Float or Bool.
-    case OpOut::ScalarRun:
-      for (int32_t k = 0; k < in.c; ++k) set(in.a + k, false);
+    case OpOut::Scalar: set(in.a, kNonRc); break;
+    // A flat layout's fields, each of the one scalar type its declaration
+    // admits.
+    case OpOut::ScalarRun: {
+      const auto* tags = static_cast<size_t>(in.d) < c.value_unbox_tags.size()
+                             ? &c.value_unbox_tags[static_cast<size_t>(in.d)]
+                             : nullptr;
+      for (int32_t k = 0; k < in.c; ++k) {
+        const int8_t t = tags && static_cast<size_t>(k) < tags->size()
+                             ? (*tags)[static_cast<size_t>(k)]
+                             : 0;
+        set(in.a + k, t ? kind_of_tag(t) : kNonRc);
+      }
       break;
+    }
     case OpOut::Const:
-      set(in.a, _is_refcounted_value_tag(
-                    static_cast<int8_t>(c.consts[in.b].tag)));
+      set(in.a, kind_of_tag(static_cast<int8_t>(c.consts[in.b].tag)));
       break;
-    // A MoveRetain's retain changes a refcount, not a slot's class.
-    case OpOut::Copy: set(in.a, unknown(in.b)); break;
+    // A MoveRetain's retain changes a refcount, not what the slot holds.
+    case OpOut::Copy: set(in.a, get(in.b)); break;
     case OpOut::Take:
-      set(in.a, unknown(in.b));
-      set(in.b, false);  // left nil
+      set(in.a, get(in.b));
+      set(in.b, nil_kind);
       break;
-    // Arithmetic whose operands are both never refcounted either produces a
-    // number or throws: the `__op__` dispatch and the in-place Tensor arm
-    // each need a refcounted receiver to reach.
-    case OpOut::Arith: set(in.a, unknown(in.b) || unknown(in.c)); break;
+    case OpOut::Arith: set(in.a, arith_kinds(get(in.b), get(in.c))); break;
+    case OpOut::Negate: set(in.a, negate_kinds(get(in.b))); break;
+    case OpOut::Float: set(in.a, kind_bit(kFloat)); break;
+    case OpOut::Long: set(in.a, kind_bit(kLong)); break;
     // A call writes the caller's frame in exactly two places, and the
     // second one is the interesting half: the argument run is left NIL,
     // because the callee took each argument's `+1` (Exec's `Call`, and the
     // `Drain` run_resolved's fast path carries for the same reason — both
     // arms, and the throw path of each, nil the same run). The result is
-    // whatever the callee returned, so it is the one slot that goes
-    // Unknown. Nothing else in this frame moves: a callee runs on its own
-    // registers, so what it does is not this frame's business.
+    // whatever the callee returned. Nothing else in this frame moves: a
+    // callee runs on its own registers, so what it does is not this frame's
+    // business.
     //
     // Order matters where the destination aliases an argument slot: the
     // drain happens as the call returns and the result is stored after it,
@@ -4218,37 +4367,37 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
     // at `c`, ahead of the `d` arguments.
     case OpOut::Call: {
       const int32_t last = in.c + in.d - (in.op == Op::Call ? 1 : 0);
-      for (int32_t r = in.c; r <= last; ++r) set(r, false);  // nil
-      set(in.a, true);
+      for (int32_t r = in.c; r <= last; ++r) set(r, nil_kind);
+      set(in.a, kAllKinds);
       break;
     }
     // A getter, a setter or a dunder runs on a frame of its own, so what an
     // op reads or stores through an object moves no register but its own.
-    case OpOut::Any: set(in.a, true); break;
+    case OpOut::Any: set(in.a, kAllKinds); break;
     // A field the compiler typed (Compiler::declared_read_tag) is read as a
     // scalar of that tag, or the read throws.
     case OpOut::Field:
-      set(in.a, in.d == 0 ||
-                    _is_refcounted_value_tag(static_cast<int8_t>(in.d)));
+      set(in.a, in.d == 0 ? kAllKinds
+                          : kind_of_tag(static_cast<int8_t>(in.d)));
       break;
     // Past a check that passed, the slot holds what the check admits: an
     // exact annotation's tags, or the tags an entry check settled.
     case OpOut::Checked: {
       const auto* t = c.type_sites[static_cast<size_t>(in.b)];
-      if (t->exact && !rc_tags(t->tags)) set(in.a, false);
+      if (t->exact) set(in.a, get(in.a) & kinds_of_tags(t->tags));
       break;
     }
     case OpOut::Settled:
-      if (!rc_tags(static_cast<CulebraTagSet>(in.b))) set(in.a, false);
+      set(in.a, get(in.a) & kinds_of_tags(static_cast<CulebraTagSet>(in.b)));
       break;
     // A cell pointer rides its slot as a Long. CellNew reads the slot's old
     // pointer to release it (its row reads a), which is what keeps the nil
     // a Release leaves in a slot that once held a cell.
     case OpOut::Cell:
-      set(in.a, false);
-      set(in.b, false);
+      set(in.a, kind_bit(kLong));
+      set(in.b, nil_kind);
       break;
-    case OpOut::Consume: set(in.b, false); break;
+    case OpOut::Consume: set(in.b, nil_kind); break;
   }
 }
 
@@ -4318,7 +4467,7 @@ inline bool coalesce_dest_is_a(Op op) {
 // Scratch the chunk walk reuses across chunks, so a program of 147 chunks
 // does not make 700 allocations to say the same thing.
 struct RcScratch {
-  RcWords in;                  // per-pc entry state, `words` per instruction
+  RcWords in;                  // per-pc entry state, kKinds planes per pc
   RcWords out;                 // the instruction being transferred
   std::vector<char> reached;   // per pc, not per slot: bottom is "no state"
   std::vector<char> queued;
@@ -4337,16 +4486,18 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
   std::vector<char> dead(n, 0);
   if (n == 0 || slots == 0) return dead;
   const size_t words = rc_words_for(slots);
+  // The forward state at one pc: kKinds planes of `words`.
+  const size_t stride = words * kKinds;
 
-  s.in.assign(n * words, 0);
-  s.out.assign(words, 0);
+  s.in.assign(n * stride, 0);
+  s.out.assign(stride, 0);
   s.reached.assign(n, 0);
   s.queued.assign(n, 0);
   s.work.clear();
 
   auto seed = [&](size_t pc) {
     if (pc >= n) return;
-    std::fill_n(s.in.begin() + static_cast<ptrdiff_t>(pc * words), words,
+    std::fill_n(s.in.begin() + static_cast<ptrdiff_t>(pc * stride), stride,
                 ~uint64_t{0});
     s.reached[pc] = 1;
     if (!s.queued[pc]) { s.queued[pc] = 1; s.work.push_back(pc); }
@@ -4359,12 +4510,14 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
   // cleanup's slot range directly (Exec::unwind), not through instructions
   // this could remove.
   seed(0);
-  std::fill_n(s.in.begin(), words, 0);
+  std::fill_n(s.in.begin(), stride, 0);
+  std::fill_n(s.in.begin() + static_cast<ptrdiff_t>(kNil * words), words,
+              ~uint64_t{0});
   for (int32_t sl : {c.self_slot, c.fn_slot})
     if (sl >= 0 && static_cast<size_t>(sl) < slots)
-      rc_set(s.in, 0, static_cast<size_t>(sl), true);
+      set_kinds(s.in, 0, words, static_cast<size_t>(sl), kAllKinds);
   for (int32_t sl = 0; sl < c.arity && static_cast<size_t>(sl) < slots; ++sl)
-    rc_set(s.in, 0, static_cast<size_t>(sl), true);
+    set_kinds(s.in, 0, words, static_cast<size_t>(sl), kAllKinds);
   for (const auto& cu : c.cleanups)
     if (cu.handler != Chunk::kNoHandler) seed(cu.handler);
 
@@ -4372,8 +4525,8 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     if (pc >= n) return;
     bool changed = !s.reached[pc];
     s.reached[pc] = 1;
-    for (size_t w = 0; w < words; ++w) {
-      uint64_t& cur = s.in[pc * words + w];
+    for (size_t w = 0; w < stride; ++w) {
+      uint64_t& cur = s.in[pc * stride + w];
       uint64_t next = cur | s.out[w];
       if (next != cur) { cur = next; changed = true; }
     }
@@ -4385,7 +4538,7 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     s.work.pop_back();
     s.queued[pc] = 0;
     const Insn& insn = c.code[pc];
-    std::copy_n(s.in.begin() + static_cast<ptrdiff_t>(pc * words), words,
+    std::copy_n(s.in.begin() + static_cast<ptrdiff_t>(pc * stride), stride,
                 s.out.begin());
     rc_apply(c, insn, s.out, slots);
     auto sc = rc_successors(insn);
@@ -4394,13 +4547,26 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
       // A tag test's taken edge knows the tag: the gate in front of a type
       // check (emit_type_check_gate) jumps past it with what the check
       // would have admitted.
-      if (insn.op == Op::JumpIfTag &&
-          !_is_refcounted_value_tag(static_cast<int8_t>(insn.c)) &&
-          insn.a >= 0 && static_cast<size_t>(insn.a) < slots)
-        rc_set(s.out, 0, static_cast<size_t>(insn.a), false);
+      if (insn.op == Op::JumpIfTag && insn.a >= 0 &&
+          static_cast<size_t>(insn.a) < slots) {
+        const auto a = static_cast<size_t>(insn.a);
+        set_kinds(s.out, 0, words, a,
+                  kinds_at(s.out, 0, words, a) &
+                      kind_of_tag(static_cast<int8_t>(insn.c)));
+      }
       join_into(static_cast<size_t>(sc.target));
     }
   }
+
+  // What the forward walk settled, per pc.
+  auto kinds = [&](size_t pc, int32_t slot) {
+    return slot >= 0 && static_cast<size_t>(slot) < slots
+               ? kinds_at(s.in, pc * stride, words, static_cast<size_t>(slot))
+               : kAllKinds;
+  };
+  auto non_rc = [&](size_t pc, int32_t slot) {
+    return s.reached[pc] && !(kinds(pc, slot) & kind_bit(kRc));
+  };
 
   // Second walk, backward: which slots are live OUT of each instruction.
   //
@@ -4498,6 +4664,17 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     int32_t w = rc_single_write(insn);
     if (w >= 0 && static_cast<size_t>(w) < slots)
       rc_set(s.lout, 0, static_cast<size_t>(w), false);
+    // A Release of a value that is not refcounted does nothing, whether the
+    // slot holds the nil an earlier Release left or the value before it, so
+    // it reads nothing: an earlier Release's nil is not kept alive by it.
+    // Counting it as a read made each statement's Release of a slot the next
+    // statement reuses wait a round for the next one's to go, one statement
+    // per round. Taking an earlier Release away leaves another value that is
+    // not refcounted in the slot, which keeps every slot's rc answer.
+    if (insn.op == Op::Release && non_rc(pc, insn.a)) {
+      for (uint32_t pr : preds[pc]) live_join(pr, s.lout);
+      continue;
+    }
     rc_reads(
         c, insn,
         [&](int32_t r) {
@@ -4510,10 +4687,6 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
 
   // The decisions. An unreached instruction is kept: it costs nothing to run
   // and the state there says nothing.
-  auto non_rc = [&](size_t pc, int32_t slot) {
-    return s.reached[pc] && slot >= 0 && static_cast<size_t>(slot) < slots &&
-           !rc_unknown(s.in, pc * words, static_cast<size_t>(slot));
-  };
   for (size_t pc = 0; pc < n; ++pc) {
     const Insn& insn = c.code[pc];
     if (insn.op == Op::Release) {
@@ -4524,6 +4697,14 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     } else if (insn.op == Op::MoveRetain && non_rc(pc, insn.b)) {
       // The retain does nothing to a value that cannot be refcounted.
       out_retag.push_back({static_cast<uint32_t>(pc), Op::Move});
+    } else if (s.reached[pc]) {
+      // An operator over two Floats or two Longs runs its numeric arm alone.
+      const bool unary = insn.op == Op::Neg;
+      const Kinds l = kinds(pc, insn.b);
+      const Op typed =
+          typed_arith(insn.op, l, unary ? l : kinds(pc, insn.c));
+      if (typed != insn.op)
+        out_retag.push_back({static_cast<uint32_t>(pc), typed});
     }
   }
 
@@ -4539,7 +4720,11 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
   // RELEASES a stale value out of it either: the producer overwrote X
   // without releasing it, so whatever was there was already dead by the
   // compiler's own reckoning (a live value there would have leaked in the
-  // original code, before any of this).
+  // original code, before any of this). A later Release of X the forward
+  // walk saw releasing the Take's nil is no read in the liveness pass, so it
+  // stays and meets that old value: it is not refcounted, since the compiler
+  // moves a value without owning it only when it is not refcounted
+  // (`store_into`), and an owned one overwritten unreleased is that leak.
   //
   // A jump landing on the Take would reach it without the producer having
   // run, and then the move is the whole point of the instruction — so a
@@ -4667,6 +4852,18 @@ inline bool owned_registers(Op op) {
     case Op::Mul:
     case Op::Div:
     case Op::Mod:
+    case Op::AddF:
+    case Op::SubF:
+    case Op::MulF:
+    case Op::DivF:
+    case Op::ModF:
+    case Op::NegF:
+    case Op::AddL:
+    case Op::SubL:
+    case Op::MulL:
+    case Op::DivL:
+    case Op::ModL:
+    case Op::NegL:
     case Op::Safepoint:
     case Op::RecEnter:
     case Op::RecLeave:
@@ -5046,13 +5243,13 @@ class Compiler {
   // instruction emitted — so the second program would not be the first minus
   // the plan, and the mapping between them would be silently wrong.
   //
-  // Run to a fixpoint: deleting a Release removes a write of nil, which is
-  // itself what made some other slot's state Unknown, so a round can uncover
-  // the next one. Each round is a sweep over the finished chunks rather than
+  // Run to a fixpoint: a rewrite changes what the walks see (a deleted
+  // instruction's read is gone, a typed operator's result has one kind), so
+  // a round can uncover the next one. Each round is a sweep over the finished chunks rather than
   // another compile — which is the whole reason this is a deletion pass and
   // not a second emission — and it terminates because every round deletes an
-  // instruction or turns a MoveRetain into a Move, and nothing makes a new
-  // MoveRetain.
+  // instruction, turns a MoveRetain into a Move or an operator into a typed
+  // one, and nothing makes a new MoveRetain or operator.
   //
   // The postcondition is total rather than a comparison of two compiles: the
   // analysis over what SHIPPED must find nothing left to drop. That says the
@@ -13511,8 +13708,14 @@ class Compiler {
       r.run.slot = alloc_run_slots(
           *r.recv_node, value_class_of(*r.run.unboxed_class)->name,
           *r.run.unboxed);
+      std::vector<int8_t> tags;
+      for (size_t ix = 0; ix < r.run.unboxed->size(); ++ix)
+        tags.push_back(static_cast<int8_t>(
+            scalar_field_tag(flat_field_type(*r.run.unboxed_class, ix))));
       emit(Op::ValueUnbox, r.run.slot, r.box,
-           static_cast<int32_t>(r.run.unboxed->size()));
+           static_cast<int32_t>(r.run.unboxed->size()),
+           static_cast<int32_t>(chunk_.value_unbox_tags.size()));
+      chunk_.value_unbox_tags.push_back(std::move(tags));
     }
     [[maybe_unused]] const size_t fast_from = chunk_.code.size();
     {
@@ -14433,7 +14636,11 @@ class Compiler {
     if (!fields) return 0;
     auto it = fields->find(field);
     if (it == fields->end()) return 0;
-    switch (static_cast<culebra::FieldType>(it->second)) {
+    return scalar_field_tag(static_cast<culebra::FieldType>(it->second));
+  }
+  // The one tag a field declared `t` holds, 0 when its type admits more.
+  static int32_t scalar_field_tag(culebra::FieldType t) {
+    switch (t) {
       case culebra::FieldType::Float: return TAG_FLOAT;
       case culebra::FieldType::Long: return TAG_LONG;
       case culebra::FieldType::Bool: return TAG_BOOL;
@@ -16845,8 +17052,12 @@ inline const char* op_name(Op op) {
       "BArity",    "LazyNsReg", "FnHandle",  "OwnedMark", "OwnedExit",
       "ReplCell",  "ReplBind",  "DbgStmt",
       "Halt",      "MoveRetain", "ReleaseMany",
-      "GenStart",  "Yield"};
-  static_assert(std::size(kNames) == static_cast<size_t>(Op::Yield) + 1);
+      "GenStart",  "Yield",
+      "AddF",      "SubF",      "MulF",       "DivF",         "ModF",
+      "NegF",
+      "AddL",      "SubL",      "MulL",       "DivL",         "ModL",
+      "NegL"};
+  static_assert(std::size(kNames) == static_cast<size_t>(Op::NegL) + 1);
   return kNames[static_cast<size_t>(op)];
 }
 
@@ -17927,6 +18138,44 @@ struct Exec {
       return (l.tag == TAG_LONG || l.tag == TAG_FLOAT) &&
              (r.tag == TAG_LONG || r.tag == TAG_FLOAT);
     };
+    // Add … Mod's numeric arms, which the typed ops (AddL …, AddF …) run
+    // without asking the tags: two Longs wrap, and MIN / -1 wraps too
+    // (language.md: "Overflow wraps") instead of trapping in hardware; two
+    // numbers go through doubles. `zero` raises a zero divisor's error at
+    // the instruction's position.
+    auto long_neg = [](int64_t v) {
+      return JitValue{TAG_LONG,
+                      static_cast<int64_t>(0 - static_cast<uint64_t>(v))};
+    };
+    auto long_arith = [](Op op, int64_t l, int64_t r,
+                         auto&& zero) -> JitValue {
+      auto lu = static_cast<uint64_t>(l), ru = static_cast<uint64_t>(r);
+      switch (op) {
+        case Op::Add: return {TAG_LONG, static_cast<int64_t>(lu + ru)};
+        case Op::Sub: return {TAG_LONG, static_cast<int64_t>(lu - ru)};
+        case Op::Mul: return {TAG_LONG, static_cast<int64_t>(lu * ru)};
+        case Op::Div:
+        case Op::Mod:
+          if (r == 0) zero();
+          if (r == -1 && l == INT64_MIN)
+            return {TAG_LONG, op == Op::Div ? INT64_MIN : 0};
+          return {TAG_LONG, op == Op::Div ? l / r : l % r};
+        default: __builtin_unreachable();
+      }
+    };
+    auto float_arith = [from_double](Op op, double l, double r,
+                                     auto&& zero) -> JitValue {
+      switch (op) {
+        case Op::Add: return from_double(l + r);
+        case Op::Sub: return from_double(l - r);
+        case Op::Mul: return from_double(l * r);
+        case Op::Div:
+        case Op::Mod:
+          if (r == 0.0) zero();
+          return from_double(op == Op::Div ? l / r : std::fmod(l, r));
+        default: __builtin_unreachable();
+      }
+    };
     // Comparison's fast arm: the pairs a promotion answers exactly, asked
     // through the runtime's own predicate so the JIT's arm cannot drift.
     auto promotion_exact = [](const JitValue& l, const JitValue& r) {
@@ -17997,8 +18246,10 @@ struct Exec {
         &&L_LazyNsReg, &&L_FnHandle, &&L_OwnedMark, &&L_OwnedExit,
         &&L_ReplCell, &&L_ReplBind, &&L_DbgStmt, &&L_Halt, &&L_MoveRetain,
         &&L_ReleaseMany, &&L_GenStart, &&L_Yield,
+        &&L_AddF, &&L_SubF, &&L_MulF, &&L_DivF, &&L_ModF, &&L_NegF,
+        &&L_AddL, &&L_SubL, &&L_MulL, &&L_DivL, &&L_ModL, &&L_NegL,
     };
-    static_assert(std::size(kLabels) == static_cast<size_t>(Op::Yield) + 1);
+    static_assert(std::size(kLabels) == static_cast<size_t>(Op::NegL) + 1);
     // The wasm safepoint rides the dispatch, which is the only place a
     // deferred collect runs (rt_gc.h kDeferToSafepoint). Between
     // instructions every live value of every frame sits in a register
@@ -18049,6 +18300,25 @@ struct Exec {
       auto [line, col] = chunk_pos_at(c, at);
       return culebra_runtime_to_bool_borrow(static_cast<int8_t>(v.tag),
                                             v.data, line, col);
+    };
+    // Takes the pc, not `ip`: GCC pins `ip` to a register, whose address a
+    // capturing lambda cannot take.
+    auto div_zero = [&](size_t at) {
+      auto [line, col] = chunk_pos_at(c, at);
+      culebra_runtime_div_zero(line, col);
+    };
+    // A typed operator's arm, the generic one's numeric arm alone: each
+    // label passes its op as a constant, so no switch is left to run.
+    auto long_step = [&](Op op, const Insn& in, size_t at) {
+      regs[in.a] = long_arith(op, regs[in.b].data, regs[in.c].data,
+                              [&] { div_zero(at); });
+    };
+    // The payloads as the doubles they are, like the lowering's bitcast: a
+    // typed op asks no tag, here or there.
+    auto float_step = [&](Op op, const Insn& in, size_t at) {
+      regs[in.a] = float_arith(op, _culebra_float_to_double(regs[in.b].data),
+                               _culebra_float_to_double(regs[in.c].data),
+                               [&] { div_zero(at); });
     };
     ip = f->ip;
     VM_NEXT();
@@ -18112,14 +18382,38 @@ struct Exec {
           break;
         } while (0);
         VM_NEXT();
+      L_AddL: long_step(Op::Add, *ip, VM_PC); ++ip; VM_NEXT();
+      L_SubL: long_step(Op::Sub, *ip, VM_PC); ++ip; VM_NEXT();
+      L_MulL: long_step(Op::Mul, *ip, VM_PC); ++ip; VM_NEXT();
+      L_DivL: long_step(Op::Div, *ip, VM_PC); ++ip; VM_NEXT();
+      L_ModL: long_step(Op::Mod, *ip, VM_PC); ++ip; VM_NEXT();
+      L_AddF: float_step(Op::Add, *ip, VM_PC); ++ip; VM_NEXT();
+      L_SubF: float_step(Op::Sub, *ip, VM_PC); ++ip; VM_NEXT();
+      L_MulF: float_step(Op::Mul, *ip, VM_PC); ++ip; VM_NEXT();
+      L_DivF: float_step(Op::Div, *ip, VM_PC); ++ip; VM_NEXT();
+      L_ModF: float_step(Op::Mod, *ip, VM_PC); ++ip; VM_NEXT();
+      L_NegL:
+        do {
+          [[maybe_unused]] const Insn& in = *ip;
+          regs[in.a] = long_neg(regs[in.b].data);
+          ++ip;
+          break;
+        } while (0);
+        VM_NEXT();
+      L_NegF:
+        do {
+          [[maybe_unused]] const Insn& in = *ip;
+          regs[in.a] = from_double(-_culebra_float_to_double(regs[in.b].data));
+          ++ip;
+          break;
+        } while (0);
+        VM_NEXT();
       L_Neg:
         do {
           [[maybe_unused]] const Insn& in = *ip;
           const JitValue& v = regs[in.b];
           if (v.tag == TAG_LONG) {
-            regs[in.a] = JitValue{
-                TAG_LONG, static_cast<int64_t>(
-                              0 - static_cast<uint64_t>(v.data))};
+            regs[in.a] = long_neg(v.data);
           } else {
             auto [line, col] = chunk_pos_at(c, VM_PC);
             regs[in.a] = culebra_runtime_num_neg_borrow(
@@ -18147,50 +18441,12 @@ struct Exec {
           const JitValue& l = regs[in.b];
           const JitValue& r = regs[in.c];
           JitValue out;
+          const size_t at = VM_PC;
+          auto zero = [&] { div_zero(at); };
           if (both_long(l, r)) {
-            auto lu = static_cast<uint64_t>(l.data);
-            auto ru = static_cast<uint64_t>(r.data);
-            switch (in.op) {
-              case Op::Add: out = {TAG_LONG, static_cast<int64_t>(lu + ru)}; break;
-              case Op::Sub: out = {TAG_LONG, static_cast<int64_t>(lu - ru)}; break;
-              case Op::Mul: out = {TAG_LONG, static_cast<int64_t>(lu * ru)}; break;
-              case Op::Div:
-              case Op::Mod: {
-                if (r.data == 0) {
-                  auto [line, col] = chunk_pos_at(c, VM_PC);
-                  culebra_runtime_div_zero(line, col);
-                }
-                // MIN / -1 wraps like the rest of Long arithmetic
-                // (language.md: "Overflow wraps") instead of trapping in
-                // hardware -- the one quotient sdiv cannot produce.
-                if (r.data == -1 && l.data == INT64_MIN) {
-                  out = {TAG_LONG, in.op == Op::Div ? INT64_MIN : 0};
-                  break;
-                }
-                out = {TAG_LONG, in.op == Op::Div ? l.data / r.data
-                                                  : l.data % r.data};
-                break;
-              }
-              default: __builtin_unreachable();
-            }
+            out = long_arith(in.op, l.data, r.data, zero);
           } else if (both_num(l, r)) {
-            double ld = as_double(l), rd = as_double(r);
-            switch (in.op) {
-              case Op::Add: out = from_double(ld + rd); break;
-              case Op::Sub: out = from_double(ld - rd); break;
-              case Op::Mul: out = from_double(ld * rd); break;
-              case Op::Div:
-              case Op::Mod: {
-                if (rd == 0.0) {
-                  auto [line, col] = chunk_pos_at(c, VM_PC);
-                  culebra_runtime_div_zero(line, col);
-                }
-                out = from_double(in.op == Op::Div ? ld / rd
-                                                   : std::fmod(ld, rd));
-                break;
-              }
-              default: __builtin_unreachable();
-            }
+            out = float_arith(in.op, as_double(l), as_double(r), zero);
           } else {
             // d=1 (a compound step) picks the in-place twin: a Tensor lhs
             // mutates its buffer and returns itself (+1), the interp's

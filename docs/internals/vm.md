@@ -545,14 +545,18 @@ assume was live). Both analyses fail safe: an op or a branch neither one models 
 region to keep its bookkeeping rather than getting elided, so a missed
 case costs performance, never correctness.
 
-**Refcount elision** (`plan_rc_elision`) is a forward dataflow per chunk,
-two-point lattice (`NonRc < Unknown`), deciding whether the slot a
-`Release` names, or a `MoveRetain` copies from, can hold a refcounted
-value there. A `LoadConst`
-of a non-refcounted constant, arithmetic on two non-refcounted operands,
-and similar — all read off the executor's own switch — lower the state to
-`NonRc`; anything unmodeled (a container op, a property write, …) raises
-every slot to `Unknown`. What each op does is one row of `kOpEffects`,
+**Refcount elision** (`plan_rc_elision`) is a forward dataflow per chunk
+over the kinds of value each slot may hold: a set of six (`Nil`, `Bool`,
+`Long`, `Float`, another value that is not refcounted, such as a String,
+and a refcounted one), each kind a bitmap plane of its own so the join
+stays a word-wise OR. It decides whether the slot a `Release` names, or a
+`MoveRetain` copies from, can hold a refcounted value there (`NonRc` below
+means it cannot). A `LoadConst` gives its constant's kind, and arithmetic
+gives what its operands' kinds allow: two Longs a Long, a Float and a
+number a Float, two values that are not refcounted another such value, a
+refcounted operand anything (its `__op__` runs). All of it is read off the
+executor's own switch; anything unmodeled (a container op, …) makes every
+slot anything. What each op does is one row of `kOpEffects`,
 beside the `Op` enum and checked against its order at compile time, so no
 op is without one: where control goes, what it leaves in its destination,
 which registers it reads, and three facts other passes ask (its result can
@@ -584,14 +588,30 @@ property read, a field store or a version's guard moves only its own
 destination; a field the compiler typed (`PropVal`'s `d`) is read as a
 scalar. The state also narrows where a check has passed: past a
 `ChkTypeAt` or `ChkArg` against an exact annotation
-(`TypeAnnotation::exact`) none of whose tags is refcounted, on the taken
-edge of the
-`JumpIfTag` gate in front of it, and past an `ArgTag`, the slot is
-`NonRc`. At the entry only the parameters, the receiver and the function's
-own slot are `Unknown`; every other slot starts nil in both lanes. A
-statement over field runs (§5.3.6) thereby leaves its first version with
-no refcount instruction at all when it computes with runs and Float
-parameters (`tests/resolve_shape_test.sh`).
+(`TypeAnnotation::exact`) the slot holds only the annotation's kinds, on
+the taken edge of the `JumpIfTag` gate in front of it the tag's kind, and
+past an `ArgTag` its tag set's kinds. At the entry only the parameters,
+the receiver and the function's own slot may hold anything; every other
+slot starts nil in both lanes. A statement over field runs (§5.3.6)
+thereby leaves its first version with no refcount instruction at all when
+it computes with runs and Float parameters (`tests/resolve_shape_test.sh`).
+
+**Typed arithmetic.** The same state says where an arithmetic operator's
+operands are both Float or both Long: a typed parameter past its check, a
+literal, a field of a flat `@value` run (`ValueUnbox`'s `d` names each
+field's tag in `Chunk::value_unbox_tags`, which the declaration's flat
+layout admits), or an earlier typed result. Such an operator is retagged
+to its typed op (`AddF` … `NegF`, `AddL` … `NegL`), which runs the generic
+op's numeric arm and nothing around it: the executor skips the tag tests,
+and the lowering emits the arm where the generic op emits a dispatch of
+about seven blocks. Each lane has that arm once (`long_arith` and
+`float_arith` in `Exec::dispatch`, `emit_long_arith` and
+`emit_float_arith` in the JIT), shared with the generic op, so the
+results, Long's wrapping and a zero divisor's error, at its position, are
+the generic op's own (`tests/test_typed_arith.cul`). A Long with a Float
+stays generic, since its arm converts. In a statement over field runs this
+is the arithmetic of the first version: in a rigid-body step it took the
+function the JIT compiles at start-up from 4692 blocks to 3394.
 
 Dropping a `MoveRetain`'s retain, which leaves a plain `Move`, needs only
 the forward pass; dropping a
@@ -604,7 +624,12 @@ reads as a live iterator (`ForSlot`, §5.5). The liveness pass pins
 exactly the slots where that matters (a cursor's whole 12-slot run, a
 scope's defer mark, a handler's caught slot) live everywhere; an
 ordinary slot owes the throw path nothing, since releasing a
-non-refcounted value there is already a no-op.
+non-refcounted value there is already a no-op. For the same reason a
+`Release` of a slot the forward pass proved `NonRc` reads nothing in the
+liveness pass: it does nothing to whatever value is there, nil or not, so
+it does not keep an earlier `Release`'s nil alive. Counted as a read, the
+`Release` of a slot each statement reuses waited for the next statement's
+to go, and the fixpoint took one round per statement.
 
 **Owned-stack elision** (`owned_plan_for_chunk`) targets `OwnedMark`/
 `OwnedExit` pairs (§5.5, `memory.md` §"owned stack"): a nested scope's
@@ -687,6 +712,7 @@ of almost every scope.
 |---|---|---|
 | values | `LoadConst` `Move` `MoveRetain` `Take` `Release` `ReleaseMany` `ValueBox` `PropPeek` `DeclMatch` `ValueUnbox` `ValueStore` | §5.2; `ReleaseMany` is the fused release ladder the shape pass emits (§5.2.1); `ValueBox` reboxes an unboxed `@value` run (§5.3.4); the other four are a field's value read and written as a run (§5.3.6) |
 | arithmetic, bitwise, comparison | `Neg` `Not` `Add` … `Pow` `MatMul` `BitAnd` … `Shr` `BitNot` `Eq` … `Ge` `JumpIfSame` | each is one runtime dispatch, with the arithmetic and comparison ops deciding both-Long and both-numeric inline first (`Neg` its Long and Float arms); `d=1` on an arithmetic op marks a compound assignment's in-place Tensor step |
+| typed arithmetic | `AddF` `SubF` `MulF` `DivF` `ModF` `NegF` `AddL` `SubL` `MulL` `DivL` `ModL` `NegL` | never emitted: §5.2.1's analysis retags `Add` … `Neg` over two Floats or two Longs; the generic op's numeric arm alone |
 | containers | `ArrayNew/Append/Push/Extend/Resize` `TupleNew/Push` `ObjectNew/NewShaped/Set/SetAny/Merge` `SlotInit` `RangeNew` `ChkLong` `ChkNum` | the container absorbs the element's `+1`; `SlotInit` is `ObjectSet` by slot index for a literal whose Shape was pre-built (§5.3.5) |
 | access | `Index` `IndexWr` `IndexCo` `IndexSet` `PropSet` `PropWr` `PropCo` `PropVal` `PropRaw` `HasProp` `UfcsTakes` `NsWrChk` `NilChk` | read / write / coalescing-write forms of subscript and property access; `PropVal` is a plain property read that may invoke a getter |
 | calls | `Call` `CallM` `CallKw` `CallRecv` `Ret` `RecEnter` `RecLeave` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | the JitFn ABI; `ArgTag` records the tag a parameter's entry check just settled (§5.4); `CallM` resolves a method (user or built-in) on its receiver; `RecEnter` counts the frame against the recursion limit after the parameters are bound |
@@ -2352,7 +2378,8 @@ tag is lost at that merge, so the next operator tests again. The
 lowering takes such stretches whole instead. `Lowering::arith_runs`
 finds two or more operators in one block, with copies, releases and
 number constants allowed between them (a call or a property read ends
-the stretch), and the lowering emits each stretch twice behind one guard
+the stretch; a typed op, §5.2.1, sits in one without counting, as it has
+no tests to fold), and the lowering emits each stretch twice behind one guard
 on its inputs, the slots it reads as operands before writing them: the
 code as it would be anyway, and the same code again where every input
 holds a Float. The two copies are the same per-instruction emission, so

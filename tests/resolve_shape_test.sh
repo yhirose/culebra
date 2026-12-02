@@ -466,6 +466,18 @@ if [[ "$got" != 0 ]]; then
   echo "FAIL [the guarded version moves no refcount]: $got moves" >&2
   fail=1
 fi
+# ... and its arithmetic is typed: every operand is a Float of a run or the
+# parameter, so no operator is left to ask the tags.
+got=$("$BIN" --vm-dump "$tmp" 2>&1 | awk '
+  / ValueUnbox / { on = 1; next }
+  on && / (Add|Sub|Mul|Div|Mod|Neg) / { generic++ }
+  on && / (Add|Sub|Mul|Div|Mod|Neg)F / { typed++ }
+  on && / Jump / { on = 0 }
+  END { print generic + 0, typed + 0 }')
+if [[ "$got" != "0 "* || "$got" == *" 0" ]]; then
+  echo "FAIL [the guarded version types its arithmetic]: generic, typed = $got" >&2
+  fail=1
+fi
 
 # The class of a field the function never names is found all the same.
 check "a field's class needs no name in the function" \

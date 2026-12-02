@@ -3203,6 +3203,10 @@ struct JIT {
   llvm::Value* extract_data(llvm::Value* v) {
     return builder_.CreateExtractValue(v, {1}, "data");
   }
+  // A Float's payload as the double it is.
+  llvm::Value* extract_double(llvm::Value* v) {
+    return builder_.CreateBitCast(extract_data(v), builder_.getDoubleTy());
+  }
 
 
   // value_to_bool: returns i1. Bool is the monomorphic hot case (comparisons,
@@ -4052,34 +4056,44 @@ struct JIT {
     }
     return emit_binop_dispatch(
         lhs, rhs, rt_name,
-        [&](llvm::Value* ld, llvm::Value* rd) -> llvm::Value* {
-          switch (ope) {
-            case '+': return make_long(builder_.CreateAdd(ld, rd, "add"));
-            case '-': return make_long(builder_.CreateSub(ld, rd, "sub"));
-            case '*': return make_long(builder_.CreateMul(ld, rd, "mul"));
-            case '/':
-              emit_div_zero_guard(rd, "div");
-              return make_long(emit_wrapping_sdiv(ld, rd, /*rem=*/false));
-            case '%':
-              emit_div_zero_guard(rd, "mod");
-              return make_long(emit_wrapping_sdiv(ld, rd, /*rem=*/true));
-          }
-          return nullptr;
+        [&](llvm::Value* ld, llvm::Value* rd) {
+          return emit_long_arith(ope, ld, rd);
         },
-        [&](llvm::Value* lD, llvm::Value* rD) -> llvm::Value* {
-          switch (ope) {
-            case '+': return make_float(builder_.CreateFAdd(lD, rD, "fadd"));
-            case '-': return make_float(builder_.CreateFSub(lD, rD, "fsub"));
-            case '*': return make_float(builder_.CreateFMul(lD, rD, "fmul"));
-            case '/':
-              emit_div_zero_guard(rD, "fdiv");
-              return make_float(builder_.CreateFDiv(lD, rD, "fdiv"));
-            case '%':
-              emit_div_zero_guard(rD, "fmod");
-              return make_float(builder_.CreateFRem(lD, rD, "fmod"));
-          }
-          return nullptr;
+        [&](llvm::Value* lD, llvm::Value* rD) {
+          return emit_float_arith(ope, lD, rD);
         });
+  }
+
+  // The numeric arms of `+ - * / %`: two Longs' payloads, and two doubles.
+  // emit_arith_step's dispatch picks one by the tags; a typed op (AddL …,
+  // AddF …) is one alone (Lowering).
+  llvm::Value* emit_long_arith(char ope, llvm::Value* ld, llvm::Value* rd) {
+    switch (ope) {
+      case '+': return make_long(builder_.CreateAdd(ld, rd, "add"));
+      case '-': return make_long(builder_.CreateSub(ld, rd, "sub"));
+      case '*': return make_long(builder_.CreateMul(ld, rd, "mul"));
+      case '/':
+        emit_div_zero_guard(rd, "div");
+        return make_long(emit_wrapping_sdiv(ld, rd, /*rem=*/false));
+      case '%':
+        emit_div_zero_guard(rd, "mod");
+        return make_long(emit_wrapping_sdiv(ld, rd, /*rem=*/true));
+    }
+    return nullptr;
+  }
+  llvm::Value* emit_float_arith(char ope, llvm::Value* lD, llvm::Value* rD) {
+    switch (ope) {
+      case '+': return make_float(builder_.CreateFAdd(lD, rD, "fadd"));
+      case '-': return make_float(builder_.CreateFSub(lD, rD, "fsub"));
+      case '*': return make_float(builder_.CreateFMul(lD, rD, "fmul"));
+      case '/':
+        emit_div_zero_guard(rD, "fdiv");
+        return make_float(builder_.CreateFDiv(lD, rD, "fdiv"));
+      case '%':
+        emit_div_zero_guard(rD, "fmod");
+        return make_float(builder_.CreateFRem(lD, rD, "fmod"));
+    }
+    return nullptr;
   }
 
   // `to_float(x)`: the two numeric tags inline (a Float passes through, a
@@ -4359,15 +4373,13 @@ struct JIT {
 
     OwnedPhi merge(this, "neg.r");
     builder_.SetInsertPoint(intBB);
-    merge.add_incoming(make_long(builder_.CreateNeg(extract_data(v), "neg")));
+    merge.add_incoming(emit_long_neg(v));
     builder_.CreateBr(mergeBB);
 
     // A known Float tag folds this arm to a bare `fneg` (the comparison and
     // binop Float arms' precedent); the helper below stays for the rest.
     builder_.SetInsertPoint(floatBB);
-    merge.add_incoming(make_float(builder_.CreateFNeg(
-        builder_.CreateBitCast(extract_data(v), builder_.getDoubleTy()),
-        "fneg")));
+    merge.add_incoming(emit_float_neg(v));
     builder_.CreateBr(mergeBB);
 
     builder_.SetInsertPoint(slowBB);
@@ -4386,6 +4398,14 @@ struct JIT {
 
     builder_.SetInsertPoint(mergeBB);
     return merge.finish(mergeBB).consume();
+  }
+
+  // emit_neg_step's two numeric arms, which NegL and NegF are alone.
+  llvm::Value* emit_long_neg(llvm::Value* v) {
+    return make_long(builder_.CreateNeg(extract_data(v), "neg"));
+  }
+  llvm::Value* emit_float_neg(llvm::Value* v) {
+    return make_float(builder_.CreateFNeg(extract_double(v), "fneg"));
   }
 
   // `~v` — bitwise complement, Long-only (else the typed TypeError). One

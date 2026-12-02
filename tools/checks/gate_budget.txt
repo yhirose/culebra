@@ -289,7 +289,11 @@
 # name and the release hook is `__drop__`: a `drop` is never run for the
 # object, the hook runs once, `x.drop()` reaches it only where there is no
 # `drop` of the receiver's own; 0.05 s under --vm, 0.70 s under --jit).
-tests.cul 390
+# 391 since test_typed_arith.cul (an operator over two Floats or two Longs
+# runs the generic operator's numeric arm alone, with its results, wrapping
+# and zero-divisor errors at the same place; 0.03 s under --vm, 0.35 s under
+# --jit).
+tests.cul 391
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an

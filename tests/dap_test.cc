@@ -460,6 +460,39 @@ static void scenario_code_run_for_debugger() {
   disconnect_and_wait();
 }
 
+// Scenario 7: a variable set to a value of another type at a stop. The
+// statement after it computes with the new value as the program would have:
+// the compile proves nothing past a stop about what a slot holds (x + y,
+// two Longs as written, would otherwise run as Long arithmetic).
+static void scenario_set_variable_type() {
+  std::string path = write_program(
+      "culebra_dap_set_type.cul",
+      "let mut x = 10\nlet y = 20\nlet total = x + y\nIO.inspect(total)\n");
+  spawn_adapter();
+
+  send("{\"type\":\"request\",\"command\":\"initialize\"}");
+  read_until("\"event\":\"initialized\"");
+  send("{\"type\":\"request\",\"command\":\"launch\",\"arguments\":{"
+       "\"program\":" + S(path) + ",\"stopOnEntry\":false}}");
+  send("{\"type\":\"request\",\"command\":\"setBreakpoints\","
+       "\"arguments\":{\"source\":{\"path\":" + S(path) +
+       "},\"breakpoints\":[{\"line\":3}]}}");
+  send("{\"type\":\"request\",\"command\":\"configurationDone\"}");
+  read_until("\"event\":\"stopped\"");
+
+  send("{\"type\":\"request\",\"command\":\"setVariable\","
+       "\"arguments\":{\"variablesReference\":1,\"name\":\"x\","
+       "\"value\":\"1.5\"}}");
+  read_until("\"command\":\"setVariable\"");
+  must_contain("\"value\":\"1.5\"");
+
+  send("{\"type\":\"request\",\"command\":\"continue\","
+       "\"arguments\":{\"threadId\":1}}");
+  read_until("\"event\":\"terminated\"");
+  must_contain("21.5");
+  disconnect_and_wait();
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::fprintf(stderr, "usage: dap_test <culebra>\n");
@@ -473,6 +506,7 @@ int main(int argc, char** argv) {
   scenario_collapsed_bodies();
   scenario_generator_frame();
   scenario_code_run_for_debugger();
+  scenario_set_variable_type();
   std::printf("dap_test OK (%s)\n", g_engine);
   return 0;
 }

@@ -509,13 +509,17 @@ bookkeepingを保持させる側に回る — ので、見落としはパフォ�
 損にしかならず、正しさを損なうことはない。
 
 **参照カウントの削除**（`plan_rc_elision`）はchunkごとの前方データフロー
-で、2点束（`NonRc < Unknown`）を使い、`Release`が指すslot、あるいは
-`MoveRetain`がコピー元にするslotが、そこで参照カウント型を持ちうるかを
-判定する。非参照カウントの
-定数を積む`LoadConst`、非参照カウントのオペランド同士の算術、といった
-（すべてexecutor自身のswitchから読み取った）ものは状態を`NonRc`へ
-落とし、モデル化していないもの（コンテナ操作、プロパティ書き込み、…）は
-すべてのslotを`Unknown`へ引き上げる。各opが何をするかは`kOpEffects`の
+で、各slotが持ちうる値の種類を追う。種類は6つ（`Nil`、`Bool`、`Long`、
+`Float`、Stringのように参照カウントされないほかの値、参照カウントされる
+値）の集合で、種類ごとに1枚のビットマップの平面を持つので、合流は語ごとの
+ORのままである。これで、`Release`が指すslot、あるいは`MoveRetain`が
+コピー元にするslotが、そこで参照カウント型を持ちうるかを判定する（以下の
+`NonRc`は持ちえないことを指す）。`LoadConst`はその定数の種類を与え、算術は
+被演算子の種類が許すものを与える: Long同士ならLong、Floatと数ならFloat、
+参照カウントされない値同士なら同じくそうでない値、参照カウントされる
+被演算子があれば何でも（その`__op__`が走る）。すべてexecutor自身の
+switchから読み取ったもので、モデル化していないもの（コンテナ操作、…）は
+すべてのslotを何でもありにする。各opが何をするかは`kOpEffects`の
 1行で、`Op`のenumの隣に置き、その順序とコンパイル時に照合するので、行の
 ないopはない: 制御がどこへ行くか、書き込み先に何を残すか、どのレジスタを
 読むか、そしてほかのpassが問う3つの事実（結果を別の先へ書かせてよい、
@@ -544,13 +548,29 @@ getter、setter、dunderも自分のフレームで走るので、プロパテ�
 フィールドへの格納、版のガードが動かすのは自分の書き込み先だけである。
 コンパイラが型を付けたフィールド（`PropVal`の`d`）はスカラーとして読む。
 検査を通った場所では状態が絞られる: exactな注釈（`TypeAnnotation::exact`）
-で、そのタグのどれも参照カウント型でないものに対する`ChkTypeAt`や
-`ChkArg`の後、その手前にある`JumpIfTag`のゲートが飛んだ辺、そして
-`ArgTag`の後では、slotは`NonRc`である。入口で`Unknown`なのは引数、
-レシーバ、関数自身のslotだけで、ほかのslotはどちらのレーンでもnilで
-始まる。これにより、フィールドのrunに対する文（§5.3.6）は、runとFloatの
-引数で計算するとき、最初の版にrefcountの命令を1つも残さない
+に対する`ChkTypeAt`や`ChkArg`の後ではslotは注釈の種類だけを持ち、
+その手前にある`JumpIfTag`のゲートが飛んだ辺ではそのタグの種類を、
+`ArgTag`の後ではそのタグの集合の種類を持つ。入口で何でもありうるのは
+引数、レシーバ、関数自身のslotだけで、ほかのslotはどちらのレーンでも
+nilで始まる。これにより、フィールドのrunに対する文（§5.3.6）は、runと
+Floatの引数で計算するとき、最初の版にrefcountの命令を1つも残さない
 （`tests/resolve_shape_test.sh`）。
+
+**型付きの算術。** 同じ状態から、算術の演算子の被演算子が両方Floatか
+両方Longかも分かる: 検査を通った型付きの引数、リテラル、flatな`@value`の
+runのフィールド（`ValueUnbox`の`d`が`Chunk::value_unbox_tags`で各
+フィールドのタグを指す。宣言のflatな配置がそれしか許さない）、それに
+前の型付きの結果である。そうした演算子は型付きのop（`AddF` … `NegF`、
+`AddL` … `NegL`）に付け替えられ、汎用のopの数値の腕だけを、周りに何も
+付けずに走らせる: executorはタグの判定を飛ばし、loweringは汎用のopが
+7ブロックほどのdispatchを出すところに、その腕だけを出す。腕は各レーンに
+1つずつで（executorは`Exec::dispatch`の`long_arith`と`float_arith`、JITは
+`emit_long_arith`と`emit_float_arith`）、汎用のopと共有するので、結果、
+Longの折り返し、0で割ったときのエラーとその位置は汎用のopそのものに
+なる（`tests/test_typed_arith.cul`）。LongとFloatの組は汎用のままにする。
+その腕は変換を伴うからである。フィールドのrunに対する文では、これが
+最初の版の算術にあたる: 剛体の1ステップでは、JITが起動時にコンパイル
+する関数が4692ブロックから3394ブロックになった。
 
 `MoveRetain`のretainを落とす（ただの`Move`が残る）には前方passだけで
 足りるが、
@@ -563,7 +583,11 @@ getter、setter、dunderも自分のフレームで走るので、プロパテ�
 はまさにそこが問題になるslot（カーソルの12-slot全域、スコープのdefer
 mark、handlerのcaught slot）をどこでもliveに固定する。ふつうのslot
 はthrowパスに何も借りがない — 非参照カウント値をそこでreleaseするのは
-既にno-opだからだ。
+既にno-opだからだ。同じ理由で、前方passが`NonRc`と証明したslotの
+`Release`は、liveness解析では何も読まない。そこにある値がnilでもそう
+でなくても何もしないので、前の`Release`のnilを生かしておくことはない。
+読みとして数えていたときは、文ごとに使い回すslotの`Release`が次の文の
+ものが消えるのを待ち、不動点に文の数だけラウンドがかかっていた。
 
 **owned stackの削除**（`owned_plan_for_chunk`）は`OwnedMark`/
 `OwnedExit`の対（§5.5、`memory.md`の「owned stack」節）を狙う: ネストした
@@ -640,6 +664,7 @@ testsと言語front endを合わせたコーパス全体では、4つのpassが
 |---|---|---|
 | 値 | `LoadConst` `Move` `MoveRetain` `Take` `Release` `ReleaseMany` `ValueBox` `PropPeek` `DeclMatch` `ValueUnbox` `ValueStore` | §5.2。`ReleaseMany`はshape passが発行する、融合された解放の梯子（§5.2.1）。`ValueBox`はunboxされた`@value`の連なりをrebox（§5.3.4）。残りの4つは、フィールドの値をrunとして読み書きする（§5.3.6） |
 | 算術・ビット演算・比較 | `Neg` `Not` `Add` … `Pow` `MatMul` `BitAnd` … `Shr` `BitNot` `Eq` … `Ge` `JumpIfSame` | それぞれ1回のランタイムdispatch。算術と比較のopは両Long・両数値の腕をまずinlineで決める（`Neg`はLongとFloatの腕）。算術opの`d=1`は複合代入のin-place Tensorステップを示す |
+| 型付きの算術 | `AddF` `SubF` `MulF` `DivF` `ModF` `NegF` `AddL` `SubL` `MulL` `DivL` `ModL` `NegL` | コンパイラは出さない。§5.2.1の解析が、Float同士かLong同士の`Add` … `Neg`を付け替える。汎用のopの数値の腕だけ |
 | コンテナ | `ArrayNew/Append/Push/Extend/Resize` `TupleNew/Push` `ObjectNew/NewShaped/Set/SetAny/Merge` `SlotInit` `RangeNew` `ChkLong` `ChkNum` | コンテナは要素の`+1`を吸収する。`SlotInit`はShapeを事前構築したリテラル向けの、スロット番号による`ObjectSet`（§5.3.5） |
 | アクセス | `Index` `IndexWr` `IndexCo` `IndexSet` `PropSet` `PropWr` `PropCo` `PropVal` `PropRaw` `HasProp` `UfcsTakes` `NsWrChk` `NilChk` | 添字とプロパティアクセスの読み/書き/coalescing-write形。`PropVal`はgetterを呼ぶこともある素のプロパティ読み取り |
 | 呼び出し | `Call` `CallM` `CallKw` `CallRecv` `Ret` `RecEnter` `RecLeave` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | JitFn ABI。`ArgTag`はパラメータのentry checkが確定させたtagを記録する（§5.4）。`CallM`はreceiver上のメソッド（ユーザー定義または組み込み）を解決する。`RecEnter`はパラメータが束縛された後、フレームを再帰上限に対してカウントする |
@@ -2182,7 +2207,8 @@ IR上に固定する — このpassが黙って止まっても他の何も気づ
 次の演算はまた判定する。loweringはこうした演算の並びを丸ごと扱う。
 `Lowering::arith_runs`が1つのブロックの中で2つ以上続く演算を見つけ
 （間にコピー、解放、数の定数を挟んでよい。呼び出しやプロパティの読み出しで
-並びは切れる）、loweringはその並びを、入力（並びが書く前に被演算子として
+並びは切れる。型付きのop（§5.2.1）は畳む判定を持たないので、数えずに
+並びに入れる）、loweringはその並びを、入力（並びが書く前に被演算子として
 読むスロット）に対する1つの判定の下で2回出す。1回目はふだんどおりの
 コードで、2回目は入力がすべてFloatのときに通る同じコードである。
 2つの写しは命令ごとに同じ出力なので、結果もエラーもその順序も食い違い
