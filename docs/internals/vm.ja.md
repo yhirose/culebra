@@ -540,6 +540,18 @@ bookkeepingを保持させる側に回る — ので、見落としはパフォ�
 10本から4本になり、残る4本は残るべきもの（各呼び出しの戻り値、
 `MfSelf`のハンドル、パラメータ）である。
 
+getter、setter、dunderも自分のフレームで走るので、プロパティの読み、
+フィールドへの格納、版のガードが動かすのは自分の書き込み先だけである。
+コンパイラが型を付けたフィールド（`PropVal`の`d`）はスカラーとして読む。
+検査を通った場所では状態が絞られる: exactな注釈（`TypeAnnotation::exact`）
+で、そのタグのどれも参照カウント型でないものに対する`ChkTypeAt`や
+`ChkArg`の後、その手前にある`JumpIfTag`のゲートが飛んだ辺、そして
+`ArgTag`の後では、slotは`NonRc`である。入口で`Unknown`なのは引数、
+レシーバ、関数自身のslotだけで、ほかのslotはどちらのレーンでもnilで
+始まる。これにより、フィールドのrunに対する文（§5.3.6）は、runとFloatの
+引数で計算するとき、最初の版にrefcountの命令を1つも残さない
+（`tests/resolve_shape_test.sh`）。
+
 `MoveRetain`のretainを落とす（ただの`Move`が残る）には前方passだけで
 足りるが、
 `Release`を落とすには後方向のliveness解析がもう1本要る。`Release`は

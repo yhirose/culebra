@@ -781,7 +781,7 @@ struct Lowering {
         const Insn& in = c.code[i];
         if (is_operator(in.op)) {
           ++operators;
-          rc_detail::rc_reads(in, read, [] {});
+          rc_detail::rc_reads(c, in, read, [] {});
         }
         if (in.op == Op::Move || in.op == Op::MoveRetain || in.op == Op::Take) {
           holds[in.a] = origin(in.b);

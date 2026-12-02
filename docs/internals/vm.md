@@ -579,6 +579,20 @@ the state they had. `fib`'s chunk goes from ten `Release`s to four, and
 the four left are the ones that have to stay (each call's result, the
 `MfSelf` handle, the parameter).
 
+A getter, a setter or a dunder runs on a frame of its own too, so a
+property read, a field store or a version's guard moves only its own
+destination; a field the compiler typed (`PropVal`'s `d`) is read as a
+scalar. The state also narrows where a check has passed: past a
+`ChkTypeAt` or `ChkArg` against an exact annotation
+(`TypeAnnotation::exact`) none of whose tags is refcounted, on the taken
+edge of the
+`JumpIfTag` gate in front of it, and past an `ArgTag`, the slot is
+`NonRc`. At the entry only the parameters, the receiver and the function's
+own slot are `Unknown`; every other slot starts nil in both lanes. A
+statement over field runs (§5.3.6) thereby leaves its first version with
+no refcount instruction at all when it computes with runs and Float
+parameters (`tests/resolve_shape_test.sh`).
+
 Dropping a `MoveRetain`'s retain, which leaves a plain `Move`, needs only
 the forward pass; dropping a
 `Release` needs a second, backward liveness pass too, because `Release`

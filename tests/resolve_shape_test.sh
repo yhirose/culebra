@@ -412,6 +412,61 @@ if [[ -z "$one" || "$one" != "$twelve" ]]; then
   fail=1
 fi
 
+# The refcount elision reads through the ops around a field: a typed field
+# read and a Float parameter hold scalars, and a type check, a field store and
+# a guard write no register. What is left of the function's refcount moves is
+# the release of its one object parameter.
+rc_moves_in_fn() {
+  printf '%s\n' "$1" >"$tmp"
+  "$BIN" --vm-dump "$tmp" 2>&1 | awk -v want="$2" '
+    /^; == fn / { on = index($0, "(arity " want ")") > 0 }
+    on && / (Release|ReleaseMany|MoveRetain) / { n++ }
+    END { print n + 0 }'
+}
+got=$(rc_moves_in_fn 'class P {
+  x: Float = 0.0
+}
+fn f(p: P, k: Float) {
+  let a = p.x * k
+  let b: Float = a + k
+  p.x = b
+  b
+}
+f(P(), 2.0)' 2)
+if [[ "$got" != 1 ]]; then
+  echo "FAIL [scalars around a field move no refcount]: $got moves, expected 1" >&2
+  fail=1
+fi
+
+# The guarded version of a statement over field runs moves no refcount at
+# all, from its last unbox to the jump past the version as written, when
+# what it computes is the runs' own arithmetic and a Float parameter.
+printf '%s\n' '@value
+class V3 {
+  new(@x: Float, @y: Float, @z: Float) {}
+  __add__(o) { V3(@x + o.x, @y + o.y, @z + o.z) }
+  __mul__(s) { V3(@x * s, @y * s, @z * s) }
+}
+class Body {
+  pos: V3 = V3(0.0, 0.0, 0.0)
+  vel: V3 = V3(0.0, 0.0, 0.0)
+}
+fn step(b: Body, k: Float) {
+  let g = V3(1.0, 2.0, 3.0)
+  b.vel = b.vel + g * k
+  b.pos = b.pos + b.vel * k
+}
+step(Body(), 0.5)' >"$tmp"
+got=$("$BIN" --vm-dump "$tmp" 2>&1 | awk '
+  / ValueUnbox / { on = 1; moves = 0; next }
+  on && / (Release|ReleaseMany|MoveRetain) / { moves++ }
+  on && / Jump / { total += moves; on = 0 }
+  END { print total + 0 }')
+if [[ "$got" != 0 ]]; then
+  echo "FAIL [the guarded version moves no refcount]: $got moves" >&2
+  fail=1
+fi
+
 # The class of a field the function never names is found all the same.
 check "a field's class needs no name in the function" \
 '@value

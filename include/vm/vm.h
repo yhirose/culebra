@@ -854,10 +854,17 @@ enum class OpOut : uint8_t {
   Take,       // a: what b holds, b left nil
   Arith,      // a: a number when b and c are not refcounted
   Call,       // a: the result; the argument run left nil
+  Any,        // a: anything (+1); no other register moves
+  Field,      // a: a field read; a scalar of tag d when d names one
+  Checked,    // nothing written; a past the check holds what
+              // type_sites[b] admits
+  Settled,    // nothing written; a holds one of the tag set b
+  Cell,       // a: a cell pointer, as a Long; b left nil
+  Consume,    // b left nil; nothing else written
 };
 
 // The registers the op reads, for the liveness half.
-enum : uint8_t {
+enum : uint16_t {
   kReadsNone = 0,
   kReadsA = 1,
   kReadsB = 2,
@@ -865,7 +872,10 @@ enum : uint8_t {
   kReadsD = 8,
   kReadsForRun = 16,   // the for-in cursor run at a (kForSlots)
   kReadsCallRun = 32,  // the callee b and the argument run at c
-  kReadsAll = 64,
+  kReadsStoreRun = 64,  // ValueStore's spec: receiver, box, the run at b
+  kReadsArgRun = 128,   // the d arguments at b, borrowed
+  kReadsBoxRun = 256,   // ValueBox's run at b, one slot per spec key
+  kReadsAll = 1 << 15,
 };
 
 enum : uint8_t {
@@ -879,172 +889,172 @@ struct OpEffect {
   Op op;
   OpFlow flow;
   OpOut out;
-  uint8_t reads;
+  uint16_t reads;
   uint8_t flags;
 };
 
 inline constexpr OpEffect kOpEffects[] = {
-    {Op::LoadConst,       OpFlow::Fall,    OpOut::Const,     kReadsNone, kWritesA | kDestOnly},
-    {Op::Move,            OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA | kDestOnly},
-    {Op::Take,            OpFlow::Fall,    OpOut::Take,      kReadsB, kWritesA},
-    {Op::Release,         OpFlow::Fall,    OpOut::Scalar,    kReadsA, kWritesA},
-    {Op::Neg,             OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA | kDestOnly},
-    {Op::Not,             OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
-    {Op::Add,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Sub,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Mul,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Div,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Mod,             OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Pow,             OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::JumpIfSame,      OpFlow::Branch,  OpOut::None,      kReadsA | kReadsC, 0},
-    {Op::MatMul,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::BitAnd,          OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::BitOr,           OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::BitXor,          OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Shl,             OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Shr,             OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::BitNot,          OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
-    {Op::Eq,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Ne,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Lt,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Le,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Gt,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Ge,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::ArrayNew,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ArrayAppend,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ArrayPush,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ArrayExtend,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ArrayResize,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::TupleNew,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::TuplePush,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ObjectNew,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ObjectNewShaped, OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ObjectSet,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::SlotInit,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ObjectSetAny,    OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ObjectMerge,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ModReg,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ModGet,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::RangeNew,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ChkLong,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ChkNum,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::NilChk,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::Index,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::IndexWr,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::IndexCo,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::IndexSet,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::PropSet,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
-    {Op::PropWr,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
-    {Op::PropCo,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
-    {Op::NsWrChk,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::PropVal,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
-    {Op::BareMethChk,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::MethGate,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
-    {Op::ChkParam,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::CallRecv,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::CbType,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ArityChk,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::BMeth,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::PropRaw,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
-    {Op::HasProp,         OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
-    {Op::UfcsTakes,       OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::Drop,            OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::DropChk,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ClsParamsChk,    OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ClsParamsWalk,   OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::SeqChk,          OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
-    {Op::SeqGet,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::SeqRest,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ObjGet,          OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
-    {Op::ObjPlain,        OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
-    {Op::ObjRest,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::DestrErr,        OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
-    {Op::Jump,            OpFlow::Jump,    OpOut::None,      kReadsNone, 0},
-    {Op::JumpIfFalse,     OpFlow::Branch,  OpOut::None,      kReadsA, 0},
-    {Op::JumpIfTrue,      OpFlow::Branch,  OpOut::None,      kReadsA, 0},
-    {Op::JumpIfNotNil,    OpFlow::Branch,  OpOut::None,      kReadsA, 0},
-    {Op::JumpIfNil,       OpFlow::Branch,  OpOut::None,      kReadsA, 0},
-    {Op::JumpIfTag,       OpFlow::Branch,  OpOut::None,      kReadsA, 0},
-    {Op::MakeClosure,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::Call,            OpFlow::Fall,    OpOut::Call,      kReadsCallRun, kDestOnly | kRunsCode},
-    {Op::CallM,           OpFlow::Fall,    OpOut::Call,      kReadsCallRun, kDestOnly | kRunsCode},
-    {Op::CallKw,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::RaiseErr,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::Ret,             OpFlow::Exit,    OpOut::None,      kReadsA, 0},
-    {Op::CellNew,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::CellGet,         OpFlow::Fall,    OpOut::Clobber,   kReadsB, kWritesA | kDestOnly},
-    {Op::CellSet,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::CellRelease,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::BindCapture,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ImmutErr,        OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
-    {Op::UnboundErr,      OpFlow::Fall,    OpOut::None,      kReadsA, 0},
-    {Op::MultifnReg,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::MfSelf,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ClsSelf,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::WkErr,           OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
-    {Op::ClassMeta,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::DeriveFn,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::RegPack,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::EnumVariant,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::TypeMatch,       OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
-    {Op::DeclMatch,       OpFlow::Branch,  OpOut::None,      kReadsA, 0},
-    {Op::ClassObj,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::BindStatic,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::MakeInst,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ValueBox,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::PropPeek,        OpFlow::Branch,  OpOut::Clobber,   kReadsD, kPropSite},
-    {Op::ValueUnbox,      OpFlow::Fall,    OpOut::ScalarRun, kReadsB, 0},
-    {Op::ValueStore,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kPropSite},
-    {Op::FieldsInit,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::FieldInit,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::SelfMerge,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::TraitReset,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::TraitDefault,    OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::TraitReg,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::PosSnap,         OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
-    {Op::ChkTypeAt,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ChkArg,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ArgTag,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::JumpIfFilled,    OpFlow::Branch,  OpOut::None,      kReadsA, 0},
-    {Op::ArgsRest,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::KwRest,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::RecEnter,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
-    {Op::RecLeave,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
-    {Op::NsGet,           OpFlow::Fall,    OpOut::Clobber,   kReadsNone, kWritesA | kDestOnly},
-    {Op::SetOpPos,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
-    {Op::BoundPos,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
-    {Op::Disp,            OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::Fmt,             OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::StrCat,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
-    {Op::Throw,           OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
-    {Op::Rethrow,         OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
-    {Op::CaughtPos,       OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
-    {Op::DeferMark,       OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
-    {Op::DeferPush,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::DeferRunTo,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ForOpen,         OpFlow::Fall,    OpOut::Clobber,   kReadsForRun, 0},
-    {Op::ForNext,         OpFlow::Branch,  OpOut::Clobber,   kReadsForRun, 0},
-    {Op::ForDispose,      OpFlow::Fall,    OpOut::Clobber,   kReadsForRun, 0},
-    {Op::ForPrep,         OpFlow::Enter,   OpOut::Clobber,   kReadsForRun, 0},
-    {Op::ForLoop,         OpFlow::Branch,  OpOut::Clobber,   kReadsForRun, 0},
-    {Op::Println,         OpFlow::Fall,    OpOut::None,      kReadsA, kRunsCode},
-    {Op::ToFloat,         OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
-    {Op::NsCall,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::Safepoint,       OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
-    {Op::DropSuppress,    OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
-    {Op::BArity,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::LazyNsReg,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::FnHandle,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::OwnedMark,       OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
-    {Op::OwnedExit,       OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
-    {Op::ReplCell,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ReplBind,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::DbgStmt,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
-    {Op::Halt,            OpFlow::Exit,    OpOut::None,      kReadsNone, 0},
-    {Op::MoveRetain,      OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA},
-    {Op::ReleaseMany,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::GenStart,        OpFlow::Suspend, OpOut::Clobber,   kReadsAll, 0},
-    {Op::Yield,           OpFlow::Suspend, OpOut::Clobber,   kReadsAll, 0},
+    {Op::LoadConst,        OpFlow::Fall,    OpOut::Const,     kReadsNone, kWritesA | kDestOnly},
+    {Op::Move,             OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA | kDestOnly},
+    {Op::Take,             OpFlow::Fall,    OpOut::Take,      kReadsB, kWritesA},
+    {Op::Release,          OpFlow::Fall,    OpOut::Scalar,    kReadsA, kWritesA},
+    {Op::Neg,              OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA | kDestOnly},
+    {Op::Not,              OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
+    {Op::Add,              OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Sub,              OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Mul,              OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Div,              OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Mod,              OpFlow::Fall,    OpOut::Arith,     kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Pow,              OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::JumpIfSame,       OpFlow::Branch,  OpOut::None,      kReadsA | kReadsC, 0},
+    {Op::MatMul,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::BitAnd,           OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::BitOr,            OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::BitXor,           OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Shl,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Shr,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::BitNot,           OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
+    {Op::Eq,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Ne,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Lt,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Le,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Gt,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Ge,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::ArrayNew,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArrayAppend,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArrayPush,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArrayExtend,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArrayResize,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TupleNew,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TuplePush,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectNew,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectNewShaped,  OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectSet,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::SlotInit,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectSetAny,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjectMerge,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ModReg,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ModGet,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::RangeNew,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ChkLong,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ChkNum,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::NilChk,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::Index,            OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::IndexWr,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::IndexCo,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::IndexSet,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::PropSet,          OpFlow::Fall,    OpOut::None,      kReadsA | kReadsB, kRunsCode | kPropSite},
+    {Op::PropWr,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
+    {Op::PropCo,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
+    {Op::NsWrChk,          OpFlow::Fall,    OpOut::None,      kReadsA, 0},
+    {Op::PropVal,          OpFlow::Fall,    OpOut::Field,     kReadsB, kWritesA | kRunsCode | kPropSite},
+    {Op::BareMethChk,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::MethGate,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
+    {Op::ChkParam,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::CallRecv,         OpFlow::Fall,    OpOut::Any,       kReadsA, kWritesA | kRunsCode},
+    {Op::CbType,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArityChk,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::BMeth,            OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::PropRaw,          OpFlow::Fall,    OpOut::Any,       kReadsB, kWritesA | kRunsCode | kPropSite},
+    {Op::HasProp,          OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
+    {Op::UfcsTakes,        OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::Drop,             OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DropChk,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ClsParamsChk,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ClsParamsWalk,    OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::SeqChk,           OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
+    {Op::SeqGet,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::SeqRest,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjGet,           OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjPlain,         OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
+    {Op::ObjRest,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DestrErr,         OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::Jump,             OpFlow::Jump,    OpOut::None,      kReadsNone, 0},
+    {Op::JumpIfFalse,      OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::JumpIfTrue,       OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::JumpIfNotNil,     OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::JumpIfNil,        OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::JumpIfTag,        OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::MakeClosure,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::Call,             OpFlow::Fall,    OpOut::Call,      kReadsCallRun, kDestOnly | kRunsCode},
+    {Op::CallM,            OpFlow::Fall,    OpOut::Call,      kReadsCallRun, kDestOnly | kRunsCode},
+    {Op::CallKw,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::RaiseErr,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::Ret,              OpFlow::Exit,    OpOut::None,      kReadsA, 0},
+    {Op::CellNew,          OpFlow::Fall,    OpOut::Cell,      kReadsA | kReadsB, kWritesA},
+    {Op::CellGet,          OpFlow::Fall,    OpOut::Any,       kReadsB, kWritesA | kDestOnly},
+    {Op::CellSet,          OpFlow::Fall,    OpOut::Consume,   kReadsA | kReadsB, 0},
+    {Op::CellRelease,      OpFlow::Fall,    OpOut::Scalar,    kReadsA, kWritesA},
+    {Op::BindCapture,      OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
+    {Op::ImmutErr,         OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::UnboundErr,       OpFlow::Fall,    OpOut::None,      kReadsA, 0},
+    {Op::MultifnReg,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::MfSelf,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ClsSelf,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::WkErr,            OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::ClassMeta,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DeriveFn,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::RegPack,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::EnumVariant,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TypeMatch,        OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
+    {Op::DeclMatch,        OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::ClassObj,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::BindStatic,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::MakeInst,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ValueBox,         OpFlow::Fall,    OpOut::Any,       kReadsBoxRun | kReadsD, kRunsCode},
+    {Op::PropPeek,         OpFlow::Branch,  OpOut::Any,       kReadsD, kPropSite},
+    {Op::ValueUnbox,       OpFlow::Fall,    OpOut::ScalarRun, kReadsB, 0},
+    {Op::ValueStore,       OpFlow::Fall,    OpOut::Any,       kReadsStoreRun, kPropSite},
+    {Op::FieldsInit,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::FieldInit,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::SelfMerge,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TraitReset,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TraitDefault,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TraitReg,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::PosSnap,          OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
+    {Op::ChkTypeAt,        OpFlow::Fall,    OpOut::Checked,   kReadsA | kReadsD, 0},
+    {Op::ChkArg,           OpFlow::Fall,    OpOut::Checked,   kReadsA, 0},
+    {Op::ArgTag,           OpFlow::Fall,    OpOut::Settled,   kReadsA, 0},
+    {Op::JumpIfFilled,     OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::ArgsRest,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::KwRest,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::RecEnter,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::RecLeave,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::NsGet,            OpFlow::Fall,    OpOut::Clobber,   kReadsNone, kWritesA | kDestOnly},
+    {Op::SetOpPos,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::BoundPos,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::Disp,             OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::Fmt,              OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::StrCat,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::Throw,            OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::Rethrow,          OpFlow::Exit,    OpOut::None,      kReadsAll, 0},
+    {Op::CaughtPos,        OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
+    {Op::DeferMark,        OpFlow::Fall,    OpOut::Scalar,    kReadsNone, kWritesA},
+    {Op::DeferPush,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DeferRunTo,       OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ForOpen,          OpFlow::Fall,    OpOut::Clobber,   kReadsForRun, 0},
+    {Op::ForNext,          OpFlow::Branch,  OpOut::Clobber,   kReadsForRun, 0},
+    {Op::ForDispose,       OpFlow::Fall,    OpOut::Clobber,   kReadsForRun, 0},
+    {Op::ForPrep,          OpFlow::Enter,   OpOut::Clobber,   kReadsForRun, 0},
+    {Op::ForLoop,          OpFlow::Branch,  OpOut::Clobber,   kReadsForRun, 0},
+    {Op::Println,          OpFlow::Fall,    OpOut::None,      kReadsA, kRunsCode},
+    {Op::ToFloat,          OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
+    {Op::NsCall,           OpFlow::Fall,    OpOut::Any,       kReadsArgRun, kWritesA},
+    {Op::Safepoint,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::DropSuppress,     OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::BArity,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::LazyNsReg,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::FnHandle,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::OwnedMark,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::OwnedExit,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::ReplCell,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ReplBind,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::DbgStmt,          OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::Halt,             OpFlow::Exit,    OpOut::None,      kReadsNone, 0},
+    {Op::MoveRetain,       OpFlow::Fall,    OpOut::Copy,      kReadsB, kWritesA},
+    {Op::ReleaseMany,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::GenStart,         OpFlow::Suspend, OpOut::Clobber,   kReadsAll, 0},
+    {Op::Yield,            OpFlow::Suspend, OpOut::Clobber,   kReadsAll, 0},
 };
 
 static_assert(std::size(kOpEffects) == static_cast<size_t>(Op::Yield) + 1,
@@ -4146,6 +4156,14 @@ inline void mark_jump_targets(const Chunk& c, std::vector<char>& out) {
   }
 }
 
+// Whether a value of one of these tags can be refcounted.
+inline bool rc_tags(CulebraTagSet tags) {
+  for (int8_t t = 0; t < 16; ++t)
+    if (_culebra_tag_set_has(tags, t) && _is_refcounted_value_tag(t))
+      return true;
+  return false;
+}
+
 // The transfer function: what one instruction does to the slot state, by its
 // kOpEffects row. An op not read off Exec's switch is a Clobber row, so the
 // safety argument above has no second door.
@@ -4204,6 +4222,33 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
       set(in.a, true);
       break;
     }
+    // A getter, a setter or a dunder runs on a frame of its own, so what an
+    // op reads or stores through an object moves no register but its own.
+    case OpOut::Any: set(in.a, true); break;
+    // A field the compiler typed (Compiler::declared_read_tag) is read as a
+    // scalar of that tag, or the read throws.
+    case OpOut::Field:
+      set(in.a, in.d == 0 ||
+                    _is_refcounted_value_tag(static_cast<int8_t>(in.d)));
+      break;
+    // Past a check that passed, the slot holds what the check admits: an
+    // exact annotation's tags, or the tags an entry check settled.
+    case OpOut::Checked: {
+      const auto* t = c.type_sites[static_cast<size_t>(in.b)];
+      if (t->exact && !rc_tags(t->tags)) set(in.a, false);
+      break;
+    }
+    case OpOut::Settled:
+      if (!rc_tags(static_cast<CulebraTagSet>(in.b))) set(in.a, false);
+      break;
+    // A cell pointer rides its slot as a Long. CellNew reads the slot's old
+    // pointer to release it (its row reads a), which is what keeps the nil
+    // a Release leaves in a slot that once held a cell.
+    case OpOut::Cell:
+      set(in.a, false);
+      set(in.b, false);
+      break;
+    case OpOut::Consume: set(in.b, false); break;
   }
 }
 
@@ -4217,8 +4262,9 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
 // stale value must not reach, since dispose interprets the run rather than
 // just releasing it. Every For* op therefore reads its whole run.
 template <class Read, class ReadAll>
-inline void rc_reads(const Insn& in, Read read, ReadAll read_all) {
-  const uint8_t r = op_effect(in.op).reads;
+inline void rc_reads(const Chunk& c, const Insn& in, Read read,
+                     ReadAll read_all) {
+  const uint16_t r = op_effect(in.op).reads;
   if (r & kReadsAll) return read_all();
   if (r & kReadsA) read(in.a);
   if (r & kReadsB) read(in.b);
@@ -4235,6 +4281,17 @@ inline void rc_reads(const Insn& in, Read read, ReadAll read_all) {
     read(in.b);
     const int32_t last = in.c + in.d - (in.op == Op::Call ? 1 : 0);
     for (int32_t k = in.c; k <= last; ++k) read(k);
+  }
+  if (r & kReadsArgRun)
+    for (int32_t k = 0; k < in.d; ++k) read(in.b + k);
+  if (r & kReadsBoxRun) {
+    const auto n = c.value_box_specs[static_cast<size_t>(in.c)].keys.size();
+    for (size_t k = 0; k < n; ++k) read(in.b + static_cast<int32_t>(k));
+  }
+  if (r & kReadsStoreRun) {
+    const auto& vs = c.value_store_specs[static_cast<size_t>(in.d)];
+    read(vs.recv), read(vs.box);
+    for (int32_t k = 0; k < vs.n; ++k) read(in.b + k);
   }
 }
 
@@ -4294,12 +4351,20 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     s.reached[pc] = 1;
     if (!s.queued[pc]) { s.queued[pc] = 1; s.work.push_back(pc); }
   };
-  // The entry: a parameter slot holds whatever the caller passed. A handler
-  // is entered from anywhere in its scope's range, so it knows nothing
-  // either — which is also why the throw path needs nothing from this pass:
-  // it releases the cleanup's slot range directly (Exec::unwind), not
-  // through instructions this could remove.
+  // The entry: a parameter, the receiver and the function's own slot hold
+  // whatever the call bound (Exec::bind_params, and the JIT prologue the
+  // same); every other slot starts nil in both lanes. A handler is entered
+  // from anywhere in its scope's range, so it knows nothing — which is also
+  // why the throw path needs nothing from this pass: it releases the
+  // cleanup's slot range directly (Exec::unwind), not through instructions
+  // this could remove.
   seed(0);
+  std::fill_n(s.in.begin(), words, 0);
+  for (int32_t sl : {c.self_slot, c.fn_slot})
+    if (sl >= 0 && static_cast<size_t>(sl) < slots)
+      rc_set(s.in, 0, static_cast<size_t>(sl), true);
+  for (int32_t sl = 0; sl < c.arity && static_cast<size_t>(sl) < slots; ++sl)
+    rc_set(s.in, 0, static_cast<size_t>(sl), true);
   for (const auto& cu : c.cleanups)
     if (cu.handler != Chunk::kNoHandler) seed(cu.handler);
 
@@ -4325,7 +4390,16 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     rc_apply(c, insn, s.out, slots);
     auto sc = rc_successors(insn);
     if (sc.fall) join_into(pc + 1);
-    if (sc.target >= 0) join_into(static_cast<size_t>(sc.target));
+    if (sc.target >= 0) {
+      // A tag test's taken edge knows the tag: the gate in front of a type
+      // check (emit_type_check_gate) jumps past it with what the check
+      // would have admitted.
+      if (insn.op == Op::JumpIfTag &&
+          !_is_refcounted_value_tag(static_cast<int8_t>(insn.c)) &&
+          insn.a >= 0 && static_cast<size_t>(insn.a) < slots)
+        rc_set(s.out, 0, static_cast<size_t>(insn.a), false);
+      join_into(static_cast<size_t>(sc.target));
+    }
   }
 
   // Second walk, backward: which slots are live OUT of each instruction.
@@ -4425,7 +4499,7 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     if (w >= 0 && static_cast<size_t>(w) < slots)
       rc_set(s.lout, 0, static_cast<size_t>(w), false);
     rc_reads(
-        insn,
+        c, insn,
         [&](int32_t r) {
           if (r >= 0 && static_cast<size_t>(r) < slots)
             rc_set(s.lout, 0, static_cast<size_t>(r), true);
