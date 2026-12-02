@@ -392,12 +392,6 @@ What it reports today:
     the program can catch, and a declaration that never runs raises
     nothing. A trait default named `__drop__` is reported the same way,
     whatever it takes: no default is ever a release hook.
-  - **A `drop` that may be a release hook from before the rename** — a
-    method, or an object literal's function, named `drop` that takes no
-    arguments, beside no `__drop__`. The release hook was called `drop`
-    through 0.8, and one written then no longer runs. A `drop` that is an
-    ordinary method gets the same warning, which is why this check is
-    temporary: it goes in the release after the rename.
 
   A leading underscore (`_x`, or the bare sink `_`) marks a binding as
   intentionally unused and is never flagged. **Parameters are not

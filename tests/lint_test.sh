@@ -864,40 +864,18 @@ expect_lint_clean "drop with a parameter" 'class Basket {
   drop(item) { item }
 }
 Basket'
-expect_lint_clean "drop beside the hook" 'class Res {
-  drop() { 1 }
-  __drop__() { nil }
-}
-Res'
-expect_lint_clean "drop handler beside the hook" 'fn f() { {drop: fn () { 1 }, __drop__: fn () { nil }} }
-f'
 expect_lint_clean "trait requires the hook" 'trait Closes {
   __drop__()
 }'
 expect_lint_clean "trait default named drop" 'trait Closes {
   drop() { nil }
 }'
-# Migration (to go with the check, a release after the rename): a `drop`
-# that takes no arguments beside no `__drop__` may be a hook written before
-# the rename, which no longer runs.
-expect_lint_warns "old hook method" 'class Res {
+expect_lint_clean "drop method without arguments" 'class Res {
   drop() { nil }
 }
-Res' "l.cul:2:3: warning: 'drop' is no longer called when the object is released: the release hook is \`__drop__\`. Rename this one if that is what it is for."
-expect_lint_warns "old hook key" 'fn f() { {id: 1, drop: fn () { nil }} }
-f' "l.cul:1:18: warning: 'drop' is no longer called when the object is released"
-# Not an old hook: a `@value` class never could have one, and a hook is
-# beside the `drop` whichever way its key is spelled.
-expect_lint_clean "drop in a @value class" '@value
-class Card {
-  rank: Long
-  drop() { @rank }
-}
-Card'
-expect_lint_clean "drop beside a shorthand hook" 'fn f(__drop__) { {__drop__, drop: fn () { 1 }} }
+Res'
+expect_lint_clean "drop key without arguments" 'fn f() { {id: 1, drop: fn () { nil }} }
 f'
-expect_lint_clean "drop beside a quoted hook" "fn f() { {'__drop__': fn () { nil }, drop: fn () { 1 }} }
-f"
 expect_lint_clean "wk rest-only method" 'class It {
   next(*rest) { rest }
 }

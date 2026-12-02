@@ -1639,21 +1639,6 @@ inline void report(std::string text, size_t line, size_t col,
       static_cast<long>(line), static_cast<long>(col), Severity::Warning});
 }
 
-// Migration, to remove once the release after the rename has shipped: the
-// hook was named `drop` until then, so a `drop` that takes no arguments
-// beside no `__drop__` may be one that has stopped running. It may as well
-// be an ordinary method, which is why this is temporary.
-inline void report_renamed(size_t line, size_t col,
-                           std::vector<Diagnostic>& diags) {
-  diags.push_back(Diagnostic{
-      "DropHookRenamed",
-      std::format("'{}' is no longer called when the object is released: the "
-                  "release hook is `{}`. Rename this one if that is what it "
-                  "is for.",
-                  culebra::kDropCall, culebra::kDropHook),
-      static_cast<long>(line), static_cast<long>(col), Severity::Warning});
-}
-
 // The parameters of the function literal `v` is, or null.
 inline const peg::Ast* literal_fn_params(const peg::Ast& v) {
   if (v.name == "FUNCTION") return culebra::view_function(v).params;
@@ -1668,24 +1653,6 @@ inline void analyze_walk(const peg::Ast& node, std::vector<Diagnostic>& diags) {
       report(culebra::well_known_prop_contract_text(mv.name), mv.name_line,
              mv.name_col, diags);
     }
-    // A `@value` class could never have a hook (the old name was refused
-    // there too), so its `drop` is no leftover of one.
-    const size_t head = culebra::first_non_decorator_index(node);
-    bool has_hook = false;
-    for (size_t d = 0; d < head; d++)
-      if (culebra::is_value_decorator(*node.nodes[d])) has_hook = true;
-    std::vector<culebra::MethodView> old_hooks;
-    for (size_t i = head + 1; i < node.nodes.size(); i++) {
-      auto mv = culebra::view_method(*node.nodes[i]);
-      if (!mv.params || mv.is_static) continue;
-      if (mv.name == culebra::kDropHook) has_hook = true;
-      if (mv.name == culebra::kDropCall &&
-          culebra::closure_arity(*mv.params) == 0)
-        old_hooks.push_back(mv);
-    }
-    if (!has_hook)
-      for (const auto& mv : old_hooks)
-        report_renamed(mv.name_line, mv.name_col, diags);
   } else if (node.name == "TRAIT_DECL") {
     culebra::for_each_trait_method(
         node, [&](const culebra::TraitMethodView& tv) {
@@ -1697,26 +1664,17 @@ inline void analyze_walk(const peg::Ast& node, std::vector<Diagnostic>& diags) {
                    tv.name_line, tv.name_col, diags);
         });
   } else if (node.name == "OBJECT") {
-    const peg::Ast* old_hook = nullptr;
-    bool has_hook = false;
     for (const auto& prop : node.nodes) {
       if (prop->name != "OBJECT_PROPERTY") continue;
       auto pv = culebra::view_object_property(*prop);
-      // A hook under any spelling of the key (`{__drop__}`, `'__drop__':`).
-      if (pv.key->token.find(culebra::kDropHook) != std::string_view::npos)
-        has_hook = true;
-      if (pv.key->name != "IDENTIFIER" || pv.is_shorthand) continue;
+      if (pv.key->name != "IDENTIFIER" || pv.is_shorthand ||
+          !culebra::is_well_known_prop(pv.key->token))
+        continue;
       const peg::Ast* params = literal_fn_params(*pv.value);
-      if (!params) continue;
-      const bool takes_args = culebra::closure_arity(*params) != 0;
-      if (culebra::is_well_known_prop(pv.key->token) && takes_args)
+      if (params && culebra::closure_arity(*params) != 0)
         report(culebra::well_known_prop_contract_text(pv.key->token),
                pv.key->line, pv.key->column, diags);
-      if (pv.key->token == culebra::kDropCall && !takes_args)
-        old_hook = pv.key;
     }
-    if (old_hook && !has_hook)
-      report_renamed(old_hook->line, old_hook->column, diags);
   }
   for (const auto& c : node.nodes) analyze_walk(*c, diags);
 }
