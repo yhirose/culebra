@@ -6393,8 +6393,10 @@ m.load(
 なければ`ValueError`です。
 
 線は照明を受けず、影も落としません。色は線分の色に材質の色（材質が無ければノードの
-`tint`）を掛けたもので、材質からは不透明度、`blend`、`depth_test`、`depth_bias`、霧を
-受け取ります。テクスチャなどほかの設定は効きません。なめらかにした縁は後ろの物に重ねて
+`tint`）を掛けたもので、材質からは不透明度、`blend`、`depth_test`、`depth_bias`、
+`distance_fade`、霧を受け取ります。テクスチャなどほかの設定は効きません。霧と
+`distance_fade`は、画素からその横の線分上の点までの距離で測るので、長い線は長さに沿って
+消え、点はその点の距離で消えます。なめらかにした縁は後ろの物に重ねて
 混ぜるので、線は透明な面と一緒に、不透明な面のあとで描き、深度を書きません
 （`depth_write`は効きません）。
 
@@ -6443,7 +6445,7 @@ lights.build()
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false) -> Material` | 細部のテクスチャ。`tex`をメッシュ自身のUVで`us` × `vs`回繰り返して貼り（`uv()`では動かない）、テクスチャの色に灰色128を中心として`strength`倍で足す。`masked`でテクスチャのαが効く所を決める（下記）。`nil`で外す |
 | `mat.opacity(a) -> Material` | 0–255。255未満で透過面になる |
 | `mat.cutout(threshold) -> Material` | 被覆（opacity × テクスチャalpha）がこれ未満のピクセルを捨てる（葉のカード）。0でoff |
-| `mat.distance_fade(gone, whole) -> Material` | 目からの距離で面をディザで消す。`gone`で画素を全部捨て、`whole`で全部残し、その間は4×4の組織的ディザ。`gone`が`whole`より遠ければ、遠ざかるほど消える（下）。等しければoff（既定は`0, 0`。影パスには効かない） |
+| `mat.distance_fade(gone, whole) -> Material` | 目からの距離で面をディザで消す。`gone`で画素を全部捨て、`whole`で全部残し、その間は4×4の組織的ディザ。`gone`が`whole`より遠ければ、遠ざかるほど消える（下）。等しければoff（既定は`0, 0`。影パスには効かない）。線のノードの線分も同じように消える |
 | `mat.blend(name) -> Material` | 透過面が背後と混ざる方法: `"over"`（既定）、`"add"`（ランプ、光）、`"multiply"`、`"screen"` |
 | `mat.emissive(r, g, b, k = 1.0) -> Material` | 面が発する光。ライティングの後に加算される（bloomに乗る） |
 | `mat.unlit(on = true) -> Material` | 基本色をそのまま — 光も影も反射も無し（ミラー像、デカール） |

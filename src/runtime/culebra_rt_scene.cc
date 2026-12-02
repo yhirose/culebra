@@ -136,10 +136,11 @@ void main() {
 )";
 
 // What every lit-pass fragment shader ends with, the lit one and the line one
-// alike: the fog, and the output the pass wants. A line and a surface at the
-// same spot must fade and report depth the same way.
+// alike: the distance fade, the fog, and the output the pass wants. A line and
+// a surface at the same spot must fade and report depth the same way.
 static const char* kGLSL_FINISH = R"(
 uniform vec3 viewPos;     // camera position (specular + fog distance)
+uniform vec2 fade;        // (gone, whole) distances; equal: no distance fade
 uniform vec3 fogColor;
 uniform vec2 fogTo;       // fog carries a colour to fogColor * x + y (BlendRule)
 uniform float fogStart;   // fogStart huge => fog effectively off
@@ -153,6 +154,21 @@ uniform float opacity;    // 0..1: node x material; a surface's texture alpha an
 // alpha 1: what a cutout keeps covers its pixel whole, whatever its texture's
 // alpha there.
 uniform float alphaMode;
+// The 4x4 ordered-dither thresholds (Bayer): each 2x2 block holds an even
+// spread too, so a 2x resolve averages four levels and a 4x one all sixteen.
+const float kBayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
+                                   3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+// Distance fade: the share of the pixels kept goes from none at `gone` to all
+// at `whole`, by the eye's distance to `world`. A fading-out one (gone > whole)
+// reads each threshold as its complement, so the pair with the two distances
+// swapped keeps every pixel exactly once.
+bool fadeDrops(vec3 world) {
+  if (fade.x == fade.y) return false;
+  float kept = clamp((length(world - viewPos) - fade.x) / (fade.y - fade.x), 0.0, 1.0);
+  ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
+  float t = (kBayer[cell.y * 4 + cell.x] + 0.5) / 16.0;
+  return kept < (fade.x > fade.y ? 1.0 - t : t);
+}
 vec4 finish(vec3 col, vec3 world, float cover) {
   // Distance fog (off when fogStart is set very large).
   float dist = length(world - viewPos);
@@ -201,7 +217,6 @@ uniform vec3 emissive;    // added after lighting, before fog
 #ifdef DISCARD
 // Per-material (see Material): the coverage a surface drops fragments by.
 uniform float cutoff;     // > 0: discard where coverage is below it (leaf cards)
-uniform vec2 fade;        // (gone, whole) distances; equal: no distance fade
 #endif
 out vec4 finalColor;
 
@@ -346,24 +361,9 @@ vec4 filtered(sampler2D s, vec2 uv, float mode, float bias, float aniso) {
   float near = log2(max(pmax, 1e-8)) + shift;
   return near >= 0.0 ? c : mix(majority(s, uv), c, smoothstep(-1.0, 0.0, near));
 }
-#ifdef DISCARD
-// The 4x4 ordered-dither thresholds (Bayer): each 2x2 block holds an even
-// spread too, so a 2x resolve averages four levels and a 4x one all sixteen.
-const float kBayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
-                                   3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
-#endif
 void main() {
 #ifdef DISCARD
-  // Distance fade: the share of the pixels kept goes from none at `gone` to
-  // all at `whole`. A fading-out surface (gone > whole) reads each threshold
-  // as its complement, so the pair with the two distances swapped keeps
-  // every pixel exactly once.
-  if (fade.x != fade.y) {
-    float kept = clamp((length(fragWorld - viewPos) - fade.x) / (fade.y - fade.x), 0.0, 1.0);
-    ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
-    float t = (kBayer[cell.y * 4 + cell.x] + 0.5) / 16.0;
-    if (kept < (fade.x > fade.y ? 1.0 - t : t)) discard;
-  }
+  if (fadeDrops(fragWorld)) discard;
 #endif
   // texture0 defaults to a 1x1 white texture, so untextured shapes are
   // unaffected (white * colour). A material can swap in a real texture.
@@ -483,6 +483,8 @@ uniform mat4 matProjection;
 uniform vec2 targetSize;  // the pass's target, in its own pixels
 uniform float halfWidth;  // in the target's pixels
 uniform float nearPlane;
+// This end, interpolated along the segment: the world point of the axis a
+// fragment lies beside, which the fog and the distance fade measure.
 out vec3 fragWorld;
 out vec4 fragColor;
 // The segment's start and end in window x, y (target pixels) and depth; every
@@ -560,6 +562,7 @@ float slopeAt(ivec2 p) {
   return max(slopeAlong(p, ivec2(1, 0), c), slopeAlong(p, ivec2(0, 1), c));
 }
 void main() {
+  if (fadeDrops(fragWorld)) discard;
   // Along from the start and across from the axis, in target pixels; the
   // axis point beside this fragment, its depth carried on along the segment
   // (NDC depth is affine along a projected line).
@@ -2267,6 +2270,7 @@ class View {
     loc_line_near_ = GetShaderLocation(line_, "nearPlane");
     loc_line_dtest_ = GetShaderLocation(line_, "depthTest");
     loc_line_dbias_ = GetShaderLocation(line_, "depthBias");
+    loc_line_fade_ = GetShaderLocation(line_, "fade");
     sky_top_ = Color{135, 165, 205, 255};   // default reflected sky until sky() is called
     sky_bot_ = Color{182, 202, 224, 255};
     set_sky_uniform();
@@ -3003,9 +3007,10 @@ class View {
     DrawMesh(*it.node->mesh_for(ctx), s.mat, it.draw);
   }
   // One lines node: unlit and untextured — the segments' colours times the
-  // material's or the node's colour, the opacity and the fog. Thinner than a
-  // target pixel, it is drawn one pixel wide and as much fainter, which keeps
-  // what it adds to the picture and keeps it from breaking into dashes. The
+  // material's or the node's colour, the opacity, its distance fade and the
+  // fog. Thinner than a target pixel, it is drawn one pixel wide and as much
+  // fainter, which keeps what it adds to the picture and keeps it from
+  // breaking into dashes. The
   // depth it tests against is line_mat_'s diffuse map (read_depth).
   void draw_lines(const DrawItem& it, const RenderCtx& ctx, const Pass& pass, const Ending& end) {
     const Material* m = it.mat;
@@ -3017,6 +3022,8 @@ class View {
     SetShaderValue(line_, loc_line_halfwidth_, &half_width, SHADER_UNIFORM_FLOAT);
     SetShaderValue(line_, loc_line_dtest_, &dtest, SHADER_UNIFORM_FLOAT);
     SetShaderValue(line_, loc_line_dbias_, &dbias, SHADER_UNIFORM_VEC2);
+    Vector2 fade = m ? m->fade_ : Vector2{0, 0};
+    SetShaderValue(line_, loc_line_fade_, &fade, SHADER_UNIFORM_VEC2);
     set_finish(line_, line_fin_, end, it.opacity / 255.0f * std::min(w, 1.0f));
     line_mat_.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
     DrawMesh(*it.node->mesh_for(ctx), line_mat_, it.draw);
@@ -3537,7 +3544,7 @@ class View {
   Shader line_{};   // 3D lines (kVS_LINE), drawn in the lit pass
   FinishLocs line_fin_{};
   int loc_line_target_ = 0, loc_line_halfwidth_ = 0, loc_line_near_ = 0;
-  int loc_line_dtest_ = 0, loc_line_dbias_ = 0;
+  int loc_line_dtest_ = 0, loc_line_dbias_ = 0, loc_line_fade_ = 0;
   Shader box_{};   // the supersampled-target resolve
   int loc_ssfactor_ = 0;
   ::Material depth_mat_{}, line_mat_{};   // raylib's (gfx::Material is the script's)

@@ -6629,8 +6629,10 @@ positive number is a `ValueError`.
 
 A line is never lit and casts no shadow. It takes its colour from its segments
 times the material's colour (or the node's `tint`), and from the material its
-opacity, `blend`, `depth_test`, `depth_bias` and fog; its texture and the rest
-do not apply. Its smoothed edges blend over what is behind them, so lines are
+opacity, `blend`, `depth_test`, `depth_bias`, `distance_fade` and fog; its
+texture and the rest do not apply. Fog and `distance_fade` measure a pixel's
+distance to the point of the segment beside it, so a long line fades along its
+length and a dot by its own point. Its smoothed edges blend over what is behind them, so lines are
 drawn with the transparent surfaces, after the opaque ones, and write no depth
 (`depth_write` does not apply).
 
@@ -6688,7 +6690,7 @@ setters, so one reads as a single expression:
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false) -> Material` | a detail texture: `tex` repeated `us` × `vs` times across the mesh's own UVs (`uv()` does not move it) and added to the texture's colour about grey 128, times `strength`; `masked` makes the texture's alpha where it applies (below); `nil` removes it |
 | `mat.opacity(a) -> Material` | 0–255; below 255 the surface is transparent |
 | `mat.cutout(threshold) -> Material` | discard where coverage (opacity × texture alpha) is below it (a leaf card); 0 turns it off |
-| `mat.distance_fade(gone, whole) -> Material` | dither the surface away with its distance from the eye: none of its pixels at `gone`, all of them at `whole`, a 4×4 ordered dither between; `gone` beyond `whole` fades it out going away (below); equal turns it off (default `0, 0`; the shadow passes ignore it) |
+| `mat.distance_fade(gone, whole) -> Material` | dither the surface away with its distance from the eye: none of its pixels at `gone`, all of them at `whole`, a 4×4 ordered dither between; `gone` beyond `whole` fades it out going away (below); equal turns it off (default `0, 0`; the shadow passes ignore it); a lines node's segments fade the same way |
 | `mat.blend(name) -> Material` | how a transparent surface meets what is behind it: `"over"` (default), `"add"` (lamps, glows), `"multiply"`, `"screen"` |
 | `mat.emissive(r, g, b, k = 1.0) -> Material` | light the surface gives off, added after lighting (it feeds the bloom) |
 | `mat.unlit(on = true) -> Material` | the base colour as is — no light, shadow or reflection (a mirror image, a decal) |

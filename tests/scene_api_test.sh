@@ -1859,8 +1859,8 @@ EOS
 # over the ground keeps its width at a grazing angle while an edge coming down
 # across a light hides it by parts, and a line's depth_bias counts the
 # slope of the surface under it, so it stays over a biased runway. Also the
-# material, the near-plane cut, the dot, fog, the window's own pass, and the
-# refusals.
+# material, the near-plane cut, the dot, fog, the distance fade, the window's
+# own pass, and the refusals.
 cat > scene_lines.cul <<'EOS'
 let view = Scene.View.new(64, 48, "scene lines")
 view.background(0, 0, 0)
@@ -2107,6 +2107,44 @@ shot(t4)
 println("fog reaches a line: {columns(16, 16, 0)[8] < 10 && columns(16, 16, 1)[8] > 240}")
 view.fog(1.0e9, 2.0e9, 0, 0, 0)
 fogged.hide()
+
+# distance_fade reaches a line as it reaches a surface, by the distance to the
+# point of the segment a pixel lies beside: a level line 10 m off fading in
+# from 12 m to 13 m is gone where it passes nearer than 12 m (the middle ten
+# columns) and whole past 13 m (the two outer ones). Swapped, the other way
+# round; equal, the whole line. A dot 10 m off and one 30 m off in one node
+# are told apart by their own distances.
+let faded = view.add_material().distance_fade(12.0, 13.0)
+let banded = view.add_lines().material(faded)
+banded.segment(-100.0, 0.0, -10.0, 100.0, 0.0, -10.0).build()
+fn band() {
+  eye(t4, 0.0)
+  shot(t4)
+  let c = columns(16, 16, 0)
+  (c[0] > 200 && c[15] > 200, iota(10).all(|i| c[3 + i] == 0),
+   c[0] == 0 && c[15] == 0, iota(10).all(|i| c[3 + i] > 200))
+}
+let (outer_in, middle_out, _, _) = band()
+faded.distance_fade(13.0, 12.0)
+let (_, _, outer_out, middle_in) = band()
+faded.distance_fade(12.0, 12.0)
+let (outer_eq, _, _, middle_eq) = band()
+println("distance_fade on a line: fading in {outer_in && middle_out}, fading out {outer_out && middle_in}, equal {outer_eq && middle_eq}")
+banded.hide()
+let dots = view.add_lines(2.0).material(faded)
+dots.segment(-3.0, 0.0, -10.0, -3.0, 0.0, -10.0).segment(9.0, 0.0, -30.0, 9.0, 0.0, -30.0).build()
+fn halves() {
+  eye(t1, 0.0)
+  shot(t1)
+  let left = total(8, 16, 0)
+  (left, total(16, 16, 0) - left)
+}
+faded.distance_fade(20.0, 21.0)
+let (near_in, far_in) = halves()
+faded.distance_fade(21.0, 20.0)
+let (near_out, far_out) = halves()
+println("dots by their own distance: the far one fading in {near_in == 0 && far_in > 900}, the near one fading out {near_out > 900 && far_out == 0}")
+dots.hide()
 
 # A surface drawn between two lines: a blue box 5 m off over the left half,
 # then a line 10 m off, a green plate 8 m off over all but the right quarter,
@@ -2508,6 +2546,8 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "a segment past the eye draws the part in front: true" \
   "a zero-length segment is a dot: true" \
   "an edge coming down hides a light by parts: true" "fog reaches a line: true" \
+  "distance_fade on a line: fading in true, fading out true, equal true" \
+  "dots by their own distance: the far one fading in true, the near one fading out true" \
   "a surface between two lines: the box hides it true, it hides the line after it true, both lines past it true" \
   "a line's depth is its target's own: true" \
   "render_3d: about one window pixel a column: true" "ends 4 then 4" "a mesh takes no segment: 0" \
