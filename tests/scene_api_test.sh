@@ -909,7 +909,7 @@ EOF
 # reflect_sky on a plane seen from 3 m up: black where it is seen steeply
 # down, the sky's white (view.sky, drawn behind nothing) toward the horizon;
 # masked, only on the half of the texture whose alpha is 255. And a masked
-# detail texture's `outside`: the alpha 0 half takes that share of it.
+# detail texture's `outside`: the alpha 0 half takes that strength.
 cat > scene_rsky.cul <<'EOF'
 let view = Scene.View.new(160, 120, "scene rsky")
 view.background(20, 24, 30)
@@ -961,7 +961,7 @@ let white = view.texture(Scene.Image.new(4, 4).fill(255, 255, 255), false, false
 mat.detail(white, 1.0, 1.0, strength: 1.0, masked: true, outside: 0.5)
 shot('outside')
 let (land, water) = halves(100)
-println("the alpha 0 half takes the outside share: {water > 115 && water < 140 && land > 55 && land < 75}")
+println("the alpha 0 half takes the outside strength: {water > 115 && water < 140 && land > 55 && land < 75}")
 EOF
 
 cat > scene_pmip.cul <<'EOF'
@@ -2524,7 +2524,7 @@ echo "OK: point_mipmap keeps near texels sharp and averages far ones; point_cove
 run_pair pmaj "majority rounds the texel: true"
 run_pair dmaj "a detail texture's majority keeps near texels pure and averages far: true"
 run_pair rsky "steeply down keeps the colour, grazing takes the sky: true" "masked, the alpha 0 half reflects none: true" \
-  "strength 0 reflects none: true" "f0 past 1: ValueError" "the alpha 0 half takes the outside share: true"
+  "strength 0 reflects none: true" "f0 past 1: ValueError" "the alpha 0 half takes the outside strength: true"
 run_pair cutrt "a kept cutout is opaque in a target: true"
 echo "OK: a cutout drawn into a render target covers its pixels whole"
 echo "OK: point_majority draws a lone magnified texel round, not square"

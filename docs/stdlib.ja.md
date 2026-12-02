@@ -6442,7 +6442,7 @@ lights.build()
 | `mat.texture(tex) -> Material` | サンプルする`Texture`。`nil`で無し |
 | `mat.uv(us, vs, uo = 0.0, vo = 0.0) -> Material` | テクスチャ座標の拡縮とオフセット（路面のタイル。`us`に`-1.0`で左右反転） |
 | `mat.normal_map(tex, strength = 1.0) -> Material` | タンジェント空間の法線マップ（`Scene.Image.to_normal`が作る）。タンジェント枠はピクセルごとに導出するのでメッシュにタンジェントは不要。`nil`で外す |
-| `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | 細部のテクスチャ。`tex`をメッシュ自身のUVで`us` × `vs`回繰り返して貼り（`uv()`では動かない）、テクスチャの色に灰色128を中心として`strength`倍で足す。`masked`でテクスチャのαが効く所を決め、`outside`はαが0の所で受ける`strength`の割合（下記）。`nil`で外す |
+| `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | 細部のテクスチャ。`tex`をメッシュ自身のUVで`us` × `vs`回繰り返して貼り（`uv()`では動かない）、テクスチャの色に灰色128を中心として`strength`倍で足す。`masked`でテクスチャのαが効く所を決め、`outside`はαが0の所の強さ（下記）。`nil`で外す |
 | `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false) -> Material` | 面が映す向きの空の色（`view.sky`のグラデーション。太陽は入らない）を、見る角度の浅さで混ぜる。Schlickのフレネルで、真上からは`f0`（既定は水の0.02）、すれすれでは全部、それに`strength`を掛ける。`masked`でテクスチャのαが効く所を決める（下記）。`strength`が0で切る |
 | `mat.opacity(a) -> Material` | 0–255。255未満で透過面になる |
 | `mat.cutout(threshold) -> Material` | 被覆（opacity × テクスチャalpha）がこれ未満のピクセルを捨てる（葉のカード）。0でoff |
@@ -6471,7 +6471,7 @@ let shadow = view.add_material().rgb(0, 0, 0).opacity(110).unlit().depth_write(f
 細部のテクスチャは別の`Texture`なので、`filter`（`"point_coverage"`と`"point_majority"`も）もミップマップもそれ自身のものです。平均が
 128の模様をミップマップ付きにすれば、遠くでは遠いレベルの灰色に溶け、遠くから見た色の
 平均を変えません。`masked`のときは、テクスチャのαが、その画素が細部をどれだけ受けるか
-（255で全部、0で`outside`の割合（既定は受けない）。地面の画像の水と陸）になり、被覆では
+（255で全部、0で`outside`の強さ（既定は受けない）。地面の画像の水と陸）になり、被覆では
 なくなります。面の不透明さは不透明度だけで決まり、`cutout`もそれだけを読みます。
 
 `reflect_sky`は、光を受ける面にも`unlit()`の面にも、映す空を与えます。空は`view.sky`の
@@ -6486,7 +6486,7 @@ let shadow = view.add_material().rgb(0, 0, 0).opacity(110).unlit().depth_write(f
 let ripples = view.texture(Scene.Image.new(64, 64).fill(128, 128, 128).noise(1, 4.0, 60))
 let ground = view.add_material().unlit()
   .texture(tile)                                # 水の所はα 255
-  .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true, outside: 0.5)
+  .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true, outside: 0.2)
   .reflect_sky(strength: 0.8, masked: true)     # 水が空を映す
 ```
 

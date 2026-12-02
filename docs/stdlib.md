@@ -6687,7 +6687,7 @@ setters, so one reads as a single expression:
 | `mat.texture(tex) -> Material` | a `Texture` to sample, or `nil` for none |
 | `mat.uv(us, vs, uo = 0.0, vo = 0.0) -> Material` | scale and offset the texture coordinates (tiling a road; `-1.0` in `us` mirrors) |
 | `mat.normal_map(tex, strength = 1.0) -> Material` | a tangent-space normal map (`Scene.Image.to_normal` makes one); the tangent frame is derived per pixel, so a mesh needs no tangents; `nil` removes it |
-| `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | a detail texture: `tex` repeated `us` × `vs` times across the mesh's own UVs (`uv()` does not move it) and added to the texture's colour about grey 128, times `strength`; `masked` makes the texture's alpha where it applies, and `outside` the share of `strength` where that alpha is 0 (below); `nil` removes it |
+| `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | a detail texture: `tex` repeated `us` × `vs` times across the mesh's own UVs (`uv()` does not move it) and added to the texture's colour about grey 128, times `strength`; `masked` makes the texture's alpha where it applies, and `outside` the strength where that alpha is 0 (below); `nil` removes it |
 | `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false) -> Material` | mix in the colour of the sky (`view.sky`'s gradient, no sun) in the direction the surface mirrors, by how glancing it is seen: Schlick's Fresnel, `f0` head on (water's 0.02 by default), all of it at grazing, times `strength`; `masked` makes the texture's alpha where (below); `strength` 0 turns it off |
 | `mat.opacity(a) -> Material` | 0–255; below 255 the surface is transparent |
 | `mat.cutout(threshold) -> Material` | discard where coverage (opacity × texture alpha) is below it (a leaf card); 0 turns it off |
@@ -6719,7 +6719,7 @@ it works on an `unlit()` surface too. It has its own `Texture`, so its own
 pattern averaging 128, mipmapped, fades into its far levels' grey and leaves
 the colour's mean as it was from afar. With `masked`,
 the texture's alpha is how much of the detail a pixel takes — 255 all of it,
-0 the share `outside` of it (none by default), the water of a ground image
+0 the strength `outside` (none by default), the water of a ground image
 and its land — and no longer its
 coverage: the surface is as opaque as its opacity, and `cutout` reads that alone.
 
@@ -6736,7 +6736,7 @@ and no longer its coverage. It comes before the fog.
 let ripples = view.texture(Scene.Image.new(64, 64).fill(128, 128, 128).noise(1, 4.0, 60))
 let ground = view.add_material().unlit()
   .texture(tile)                                # alpha 255 on water
-  .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true, outside: 0.5)
+  .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true, outside: 0.2)
   .reflect_sky(strength: 0.8, masked: true)     # the water mirrors the sky
 ```
 

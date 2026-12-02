@@ -211,7 +211,7 @@ uniform sampler2D texture0;
 uniform sampler2D detailMap;
 uniform float detailStrength;   // 0 = no detail texture
 uniform float detailMasked;     // 1: texture0's alpha is the detail's strength, not coverage
-uniform float detailOutside;    // under detailMasked, the share of the strength where the alpha is 0
+uniform float detailOutside;    // under detailMasked, the strength where the alpha is 0
 uniform float detailFilter;     // detailMap sampled here, as texelFilter says of texture0
 uniform float detailBias;       // detailMap's mip_bias, as texelBias is texture0's
 uniform float detailAniso;      // detailMap's anisotropy, as texelAniso is texture0's
@@ -226,6 +226,11 @@ uniform vec3 skyBot;      // horizon colour
 // reflect_sky: (F0, strength, masked); strength 0 = none. Masked, texture0's
 // alpha is where the surface reflects, not its coverage.
 uniform vec3 skyReflect;
+
+// The gradient sky view.sky gives, in direction `dir`: what surfaces mirror.
+vec3 skyGradient(vec3 dir) {
+  return mix(skyBot, skyTop, clamp(dir.y, 0.0, 1.0));
+}
 #ifdef DISCARD
 // Per-material (see Material): the coverage a surface drops fragments by.
 uniform float cutoff;     // > 0: discard where coverage is below it (leaf cards)
@@ -259,8 +264,7 @@ uniform float roughness;  // 0 glossy .. 1 matte
 vec3 envColor(vec3 dir, vec3 sunDir, vec3 sunCol) {
   vec3 ground = mix(skyBot, vec3(0.13, 0.14, 0.12), 0.6);
   float up = dir.y;
-  vec3 sky = mix(skyBot, skyTop, clamp(up, 0.0, 1.0));
-  vec3 env = mix(ground, sky, smoothstep(-0.15, 0.05, up));
+  vec3 env = mix(ground, skyGradient(dir), smoothstep(-0.15, 0.05, up));
   float s = max(dot(dir, -sunDir), 0.0);
   env += sunCol * (pow(s, 350.0) * 1.4 + pow(s, 9.0) * 0.12);   // disc + soft glow
   return env;
@@ -383,7 +387,7 @@ void main() {
   // Added about grey 128, so a pattern averaging it — as its far mip levels
   // do — leaves the colour's mean alone.
   if (detailStrength != 0.0) {
-    float k = detailStrength * (detailMasked > 0.5 ? mix(detailOutside, 1.0, tex.a) : 1.0);
+    float k = detailMasked > 0.5 ? mix(detailOutside, detailStrength, tex.a) : detailStrength;
     vec3 d = filtered(detailMap, fragDetailUV, detailFilter, detailBias, detailAniso).rgb - 128.0 / 255.0;
     tex.rgb = clamp(tex.rgb + d * k, 0.0, 1.0);
   }
@@ -453,14 +457,18 @@ void main() {
   // at: F0 head on, all of it at grazing. The surface's plane comes from the
   // pixel's neighbours (fragEye's, which stay precise far from the origin),
   // so an unlit mesh needs no normals; the sky is the gradient alone, with
-  // no sun in it.
+  // no sun in it. The neighbours are read before the branch on the mask, as
+  // derivatives must be; where it is 0 the rest is skipped.
   if (skyReflect.y > 0.0) {
-    vec3 P = normalize(cross(dFdx(fragEye), dFdy(fragEye)));
-    vec3 V = normalize(-fragEye);
-    if (dot(P, V) < 0.0) P = -P;
-    float F = skyReflect.x + (1.0 - skyReflect.x) * pow(1.0 - clamp(dot(P, V), 0.0, 1.0), 5.0);
-    vec3 sky = mix(skyBot, skyTop, clamp(reflect(-V, P).y, 0.0, 1.0));
-    col = mix(col, sky, clamp(F * skyReflect.y * (skyReflect.z > 0.5 ? tex.a : 1.0), 0.0, 1.0));
+    vec3 n = cross(dFdx(fragEye), dFdy(fragEye));
+    float w = skyReflect.y * (skyReflect.z > 0.5 ? tex.a : 1.0);
+    if (w > 0.0) {
+      vec3 P = normalize(n);
+      vec3 V = normalize(-fragEye);
+      if (dot(P, V) < 0.0) P = -P;
+      float F = skyReflect.x + (1.0 - skyReflect.x) * pow(1.0 - clamp(dot(P, V), 0.0, 1.0), 5.0);
+      col = mix(col, skyGradient(reflect(-V, P)), clamp(F * w, 0.0, 1.0));
+    }
   }
   col += emissive;
   finalColor = finish(col, fragWorld, cover);
@@ -695,6 +703,7 @@ struct SurfaceShader {
   // The lit programs' alone: -1 in the other two, which SetShaderValue then
   // leaves out.
   int dir = -1, lcol = -1, amb = -1, lvp0 = -1, lvp1 = -1;
+  // Every program's.
   int skytop = -1, skybot = -1, lodbias = -1;
   Uniform<1> metallic, rough, cutoff, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso;
   Uniform<1> fogon, alphamode, opacity;
@@ -1241,7 +1250,7 @@ class Material : public std::enable_shared_from_this<Material> {
   std::shared_ptr<const Texture> detail_tex;
   Vector4 detail_uv{1, 1, 0, 0};   // scale.xy; the offset is 0
   float detail_strength = 0.0f;
-  float detail_outside = 0.0f;   // masked: the share of the strength where the alpha is 0
+  float detail_outside = 0.0f;   // masked: the strength where the alpha is 0
   bool detail_masked = false;
   Vector3 sky_reflect_{0, 0, 0};   // (F0, strength, masked); strength 0: none
 
@@ -1260,7 +1269,7 @@ class Material : public std::enable_shared_from_this<Material> {
     detail_uv = Vector4{(float)us, (float)vs, 0, 0};
     detail_strength = t ? (float)strength : 0.0f;
     detail_masked = t && masked;
-    detail_outside = (float)outside;
+    detail_outside = t && masked ? (float)outside : 0.0f;
     return *this;
   }
   // The sky's colour in the direction the surface mirrors, mixed in by
@@ -2542,7 +2551,7 @@ class View {
   void sky(int64_t tr, int64_t tg, int64_t tb, int64_t br, int64_t bg, int64_t bb, bool backdrop) {
     sky_top_ = col(tr, tg, tb);
     sky_bot_ = col(br, bg, bb);
-    has_sky_ = backdrop;
+    sky_backdrop_ = backdrop;
     set_sky_uniform();
   }
   // Distance fog: surfaces fade to (r,g,b) between `start` and `end` metres.
@@ -3122,7 +3131,7 @@ class View {
     SetShaderValue(line_, loc_line_near_, &near_, SHADER_UNIFORM_FLOAT);
     BeginTextureMode(rt);
     ClearBackground(bg_);
-    if (has_sky_)   // gradient sky behind the scene (3D draws over it via depth)
+    if (sky_backdrop_)   // gradient sky behind the scene (3D draws over it via depth)
       DrawRectangleGradientV(0, 0, rt.texture.width, rt.texture.height,
                              sky_top_, sky_bot_);
     rlDisableColorBlend();
@@ -3576,7 +3585,7 @@ class View {
   Camera3D cam_{};
   Color bg_ = SKYBLUE;
   Color sky_top_{}, sky_bot_{};
-  bool has_sky_ = false;
+  bool sky_backdrop_ = false;   // view.sky's gradient drawn behind the scene
   int64_t alpha_ = 255;        // shared alpha for 2D draws
   std::vector<std::shared_ptr<Node>> roots_;
   std::shared_ptr<Texture> open_canvas_;   // the canvas being drawn into, while open
