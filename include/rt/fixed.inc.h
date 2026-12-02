@@ -748,6 +748,10 @@ inline void _jit_object_set_any(JitObject* obj,
         return;
       }
     }
+    // The well-known contract throws positionless; publish this bracket
+    // write's position, as emit_prop_set does for `o.next = f`.
+    if (val_tag == TAG_FUNC && line && culebra::is_well_known_prop(*name))
+      culebra_runtime_set_op_pos(line, col);
     _jit_object_set_keyed(obj, *name, mut, val_tag, val_data, line, col,
                           is_init);
     return;

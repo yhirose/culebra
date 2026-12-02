@@ -171,3 +171,30 @@ assert_eq(
     "class's own `__drop__`, never a default. Define it on the class.",
 )
 assert_eq(at(c9), [159, 5])
+
+# --- a write through brackets: at the assignment, the key computed or not
+#     (as `o.next = f` points at its statement) ---
+mut o10 = {}
+let k10 = 'next'
+let c10 = try {
+  o10[k10] = fn (a) {
+    a
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c10.kind, 'DropContractError')
+assert_eq(c10.message, says('next', 'a `for` calls it for each element'))
+assert_eq(at(c10), [180, 3])
+
+let c11 = try {
+  o10['__drop__'] = fn (x) {
+    x
+  }
+  nil
+} catch e {
+  e
+}
+assert_eq(c11.kind, 'DropContractError')
+assert_eq(at(c11), [192, 3])
