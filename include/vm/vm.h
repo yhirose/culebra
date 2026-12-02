@@ -32,6 +32,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -3272,6 +3273,9 @@ struct Chunk {
     int32_t dispose_base = -1;
     // A library frame's step: its entering call site (vm.md §6.2), or -1.
     int32_t site_slot = -1;
+    // The range's slots a throw releases here, in release order: a stretch
+    // of `unwind_slots` (chunk_unwind_run).
+    uint32_t unwind_off = 0, unwind_len = 0;
   };
   std::vector<Cleanup> cleanups;
   // The statement temporaries live at each pc, delta-coded (an entry only
@@ -3281,9 +3285,17 @@ struct Chunk {
   // whose pool this table stands in for.
   struct TempPoint {
     uint32_t pc, off, len;
+    // Those of them a throw releases, as a Cleanup's (chunk_unwind_temps_at).
+    uint32_t unwind_off = 0, unwind_len = 0;
   };
   std::vector<TempPoint> temp_points;
   std::vector<int32_t> temp_slots;  // flat backing for TempPoint
+  // What a throw releases, per cleanup step and per temp point: each one's
+  // slots less those no throw there can find holding a refcounted value. One
+  // table for the executor's unwind, the lowering's pads and a generator's
+  // stack map, made once the rc fixpoint is reached (rc_detail::plan_unwind).
+  std::vector<int32_t> unwind_slots;
+  bool unwind_planned = false;
   // Program exit releases the top level's own bindings without firing their
   // `drop` (docs §17, and the JIT's suppressed __culebra_main exit): true for
   // chunk 0 only, read by the frame step of both the normal and throw paths.
@@ -3531,13 +3543,34 @@ inline std::span<const int32_t> chunk_release_run(const Chunk& c,
   return {c.release_slots.data() + in.a, static_cast<size_t>(in.b)};
 }
 
-inline std::span<const int32_t> chunk_temps_at(const Chunk& c, size_t pc) {
+// The temp point covering `pc`: the last one at or before it, or null.
+inline const Chunk::TempPoint* chunk_temp_point_at(const Chunk& c, size_t pc) {
   auto it = std::upper_bound(
       c.temp_points.begin(), c.temp_points.end(), static_cast<uint32_t>(pc),
       [](uint32_t k, const auto& e) { return k < e.pc; });
-  if (it == c.temp_points.begin()) return {};
-  --it;
-  return {c.temp_slots.data() + it->off, it->len};
+  return it == c.temp_points.begin() ? nullptr : &*std::prev(it);
+}
+
+inline std::span<const int32_t> chunk_temps_at(const Chunk& c, size_t pc) {
+  const auto* tp = chunk_temp_point_at(c, pc);
+  if (!tp) return {};
+  return {c.temp_slots.data() + tp->off, tp->len};
+}
+
+// What a throw releases (Chunk::unwind_slots): a cleanup step's slots in
+// release order, and the temporaries in flight at `pc`, newest last.
+inline std::span<const int32_t> chunk_unwind_run(const Chunk& c,
+                                                 const Chunk::Cleanup& cu) {
+  assert(c.unwind_planned);
+  return {c.unwind_slots.data() + cu.unwind_off, cu.unwind_len};
+}
+
+inline std::span<const int32_t> chunk_unwind_temps_at(const Chunk& c,
+                                                      size_t pc) {
+  assert(c.unwind_planned);
+  const auto* tp = chunk_temp_point_at(c, pc);
+  if (!tp) return {};
+  return {c.unwind_slots.data() + tp->unwind_off, tp->unwind_len};
 }
 
 // The lowest slot an in-flight temporary may sit at and still be abandoned by
@@ -3559,10 +3592,10 @@ inline int32_t chunk_temp_floor(const Chunk& c, size_t pc) {
 // The slots a generator frame suspended ahead of `pc` owns a reference
 // through, each as `slot * 2 + is_cell`: what a throw at `pc` would release
 // (Exec::unwind) — the statement temporaries in flight, then every open
-// scope's range, innermost first, a slot counted once the way the destructive
-// releases count it. The borrow operand contract is what makes it exact: a
-// register in an open scope's range is nil, a scalar or an owned reference
-// wherever a throw can happen, and a yield is such a place.
+// scope's unwind run, innermost first, a slot counted once the way the
+// destructive releases count it. The borrow operand contract is what makes it
+// exact: a register in an open scope's range is nil, a scalar or an owned
+// reference wherever a throw can happen, and a yield is such a place.
 inline std::vector<int32_t> chunk_gen_owned_slots(const Chunk& c, size_t pc) {
   std::vector<int32_t> out;
   std::vector<bool> seen(static_cast<size_t>(c.num_slots), false);
@@ -3571,10 +3604,10 @@ inline std::vector<int32_t> chunk_gen_owned_slots(const Chunk& c, size_t pc) {
     seen[static_cast<size_t>(s)] = true;
     out.push_back(s * 2 + (cell ? 1 : 0));
   };
-  for (int32_t t : chunk_temps_at(c, pc)) add(t, false);
+  for (int32_t t : chunk_unwind_temps_at(c, pc)) add(t, false);
   for (int32_t k = chunk_innermost_cleanup(c, pc); k >= 0;) {
     const auto& cu = c.cleanups[static_cast<size_t>(k)];
-    for (int32_t s = cu.slot_lo; s < cu.slot_hi; ++s)
+    for (int32_t s : chunk_unwind_run(c, cu))
       add(s, chunk_slot_is_cell(c, s, cu.cells_before));
     k = cu.parent;
   }
@@ -3588,6 +3621,10 @@ inline std::vector<int32_t> chunk_gen_owned_table(const Chunk& c) {
   std::vector<std::vector<int32_t>> runs;
   for (size_t pc = 0; pc < c.code.size(); ++pc) {
     if (c.code[pc].op != Op::GenStart && c.code[pc].op != Op::Yield) continue;
+    // The run is the unwind table's at pc + 1, which covers the frame as it
+    // is suspended (the state at pc, its `a` nilled) only because the
+    // suspension makes every slot anything there (plan_unwind).
+    assert(op_effect(c.code[pc].op).out == OpOut::Clobber);
     runs.push_back(chunk_gen_owned_slots(c, pc + 1));
     assert(c.code[pc].c == static_cast<int32_t>(runs.size()));
   }
@@ -4476,17 +4513,43 @@ struct RcScratch {
   RcWords lout;
 };
 
-// One chunk's decisions, in emission order.
-inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
-                                          std::vector<Coalesce>& out_coalesce,
-                                          std::vector<std::pair<uint32_t, Op>>&
-                                              out_retag) {
+// The slots a value is read out of as a value rather than released: a for-in
+// cursor run, which ForDispose interprets (a stale value there is read as an
+// iterator: "a stale Long for whatever the slot index becomes next", ForSlot
+// above); a scope's defer mark, whose "never entered" sentinel is what keeps
+// a restore a no-op — a stale mark would run a defer twice; a handler's
+// caught slot. Liveness keeps them live everywhere, and the throw path
+// releases them whatever they hold (plan_unwind).
+template <class Pin>
+inline void rc_value_slots(const Chunk& c, Pin pin) {
+  auto pin_run = [&](int32_t base) {
+    for (int32_t k = 0; k < kForSlots; ++k) pin(base + k);
+  };
+  for (const auto& cu : c.cleanups) {
+    if (cu.dispose_base >= 0) pin_run(cu.dispose_base);
+    pin(cu.defer_mark_slot);
+    pin(cu.caught_slot);
+  }
+  for (const auto& fi : c.code)
+    switch (fi.op) {
+      case Op::ForOpen:
+      case Op::ForNext:
+      case Op::ForDispose:
+      case Op::ForPrep:
+      case Op::ForLoop: pin_run(fi.a); break;
+      default: break;
+    }
+}
+
+// The forward walk: the kinds each slot may hold on entry to each pc, left in
+// `s.in` (kKinds planes of rc_words_for(num_slots) words per pc) with
+// `s.reached` saying which pcs any path reaches. The caller skips a chunk
+// with no code.
+inline void rc_forward(const Chunk& c, RcScratch& s) {
   const size_t n = c.code.size();
+  assert(n > 0);  // the entry state is written at pc 0
   const size_t slots = static_cast<size_t>(c.num_slots);
-  std::vector<char> dead(n, 0);
-  if (n == 0 || slots == 0) return dead;
   const size_t words = rc_words_for(slots);
-  // The forward state at one pc: kKinds planes of `words`.
   const size_t stride = words * kKinds;
 
   s.in.assign(n * stride, 0);
@@ -4505,10 +4568,9 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
   // The entry: a parameter, the receiver and the function's own slot hold
   // whatever the call bound (Exec::bind_params, and the JIT prologue the
   // same); every other slot starts nil in both lanes. A handler is entered
-  // from anywhere in its scope's range, so it knows nothing — which is also
-  // why the throw path needs nothing from this pass: it releases the
-  // cleanup's slot range directly (Exec::unwind), not through instructions
-  // this could remove.
+  // from anywhere in its scope's range, so it knows nothing. The throw path
+  // runs no instruction this pass could remove: it releases what
+  // plan_unwind's table names, which this walk's state decides.
   seed(0);
   std::fill_n(s.in.begin(), stride, 0);
   std::fill_n(s.in.begin() + static_cast<ptrdiff_t>(kNil * words), words,
@@ -4557,6 +4619,21 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
       join_into(static_cast<size_t>(sc.target));
     }
   }
+}
+
+// One chunk's decisions, in emission order.
+inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
+                                          std::vector<Coalesce>& out_coalesce,
+                                          std::vector<std::pair<uint32_t, Op>>&
+                                              out_retag) {
+  const size_t n = c.code.size();
+  const size_t slots = static_cast<size_t>(c.num_slots);
+  std::vector<char> dead(n, 0);
+  if (n == 0 || slots == 0) return dead;
+  const size_t words = rc_words_for(slots);
+  // The forward state at one pc: kKinds planes of `words`.
+  const size_t stride = words * kKinds;
+  rc_forward(c, s);
 
   // What the forward walk settled, per pc.
   auto kinds = [&](size_t pc, int32_t slot) {
@@ -4580,8 +4657,7 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
   // first.
   //
   // Conservatism is in rc_reads' default (an unmodeled op reads every slot)
-  // and in the exit state: control leaving the chunk, and every throw edge,
-  // is treated as reading everything.
+  // and in rc_value_slots, live everywhere (the throw path, below).
   s.live.assign(n * words, 0);
   s.lout.assign(words, 0);
   s.queued.assign(n, 0);
@@ -4607,43 +4683,24 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
   // Control leaving the chunk reads nothing: the frame's registers are gone,
   // and its teardown is instructions before the Ret, not something after it.
   //
-  // The throw path is the part worth being exact about. Exec::unwind releases
-  // a cleanup's slot RANGE, and releasing a value that is not refcounted is a
-  // no-op — so an ordinary slot owes the throw path nothing, and a blanket
-  // "everything is live" here would leave nothing droppable at all. Three
-  // slot kinds are read as VALUES rather than released, and those stay live
-  // everywhere:
-  //   - a for-in cursor run, which the ladder's ForDispose interprets (a
-  //     stale value there is read as an iterator: "a stale Long for whatever
-  //     the slot index becomes next", ForSlot above);
-  //   - a scope's defer mark, whose "never entered" sentinel is what keeps a
-  //     restore a no-op — a stale mark would run a defer twice;
-  //   - a handler's caught slot.
+  // The throw path is the part worth being exact about. The walk has no edge
+  // from a throwing pc to its handler, so it does not see a slot the throw
+  // path leaves holding what it held: releasing a value that is not
+  // refcounted is a no-op, and plan_unwind leaves such a slot out, nil
+  // unwritten. Nothing reads one of those as a value before writing it: a
+  // name's unbound test reads a sentinel the compiler stores, a run is zeroed
+  // where it is made (alloc_zeroed_run), CellNew's old pointer is a cell
+  // slot's, which the throw path always nils. What is read as a value is
+  // rc_value_slots', and those stay live everywhere; a blanket "everything is
+  // live" here would leave nothing droppable at all.
   std::fill(s.lout.begin(), s.lout.end(), 0);
   bool pinned = false;
-  auto pin = [&](int32_t slot) {
+  rc_value_slots(c, [&](int32_t slot) {
     if (slot >= 0 && static_cast<size_t>(slot) < slots) {
       rc_set(s.lout, 0, static_cast<size_t>(slot), true);
       pinned = true;
     }
-  };
-  auto pin_run = [&](int32_t base) {
-    for (int32_t k = 0; k < kForSlots; ++k) pin(base + k);
-  };
-  for (const auto& cu : c.cleanups) {
-    if (cu.dispose_base >= 0) pin_run(cu.dispose_base);
-    pin(cu.defer_mark_slot);
-    pin(cu.caught_slot);
-  }
-  for (const auto& fi : c.code)
-    switch (fi.op) {
-      case Op::ForOpen:
-      case Op::ForNext:
-      case Op::ForDispose:
-      case Op::ForPrep:
-      case Op::ForLoop: pin_run(fi.a); break;
-      default: break;
-    }
+  });
   if (pinned)
     for (size_t pc = 0; pc < n; ++pc) live_join(pc, s.lout);
   // Every instruction has to be transferred at least once, whatever its
@@ -4773,6 +4830,114 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     }
   }
   return dead;
+}
+
+// What a throw releases (Chunk::unwind_slots): each cleanup step's slots and
+// each temp point's, less the slots no throw there can find holding a
+// refcounted value. Releasing such a value is a no-op, and rc_forward knows
+// where a slot can hold one. A statement over field runs keeps its runs'
+// Floats in a scope of its own, which a throw passes without a release.
+//
+// A throw at pc finds a slot as the instruction found it or as it left it,
+// so it can find the slot refcounted where the kRc plane holds on entry or
+// after the transfer (a Call's throw path nils its run as the transfer
+// does). That is the instruction's own pc — the executor stores `ip` before
+// dispatching it and the lowering picks the pad per instruction; DbgStmt,
+// the one arm that moves `ip` past itself before a throw can come, makes
+// every slot anything. A step keeps a slot when some pc whose chain
+// (innermost step, then parents, as Exec::unwind walks it) passes through it
+// can find the slot refcounted, so a throw releases every refcounted value
+// the whole range would, in the same order; a slot left out keeps the scalar
+// it held rather than nil (rc_plan_for_chunk's liveness says why no one
+// reads it). A temp point keeps a slot the same way over the pcs it covers.
+//
+// Some slots are released whatever they hold: rc_value_slots', which are
+// read as values; a call site the frame step reads; and every slot that is
+// ever a cell, whose pointer rides as a Long — the nil a temporary's or an
+// inner step's release leaves is what keeps a step that releases the index
+// as a cell from reading the scalar there as a pointer.
+//
+// `keep_all` keeps every slot: a debug unit, where a frame below the top can
+// have a register written by the debugger outside what any row models.
+inline void plan_unwind(Chunk& c, RcScratch& s, bool keep_all) {
+  const size_t n = c.code.size();
+  const size_t slots = static_cast<size_t>(c.num_slots);
+  const size_t words = rc_words_for(slots);
+  const bool filter = !keep_all && n > 0 && slots > 0;
+  RcWords rc_at;    // per pc: the slots a throw there finds Rc
+  RcWords through;  // per step: the same, over its pcs
+  std::vector<char> always(slots, 0);
+  if (filter) {
+    rc_forward(c, s);
+    const size_t stride = words * kKinds;
+    const size_t rc_plane = kRc * words;
+    rc_at.assign(n * words, 0);
+    for (size_t pc = 0; pc < n; ++pc) {
+      if (!s.reached[pc]) continue;
+      auto in = s.in.begin() + static_cast<ptrdiff_t>(pc * stride);
+      std::copy_n(in, stride, s.out.begin());
+      rc_apply(c, c.code[pc], s.out, slots);
+      for (size_t w = 0; w < words; ++w)
+        rc_at[pc * words + w] = in[rc_plane + w] | s.out[rc_plane + w];
+    }
+    // chunk_innermost_cleanup's rule, as a table: innermost-first order makes
+    // a pc's first step its innermost.
+    std::vector<int32_t> inner(n, -1);
+    for (size_t k = 0; k < c.cleanups.size(); ++k)
+      for (size_t pc = c.cleanups[k].start;
+           pc < c.cleanups[k].end && pc < n; ++pc)
+        if (inner[pc] < 0) inner[pc] = static_cast<int32_t>(k);
+    through.assign(c.cleanups.size() * words, 0);
+    for (size_t pc = 0; pc < n; ++pc)
+      for (int32_t k = inner[pc]; k >= 0;
+           k = c.cleanups[static_cast<size_t>(k)].parent)
+        for (size_t w = 0; w < words; ++w)
+          through[static_cast<size_t>(k) * words + w] |= rc_at[pc * words + w];
+    auto pin = [&](int32_t sl) {
+      if (sl >= 0 && static_cast<size_t>(sl) < slots)
+        always[static_cast<size_t>(sl)] = 1;
+    };
+    rc_value_slots(c, pin);
+    for (const auto& cu : c.cleanups) pin(cu.site_slot);
+    for (size_t sl = 0; sl < slots && sl < c.slot_cell_rank.size(); ++sl)
+      if (c.slot_cell_rank[sl] != Chunk::kNotACell) always[sl] = 1;
+  }
+  // Appends the slots of `from` that a throw covered by `set` (a step's or a
+  // temp point's words at `base`) owes a release, as the run off/len.
+  auto keep = [&](uint32_t& off, uint32_t& len, std::span<const int32_t> from,
+                  const RcWords& set, size_t base) {
+    off = static_cast<uint32_t>(c.unwind_slots.size());
+    for (int32_t sl : from) {
+      const auto u = static_cast<size_t>(sl);
+      if (!filter || sl < 0 || u >= slots || always[u] ||
+          rc_unknown(set, base, u))
+        c.unwind_slots.push_back(sl);
+    }
+    len = static_cast<uint32_t>(c.unwind_slots.size()) - off;
+  };
+  c.unwind_slots.clear();
+  for (size_t k = 0; k < c.cleanups.size(); ++k) {
+    auto& cu = c.cleanups[k];
+    keep(cu.unwind_off, cu.unwind_len,
+         chunk_release_order(c, cu.slot_lo, cu.slot_hi), through, k * words);
+  }
+  // A point covers the pcs up to the next one; one that keeps nothing still
+  // ends the coverage of the one before it.
+  RcWords covered(words);
+  for (size_t i = 0; i < c.temp_points.size(); ++i) {
+    auto& tp = c.temp_points[i];
+    if (filter) {
+      const size_t hi = i + 1 < c.temp_points.size()
+                            ? c.temp_points[i + 1].pc
+                            : n;
+      std::fill(covered.begin(), covered.end(), 0);
+      for (size_t pc = tp.pc; pc < hi && pc < n; ++pc)
+        for (size_t w = 0; w < words; ++w) covered[w] |= rc_at[pc * words + w];
+    }
+    keep(tp.unwind_off, tp.unwind_len,
+         {c.temp_slots.data() + tp.off, tp.len}, covered, 0);
+  }
+  c.unwind_planned = true;
 }
 
 }  // namespace rc_detail
@@ -5070,7 +5235,11 @@ inline void shape_elide_chunk(Chunk& c) {
 
   // A run may not be entered in the middle, so its interior must be nothing's
   // target — neither a jump's nor a cleanup's, whose ranges are how an unwind
-  // picks the ladder to run.
+  // picks the ladder to run. A temp point inside a run moves past it
+  // (delete_marked), leaving the point before it to cover the whole run with
+  // what plan_unwind kept over the run's head. That is enough when the inner
+  // point's temps are among the earlier one's: along a run a slot only stops
+  // being refcounted. A point that adds a temp keeps the run apart.
   std::vector<char> anchored(n, 0);
   rc_detail::mark_jump_targets(c, anchored);
   auto anchor = [&](uint32_t pc) {
@@ -5081,6 +5250,13 @@ inline void shape_elide_chunk(Chunk& c) {
     anchor(cu.end);
     if (cu.handler != Chunk::kNoHandler) anchor(cu.handler);
   }
+  auto temps_of = [&](const Chunk::TempPoint& tp) {
+    return std::span<const int32_t>{c.temp_slots.data() + tp.off, tp.len};
+  };
+  for (size_t i = 0; i < c.temp_points.size(); ++i)
+    if (i == 0 || !std::ranges::includes(temps_of(c.temp_points[i - 1]),
+                                         temps_of(c.temp_points[i])))
+      anchor(c.temp_points[i].pc);
 
   std::vector<char> dead(n, 0);
   for (size_t pc = 0; pc < n;) {
@@ -5264,6 +5440,12 @@ class Compiler {
         if (!plan.any()) break;
         apply_rc_elision(prog, plan);
       }
+      // Before the fusion below, whose ReleaseMany the walk reads as making
+      // every slot anything.
+      rc_detail::RcScratch scratch;
+      for (Chunk& c : prog.chunks)
+        rc_detail::plan_unwind(c, scratch,
+                               /*keep_all=*/opts.debug != Debug::Off);
       for (Chunk& c : prog.chunks) shape_elide_chunk(c);
       // Last, because every pass above moves pcs.
       for (Chunk& c : prog.chunks) build_pos_index(c);
@@ -17097,6 +17279,26 @@ inline std::string dump(const Chunk& c) {
     }
     out += "\n";
   }
+  // What a throw releases (rc_detail::plan_unwind): each step's range and
+  // what of it the step releases, then each temp point's.
+  if (!c.unwind_planned) return out;
+  auto append_slots = [&](std::span<const int32_t> rs) {
+    for (int32_t sl : rs) out += culebra::format(" r{}", sl);
+  };
+  for (size_t k = 0; k < c.cleanups.size(); ++k) {
+    const auto& cu = c.cleanups[k];
+    out += culebra::format("; unwind {}: pc {}..{} r{}..r{} ->", k, cu.start,
+                           cu.end, cu.slot_lo, cu.slot_hi);
+    append_slots(chunk_unwind_run(c, cu));
+    out += "\n";
+  }
+  for (const auto& tp : c.temp_points) {
+    out += culebra::format("; temps {}:", tp.pc);
+    append_slots(chunk_temps_at(c, tp.pc));
+    out += " ->";
+    append_slots(chunk_unwind_temps_at(c, tp.pc));
+    out += "\n";
+  }
   return out;
 }
 
@@ -17663,8 +17865,9 @@ struct Exec {
     // A temporary is never a cell in its own generation, so it always takes
     // the plain release — and nils its slot, which is what makes the range
     // release below safe on an index a later generation turned into a cell.
-    auto temps = chunk_temps_at(c, pc);
+    auto temps = chunk_unwind_temps_at(c, pc);
     int32_t floor = chunk_temp_floor(c, pc);
+    assert_left_out_owns_nothing(c, regs, chunk_temps_at(c, pc), temps);
     for (size_t i = temps.size(); i > 0; --i)
       if (temps[i - 1] >= floor)
         release_slot(c, regs, temps[i - 1], /*as_cell=*/false);
@@ -17698,7 +17901,11 @@ struct Exec {
       }
       bool hush = frame && c.suppress_frame_drop;
       if (hush) culebra_runtime_set_drop_suppressed(1);
-      for (int32_t s : chunk_release_order(c, cu.slot_lo, cu.slot_hi)) {
+      auto run = chunk_unwind_run(c, cu);
+      assert_left_out_owns_nothing(
+          c, regs, std::views::iota(cu.slot_lo, std::max(cu.slot_lo, cu.slot_hi)),
+          run);
+      for (int32_t s : run) {
         // A for-in's own step closes its iterator here: the rungs above have
         // already released the element, and this one releases the iterator
         // itself. The dispose is swallowed — an exception is in flight.
@@ -17739,6 +17946,21 @@ struct Exec {
     if (chunk_idx != 0) culebra_runtime_recursion_restore(frame_depth - 1);
     if (replaced) std::rethrow_exception(replaced);
     return false;
+  }
+
+  // The unwind table's claim (rc_detail::plan_unwind), held where the throw
+  // path runs: a slot of `all` that `run` leaves out holds no refcounted value.
+  template <class All>
+  static void assert_left_out_owns_nothing(
+      [[maybe_unused]] const Chunk& c, [[maybe_unused]] const JitValue* regs,
+      [[maybe_unused]] All&& all,
+      [[maybe_unused]] std::span<const int32_t> run) {
+#ifndef NDEBUG
+    for (int32_t s : all)
+      assert(s < 0 || s >= c.num_slots ||
+             std::ranges::find(run, s) != run.end() ||
+             !_is_refcounted_value(regs[s]));
+#endif
   }
 
   // One slot's release, with the caller deciding cell or plain the way the

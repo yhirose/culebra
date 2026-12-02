@@ -85,8 +85,8 @@ and the LLVM lowering — merely execute them. The compiler's placement
 is therefore the one that matters most, and it is verified once:
 every expression leaves a `+1` in its result register, a statement's
 temporaries are swept at its end, and a throw is torn down from
-per-chunk unwind tables (the scopes' slot ranges and the in-flight
-temporaries at each pc) under the *borrow operand contract* — an
+per-chunk unwind tables (the slots of each scope and the in-flight
+temporaries at each pc that a throw there owes a release) under the *borrow operand contract* — an
 operator or helper borrows its operands, so a throw leaves every
 register frame-owned and the tables are the single releaser.
 [`vm.md`](vm.md) §5.2 and §5.5 describe the format; the checks in §5 of
@@ -290,8 +290,9 @@ scope, and the function frame itself.
 **The function frame's unwind path is one pad per scope, with no entry
 per binding.** A throw lands on the pad of the innermost scope, each
 pad continues into its enclosing scope's, and the frame's pad is the
-last. A pad releases its scope's whole slot range in reverse
-declaration order, the order the normal exit uses. Slots start out nil,
+last. A pad releases its scope's slots in reverse declaration order,
+the order the normal exit uses — every slot of the range that a throw
+there can find holding a refcounted value (`vm.md` §5.5). Slots start out nil,
 so a binding that has no value yet where the call throws releases as a
 no-op, and a call does not need an entry point chosen by which bindings
 are alive. The statement temporaries a throw abandons are the one place
@@ -400,8 +401,8 @@ If every rule in §4.3 holds:
    move-only type plus its destructor plus the double-consume abort
    rule make "both" or "neither" unrepresentable.
 3. Every value that escapes its originating region is consumed into
-   exactly one scope slot, and scope unwind releases every slot on
-   every exit path.
+   exactly one scope slot, and scope unwind releases every slot that
+   can hold one on every exit path.
 4. A borrowed value is never released, because no such operation
    exists on a borrowed handle.
 5. Rooting is provided by the collector's root scan, independent of

@@ -1615,7 +1615,7 @@ tagを名指さない）。`mut`パラメータも除外する（再代入は再
 
 `pc`でのthrowはスコープごとに解体される:
 
-1. その文の実行中の一時値（`chunk_temps_at(pc)`。catchする`try`が
+1. その文の実行中の一時値（`chunk_unwind_temps_at(pc)`。catchする`try`が
    確立するfloorより上）が解放される。
 2. 各囲みスコープについて、内側から外側へ: 保留中のdeferをそのマーク
    まで実行し、自分自身のslotを宣言の新しい順で解放し
@@ -1629,6 +1629,27 @@ tagを名指さない）。`mut`パラメータも除外する（再代入は再
 4. フレームを去るときはフレーム自身のdeferを実行し、owned領域を
    1回解決し（`culebra_runtime_owned_scope_exit`）、再帰深度を
    減算する。
+
+各段と各一時値の点が解放するものは、参照カウントの除去が終わった後に
+コンパイラが作る表である（`rc_detail::plan_unwind`、`Chunk::unwind_slots`。
+読むのは`chunk_unwind_run`と`chunk_unwind_temps_at`）。スコープのslot、
+または点の一時値から、そこを通るどのthrowも参照カウントされる値を
+持つと見つけ得ないslotを除いたものである。そうした値の解放は何もせず、
+除去の前向きの走査（§5.2.1）は、slotがどこでそれを持ち得るかを
+知っている。あるpcでのthrowは、slotを命令が見たとおりか、命令が
+残したとおりに見つける。段は、その段を`Cleanup`チェーンが通るどれかの
+pcで、slotを参照カウントされる値として見つけ得るとき、そのslotを残す。
+値として読まれるslot（for-inのカーソルのrun、deferの印、caughtの
+slot）、ライブラリのフレームの呼び出し箇所、一度でもcellになるslotは、
+何を持っていても解放する。cellのポインタはLongとして載るので、先の
+解放が残すnilが、後の段がスカラーをポインタとして読まないことを
+保証している。フィールドのrunの文（§5.3.6）はrunのFloatを専用の
+スコープに置くが、throwはそこを解放なしで通る。executor、
+LLVM変換のpad、generatorのstack mapは同じ1つの表を読み、assertの
+レーンはexecutorがunwindする場所でそれを確かめる: 表が除いたslotは
+参照カウントされる値を持たない。デバッグ用のunitはすべてのslotを
+残す。デバッガは一番上でないフレームのレジスタを書けるからである。
+`--vm-dump`は各chunkのコードの後にこの表を出す。
 
 handlerは`catch`節の並びで、`caught_slot`に対する`match`として
 コンパイルされる — 腕の頭（`compile_arm_head`）は両者で共通である。
@@ -1707,9 +1728,9 @@ raiseするものは呼び出しがraiseする。`Yield a`はフレームを中�
 され、generatorは終わる。
 
 **stack map。** 中断しているフレームが所有するものは、中断の次の命令で
-throwが起きたら解放されるものと同じである: そこで途中にある一時値
-（`chunk_temps_at`）、続いて`Cleanup`チェーンを上る各スコープのslot
-範囲。各slotはcellか値かのどちらかである（`chunk_gen_owned_slots`）。
+throwが起きたら解放されるものと同じである: そこで途中にある一時値、
+続いて`Cleanup`チェーンを上る各スコープの段が解放するもの（§5.5の表）。
+各slotはcellか値かのどちらかである（`chunk_gen_owned_slots`）。
 `Chunk::gen_owned`はこれを中断点ごとに持つ — 点の数、各点のrunの開始
 位置、run本体。エントリは`slot * 2 + is_cell` — 。組み立ては
 `compile_unit`で、pcを動かしレジスタの所有者を決める除去パス
@@ -2140,7 +2161,7 @@ nullのcellである。そこで`JIT::DropSettledRefcounts`が、パイプライ
 選ばれた2レーンである。
 
 線を超える関数は、片付けのパッドではこれを払わない。パッドはスコープの
-slotをすべて解放し、投げうる箇所ごとに、そこで置き去りにする文の一時値も
+slotを解放し、投げうる箇所ごとに、そこで置き去りにする文の一時値も
 解放する。だから長い関数の解放の箇所の多くは例外の経路にあり、そこでは
 検査は何も得をせず、1箇所につき2ブロックかかる。emitterはパッドの検査に
 印（`culebra.pad_release_test`）を付け、線が決まった後で
@@ -2261,8 +2282,8 @@ handlerだけが例外を開き（`emit_handler_prologue`）、
 LLVM変換はexecutorのテーブル（§5.5）をブロック単位で写す:
 スコープごとに1つのcleanup pad（`vm.scope.k`。関数のフレームも含む）
 があり、それぞれが外側のスコープのpadへ続く。throwは最も内側の
-スコープのpadに着地し、そのpadがスコープのslot範囲を宣言の逆順にすべて
-解放する。slotはnilで始まるので、初期化されなかった束縛の解放は何もせず、
+スコープのpadに着地し、そのpadがスコープのunwindのrun（§5.5）を
+宣言の逆順に解放する。slotはnilで始まるので、初期化されなかった束縛の解放は何もせず、
 束縛ごとの入口は要らない。throwが放棄する文の一時値だけが共有の下降
 チェーンを持つ: 異なる集合ごとに1つのpadを得て、prefixによってrung
 （`vm.temps.rel{N}`）を共有し、足元（`vm.temps.done`）で1回だけ

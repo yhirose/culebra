@@ -1547,7 +1547,7 @@ struct Lowering {
       // Only what this throw abandons — Exec::unwind's own floor.
       int32_t floor = chunk_temp_floor(c, pc);
       std::vector<int32_t> temps;
-      for (int32_t s : chunk_temps_at(c, pc))
+      for (int32_t s : chunk_unwind_temps_at(c, pc))
         if (s >= floor) temps.push_back(s);
       if (temps.empty()) return chain;
       // This runs per instruction, so the hit path (many pcs share one pad)
@@ -5988,9 +5988,10 @@ struct Lowering {
       release_slot_ir(s, as_cell);
     };
 
-    // The segments of one scope differ only in how far their range reaches,
-    // how many cells existed (a cell opens a segment in every open scope) and
-    // which segment of the encloser they hand the throw to. Emitted one
+    // The segments of one scope differ only in how far their range reaches
+    // and which of its slots a throw there owes (chunk_unwind_run), how many
+    // cells existed (a cell opens a segment in every open scope) and which
+    // segment of the encloser they hand the throw to. Emitted one
     // ladder each they cost the square of the cells a scope makes — a
     // module's top level with a hundred captured bindings spent most of its
     // IR here. Segments that agree on everything else share one descent: a
@@ -6075,7 +6076,7 @@ struct Lowering {
                         exitSlot);
         enter_pad(cu);
         if (hush) suppress(1);
-        auto order = chunk_release_order(c, cu.slot_lo, cu.slot_hi);
+        auto order = chunk_unwind_run(c, cu);
         BasicBlock* next = foot;
         for (auto it = order.rbegin(); it != order.rend(); ++it)
           next = rung(rungs, "vm.scope.rel", *it,
@@ -6144,7 +6145,7 @@ struct Lowering {
       llvm::Value* ownDeferThrew = enter_pad(cu);
       bool hush = frame && hush_frame;
       if (hush) suppress(1);
-      for (int32_t s : chunk_release_order(c, cu.slot_lo, cu.slot_hi))
+      for (int32_t s : chunk_unwind_run(c, cu))
         release_on_unwind(cu, s, chunk_slot_is_cell(c, s, cu.cells_before));
       leave_pad(frame, hush, site);
       if (cu.handler == Chunk::kNoHandler) return;  // pad dtor re-raises

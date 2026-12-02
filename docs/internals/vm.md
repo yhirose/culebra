@@ -1715,8 +1715,8 @@ point (`cells_before`), and its parent.
 
 A throw at `pc` is torn down scope by scope:
 
-1. the statement's in-flight temporaries (`chunk_temps_at(pc)`, above
-   the floor a catching `try` establishes) are released;
+1. the statement's in-flight temporaries (`chunk_unwind_temps_at(pc)`,
+   above the floor a catching `try` establishes) are released;
 2. for each enclosing scope, innermost outward: run its pending defers
    back to its mark, release its own slots newest-declaration-first
    (`release_order_by_rank`, the same order the normal exit uses),
@@ -1729,6 +1729,28 @@ A throw at `pc` is torn down scope by scope:
 4. leaving the frame runs the frame's own defers, resolves the owned
    region once (`culebra_runtime_owned_scope_exit`) and uncounts the
    recursion depth.
+
+What a step and a temp point release is a table the compiler makes once
+the refcount elision is done (`rc_detail::plan_unwind`,
+`Chunk::unwind_slots`, read through `chunk_unwind_run` and
+`chunk_unwind_temps_at`): the scope's slots, or the point's
+temporaries, less those no throw through it can find holding a
+refcounted value. Releasing such a value is a no-op, and the elision's
+forward walk (§5.2.1) knows where a slot can hold one: a throw at a pc
+finds a slot as the instruction found it or as it left it, and a step
+keeps a slot when some pc whose `Cleanup` chain passes through it can
+find it refcounted there. The slots read as values (a for-in cursor
+run, a defer mark, a caught slot), a library frame's call site and
+every slot that is ever a cell are released whatever they hold — a
+cell's pointer rides as a Long, and the nil an earlier release leaves
+is what keeps a later step from reading a scalar as one. A statement
+over field runs (§5.3.6) keeps its runs' Floats in a scope of its own,
+which a throw passes without a release. The executor, the
+lowering's pads and a generator's stack map read the one table, and
+the assert lane checks it where the executor unwinds: a slot it leaves
+out holds no refcounted value. A debug unit keeps every slot, since the
+debugger can write a register of a frame below the top. `--vm-dump`
+prints the table after each chunk's code.
 
 The handler is the `catch` clauses, compiled as a `match` over
 `caught_slot` — one arm head (`compile_arm_head`) serves both. A clause
@@ -1811,8 +1833,8 @@ bindings are released, and the generator is finished.
 
 **The stack map.** What a suspended frame owns is what a throw at the
 instruction after the suspension would release: the temporaries in
-flight there (`chunk_temps_at`), then each enclosing scope's slot
-range up the `Cleanup` chain, each slot a cell or a value
+flight there, then what each enclosing scope's step releases up the
+`Cleanup` chain (§5.5's table), each slot a cell or a value
 (`chunk_gen_owned_slots`). `Chunk::gen_owned` holds that for every
 suspension point — the number of points, where each point's run
 starts, the runs, an entry being `slot * 2 + is_cell` — and is built
@@ -2300,7 +2322,7 @@ executor lowers nothing, so what pays it is `--jit` and `culebra build` —
 the two lanes chosen for throughput.
 
 A function past the cut does not pay it in its cleanup pads. A pad
-releases every slot of its scope, and a statement's temporaries at each
+releases its scope's slots, and a statement's temporaries at each
 throw site that abandons them, so most of a long function's release sites
 are on a throw's path, where the test buys nothing and costs two blocks
 apiece. The emitter marks a pad's test (`culebra.pad_release_test`), and
@@ -2434,7 +2456,7 @@ verifies that over the emitted IR.
 The lowering mirrors the executor's tables (§5.5) block for block: one
 cleanup pad per scope (`vm.scope.k`, the function frame included), each
 continuing into its enclosing scope's pad. A throw lands on the innermost
-scope's pad, which releases every slot of the scope's range in reverse
+scope's pad, which releases the scope's unwind run (§5.5) in reverse
 declaration order. Slots start out nil, so releasing a binding that was
 never initialised does nothing, and the pad needs no entry per binding.
 The statement temporaries abandoned by a throw are the one place with a

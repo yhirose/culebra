@@ -478,6 +478,54 @@ if [[ "$got" != "0 "* || "$got" == *" 0" ]]; then
   echo "FAIL [the guarded version types its arithmetic]: generic, typed = $got" >&2
   fail=1
 fi
+# ... and a throw through the scope the statement opens releases none of its
+# runs' slots: they hold Floats wherever the scope's code runs, though they
+# are in its range (`; unwind k: pc S..E rLO..rHI -> what it releases`).
+got=$("$BIN" --vm-dump "$tmp" 2>&1 | awk '
+  /^; == fn / { on = index($0, "(arity 2)") > 0; n = 0; next }
+  !on { next }
+  / ValueUnbox / { at[n] = $1 + 0; base[n] = $3; len[n] = $5; n++ }
+  /^; unwind / {
+    split($5, pcs, /\.\./); split(substr($6, 2), rng, /\.\.r/)
+    delete kept
+    for (i = 8; i <= NF; i++) kept[substr($i, 2) + 0] = 1
+    for (u = 0; u < n; u++) {
+      if (at[u] < pcs[1] + 0 || at[u] >= pcs[2] + 0) continue
+      for (k = 0; k < len[u]; k++) {
+        s = base[u] + k
+        if (s < rng[1] + 0 || s >= rng[2] + 0) continue
+        covered++
+        if (s in kept) released++
+      }
+    }
+  }
+  END { print covered + 0, released + 0 }')
+if [[ "$got" == "0 "* || "$got" != *" 0" ]]; then
+  echo "FAIL [a throw releases no run of a guarded statement]: in range," \
+    "released = $got" >&2
+  fail=1
+fi
+# The table costs no release run its fusion: at a call's end the statement's
+# temps are swept and the frame's releases follow, with a temp point between
+# them that names fewer temps than the one before (shape_elide_chunk).
+printf '%s\n' 'fn g(a, b) {
+  [a, b]
+}
+fn f(x) {
+  g(x, "s")
+}
+f(1)' >"$tmp"
+got=$("$BIN" --vm-dump "$tmp" 2>&1 | awk '
+  /^; == fn / { on = index($0, "(arity 1)") > 0; prev = ""; next }
+  !on || !/^ *[0-9]+: / { next }
+  $2 == "Release" && prev == "Release" { split_runs++ }
+  $2 == "ReleaseMany" { fused++ }
+  { prev = $2 }
+  END { print fused + 0, split_runs + 0 }')
+if [[ "$got" != "1 0" ]]; then
+  echo "FAIL [the call's end fuses its releases]: fused, split = $got" >&2
+  fail=1
+fi
 
 # The class of a field the function never names is found all the same.
 check "a field's class needs no name in the function" \
