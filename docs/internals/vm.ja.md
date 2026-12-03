@@ -1121,10 +1121,11 @@ runは、その`let`と一緒に決まる。名前が、回の歩む範囲で別
 その結果のconsumerがrunを受け取れると証明できる場所——`v`自身への
 書き戻し、スカラーで終わるpostfix連鎖、そして§5.3.2のオペランド
 規則以降は、**同じクラスの別のbinding**をrunに保つステップの中の
-演算子オペランド——**だけ**である。それ以外（`println(v + g)`・
-配列要素）ではrunがtagged Valueを期待するコードへ届いてしまうため、
-その出現がbindingを却下する——§5.3.2のescape一覧と同じものが1段上
-で実機発見された。
+演算子オペランド——**だけ**である。それ以外ではrunがtagged Valueを
+期待するコードへ届いてしまうため、その出現がbindingを却下する——
+§5.3.2のescape一覧と同じものが1段上で実機発見された。ただし§5.3.4が
+再ボックス化する場所（`println(v + g)`・配列要素）では、runが先に
+instanceになる。
 
 この3つ目の文脈が、1つのスコープのbindingを列ではなく**グラフ**に
 する。`p = p + v * DT`で`v`がオペランドになれるかは`p`がrunである
@@ -1255,14 +1256,19 @@ runそのもののslotはスナップショット**読み**であり消費では
 後もbindingは以前と全く同じように動き続ける。`v`自身の適格性
 （あるいはそのslot）は何も変わらないからだ。
 
-これは真のreificationより意図的に狭い: materialization siteになるのは
-`name`の**裸の**出現だけであり（`send(v)`）、同じクラスにunboxed解決
-する任意の式（`send(v + g)`）ではない——fold・否定・constructionが
-通常のconsumerへ届く場合は既にそれ自身でboxedな値へコンパイルされる
-（`compile_expr`自身のディスパッチはrunを求めない: foldと否定は
-`allow_trailing_class=false`を渡し、construction連鎖はスカラーの
-終わり方だけを求められる）ので、`value_boundary_ok`を裸の
-識別子より広げても、被覆を増やすのではなく仕事を重複させるだけになる。
+`name`をrunとして消費する式もmaterialization siteになる: それに対する
+演算子や否定（`send(v + g)`）と、それに対するメソッドの連鎖でrunで
+終わるもの（`send(v.rot(w))`）である。通常の形でコンパイルすると、
+dunderやメソッドはboxedな`v`に対して呼ばれるので、`v`はスコープ全体で
+boxedになるしかない。印があれば、`compile_expr`は書き込みが受け取るのと
+同じrunを組み立て（`compile_unboxed_value_expr`）、それを1回だけ再ボックス
+化する。spliceは呼び出しと同じ値を計算し、同じエラーを同じ位置で投げる。
+書き込みの場合と同じである。スコープの文と`return`の値も境界になる。
+どちらも`compile_expr`を通って値としてコンパイルされるからだ: 最後の文が
+`a + b`や`a`の関数は、`a`をrunのまま保ち、最後に1つだけinstanceを作る。
+spliceされるメンバの本体はこの規則なしで歩く。その最後の文は
+`compile_expr`ではなくspliceが扱うからだ。先頭がそのクラスのrunでない
+fold（`2.0 * v`、反射したdunderを通る）はこのどの形でもなく、今も却下する。
 
 instanceはclass object（`regs[d]`）によって組み立てられる。`new`が作った
 ものと同じである: `JitObject::cls`がそれを持つので、自分のクラスを名前で

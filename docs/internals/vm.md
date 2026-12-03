@@ -1196,9 +1196,10 @@ fold/negation over `v` classifies **only** where its consumer provably
 takes a run — a write back into `v` itself, or a postfix chain ending in a
 scalar, or — since §5.3.2's operand rule — an operator's own operand
 inside a step that keeps *another* binding of the same class unboxed.
-Anywhere else (`println(v + g)`, an array element) the run would reach
-code expecting a tagged Value, so the occurrence declines the binding —
-§5.3.2's own escape list, one level up.
+Anywhere else the run would reach code expecting a tagged Value, so the
+occurrence declines the binding — §5.3.2's own escape list, one level up —
+unless the place is one §5.3.4 reboxes at (`println(v + g)`, an array
+element), where the run becomes an instance first.
 
 That third context is what makes the bindings of one scope a *graph*
 rather than a list. Whether `v` may be the operand in `p = p + v * DT`
@@ -1330,15 +1331,21 @@ snapshot READ, not a consuming one: the binding keeps running afterward
 exactly as before the call, since nothing about `v`'s own eligibility (or
 its slots) changes.
 
-This is deliberately narrower than true reification: only a **bare**
-occurrence of `name` is a materialization site (`send(v)`), not an
-arbitrary expression that resolves unboxed to the same class (`send(v +
-g)`) — a fold/negation/construction reaching an ordinary consumer already
-compiles to a boxed value on its own (`compile_expr`'s own dispatch never
-asks for a run: a fold or negation passes `allow_trailing_class=false`, and
-a construction chain is asked for the scalar ending only), so widening
-`value_boundary_ok` past a bare identifier would duplicate work rather
-than add coverage.
+An expression that consumes `name` as a run is a materialization site
+too: an operator or negation over it (`send(v + g)`) and a method chain on
+it that ends in a run (`send(v.rot(w))`). Compiled the ordinary way, the
+dunder or method would be called on a boxed `v`, so `v` would have to be
+boxed for its whole scope; marked, `compile_expr` builds the run a write
+would take (`compile_unboxed_value_expr`) and reboxes that, once. The
+splice computes what the call would and raises what it would, where it
+would, as it does for a write. A statement of a scope and the value of a
+`return` are boundaries as well, since both compile for their value
+through `compile_expr`: a function whose last statement is `a + b` or `a`
+keeps `a` a run and makes one instance, at the end. A spliced member's
+body is walked without that rule, because its last statement is the
+splice's, not `compile_expr`'s. A fold whose head is not a run of the
+class (`2.0 * v`, through the reflected dunder) is not one of these
+shapes and still declines.
 
 The instance is built by its class object, `regs[d]`, exactly as one `new`
 made is: `JitObject::cls` holds it, so a member that names its own class

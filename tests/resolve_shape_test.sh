@@ -184,6 +184,32 @@ fn f(n) {
 }' \
 ' (ValueBox|Call|CallM|Div) .*; ([89]|1[0-2]):' 0
 
+# An operator, a method and a bare name over a run, reaching a function's
+# result or an argument, build the run and make one instance there: lines
+# 9-15 dispatch nothing, call only `show`, and box four times, once per
+# boundary.
+reboxed='@value
+class W {
+  x: Float
+  new(@x) {}
+  __add__(o) { W(self.x + o.x) }
+  over(o) { W(self.x / o.x) }
+}
+fn show(v) { v }
+fn f(first) {
+  let a = W(3.0)
+  show(a + a)
+  if first { return a.over(W(2.0)) }
+  show(a)
+  a + W(1.0)
+}'
+check "a run expression is reboxed at a boundary" "$reboxed" \
+' (CallM|Add|Div) .*; (9|1[0-5]):' 0
+check "a run expression calls nothing but the callee" "$reboxed" \
+' Call .*; (9|1[0-5]):' 2
+check "a run expression is boxed once per boundary" "$reboxed" \
+' ValueBox .*; (9|1[0-5]):' 4
+
 # An operator whose left operand is itself an operator splices too.
 check "an operator headed by an operator stays unboxed" \
 '@value

@@ -234,4 +234,61 @@ test_tail_assignment_is_an_instance = fn () {
 }
 test_tail_assignment_is_an_instance()
 
+# --- an expression over a run reboxes where it meets the same consumers:
+# the operator, negation or method builds the run, and the instance is made
+# once, at the boundary ---
+
+test_run_expressions_rebox = fn () {
+  let tail_name = fn () {
+    let a = V2.new(1.0, 2.0)
+    a
+  }
+  assert_eq(tail_name(), V2.new(1.0, 2.0))
+  let tail_fold = fn () {
+    let a = V2.new(1.0, 2.0)
+    a + a
+  }
+  assert_eq(tail_fold(), V2.new(2.0, 4.0))
+  let tail_chain = fn () {
+    let a = V2.new(1.0, 2.0)
+    a.swap()
+  }
+  assert_eq(tail_chain(), V2.new(2.0, 1.0))
+  let early = fn (first) {
+    let a = V2.new(1.0, 2.0)
+    if first {
+      return a + V2.new(1.0, 1.0)
+    }
+    a.swap() + a
+  }
+  assert_eq(early(true), V2.new(2.0, 3.0))
+  assert_eq(early(false), V2.new(3.0, 3.0))
+  let argument = fn () {
+    mut a = V2.new(1.0, 2.0)
+    let seen = takes_untyped(a + a)
+    a = a + seen
+    [a.x, a.y, takes_untyped(a.swap()).x]
+  }
+  assert_eq(argument(), [3.0, 6.0, 6.0])
+  # the same error as the operator raises on an instance
+  let raises = fn () {
+    let a = V2.new(1.0, 2.0)
+    try {
+      takes_untyped(a + 1.0)
+    } catch e {
+      e.message
+    }
+  }
+  let raises_boxed = fn () {
+    let a = takes_untyped(V2.new(1.0, 2.0))
+    try {
+      takes_untyped(a + 1.0)
+    } catch e {
+      e.message
+    }
+  }
+  assert_eq(raises(), raises_boxed())
+}
+test_run_expressions_rebox()
+
 inspect('value-materialize OK')

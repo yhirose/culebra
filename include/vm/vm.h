@@ -546,10 +546,9 @@ enum class Op : uint8_t {
                // The run's own slots are a snapshot read: neither consumed
                // nor invalidated, so the binding keeps running afterward.
                // Emitted by Compiler::materialize_run at a boundary
-               // value_ref_ok could not classify as run-native (an
-               // ordinary call's argument, a container-literal element, a
-               // container store) but could still keep unboxed everywhere
-               // else — spec §15.8 "reboxing at boundaries".
+               // value_boundary_ok marked (materialize_at_), or for an
+               // assignment ending a read body — spec §15.8 "reboxing at
+               // boundaries".
   PropPeek,    // regs[a] = what regs[d] keeps as its own data property
                // prop_sites[c] (+1), or jump to b with regs[a] untouched: a
                // read that runs nothing — no getter, proto, trait default or
@@ -5933,12 +5932,14 @@ class Compiler {
 
   // Occurrences `value_ref_ok`'s boundary check (`value_boundary_ok`) has
   // already proven safe to rebox rather than decline — an ordinary call's
-  // argument, a container-literal element, a container store. Consulted by
-  // exactly one chokepoint, compile_expr's IDENTIFIER case, the same place
-  // `Binding::unboxed_class` already escapes a run to. A stale mark left by
-  // a losing candidate of the binding-graph fixed point (spec §15.7) is
-  // inert: it is only ever consulted where `unboxed_class` is ALSO set,
-  // which only holds for a binding that won its round.
+  // argument, a container-literal element, a container store, a statement,
+  // a `return`'s value. Consulted by compile_expr: its IDENTIFIER case, the
+  // same place `Binding::unboxed_class` already escapes a run to, and its
+  // entry for an operator, negation or chain. A stale mark left by a losing
+  // candidate of the binding-graph fixed point (spec §15.7) is harmless:
+  // compile_expr acts on it only where `unboxed_class` is ALSO set, or where
+  // the lookahead still proves the expression a run, which is sound to
+  // build and rebox.
   std::set<const peg::Ast*> materialize_at_;
 
   // The field's index in the innermost inlined instance's layout, or -1.
@@ -12225,6 +12226,10 @@ class Compiler {
     const std::vector<std::string>* layout;
     bool writes_ok;
     const AssumedRuns* live = nullptr;
+    // Whether a statement's value, and a `return`'s, is a boundary: a scope's
+    // statements compile for their value through compile_expr, a spliced
+    // member body's last one does not.
+    bool rebox_statements = false;
   };
 
   // `dunder_splices` for one walk's class.
@@ -12252,12 +12257,15 @@ class Compiler {
   // ending in a scalar (`value_ref_ok`'s head_is_run case:
   // try_inline_run_headed_chain consumes it), and a spliced parameter — an
   // operator's operand inside another binding's step (`consumer_operand_ok`)
-  // or a method's argument (`chain_args_ok`), both through is_run_of_name.
-  // Classifying a fold anywhere ELSE it appears is the
+  // or a method's argument (`chain_args_ok`), both through is_run_of_name —
+  // plus another binding's copy-back (`consumer_step_ok`) and a reboxing
+  // boundary (`value_boundary_ok`: the run is built and reboxed where it
+  // stands). Classifying a fold anywhere ELSE it appears is the
   // §15.4 escape bug one level up — found live: `println(v + g)` printed
   // a raw field, `-v` reached `Op::Neg` on one, and a fold nested as
   // another splice's operand bound a raw scalar where the dunder body
-  // expected an instance — so no generic-walk case calls this.
+  // expected an instance — so no generic-walk case calls this except
+  // through value_boundary_ok, whose site reboxes it.
   bool value_run_ok(const peg::Ast& node, const ValueWalk& w) {
     return run_at_name(node, w).value_or(false);
   }
@@ -12380,17 +12388,18 @@ class Compiler {
   // in a scalar (`(name + g).len()`, `(name.rot(o)).x`:
   // try_inline_run_headed_chain compiles it), a write `name = <eligible rhs>`
   // (value_write_ok, above), or a compound step `name op= e` (the
-  // same dunder the desugared write splices). Anywhere else — an
-  // argument, a print, a comparison, a container element, and in
-  // particular a BARE fold/negation whose result would escape to a
-  // consumer that expects a tagged Value — declines, exactly as
-  // `receiver_refs_stay_unboxed` does on its own first unclassified
-  // occurrence. The bare-fold decline is load-bearing, not conservatism:
-  // there is no reification anywhere in this feature, so a run that would
-  // escape an unaware consumer must never be created, which means the
-  // binding that would create it must never be marked (found live —
-  // `println(v + g)` printed a raw field while this case still classified
-  // context-free).
+  // same dunder the desugared write splices). A place that compiles its
+  // value through compile_expr and wants an instance (an argument, a
+  // container element, a store, a statement, a `return`) reboxes `name`,
+  // or a fold, negation or chain over it, there (value_boundary_ok).
+  // Anywhere else — a comparison, a condition, and in particular a fold
+  // whose result would reach a consumer that expects a tagged Value without
+  // being reboxed — declines, exactly as `receiver_refs_stay_unboxed` does
+  // on its own first unclassified occurrence. That decline is
+  // load-bearing, not conservatism: a run that would escape an unaware
+  // consumer must never be created, which means the binding that would
+  // create it must never be marked (found live — `println(v + g)` printed
+  // a raw field while this case still classified context-free).
   //
   // Unlike `self`, `name` is an ordinary Binding, so a nested closure could
   // in principle read or capture it — but info_->captured_locals already
@@ -12538,6 +12547,14 @@ class Compiler {
         return value_boundary_ok(*av.rhs, w) || value_ref_ok(*av.rhs, w);
       }
     }
+    // A statement, and the value a `return` hands back, are compiled for
+    // their value by compile_expr (compile_value_into, compile_unread, the
+    // RETURN case), so either is a boundary where statement_ref_ok says so.
+    if (node.tag == "STATEMENTS"_ || node.tag == "RETURN"_) {
+      for (const auto& s : node.nodes)
+        if (!statement_ref_ok(*s, w)) return false;
+      return true;
+    }
     // A bare, unclassified occurrence of `name` — not a shape this
     // mechanism can keep unboxed, so `name` is boxed for its whole scope.
     if (node.tag == "IDENTIFIER"_ && node.token == w.name) return false;
@@ -12546,29 +12563,33 @@ class Compiler {
     return true;
   }
 
-  // Whether `expr`, in a position that reboxes rather than natively
-  // consumes a run (a call argument, a container-literal element, a
-  // container store's RHS), may become a materialization site: a BARE
-  // occurrence of a binding already proven unboxed.
-  // Deliberately narrower than `unboxed_value_expr_class`'s full three
-  // shapes: a fold, negation or fresh construction reaching this position
-  // already compiles to an ordinary boxed value on its own (compile_expr's
-  // dispatch never asks for a run: a fold or negation passes
-  // allow_trailing_class=false, the universal-caller guard their own
-  // comments document, and a construction's chain is asked for the scalar
-  // ending only) — only the plain-identifier chokepoint
-  // (compile_expr's IDENTIFIER case) can leak a run to a consumer that
-  // never learned to check for one, so only that shape needs marking here.
-  // Marks the specific AST node so that chokepoint reboxes exactly this
+  // Whether `expr`, in a position compile_expr compiles for a value that
+  // reboxes rather than natively consumes a run (a call argument, a
+  // container-literal element, a container store's RHS, a statement of a
+  // list, a `return`'s value), may become a materialization site: a bare
+  // occurrence of a binding already proven unboxed, or an operator,
+  // negation or method chain that consumes `name` as a run (is_run_of_name)
+  // — built as the run a write would take, then reboxed once, where the
+  // ordinary dispatch would have had to box `name` to call the dunder on
+  // it. Marks the specific AST node so compile_expr reboxes exactly this
   // occurrence instead of forcing the whole binding boxed; returning false
   // leaves `expr` for the ordinary walk to classify (declining only if IT
   // finds an unclassified `name` inside).
   bool value_boundary_ok(const peg::Ast& expr, const ValueWalk& w) {
     using namespace peg::udl;
-    if (expr.tag != "IDENTIFIER"_) return false;
-    if (name_run_class(expr.token, w) != w.cls) return false;
+    if (expr.tag == "IDENTIFIER"_
+            ? name_run_class(expr.token, w) != w.cls
+            : !is_run_of_name(expr, w))
+      return false;
     materialize_at_.insert(&expr);
     return true;
+  }
+
+  // One statement of a list: a boundary when it is an expression whose value
+  // is made from `name`, walked as any node otherwise.
+  bool statement_ref_ok(const peg::Ast& stmt, const ValueWalk& w) {
+    return (w.rebox_statements && value_boundary_ok(stmt, w)) ||
+           value_ref_ok(stmt, w);
   }
 
   // Whether the assignment `node`, whose right-hand side reads `name`, a
@@ -12668,7 +12689,7 @@ class Compiler {
     return b ? b->unboxed_class : nullptr;
   }
 
-  // The third context that may create a run, after a write's copy-back and
+  // Another context that may create a run, besides a write's copy-back and
   // a scalar-tailed postfix chain (`value_run_ok`'s comment): an
   // operator's own OPERAND, inside a step that keeps another binding of the
   // same class unboxed. `let d = v + g`, `p = p + v * DT`, `p += v * DT` —
@@ -13181,14 +13202,15 @@ class Compiler {
       changed = false;
       for (const auto& c : cands) {
         if (!live.contains(c.name)) continue;
-        ValueWalk w{c.name, c.cls, c.class_name, c.layout, c.writes_ok, &live};
+        ValueWalk w{c.name,      c.cls, c.class_name, c.layout,
+                    c.writes_ok, &live, /*rebox_statements=*/true};
         // Its own declaration first: one that leaned on a candidate dropped
         // since no longer resolves to a run.
         const StatementList& l = *c.list;
         auto again = value_candidate_at(l, c.index);
         bool ok = again && again->cls == c.cls;
         for (size_t j = c.index + 1; j < l.size() && ok; j++)
-          if (!value_ref_ok(*l[j], w)) ok = false;
+          if (!statement_ref_ok(*l[j], w)) ok = false;
         if (!ok) {
           live.erase(c.name);
           versioned.clear();
@@ -16793,6 +16815,13 @@ class Compiler {
   ExprResult compile_expr(const peg::Ast& ast) {
     using namespace peg::udl;
     StampGuard pos(*this, ast);
+    // An operator, negation or chain over a run that value_boundary_ok
+    // marked: built as the run and reboxed here. A stale mark is harmless:
+    // only what the lookahead still proves a run is built, and reboxing it
+    // is the value the ordinary path makes.
+    if (ast.tag != "IDENTIFIER"_ && materialize_at_.contains(&ast) &&
+        unboxed_value_expr_class(ast))
+      return materialize_run(ast, compile_unboxed_value_expr(ast));
     switch (ast.tag) {
       case "NUMBER"_:
       case "FLOAT"_:
@@ -17023,10 +17052,9 @@ class Compiler {
           // scope has proven unboxed.
           if (b->unboxed_class) {
             // value_ref_ok already proved THIS occurrence is a boundary
-            // consumer (an ordinary call's argument, a container-literal
-            // element, a container store) rather than one of the
-            // run-native shapes above — rebox here instead of escaping the
-            // marker to code that never learned to check it (spec §15.8).
+            // (value_boundary_ok) rather than one of the run-native shapes
+            // above — rebox here instead of escaping the marker to code
+            // that never learned to check it (spec §15.8).
             if (materialize_at_.contains(&ast))
               return materialize_run(
                   ast, {b->slot, /*owned=*/false, -1, b->unboxed_layout,
