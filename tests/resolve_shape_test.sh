@@ -166,6 +166,24 @@ fn f(n) {
 }' \
 ' (ValueBox|Call|CallM|Add|Mul) .*; 1[0-3]:' 0
 
+# A `let` and a write taking a run from a method of another local: lines
+# 8-12 build no instance and call nothing.
+check "a method of another local hands its run over" \
+'@value
+class W {
+  x: Float
+  new(@x) {}
+  over(o) { W(self.x / o.x) }
+}
+fn f(n) {
+  let a = W(3.0)
+  let r = a.over(W(2.0))
+  mut acc = W(1.0)
+  for _ in 0..n { acc = a.over(acc) }
+  acc.x + r.x
+}' \
+' (ValueBox|Call|CallM|Div) .*; ([89]|1[0-2]):' 0
+
 # An operator whose left operand is itself an operator splices too.
 check "an operator headed by an operator stays unboxed" \
 '@value

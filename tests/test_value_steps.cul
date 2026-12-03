@@ -5,6 +5,7 @@
 #   itself still being decided (`let w2 = w + g`, `acc = acc + w2 @ w`),
 # - `/`, `%` and `@`, which splice their dunders as `+`, `-` and `*` do,
 # - an operator whose left operand is itself one (`p * 0.5 + v * dt`),
+# - a method of another local that ends in a run (`let r = a.over(i)`),
 #
 # and a typed field's class is followed down a chain (`s.pos.x` reads as
 # `let p = s.pos; p.x` does).
@@ -78,6 +79,49 @@ fn written(n) {
   (v.x, v.y)
 }
 assert_eq(written(3), (0.875, 0.4375))
+
+# --- a `let` or a write from a method of another local ---
+
+@value
+class W {
+  x: Float
+  y: Float
+  new(@x, @y) {}
+  over(o) { W(self.x / o.x, self.y / o.y) }
+  __add__(o) { W(self.x + o.x, self.y + o.y) }
+}
+fn over_let() {
+  let a = W(3.0, 8.0)
+  let i = W(2.0, 4.0)
+  let r = a.over(i)
+  r.x + r.y + a.x
+}
+assert_eq(over_let(), 3.0 / 2.0 + 8.0 / 4.0 + 3.0)
+fn over_write(n) {
+  let a = W(1.0, 3.0)
+  mut acc = W(1.0, 1.0)
+  for _ in 0..n {
+    acc = a.over(acc) + W(0.5, 0.5)
+  }
+  (acc.x, acc.y)
+}
+fn over_write_floats(n) {
+  mut (x, y) = (1.0, 1.0)
+  for _ in 0..n {
+    x = 1.0 / x + 0.5
+    y = 3.0 / y + 0.5
+  }
+  (x, y)
+}
+assert_eq(over_write(3), over_write_floats(3))
+# `r` read bare by a comparison stays boxed, and `a`, which it took a run
+# from, falls with it.
+fn over_falls() {
+  let a = W(3.0, 8.0)
+  let r = a.over(W(2.0, 4.0))
+  (r == nil ? 0.0 : r.x) + a.y
+}
+assert_eq(over_falls(), 1.5 + 8.0)
 
 # --- an operator whose left operand is itself an operator ---
 

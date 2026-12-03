@@ -12673,7 +12673,8 @@ class Compiler {
   // operator's own OPERAND, inside a step that keeps another binding of the
   // same class unboxed. `let d = v + g`, `p = p + v * DT`, `p += v * DT` —
   // all three hand the operand to the spliced dunder's parameter, which
-  // `dunder_takes_run_param` is what proves can take one.
+  // `dunder_takes_run_param` is what proves can take one. The step may
+  // also be a method chain on `name` whose run the copy-back takes whole.
   //
   // Restricted to a receiver of the SAME class as `name`: the operand rule
   // is about one class's own arithmetic, and letting the two differ would
@@ -12692,6 +12693,9 @@ class Compiler {
              consumer_operand_ok(dunder, *av.rhs, w);
     }
     const peg::Ast& rhs = *av.rhs;
+    // A chain on `name` that ends in a run of the class (`let r =
+    // a.over(i)`): the target's copy-back consumes it, as it does a fold.
+    if (name_chain_run_ok(rhs, w)) return true;
     if (rhs.tag != "ADDITIVE"_ && rhs.tag != "MULTIPLICATIVE"_) return false;
     if (rhs.nodes.size() < 3) return false;
     // The fold's own operand[0] is its accumulator's seed, and the target's

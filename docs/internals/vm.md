@@ -1163,7 +1163,10 @@ desugared reassignment would. The declaration's own RHS accepts the same
 three shapes a write's does — a construction chain that ends in a run, a
 fold, or a negation — so `let d = C.new(...) + C.new(...)` persists the run
 §5.3.2 built, and `let d = C.new(...).len()` is an ordinary local. A
-fold's operand[0] may itself be any of the three (`p * 0.5 + v`).
+fold's operand[0] may itself be any of the three (`p * 0.5 + v`). A
+method chain on a local that ends in a run of its class (`let r =
+a.over(i)`) is a step on the binding it declares or writes, as a fold is:
+that binding's copy-back takes the run, so `a` stays a run too.
 
 A declaration or a write may lean on another candidate of the same round
 (`let w2 = w + g`, `acc = acc + w2 @ w`): while a round decides, the
