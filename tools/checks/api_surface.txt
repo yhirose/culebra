@@ -681,7 +681,8 @@ mat.pbr(metallic, roughness) -> Material
 mat.texture(tex) -> Material
 mat.uv(us, vs, uo = 0.0, vo = 0.0) -> Material
 mat.normal_map(tex, strength = 1.0) -> Material
-mat.detail(tex, us, vs, strength = 1.0, masked = false) -> Material
+mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material
+mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false) -> Material
 mat.opacity(a) -> Material
 mat.cutout(threshold) -> Material
 mat.distance_fade(gone, whole) -> Material
@@ -751,7 +752,7 @@ img.resize(w, h)
 img.crop(x, y, w, h)
 img.to_normal(strength = 1.0)
 view.background(r, g, b)
-view.sky(tr,tg,tb, br,bg,bb)
+view.sky(tr,tg,tb, br,bg,bb, backdrop = true)
 view.sun(dx,dy,dz, intensity, r,g,b)
 view.ambient(intensity, r, g, b)
 view.fog(start, end, r, g, b)
