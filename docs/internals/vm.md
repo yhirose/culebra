@@ -600,7 +600,9 @@ it computes with runs and Float parameters (`tests/resolve_shape_test.sh`).
 operands are both Float or both Long: a typed parameter past its check, a
 literal, a field of a flat `@value` run (`ValueUnbox`'s `d` names each
 field's tag in `Chunk::value_unbox_tags`, which the declaration's flat
-layout admits), or an earlier typed result. Such an operator is retagged
+layout admits), a `Math` function's result (`NsCall`, by the return type
+its canonical signature declares, which the executor asserts), or an
+earlier typed result. Such an operator is retagged
 to its typed op (`AddF` … `NegF`, `AddL` … `NegL`), which runs the generic
 op's numeric arm and nothing around it: the executor skips the tag tests,
 and the lowering emits the arm where the generic op emits a dispatch of

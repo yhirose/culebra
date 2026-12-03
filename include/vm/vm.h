@@ -900,6 +900,7 @@ enum class OpOut : uint8_t {
   Float,      // a: a Float
   Long,       // a: a Long
   Call,       // a: the result; the argument run left nil
+  NsResult,   // a: what namespace function c's signature returns
   Any,        // a: anything (+1); no other register moves
   Field,      // a: a field read; a scalar of tag d when d names one
   Checked,    // nothing written; a past the check holds what
@@ -1088,7 +1089,7 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::ForLoop,          OpFlow::Branch,  OpOut::ForCount,  kReadsForRun, 0},
     {Op::Println,          OpFlow::Fall,    OpOut::None,      kReadsA, kRunsCode},
     {Op::ToFloat,          OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
-    {Op::NsCall,           OpFlow::Fall,    OpOut::Any,       kReadsArgRun, kWritesA},
+    {Op::NsCall,           OpFlow::Fall,    OpOut::NsResult,  kReadsArgRun, kWritesA},
     {Op::Safepoint,        OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
     {Op::DropSuppress,     OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
     {Op::BArity,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
@@ -4295,6 +4296,28 @@ constexpr Kinds negate_kinds(Kinds v) {
   return v & ~kNumber ? kNonRc : v;
 }
 
+// What namespace function `id` (an NsFn) returns: the tags of the return
+// type its canonical signature declares, when that type is exact; anything
+// otherwise. Exec's NsCall asserts each result against it.
+inline Kinds nsfn_result_kinds(int32_t id) {
+  static const std::vector<Kinds> table = [] {
+    std::vector<Kinds> t;
+    for (const auto& s : nsfn_specs()) {
+      const auto i = static_cast<size_t>(s.id);
+      if (t.size() <= i) t.resize(i + 1, kAllKinds);
+      const culebra::CanonSig* sig = nsfn_sig(s);
+      if (!sig) continue;
+      const auto* a =
+          culebra::shape_registry().intern_annotation(sig->return_type);
+      if (a->exact) t[i] = kinds_of_tags(a->tags);
+    }
+    return t;
+  }();
+  return id >= 0 && static_cast<size_t>(id) < table.size()
+             ? table[static_cast<size_t>(id)]
+             : kAllKinds;
+}
+
 // The typed op an arithmetic operator becomes over operands proven both
 // Float or both Long; the operator itself otherwise. Mixed Long and Float
 // stays generic: its arm converts, which the typed ops do not.
@@ -4411,6 +4434,7 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
       set(in.a, kAllKinds);
       break;
     }
+    case OpOut::NsResult: set(in.a, nsfn_result_kinds(in.c)); break;
     // A getter, a setter or a dunder runs on a frame of its own, so what an
     // op reads or stores through an object moves no register but its own.
     case OpOut::Any: set(in.a, kAllKinds); break;
@@ -20891,6 +20915,10 @@ struct Exec {
             _jit_backfill_error_pos(e, line, col);
             throw;
           }
+          // The analysis types what follows by the declared return type.
+          assert((rc_detail::kind_of_tag(static_cast<int8_t>(regs[in.a].tag)) &
+                  rc_detail::nsfn_result_kinds(in.c)) &&
+                 "NsCall returned a type its signature does not declare");
           ++ip;
           break;
         } while (0);

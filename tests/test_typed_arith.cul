@@ -1,8 +1,8 @@
 # An operator whose operands are known to be both Float or both Long (a
-# typed parameter, a literal, a field of a flat @value run) runs the generic
-# operator's numeric arm alone: the typed ops, AddF / AddL and the rest.
-# The results, the wrapping and the errors are the generic operator's, at
-# the same place.
+# typed parameter, a literal, a field of a flat @value run, a Math function's
+# declared result) runs the generic operator's numeric arm alone: the typed
+# ops, AddF / AddL and the rest. The results, the wrapping and the errors are
+# the generic operator's, at the same place.
 
 fn caught(f) {
   try {
@@ -74,3 +74,10 @@ let h = Holder()
 step(h, 2.0)
 assert_eq([h.v.x, h.v.y], [-2.0, -4.0])
 assert_eq(caught(|| step(h, 0.0)), 'ZeroDivisionError: divide by 0 error at 71:33')
+
+# A Math function's result is typed by the return type it declares: sqrt's a
+# Float, floor's a Long.
+fn msq(x: Float) { Math.sqrt(x) * 2.0 - 1.0 }
+fn mfl(x: Float) { Math.floor(x) * 3 + max }
+assert_eq(msq(16.0), 7.0)
+assert_eq(mfl(2.5), min + 5)

@@ -634,5 +634,19 @@ fn f() {
 println([x, f()])' \
 ' TupleNew ' 2
 
+# A Math function's result holds the type its signature declares, so the
+# arithmetic over it is typed: `sqrt` a Float, `floor` a Long. `abs` declares
+# none, and its product stays the generic operator.
+math_src='fn f(x: Float) {
+  let s = Math.sqrt(x) * 2.0
+  let n = Math.floor(x) * 3
+  let a = Math.abs(x) * 2.0
+  [s, n, a]
+}
+println(f(4.0))'
+check "a Math Float result types the arithmetic" "$math_src" ' MulF ' 1
+check "a Math Long result types the arithmetic" "$math_src" ' MulL ' 1
+check "an undeclared Math result stays generic" "$math_src" ' Mul ' 1
+
 if [[ $fail -eq 0 ]]; then echo "resolve_shape_test OK"; exit 0; fi
 exit 1
