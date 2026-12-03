@@ -526,6 +526,52 @@ if [[ "$got" != "1 0" ]]; then
   echo "FAIL [the call's end fuses its releases]: fused, split = $got" >&2
   fail=1
 fi
+# An index read, a numeric for (its endpoint checks included), a
+# destructuring and an array literal each write their own registers only, so
+# a Float bound before them is still one where a throw after them finds it.
+printf '%s\n' 'fn g(v) { v }
+fn by_index(xs, i) {
+  let x = 1.5
+  let y = xs[i]
+  g(y)
+  x + 1.0
+}
+fn by_for(n) {
+  let x = 1.5
+  mut s = 0
+  for k in 0..n { s = s + k }
+  g(s)
+  x + 1.0
+}
+fn by_destructure(p) {
+  let x = 1.5
+  let [a, b] = p
+  g(a)
+  x + 1.0
+}
+fn by_literal(v) {
+  let x = 1.5
+  let xs = [v, v]
+  g(xs)
+  x + 1.0
+}
+println([by_index([1, 2], 0), by_for(3), by_destructure([1, 2]), by_literal(2)])' >"$tmp"
+got=$("$BIN" --vm-dump "$tmp" 2>&1 | awk '
+  /^; == / { x = ""; next }
+  /^;   r[0-9]+ = x$/ { x = $2; at = substr(x, 2) + 0; hit = 0; defined++; next }
+  x != "" && /^; unwind / {
+    split(substr($6, 2), rng, /\.\.r/)
+    if (at < rng[1] + 0 || at >= rng[2] + 0) next
+    if (!hit++) covered++
+    n = split(substr($0, index($0, "->") + 2), kept, " ")
+    for (i = 1; i <= n; i++) if (kept[i] == x) released++
+  }
+  END { print defined + 0, covered + 0, released + 0 }')
+if [[ "$got" != "4 4 0" ]]; then
+  echo "FAIL [a Float survives an index, a for, a destructuring and a" \
+    "literal]: defined, covered, released = $got" >&2
+  fail=1
+fi
 
 # The class of a field the function never names is found all the same.
 check "a field's class needs no name in the function" \

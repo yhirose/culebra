@@ -61,6 +61,26 @@ fn big(xs, k) {
   acc = acc + (v12 % 2 == 0 ? v12 / 2 : v12 * 3 + 1) % 1000
   let v13 = xs[5] > 13 ? xs[5] * 14 + acc % 7 : xs[6] - 13 + (acc > 100 ? 1 : 2)
   acc = acc + (v13 % 2 == 0 ? v13 / 2 : v13 * 3 + 1) % 1000
+  let v14 = xs[6] > 14 ? xs[6] * 15 + acc % 7 : xs[1] - 14 + (acc > 100 ? 1 : 2)
+  acc = acc + (v14 % 2 == 0 ? v14 / 2 : v14 * 3 + 1) % 1000
+  let v15 = xs[7] > 15 ? xs[7] * 16 + acc % 7 : xs[4] - 15 + (acc > 100 ? 1 : 2)
+  acc = acc + (v15 % 2 == 0 ? v15 / 2 : v15 * 3 + 1) % 1000
+  let v16 = xs[0] > 16 ? xs[0] * 17 + acc % 7 : xs[2] - 16 + (acc > 100 ? 1 : 2)
+  acc = acc + (v16 % 2 == 0 ? v16 / 2 : v16 * 3 + 1) % 1000
+  let v17 = xs[1] > 17 ? xs[1] * 18 + acc % 7 : xs[7] - 17 + (acc > 100 ? 1 : 2)
+  acc = acc + (v17 % 2 == 0 ? v17 / 2 : v17 * 3 + 1) % 1000
+  let v18 = xs[2] > 18 ? xs[2] * 19 + acc % 7 : xs[0] - 18 + (acc > 100 ? 1 : 2)
+  acc = acc + (v18 % 2 == 0 ? v18 / 2 : v18 * 3 + 1) % 1000
+  let v19 = xs[3] > 19 ? xs[3] * 20 + acc % 7 : xs[5] - 19 + (acc > 100 ? 1 : 2)
+  acc = acc + (v19 % 2 == 0 ? v19 / 2 : v19 * 3 + 1) % 1000
+  let v20 = xs[4] > 20 ? xs[4] * 21 + acc % 7 : xs[3] - 20 + (acc > 100 ? 1 : 2)
+  acc = acc + (v20 % 2 == 0 ? v20 / 2 : v20 * 3 + 1) % 1000
+  let v21 = xs[5] > 21 ? xs[5] * 22 + acc % 7 : xs[6] - 21 + (acc > 100 ? 1 : 2)
+  acc = acc + (v21 % 2 == 0 ? v21 / 2 : v21 * 3 + 1) % 1000
+  let v22 = xs[6] > 22 ? xs[6] * 23 + acc % 7 : xs[1] - 22 + (acc > 100 ? 1 : 2)
+  acc = acc + (v22 % 2 == 0 ? v22 / 2 : v22 * 3 + 1) % 1000
+  let v23 = xs[7] > 23 ? xs[7] * 24 + acc % 7 : xs[4] - 23 + (acc > 100 ? 1 : 2)
+  acc = acc + (v23 % 2 == 0 ? v23 / 2 : v23 * 3 + 1) % 1000
   return [tag, acc, xs.size()]
   # Dead code the lowering still emits, with an arith run in it: the cut
   # takes it out before counting.
@@ -79,12 +99,12 @@ let got = range(7).map(fn (k) {
 assert_eq(
   got,
   [
-    ['k0', 11682, 8],
-    ['k1', 5634, 8],
-    ['k2', 11878, 8],
+    ['k0', 15381, 8],
+    ['k1', 9333, 8],
+    ['k2', 15577, 8],
     'k3 at 2079',
-    ['k4', 10716, 8],
-    ['k5', 5634, 8],
+    ['k4', 14415, 8],
+    ['k5', 9333, 8],
     'risky 4',
   ],
 )

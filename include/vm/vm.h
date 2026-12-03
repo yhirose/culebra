@@ -907,6 +907,9 @@ enum class OpOut : uint8_t {
   Settled,    // nothing written; a holds one of the tag set b
   Cell,       // a: a cell pointer, as a Long; b left nil
   Consume,    // b left nil; nothing else written
+  ConsumeC,   // c left nil; nothing else written
+  ForCount,   // a numeric for's done flag a+3 (and on ForLoop its cursor a
+              // and variable c): Longs
 };
 
 // The registers the op reads, for the liveness half.
@@ -966,8 +969,8 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::Le,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
     {Op::Gt,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
     {Op::Ge,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
-    {Op::ArrayNew,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ArrayAppend,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ArrayNew,         OpFlow::Fall,    OpOut::Any,       kReadsNone, kWritesA},
+    {Op::ArrayAppend,      OpFlow::Fall,    OpOut::ConsumeC,  kReadsA | kReadsC, 0},
     {Op::ArrayPush,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ArrayExtend,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ArrayResize,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
@@ -982,10 +985,10 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::ModReg,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ModGet,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::RangeNew,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::ChkLong,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::ChkLong,          OpFlow::Fall,    OpOut::None,      kReadsA, 0},
     {Op::ChkNum,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::NilChk,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::Index,            OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
+    {Op::Index,            OpFlow::Fall,    OpOut::Any,       kReadsB | kReadsC, kWritesA | kRunsCode},
     {Op::IndexWr,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
     {Op::IndexCo,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
     {Op::IndexSet,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
@@ -1008,8 +1011,8 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::DropChk,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ClsParamsChk,     OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ClsParamsWalk,    OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::SeqChk,           OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
-    {Op::SeqGet,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::SeqChk,           OpFlow::Branch,  OpOut::None,      kReadsA, 0},
+    {Op::SeqGet,           OpFlow::Fall,    OpOut::Any,       kReadsB, kWritesA},
     {Op::SeqRest,          OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ObjGet,           OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
     {Op::ObjPlain,         OpFlow::Branch,  OpOut::Clobber,   kReadsAll, 0},
@@ -1081,8 +1084,8 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::ForOpen,          OpFlow::Fall,    OpOut::Clobber,   kReadsForRun, 0},
     {Op::ForNext,          OpFlow::Branch,  OpOut::Clobber,   kReadsForRun, 0},
     {Op::ForDispose,       OpFlow::Fall,    OpOut::Clobber,   kReadsForRun, 0},
-    {Op::ForPrep,          OpFlow::Enter,   OpOut::Clobber,   kReadsForRun, 0},
-    {Op::ForLoop,          OpFlow::Branch,  OpOut::Clobber,   kReadsForRun, 0},
+    {Op::ForPrep,          OpFlow::Enter,   OpOut::ForCount,  kReadsForRun, 0},
+    {Op::ForLoop,          OpFlow::Branch,  OpOut::ForCount,  kReadsForRun, 0},
     {Op::Println,          OpFlow::Fall,    OpOut::None,      kReadsA, kRunsCode},
     {Op::ToFloat,          OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
     {Op::NsCall,           OpFlow::Fall,    OpOut::Any,       kReadsArgRun, kWritesA},
@@ -4435,6 +4438,18 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
       set(in.b, nil_kind);
       break;
     case OpOut::Consume: set(in.b, nil_kind); break;
+    case OpOut::ConsumeC: set(in.c, nil_kind); break;
+    // ForPrep zeroes the exhausted flag. ForLoop writes the cursor, the flag
+    // and the variable only on its edge into the body, so on the edge out
+    // each keeps what it held: a Long joins it.
+    case OpOut::ForCount:
+      if (in.op == Op::ForPrep) {
+        set(in.a + 3, kind_bit(kLong));
+        break;
+      }
+      for (int32_t r : {in.a, in.a + 3, in.c})
+        set(r, get(r) | kind_bit(kLong));
+      break;
   }
 }
 
