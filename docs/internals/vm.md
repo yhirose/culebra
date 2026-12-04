@@ -482,8 +482,9 @@ shadows the builtin. A bare assignment to a stdlib global name is an
 An instruction is fixed-width: an `Op` and four `int32` operands
 (`Insn { Op op; int32_t a, b, c, d; }`). Registers are the frame's slots,
 each a `JitValue`; a chunk declares how many it needs (`num_slots`, at
-most `kMaxSlots` = 8192 — a bound on machine stack per executor frame,
-not on the format). There is no serialization: the bytecode is an
+most `kMaxSlots` = 8192, or `kMaxTopSlots` = 32768 for chunk 0, the top
+level every dependency module also runs in — a bound on machine stack per
+executor frame, not on the format). There is no serialization: the bytecode is an
 in-memory contract between the compiler and the two consumers, free to
 change at any commit.
 

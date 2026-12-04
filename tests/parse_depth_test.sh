@@ -96,7 +96,7 @@ run_ok "100-deep tuple arm pattern" 1 --vm "$TMP/arm_tuple.cul"
 # The subject is stack safety: a 50k-term chain must parse and be answered
 # cleanly, never die on a signal. The bytecode compiler answers it with its
 # frame-slot ceiling (a compile-time "--vm: unsupported: frame larger than
-# 8192 slots" reject, both compiled lanes) — a clean, positioned diagnostic,
+# N slots" reject, both compiled lanes) — a clean, positioned diagnostic,
 # which is the language's documented limit for one flat expression since the
 # tree-walker (which evaluated it) retired.
 {
@@ -109,6 +109,24 @@ if [ "$rc" -ne 1 ]; then
   echo "FAIL 50k-term chain: expected the clean reject exit 1, got rc=$rc"; fail=1
 elif ! printf '%s' "$out" | grep -q 'frame larger than'; then
   echo "FAIL 50k-term chain: expected the frame-slot reject, got: $out"; fail=1
+fi
+
+# --- the top level's budget is the wider one ---------------------------------
+# Every dependency module runs in the top-level frame, so it is the frame that
+# grows with the program: a 10k-element literal there runs, while the same
+# literal in a function's frame is still the clean reject.
+wide_list() {
+  printf '['
+  printf '1, %.0s' $(seq 1 10000)
+  printf '1]'
+}
+{ printf 'let xs = '; wide_list; printf '\nIO.println(xs.size())\n'; } > "$TMP/wide_top.cul"
+run_ok "10k-element literal at the top level" 10001 --vm "$TMP/wide_top.cul"
+run_ok "10k-element literal at the top level (jit)" 10001 --jit "$TMP/wide_top.cul"
+{ printf 'fn f() { '; wide_list; printf ' }\nIO.println(f().size())\n'; } > "$TMP/wide_fn.cul"
+out=$("$CULEBRA" --vm "$TMP/wide_fn.cul" 2>&1)
+if ! printf '%s' "$out" | grep -q 'frame larger than 8192 slots'; then
+  echo "FAIL 10k-element literal in a function: expected the frame-slot reject, got: ${out:0:120}"; fail=1
 fi
 
 if [ $fail -eq 0 ]; then

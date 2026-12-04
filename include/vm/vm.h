@@ -46,12 +46,21 @@ namespace culebra::vm {
 // machine stack one executor frame may claim (16 bytes a slot). It was 256
 // while the compiled lanes were opt-in, which measurement says is inside the
 // range real programs use: the leak battery's pattern file wants 382 and the
-// widest file in tests/ wants 253. A top level is what grows (its slots count
-// its bindings and temps) and a top level does not recurse, so the frames that
-// can approach this are the ones that only ever exist once; a recursive
-// function's own frame stays small. Exceeding it is still a clean VmError
+// widest file in tests/ wants 253. A function's frame can recurse, so its
+// budget is what one level may take. Exceeding it is still a clean VmError
 // rather than a stack overflow.
 inline constexpr int32_t kMaxSlots = 8192;
+// The top level's (chunk 0's) budget. It is what grows with the program:
+// every dependency module runs in this frame, and a module's slots below its
+// last captured binding stay taken (alloc_cell_slot pins them), so the frame
+// counts the top-level bindings of every module the entry imports, and more —
+// a program of some 2400 top-level declarations wanted about 8000. It exists
+// once and does not recurse, so it may take more: 32768 slots is 512 KB,
+// inside the 1.4 MB an 8 MB main thread leaves beside the recursion limit's
+// headroom (SizedThread).
+inline constexpr int32_t kMaxTopSlots = 32768;
+// The budget of chunk 0 (`top`) or of any other chunk.
+constexpr int32_t max_slots(bool top) { return top ? kMaxTopSlots : kMaxSlots; }
 // How deeply one frame may nest lexical scopes: each one takes an entry in
 // the frame's owned-mark array (Op::OwnedMark).
 // Now that each frame's mark array is sized from its own owned_depths (see
@@ -6213,8 +6222,8 @@ class Compiler {
   int32_t alloc_raw(const peg::Ast& at, std::string name, bool named) {
     // Every binding this frame declares passes through here — the one gate
     // on the frame's slot budget.
-    if (next_slot_ >= kMaxSlots)
-      reject(at, culebra::format("frame larger than {} slots", kMaxSlots));
+    if (const int32_t budget = max_slots(!in_function_); next_slot_ >= budget)
+      reject(at, culebra::format("frame larger than {} slots", budget));
     assert(live_temps_top() <= next_slot_);
     int32_t s = next_slot_++;
     if (s >= static_cast<int32_t>(chunk_.slot_names.size()))
@@ -17820,7 +17829,7 @@ struct Exec {
                             int8_t self_tag = TAG_NO_SELF,
                             int64_t self_data = 0) {
     const Chunk& c = p.chunks[chunk_idx];
-    if (c.num_slots > kMaxSlots)
+    if (c.num_slots > max_slots(chunk_idx == 0))
       throw CulebraError("VmError", "--vm: frame too large");
     // Only the frame's live window, and only as much machine stack as it
     // needs. A fixed kMaxSlots array cost 4 KB of C stack per culebra
