@@ -502,9 +502,24 @@ void main() {
 // segment keeps the sample continuous as a segment turns through vertical.
 //
 // Where a fragment sits relative to its segment is worked out from
-// gl_FragCoord against the segment's two ends on the screen, handed over
-// flat, not interpolated: a quad the near plane cuts is re-triangulated by
-// the clipper, and llvmpipe's noperspective values then drifted.
+// gl_FragCoord against the segment's start on the screen and its direction,
+// handed over flat, not interpolated: a quad the near plane cuts is
+// re-triangulated by the clipper, and llvmpipe's noperspective values then
+// drifted.
+//
+// Every vertex of a segment works out the same numbers, from the segment's
+// start (the end of y 0) to its end, never from its own end to the other: a
+// compiler may round the two ends' transforms differently (Mesa's d3d12 does),
+// and a quad whose two ends then took opposite directions collapsed to
+// nothing. The direction is the projection's derivative at the start along the
+// segment, taken from the ends' difference in the model: a straight segment
+// projects to a straight line, so it is the direction from the start to the
+// end on the screen, and a dot's is exactly zero wherever it is drawn, where
+// the difference of its ends' projections was rounding noise that grew with
+// the distance from the screen's centre. The window depth's change a pixel
+// along the segment comes from the same derivative, not from the two ends'
+// depths over their distance apart, which a dot or a very short segment
+// would carry far past its ends.
 static const char* kVS_LINE = R"(#version 330
 in vec3 vertexPosition;   // this end
 in vec3 vertexNormal;     // the other end
@@ -523,31 +538,36 @@ uniform float facingOn;   // 1: the node's segments carry vertexTexCoord2
 // fragment lies beside, which the fog and the distance fade measure.
 out vec3 fragWorld;
 out vec4 fragColor;
-// The segment's start and end in window x, y (target pixels) and depth; every
-// vertex of a segment works out the same two, so the provoking one is any.
+// The segment's start in window x, y (target pixels) and depth; the
+// direction the quad is spread by, the segment's length along it and the
+// window depth's change a pixel along it. Every vertex of a segment works out
+// the same, so the provoking one is any.
 flat out vec3 segStart;
-flat out vec3 segEnd;
+flat out vec4 segDir;
 void main() {
-  vec4 w0 = matModel * vec4(vertexPosition, 1.0);
-  vec4 w1 = matModel * vec4(vertexNormal, 1.0);
+  bool atStart = vertexTexCoord.y < 0.5;
+  vec3 p0 = atStart ? vertexPosition : vertexNormal;   // the segment's start
+  vec3 p1 = atStart ? vertexNormal : vertexPosition;   // and end
+  vec4 w0 = matModel * vec4(p0, 1.0), w1 = matModel * vec4(p1, 1.0);
   vec4 a = matView * w0, b = matView * w1;   // eye space: -z is ahead
+  vec4 run = matView * (matModel * vec4(p1 - p0, 0.0));   // start to end, eye space
   fragColor = vertexColor;
   float lim = -nearPlane;
   // A segment with a facing shows only while the eye is on its side of the
-  // plane through the segment's start (the end of y 0), every vertex of it
-  // deciding alike, so the whole quad goes.
+  // plane through the segment's start, every vertex of it deciding alike, so
+  // the whole quad goes.
   bool away = false;
   if (facingOn > 0.5 && abs(vertexTexCoord2.x) <= 1.0) {
     vec2 f = vertexTexCoord2;
     vec3 n = vec3(f, 1.0 - abs(f.x) - abs(f.y));
     if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
     vec3 ne = mat3(matView) * (mat3(matNormal) * n);
-    vec3 start = vertexTexCoord.y < 0.5 ? a.xyz : b.xyz;
-    away = dot(-start, ne) <= 0.0;
+    away = dot(-a.xyz, ne) <= 0.0;
   }
   if (away || (a.z > lim && b.z > lim)) {   // facing away, or all of it behind the eye: outside the clip volume
     fragWorld = w0.xyz;
-    segStart = segEnd = vec3(0.0);
+    segStart = vec3(0.0);
+    segDir = vec4(0.0);
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -555,29 +575,35 @@ void main() {
     float t = (lim - a.z) / (b.z - a.z);
     a = mix(a, b, t);
     w0 = mix(w0, w1, t);
+  } else if (b.z > lim) {
+    float t = (lim - b.z) / (a.z - b.z);
+    b = mix(b, a, t);
+    w1 = mix(w1, w0, t);
   }
-  if (b.z > lim) b = mix(b, a, (lim - b.z) / (a.z - b.z));
-  vec4 ca = matProjection * a, cb = matProjection * b;
+  vec4 ca = matProjection * a, cb = matProjection * b, dc = matProjection * run;
   vec2 halfSize = 0.5 * targetSize;
   vec2 sa = ca.xy / ca.w * halfSize, sb = cb.xy / cb.w * halfSize;
-  // d runs start to end whichever end this is; a segment whose ends meet on
-  // the screen has no direction and draws a square dot.
-  float toward = vertexTexCoord.y < 0.5 ? 1.0 : -1.0;
-  vec2 d = (sb - sa) * toward;
+  // d runs start to end, and dz is the window depth's change with it (w is
+  // positive in front of the near plane, so the derivatives' common 1 / w^2
+  // is left out); a segment with no length on the screen, a dot or one seen
+  // end on, draws a square dot.
+  vec2 d = (dc.xy * ca.w - ca.xy * dc.w) * halfSize;
+  float dz = 0.5 * (dc.z * ca.w - ca.z * dc.w);
   float len = length(d);
-  d = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+  bool isDot = !(len > 0.0);
+  d = isDot ? vec2(1.0, 0.0) : d / len;
   // Across by the side, and out past this end by half the width (a square
   // cap, so the segments of a polyline meet without a notch), each plus the
   // half pixel the coverage ramps down over.
+  float toward = atStart ? 1.0 : -1.0;
   float reach = halfWidth + 0.5;
   vec2 off = (vec2(-d.y, d.x) * vertexTexCoord.x - d * toward) * reach;
-  vec3 wa = vec3(sa + halfSize, ca.z / ca.w * 0.5 + 0.5);
-  vec3 wb = vec3(sb + halfSize, cb.z / cb.w * 0.5 + 0.5);
-  segStart = toward > 0.0 ? wa : wb;
-  segEnd = toward > 0.0 ? wb : wa;
-  ca.xy += off / halfSize * ca.w;
-  gl_Position = ca;
-  fragWorld = w0.xyz;
+  segStart = vec3(sa + halfSize, ca.z / ca.w * 0.5 + 0.5);
+  segDir = isDot ? vec4(d, 0.0, 0.0) : vec4(d, max(dot(sb - sa, d), 0.0), dz / len);
+  vec4 c = atStart ? ca : cb;
+  c.xy += off / halfSize * c.w;
+  gl_Position = c;
+  fragWorld = atStart ? w0.xyz : w1.xyz;
 }
 )";
 
@@ -585,7 +611,7 @@ static const char* kFS_LINE = R"(
 in vec3 fragWorld;
 in vec4 fragColor;
 flat in vec3 segStart;
-flat in vec3 segEnd;
+flat in vec4 segDir;
 uniform sampler2D texture0;   // the pass's depth so far (View::read_depth)
 uniform vec2 targetSize;
 uniform vec4 colDiffuse;
@@ -611,16 +637,15 @@ float slopeAt(ivec2 p) {
 }
 void main() {
   if (fadeDrops(fragWorld)) discard;
-  // Along from the start and across from the axis, in target pixels; the
-  // axis point beside this fragment, its depth carried on along the segment
-  // (NDC depth is affine along a projected line).
-  vec2 ab = segEnd.xy - segStart.xy;
-  float span = length(ab);
-  vec2 d = span > 1e-4 ? ab / span : vec2(1.0, 0.0);
+  // Along from the start and across from the axis, in target pixels, by the
+  // direction the vertices spread the quad by; the axis point beside this
+  // fragment, its depth carried on along the segment (NDC depth is affine
+  // along a projected line).
+  vec2 d = segDir.xy;
+  float span = segDir.z;
   vec2 rel = gl_FragCoord.xy - segStart.xy;
   float along = dot(rel, d), across = dot(rel, vec2(-d.y, d.x));
-  vec3 axis = vec3(segStart.xy + d * along,
-                   span > 1e-4 ? mix(segStart.z, segEnd.z, along / span) : segStart.z);
+  vec3 axis = vec3(segStart.xy + d * along, segStart.z + segDir.w * along);
   if (depthTest > 0.5) {
     // GL_LEQUAL of the axis point's depth at this fragment's pixel, raised
     // to the axis point's row when below it (window y runs up), offset as

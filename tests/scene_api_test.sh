@@ -2136,6 +2136,38 @@ let dot_sum = total(16, 16, 0)
 println("a zero-length segment is a dot: {dot_sum > 980 && dot_sum < 1060}")
 dot.hide()
 
+# Dots 8 pixels apart across a target 1920 pixels wide at 4x (7680 samples),
+# their centres on pixel corners: each 64-pixel window of the row holds 8, the
+# outermost as the centre's. A dot's two ends were projected apart, and a
+# compiler that rounded the two differently gave them differences that grew
+# with the distance from the centre; where those set the ends' directions
+# opposite, the quad collapsed (Mesa's d3d12 lost one dot in five past 2,000
+# samples out). The eye is off the origin, as only then is there rounding.
+let wide_row = view.render_target(1920, 8, supersample: 4)
+let (rx, ry, rz) = (123.45, 1.7, -33.3)
+let row_px = 10.0 * Math.tan(Math.pi / 360.0) / 4.0   # metres a pixel 10 m off, 8 pixels to 1 degree
+let row = view.add_lines(2.0)
+for j in -120..120 {
+  let x = rx + (8 * j + 4) * row_px
+  row.segment(x, ry, rz - 10.0, x, ry, rz - 10.0)
+}
+row.build()
+view.render_to(wide_row, rx, ry, rz, rx, ry, rz - 10.0, 0.0, 1.0, 0.0, 1.0)
+fn row_window(left) {
+  view.begin_2d()
+  view.sprite(wide_row, -left, 0.0, 1920.0, 8.0)
+  shot(nil)
+  total(64, 8, 0)
+}
+let row_centre = row_window(928.0)
+mut row_whole = row_centre > 8 * 4 * 200
+for left in [0.0, 320.0, 1536.0, 1856.0] {
+  let s = row_window(left)
+  row_whole = false if s < row_centre * 0.98 || s > row_centre * 1.02
+}
+println("dots far from the centre of a wide target: {row_whole}")
+row.hide()
+
 # One-sided dots: one facing the eye (at z 0) shows, one facing away does not;
 # turned half round with their node, the other way about; facing (0, 0, 0)
 # after them is both sides again.
@@ -2659,6 +2691,7 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "a light on the runway's edge is not lost at the seam: true" \
   "a segment past the eye draws the part in front: true" \
   "a zero-length segment is a dot: true" \
+  "dots far from the centre of a wide target: true" \
   "facing: toward the eye true, away true, turned with the node true, both sides again true" \
   "facing: before the first true, after it true, a node with none true, through a stretch true" \
   "an edge coming down hides a light by parts: true" "fog reaches a line: true" \
