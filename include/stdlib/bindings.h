@@ -23,6 +23,7 @@
 #include <stdlib/zip.h>  // Dir.zip / Compress.zip
 #include <base/monotonic.h>  // Time.monotonic, Sys.time
 #include <base/process_memory.h>  // Sys.memory_footprint
+#include <base/io_record.h>  // --record-io: the FS rows, Env.load, Dir.zip
 #include <rt/rt.h>
 #include <stdlib/net.h>
 #include <stdlib/proc.h>
@@ -9635,6 +9636,7 @@ inline JitValue _ns_env_load(JitValue* a, int64_t n) {
   // raises the same TypeError as the interp binder (not a silent coerce).
   std::string path = n > 0 ? _ns_adapt::require_str(a[0], "path") : ".env";
   bool overwrite = n > 1 && _ns_adapt::require_bool(a[1], "override");
+  culebra::io_record(culebra::IoKind::Read, path);
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs)
     throw culebra::CulebraError(
@@ -10779,6 +10781,7 @@ inline JitValue _dir_zip_register_new(culebra::zip::Opened o,
 }
 // A missing or unreadable archive file is an IOError, like any file read.
 inline void _dir_zip_need_file(const std::string& path) {
+  culebra::io_record(culebra::IoKind::Read, path);
   std::error_code ec;
   if (!std::filesystem::is_regular_file(path, ec))
     _dir_zip_throw("IOError", "Dir.zip: no such file '" + path + "'");
@@ -11815,6 +11818,32 @@ inline const NsMethod kNsRows_Math[] = {
   {"Math",   "round",     1, &_ns_math_round},
   {"Math",   "f32",       1, &_ns_math_f32},
 };
+// --record-io (include/base/io_record.h): an FS row that touches a file by
+// its path reports argument `I` as `K` before it runs. The table below is the
+// one place that says which FS call reads, looks at or changes what.
+template <culebra::IoKind K, int I, JitValue (*F)(JitValue*, int64_t)>
+inline JitValue _ns_fs_noted(JitValue* a, int64_t n) {
+  if (culebra::io_recording() && I < n)
+    culebra::io_record(K, _ns_adapt::take_path(a[I]));
+  return F(a, n);
+}
+// A glob looks at the directory its pattern starts in: the components before
+// the first that holds a wildcard.
+inline JitValue _ns_fs_glob_noted(JitValue* a, int64_t n) {
+  if (culebra::io_recording() && n > 0 &&
+      (a[0].tag == TAG_STRING || a[0].tag == TAG_STRINGVIEW)) {
+    std::filesystem::path dir;
+    for (const auto& seg : std::filesystem::path(
+             std::string(_culebra_str_view(a[0].tag, a[0].data)))) {
+      if (seg.string().find_first_of("*?[{") != std::string::npos) break;
+      dir /= seg;
+    }
+    culebra::io_record(culebra::IoKind::Probe,
+                       dir.empty() ? std::string(".") : dir.string());
+  }
+  return _ns_fs_glob(a, n);
+}
+
 inline const NsMethod kNsRows_FS[] = {
   {"FS",     "join",     -1, &_ns_fs_join},
   {"FS",     "sep",      0, &_ns_fs_sep},
@@ -11822,31 +11851,31 @@ inline const NsMethod kNsRows_FS[] = {
   {"FS",     "dirname",   1, &_ns_fs_dirname, nullptr, "String|Path", "path"},
   {"FS",     "extension", 1, &_ns_fs_extension, nullptr, "String|Path", "path"},
   {"FS",     "stem",      1, &_ns_fs_stem, nullptr, "String|Path", "path"},
-  {"FS",     "exists",    1, &_ns_fs_exists, nullptr, "String|Path", "path"},
-  {"FS",     "is_file",   1, &_ns_fs_is_file, nullptr, "String|Path", "path"},
-  {"FS",     "is_dir",    1, &_ns_fs_is_dir, nullptr, "String|Path", "path"},
-  {"FS",     "read",      1, &_ns_fs_read, nullptr, "String|Path", "path"},
-  {"FS",     "write",     2, &_ns_fs_write},
-  {"FS",     "size",      1, &_ns_fs_size, nullptr, "String|Path", "path"},
-  {"FS",     "list_dir",  1, &_ns_fs_list_dir, nullptr, "String|Path", "path"},
-  {"FS",     "mkdir",     1, &_ns_fs_mkdir},
-  {"FS",     "remove",    1, &_ns_fs_remove},
-  {"FS",     "stat",      1, &_ns_fs_stat},
-  {"FS",     "chmod",     2, &_ns_fs_chmod},
-  {"FS",     "chown",     1, &_ns_fs_chown},
-  {"FS",     "rename",    2, &_ns_fs_rename},
-  {"FS",     "copy",      2, &_ns_fs_copy},
+  {"FS",     "exists",    1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_exists>, nullptr, "String|Path", "path"},
+  {"FS",     "is_file",   1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_is_file>, nullptr, "String|Path", "path"},
+  {"FS",     "is_dir",    1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_is_dir>, nullptr, "String|Path", "path"},
+  {"FS",     "read",      1, &_ns_fs_noted<culebra::IoKind::Read, 0, _ns_fs_read>, nullptr, "String|Path", "path"},
+  {"FS",     "write",     2, &_ns_fs_noted<culebra::IoKind::Write, 0, _ns_fs_write>},
+  {"FS",     "size",      1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_size>, nullptr, "String|Path", "path"},
+  {"FS",     "list_dir",  1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_list_dir>, nullptr, "String|Path", "path"},
+  {"FS",     "mkdir",     1, &_ns_fs_noted<culebra::IoKind::Write, 0, _ns_fs_mkdir>},
+  {"FS",     "remove",    1, &_ns_fs_noted<culebra::IoKind::Write, 0, _ns_fs_remove>},
+  {"FS",     "stat",      1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_stat>},
+  {"FS",     "chmod",     2, &_ns_fs_noted<culebra::IoKind::Write, 0, _ns_fs_chmod>},
+  {"FS",     "chown",     1, &_ns_fs_noted<culebra::IoKind::Write, 0, _ns_fs_chown>},
+  {"FS",     "rename",    2, &_ns_fs_noted<culebra::IoKind::Write, 0, _ns_fs_noted<culebra::IoKind::Write, 1, _ns_fs_rename>>},
+  {"FS",     "copy",      2, &_ns_fs_noted<culebra::IoKind::Read, 0, _ns_fs_noted<culebra::IoKind::Write, 1, _ns_fs_copy>>},
   {"FS",     "normpath",  1, &_ns_fs_normpath},
   {"FS",     "is_abs",    1, &_ns_fs_is_abs},
   {"FS",     "abspath",   1, &_ns_fs_abspath},
-  {"FS",     "realpath",  1, &_ns_fs_realpath},
+  {"FS",     "realpath",  1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_realpath>},
   {"FS",     "temp_dir",  0, &_ns_fs_temp_dir},
   {"FS",     "mkdtemp",   1, &_ns_fs_mkdtemp, nullptr, "String", "prefix"},
-  {"FS",     "is_symlink",1, &_ns_fs_is_symlink},
-  {"FS",     "symlink",   2, &_ns_fs_symlink},
-  {"FS",     "readlink",  1, &_ns_fs_readlink},
-  {"FS",     "walk",      1, &_ns_fs_walk},
-  {"FS",     "glob",      1, &_ns_fs_glob},
+  {"FS",     "is_symlink",1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_is_symlink>},
+  {"FS",     "symlink",   2, &_ns_fs_noted<culebra::IoKind::Write, 1, _ns_fs_symlink>},
+  {"FS",     "readlink",  1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_readlink>},
+  {"FS",     "walk",      1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_walk>},
+  {"FS",     "glob",      1, &_ns_fs_glob_noted},
   {"FS",     "watch",     1, &_ns_fs_watch},
 };
 inline const NsMethod kNsRows_File[] = {

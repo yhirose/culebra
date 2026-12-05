@@ -16,6 +16,7 @@
 #include "frontend/embed_paths.h"
 #include "frontend/parser.h"
 #include "base/shared.h"
+#include "base/io_record.h"  // --record-io: the modules loaded
 
 namespace culebra {
 
@@ -186,6 +187,7 @@ inline size_t ModuleLoader::load_recursive(
   if (source) {
     src_buf->assign(source->data(), source->size());
   } else {
+    io_record(IoKind::Module, abs_path.string());
     std::ifstream ifs(abs_path, std::ios::binary);
     if (!ifs) throw_io_error(abs_path);
     ifs.seekg(0, std::ios::end);

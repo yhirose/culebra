@@ -38,6 +38,7 @@
 #endif  // !_WIN32
 
 #include <base/shared.h>  // CulebraError
+#include <base/io_record.h>  // --record-io
 #include <base/scalar_bytes.h>  // a record's byte-stream form
 
 // @packable fixed-layout structs and the SharedBuffer backing store.
@@ -830,6 +831,7 @@ inline SharedBufferRef make_shared_buffer_file(const PackableLayout& layout,
       shared_buffer_bytes(layout, count, "SharedBuffer.file", kLockHeader);
   // O_EXCL picks exactly one creator; the loser reopens the existing file.
   bool creator = true;
+  io_record(IoKind::Write, path);
   int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL, 0644);
   if (fd < 0) {
     creator = false;

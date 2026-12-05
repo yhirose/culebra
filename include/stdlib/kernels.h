@@ -12,6 +12,7 @@
 #include <stdlib/net.h>
 #include <base/os_compat.h>   // os_strptime (Time), os_* shims
 #include <base/shared.h>      // CulebraError, runtime_substate, kSlot*
+#include <base/io_record.h>  // --record-io
 #include <unicodelib_encodings.h>  // unicode::utf8::decode_codepoint (glob)
 
 #include <chrono>
@@ -393,6 +394,7 @@ inline int64_t _file_open(const std::string& path, const std::string& mode,
                                 mode),
                 line, col);
   }
+  io_record(readable ? IoKind::Read : IoKind::Write, path);
   arm_exit_hook(_file_flush_all);
   auto& tbl = _file_table();
   int64_t id = tbl.next_id++;

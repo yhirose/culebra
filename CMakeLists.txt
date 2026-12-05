@@ -2543,6 +2543,12 @@ add_test(NAME args_cli_test
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/args_cli_test.sh
                  $<TARGET_FILE:culebra>)
 
+# --record-io: the record is a file written as the process ends, so only a
+# subprocess sees it.
+add_test(NAME record_io_test
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/record_io_test.sh
+                 $<TARGET_FILE:culebra>)
+
 # That arguments reach the program at all, and reach an isolate with it. The
 # .cul sweeps run every file with none, so an empty Sys.argv is all they can
 # see. The AOT half needs the runtime archive, so justfile's AOT lane runs the

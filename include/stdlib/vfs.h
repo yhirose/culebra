@@ -12,6 +12,7 @@
 // lanes share one implementation (the CSV/TOML/http core pattern).
 
 #include <rt/macros.h>  // the registration below is a runtime helper
+#include <base/io_record.h>  // the live kinds report what they touch
 
 #include <algorithm>
 #include <cstdio>
@@ -147,6 +148,10 @@ inline EmbedKind embed_kind(const std::filesystem::file_status& st) {
 struct LiveDir : Dir {
   std::string base;
   explicit LiveDir(std::string b) : base(std::move(b)) {}
+  // Reports `path` below the base to --record-io (io_record.h).
+  void note(IoKind kind, std::string_view path) const {
+    io_record(kind, path.empty() ? base : base + "/" + std::string(path));
+  }
   // What `path` is, walked one component at a time so that no symlink is
   // passed through; the OS path in `out`. On Windows a `\` is a separator and
   // a `:` a drive, so a normalized path holding either is not inside.
@@ -174,16 +179,19 @@ struct LiveDir : Dir {
     return false;
   }
   bool is_file(std::string_view path) const override {
+    note(IoKind::Probe, path);
     std::filesystem::path p;
     return reach(path, p) == EmbedKind::File;
   }
   // The root always is, as in the baked table.
   bool is_dir(std::string_view path) const override {
+    note(IoKind::Probe, path);
     std::filesystem::path p;
     return path.empty() ||
            (reach(path, p) == EmbedKind::Directory && holds_file(p));
   }
   bool read(std::string_view path, std::string& out) const override {
+    note(IoKind::Read, path);
     std::filesystem::path p;
     if (reach(path, p) != EmbedKind::File) return false;
     std::ifstream f(p, std::ios::binary);
@@ -194,12 +202,13 @@ struct LiveDir : Dir {
   }
   bool read_at(std::string_view path, std::uintmax_t at, std::uintmax_t n,
                std::string& out) const override {
+    note(IoKind::Read, path);
     std::filesystem::path p;
     return reach(path, p) == EmbedKind::File && read_file_range(p, at, n, out);
   }
   bool list_dir(std::string_view path,
                 std::vector<std::string>& out) const override {
-    if (!is_dir(path)) return false;
+    if (!is_dir(path)) return false;  // noted there
     out.clear();
     std::filesystem::path p;
     if (reach(path, p) != EmbedKind::Directory) return true;  // a missing root
@@ -215,6 +224,7 @@ struct LiveDir : Dir {
     return true;
   }
   bool size(std::string_view path, std::uintmax_t& out) const override {
+    note(IoKind::Probe, path);
     std::filesystem::path p;
     if (reach(path, p) != EmbedKind::File) return false;
     std::error_code ec;
@@ -230,6 +240,11 @@ struct LiveDir : Dir {
 struct RootDir : Dir {
   std::filesystem::path real;
   explicit RootDir(std::filesystem::path r) : real(std::move(r)) {}
+  // Reports `path` below the root to --record-io (io_record.h).
+  void note(IoKind k, std::string_view path) const {
+    io_record(k, path.empty() ? real.string()
+                              : (real / std::filesystem::path(path)).string());
+  }
   // Where `path` really is, or false when that is not inside the root. On
   // Windows a `\` is a separator and a `:` a drive, so a path holding either
   // would leave the root.
@@ -258,14 +273,17 @@ struct RootDir : Dir {
                           : std::filesystem::file_type::not_found;
   }
   bool is_file(std::string_view path) const override {
+    note(IoKind::Probe, path);
     std::filesystem::path p;
     return kind(path, p) == std::filesystem::file_type::regular;
   }
   bool is_dir(std::string_view path) const override {
+    note(IoKind::Probe, path);
     std::filesystem::path p;
     return kind(path, p) == std::filesystem::file_type::directory;
   }
   bool read(std::string_view path, std::string& out) const override {
+    note(IoKind::Read, path);
     std::filesystem::path p;
     if (kind(path, p) != std::filesystem::file_type::regular) return false;
     std::ifstream f(p, std::ios::binary);
@@ -276,12 +294,14 @@ struct RootDir : Dir {
   }
   bool read_at(std::string_view path, std::uintmax_t at, std::uintmax_t n,
                std::string& out) const override {
+    note(IoKind::Read, path);
     std::filesystem::path p;
     return kind(path, p) == std::filesystem::file_type::regular &&
            read_file_range(p, at, n, out);
   }
   bool list_dir(std::string_view path,
                 std::vector<std::string>& out) const override {
+    note(IoKind::Probe, path);
     std::filesystem::path p;
     if (kind(path, p) != std::filesystem::file_type::directory) return false;
     out.clear();
@@ -301,6 +321,7 @@ struct RootDir : Dir {
     return true;
   }
   bool size(std::string_view path, std::uintmax_t& out) const override {
+    note(IoKind::Probe, path);
     std::filesystem::path p;
     if (kind(path, p) != std::filesystem::file_type::regular) return false;
     std::error_code ec;
@@ -310,6 +331,7 @@ struct RootDir : Dir {
   // Every file, walked as list_dir and is_dir see it, symlinks included; a
   // directory that leads back to one it lies in is not walked again.
   std::vector<std::string> files() const {
+    note(IoKind::Probe, "");
     std::vector<std::string> out;
     std::vector<std::filesystem::path> above;
     walk("", real, above, out);

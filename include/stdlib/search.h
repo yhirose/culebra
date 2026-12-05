@@ -29,6 +29,7 @@
 #include <vector>
 
 #include <base/shared.h>  // CulebraError
+#include <base/io_record.h>  // --record-io
 #include <interop/search_splitter.h>  // ISplitter / SplitEmit, the third-party contract
 
 #if !defined(CULEBRA_RT_SEARCH_WEAK)
@@ -470,6 +471,7 @@ CULEBRA_RT_SEARCH_LINKAGE int64_t index_load(std::string_view path,
   // that differs from the index's own gives quietly wrong results. Nothing
   // here can check that; the docs say so instead.
   std::unique_ptr<detail::Index> index;
+  io_record(IoKind::Read, path);
   try {
     std::ifstream is(std::string(path), std::ios::binary);
     if (!is) {
@@ -584,6 +586,7 @@ CULEBRA_RT_SEARCH_LINKAGE void index_save(int64_t id, std::string_view path) {
   auto use = detail::index_use(id);
   auto& index = *use.get();
   if (!index.writable()) detail::throw_readonly("save");
+  io_record(IoKind::Write, path);
   try {
     std::ofstream os(std::string(path), std::ios::binary);
     if (!os) {

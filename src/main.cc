@@ -12,6 +12,7 @@
                               // TU-level variable below
 #include <cli/doctest_runner.h>
 #include <base/exit_hooks.h>  // run_exit_hooks, once main is done
+#include <base/io_record.h>  // --record-io
 #include <base/exe_path.h>  // current_executable_path — `test --jobs` re-runs this
 #include <cli/formatter.h>
 #include <cli/init_cmd.h>
@@ -224,6 +225,9 @@ struct Options {
   // argument is the script and everything after it is its argv.
   optional<string> script_path;
   vector<string> script_argv;
+  // `--record-io=<file>`: write what the run read and wrote to <file> as it
+  // ends (include/base/io_record.h). Empty: not recorded.
+  string record_io;
   string error;  // non-empty: a malformed flag; main reports it and exits
 };
 
@@ -741,6 +745,8 @@ void print_usage(ostream& os) {
         "                     no script is given)\n"
         "  --ast              Print the parsed AST instead of running it\n"
         "  --debug            Print debug diagnostics while running\n"
+        "  --record-io=<file> Write what the run read and wrote (modules, files\n"
+        "                     read, looked at, written) to <file> as JSON\n"
 #ifdef CULEBRA_JIT_ENABLED
         "  --jit              Run a script through the LLVM JIT instead of the\n"
         "                     bytecode VM (same observable output). The REPL\n"
@@ -1583,6 +1589,14 @@ Options parse_command_line(int argc, const char** argv) {
       if (arg == "--version") { options.version = true; continue; }
       if (arg == "--shell") { options.shell = true; continue; }
       if (arg == "--ast") { options.print_ast = true; continue; }
+      if (arg.starts_with("--record-io=")) {
+        options.record_io = arg.substr(std::string_view("--record-io=").size());
+        if (options.record_io.empty()) {
+          options.error = "--record-io= names no file";
+          return options;
+        }
+        continue;
+      }
       if (arg == "--debug") { options.debug = true; continue; }
       if (arg == "--vm") { options.vm = Options::Vm::Exec; continue; }
       if (arg == "--vm-dump") { options.vm = Options::Vm::Dump; continue; }
@@ -1699,6 +1713,7 @@ bool run_scripts(const Options& options) {
   // `-` reads the script from stdin instead of opening a file named `-`; a
   // file actually named `-` is still reachable via a path like `./-`.
   auto user_src = path == "-" ? read_stdin() : read_file(path.c_str());
+  if (user_src && path != "-") culebra::io_record(culebra::IoKind::Module, path);
   if (!user_src) {
     std::println(stderr, "can't open '{}'.", path);
     return false;
@@ -2674,6 +2689,14 @@ int run_main(int argc, const char** argv) {
   // script path, because both backends and every thread read it from the same
   // process-wide holder (the AOT bootstrap fills it in the same way).
   culebra::sys_argv() = options.script_argv;
+
+  // Before anything is loaded, so the entry and its imports are recorded;
+  // the path is made absolute now, as the program may change directory.
+  if (!options.record_io.empty()) {
+    std::error_code ec;
+    auto out = std::filesystem::absolute(options.record_io, ec);
+    culebra::start_io_record(ec ? options.record_io : out.string());
+  }
 
   if (!run_scripts(options)) {
     return culebra::kUncaughtExitStatus;

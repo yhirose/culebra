@@ -41,6 +41,7 @@
 // Gate: tools/checks/check_rt_archive_backend_free.sh.
 
 #include <base/shared.h>
+#include <base/io_record.h>  // --record-io
 
 #define TL_RUNTIME_HOOKS
 #include <tensorlib.h>
@@ -529,6 +530,7 @@ inline TensorPtr tensor_ones(TensorShape s, Dtype d) {
 // outputs. Cell parsing uses std::strtod (C-locale; embedders relying
 // on alternate LC_NUMERIC need to switch the locale themselves).
 inline TensorPtr tensor_from_csv(const std::string& path, Dtype d) {
+  io_record(IoKind::Read, path);
   std::ifstream ifs(path, std::ios::binary | std::ios::ate);
   if (!ifs) {
     throw CulebraError("IOError",
