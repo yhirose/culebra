@@ -510,12 +510,15 @@ in vec3 vertexPosition;   // this end
 in vec3 vertexNormal;     // the other end
 in vec2 vertexTexCoord;   // x: side (-1 / +1); y: 0 at the segment's start, 1 at its end
 in vec4 vertexColor;
+in vec2 vertexTexCoord2;  // the segment's facing, octahedral; outside -1..1 none (facingOn)
 uniform mat4 matModel;
 uniform mat4 matView;
 uniform mat4 matProjection;
+uniform mat4 matNormal;
 uniform vec2 targetSize;  // the pass's target, in its own pixels
 uniform float halfWidth;  // in the target's pixels
 uniform float nearPlane;
+uniform float facingOn;   // 1: the node's segments carry vertexTexCoord2
 // This end, interpolated along the segment: the world point of the axis a
 // fragment lies beside, which the fog and the distance fade measure.
 out vec3 fragWorld;
@@ -530,7 +533,19 @@ void main() {
   vec4 a = matView * w0, b = matView * w1;   // eye space: -z is ahead
   fragColor = vertexColor;
   float lim = -nearPlane;
-  if (a.z > lim && b.z > lim) {   // all of it behind the eye: outside the clip volume
+  // A segment with a facing shows only while the eye is on its side of the
+  // plane through the segment's start (the end of y 0), every vertex of it
+  // deciding alike, so the whole quad goes.
+  bool away = false;
+  if (facingOn > 0.5 && abs(vertexTexCoord2.x) <= 1.0) {
+    vec2 f = vertexTexCoord2;
+    vec3 n = vec3(f, 1.0 - abs(f.x) - abs(f.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    vec3 ne = mat3(matView) * (mat3(matNormal) * n);
+    vec3 start = vertexTexCoord.y < 0.5 ? a.xyz : b.xyz;
+    away = dot(-start, ne) <= 0.0;
+  }
+  if (away || (a.z > lim && b.z > lim)) {   // facing away, or all of it behind the eye: outside the clip volume
     fragWorld = w0.xyz;
     segStart = segEnd = vec3(0.0);
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -1669,7 +1684,13 @@ class Node : public std::enable_shared_from_this<Node> {
   // segment, kept apart from the mesh's arrays so neither builder can feed the other.
   std::vector<float> lv;
   std::vector<unsigned char> lc;
+  // The facing of each segment (xyz, none: both sides), kept from the first
+  // facing() call on, and the facing the next segment gets (facing()).
+  std::vector<float> lf;
+  float cur_facing_[3] = {0, 0, 0};
+  bool facing_set_ = false;
   double line_width_ = 1;     // in the pass's output pixels (View::emit)
+  bool line_facing_ = false;  // the uploaded segments carry their facing (texcoords2)
 
   // local-transform cache: recomputed only when a setter dirties it, so a
   // static subtree's matrix is built once, not 3x/frame across the passes.
@@ -1806,9 +1827,49 @@ class Node : public std::enable_shared_from_this<Node> {
       TraceLog(LOG_ERROR, "Scene: segment() on a node add_lines() did not make — ignored.");
       return *this;
     }
+    if (facing_set_) {
+      lf.resize(lv.size() / 6 * 3, 0.0f);   // segments before the first facing(): both sides
+      lf.insert(lf.end(), cur_facing_, cur_facing_ + 3);
+    }
     lv.insert(lv.end(), {(float)x0, (float)y0, (float)z0, (float)x1, (float)y1, (float)z1});
     lc.insert(lc.end(), {cur_color_.r, cur_color_.g, cur_color_.b, cur_color_.a});
     return *this;
+  }
+  // The facing of the segments added from here on (sticky, as color()): a
+  // segment is drawn only while the eye is on the side (nx, ny, nz) points to
+  // of the plane through its start, in the node's space; (0, 0, 0) is both
+  // sides again.
+  Node& set_line_facing(double nx, double ny, double nz) {
+    if (shape != Shape::Lines) {
+      TraceLog(LOG_ERROR, "Scene: facing() on a node add_lines() did not make — ignored.");
+      return *this;
+    }
+    if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz))
+      throw culebra::CulebraError("ValueError",
+          culebra::format("lines.facing: a direction of finite numbers, got ({}, {}, {})", nx, ny, nz), 0, 0);
+    cur_facing_[0] = (float)nx;
+    cur_facing_[1] = (float)ny;
+    cur_facing_[2] = (float)nz;
+    facing_set_ = true;
+    return *this;
+  }
+  // A facing as the two numbers the line shader reads (octahedral, as Cigolle
+  // et al.'s "A Survey of Efficient Representations for Independent Unit
+  // Vectors" has it): a unit vector folded onto the square -1..1; none (a
+  // zero vector) is kNoFacing, outside it.
+  static constexpr float kNoFacing = 2.0f;
+  static void octahedral(const float* n, float* out) {
+    float l1 = std::fabs(n[0]) + std::fabs(n[1]) + std::fabs(n[2]);
+    if (!(l1 > 0)) { out[0] = out[1] = kNoFacing; return; }
+    float x = n[0] / l1, y = n[1] / l1;
+    if (n[2] < 0) {
+      float fx = (1 - std::fabs(y)) * (x >= 0 ? 1 : -1);
+      float fy = (1 - std::fabs(x)) * (y >= 0 ? 1 : -1);
+      x = fx;
+      y = fy;
+    }
+    out[0] = x;
+    out[1] = y;
   }
   // The whole mesh from packed little-endian bytes (String.pack): positions and
   // normals f32 xyz, uvs f32 uv, colours u8 rgba, indices u16, three a triangle.
@@ -2005,9 +2066,15 @@ class Node : public std::enable_shared_from_this<Node> {
   Node& build_lines() {
     assert(lc.size() / 4 == lv.size() / 6);
     const size_t segs = lv.size() / 6;
-    std::vector<float> pos, other, uv;
+    std::vector<float> pos, other, uv, facing;
     std::vector<unsigned char> rgba;
     pos.reserve(segs * 18); other.reserve(segs * 18); uv.reserve(segs * 12); rgba.reserve(segs * 24);
+    // the facings only where one was set: a node of two-sided lines carries none
+    const bool faced = facing_set_;
+    if (faced) {
+      lf.resize(segs * 3, 0.0f);
+      facing.reserve(segs * 12);
+    }
     // (end, side): the quad start-, start+, end+ and start-, end+, end-.
     static constexpr int kCorner[6][2] = {{0, -1}, {0, 1}, {1, 1}, {0, -1}, {1, 1}, {1, -1}};
     for (size_t s = 0; s < segs; s++) {
@@ -2020,6 +2087,11 @@ class Node : public std::enable_shared_from_this<Node> {
         uv.insert(uv.end(), {(float)k[1], (float)e});
         rgba.insert(rgba.end(), c, c + 4);
       }
+      if (faced) {
+        float f[2];
+        octahedral(&lf[s * 3], f);
+        for (int v = 0; v < 6; v++) facing.insert(facing.end(), f, f + 2);
+      }
     }
     ::Mesh m{};
     m.vertexCount = (int)(segs * 6);
@@ -2028,10 +2100,13 @@ class Node : public std::enable_shared_from_this<Node> {
     m.normals = other.data();
     m.texcoords = uv.data();
     m.colors = rgba.data();
+    m.texcoords2 = faced ? facing.data() : nullptr;
     UploadMesh(&m, false);
     adopt(m, radius_of(reinterpret_cast<const char*>(pos.data()), pos.size() / 3, false));
+    line_facing_ = faced;
     std::vector<float>().swap(lv);
     std::vector<unsigned char>().swap(lc);
+    std::vector<float>().swap(lf);
     return *this;
   }
 
@@ -2212,6 +2287,7 @@ class Node : public std::enable_shared_from_this<Node> {
     m.vertices = nullptr;
     m.normals = nullptr;
     m.texcoords = nullptr;
+    m.texcoords2 = nullptr;
     m.colors = nullptr;
     m.indices = m.indices ? &kIndexed : nullptr;
     mesh_radius_ = radius;
@@ -2323,6 +2399,7 @@ class View {
     loc_line_dtest_ = GetShaderLocation(line_, "depthTest");
     loc_line_dbias_ = GetShaderLocation(line_, "depthBias");
     loc_line_fade_ = GetShaderLocation(line_, "fade");
+    loc_line_facing_ = GetShaderLocation(line_, "facingOn");
     sky_top_ = Color{135, 165, 205, 255};   // default reflected sky until sky() is called
     sky_bot_ = Color{182, 202, 224, 255};
     set_sky_uniform();
@@ -3082,6 +3159,8 @@ class View {
     SetShaderValue(line_, loc_line_dbias_, &dbias, SHADER_UNIFORM_VEC2);
     Vector2 fade = m ? m->fade_ : Vector2{0, 0};
     SetShaderValue(line_, loc_line_fade_, &fade, SHADER_UNIFORM_VEC2);
+    float facing_on = it.node->line_facing_ ? 1.0f : 0.0f;
+    SetShaderValue(line_, loc_line_facing_, &facing_on, SHADER_UNIFORM_FLOAT);
     set_finish(line_, line_fin_, end, it.opacity / 255.0f * std::min(w, 1.0f));
     line_mat_.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
     DrawMesh(*it.node->mesh_for(ctx), line_mat_, it.draw);
@@ -3603,6 +3682,7 @@ class View {
   FinishLocs line_fin_{};
   int loc_line_target_ = 0, loc_line_halfwidth_ = 0, loc_line_near_ = 0;
   int loc_line_dtest_ = 0, loc_line_dbias_ = 0, loc_line_fade_ = 0;
+  int loc_line_facing_ = 0;
   Shader box_{};   // the supersampled-target resolve
   int loc_ssfactor_ = 0;
   ::Material depth_mat_{}, line_mat_{};   // raylib's (gfx::Material is the script's)
@@ -3755,6 +3835,7 @@ const bool registered = [] {
       .borrowed_method<&gfx::Node::set_vertex_color>("color", {"r", "g", "b"})
       .borrowed_method<&gfx::Node::tri>("tri", {"a", "b", "c"})
       .borrowed_method<&gfx::Node::segment>("segment", {"x0", "y0", "z0", "x1", "y1", "z1"})
+      .borrowed_method<&gfx::Node::set_line_facing>("facing", {"nx", "ny", "nz"})
       .borrowed_method<&gfx::Node::load>("load", {"positions", "indices", {"normals", ""}, {"uvs", ""}, {"colours", ""}, {"positions_as", "f32"}})
       .borrowed_method<&gfx::Node::load_colours>("load_colours", {"colours"})
       .borrowed_method<&gfx::Node::build>("build")

@@ -1256,7 +1256,7 @@ println("nothing uploaded: {err(fn () { view.add_mesh().load_colours(white) })}"
 println("a box: {err(fn () { view.add_box(1.0, 1.0, 1.0).hide().load_colours(white) })}")
 # built: it has an uploaded mesh of its own (six vertices a segment)
 let lines = view.add_lines()
-lines.segment(0.0, 0.0, 0.0, 1.0, 0.0, 0.0).build()
+lines.facing(0.0, 0.0, 1.0).segment(0.0, 0.0, 0.0, 1.0, 0.0, 0.0).build()
 lines.hide()
 println("built lines: {err(fn () { lines.load_colours(String.pack("u8", iota(24).map(|_| 255))) })}")
 let P = String.pack("f32", pos)
@@ -2136,6 +2136,29 @@ let dot_sum = total(16, 16, 0)
 println("a zero-length segment is a dot: {dot_sum > 980 && dot_sum < 1060}")
 dot.hide()
 
+# One-sided dots: one facing the eye (at z 0) shows, one facing away does not;
+# turned half round with their node, the other way about; facing (0, 0, 0)
+# after them is both sides again.
+let sided = view.add_lines(2.0)
+sided.facing(0.0, 0.0, 1.0).segment(-3.0, 0.0, -10.0, -3.0, 0.0, -10.0)
+sided.facing(0.0, 0.0, -1.0).segment(3.0, 0.0, -10.0, 3.0, 0.0, -10.0).build()
+fn sides() {
+  eye(t1, 0.0)
+  shot(t1)
+  let left = total(8, 16, 0)
+  (left, total(16, 16, 0) - left)
+}
+let (toward, away) = sides()
+sided.move(0.0, 0.0, -20.0).yaw(Math.pi)   # the dots back at z -10, swapped and turned
+let (turned_left, turned_right) = sides()
+sided.hide()
+let both = view.add_lines(2.0)
+both.facing(0.0, 0.0, -1.0).segment(-3.0, 0.0, -10.0, -3.0, 0.0, -10.0)
+both.facing(0.0, 0.0, 0.0).segment(3.0, 0.0, -10.0, 3.0, 0.0, -10.0).build()
+let (_, again) = sides()
+both.hide()
+println("facing: toward the eye {toward > 900}, away {away == 0}, turned with the node {turned_left > 900 && turned_right == 0}, both sides again {again > 900}")
+
 # A light 10 m off, under the lower edge of a wall 5 m off, the edge coming
 # down across it a third of a sample at a time: above its axis it is tested at
 # its own pixels, so it goes through partly hidden, where testing at the axis
@@ -2612,6 +2635,7 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "a light on the runway's edge is not lost at the seam: true" \
   "a segment past the eye draws the part in front: true" \
   "a zero-length segment is a dot: true" \
+  "facing: toward the eye true, away true, turned with the node true, both sides again true" \
   "an edge coming down hides a light by parts: true" "fog reaches a line: true" \
   "distance_fade on a line: fading in true, fading out true, equal true" \
   "dots by their own distance: the far one fading in true, the near one fading out true" \

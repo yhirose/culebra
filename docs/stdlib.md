@@ -6654,6 +6654,15 @@ segment whose two ends are the same point draws a square dot. There is no
 limit on the number of segments; build a set that never changes once, as with
 a mesh.
 
+`l.facing(nx, ny, nz)` makes the segments added after it one-sided, as
+`color` sets their colour: a segment is drawn only while the eye is on the
+side the direction points to of the plane through the segment's start, in the
+node's space (turned with the node, through its normal matrix).
+`l.facing(0.0, 0.0, 0.0)` makes the next ones two-sided again. A light on a
+wall faces out of it: from behind the wall it is gone, even where it stands a
+little out of the wall and would show past its edge. The facing costs 8 bytes
+a vertex, and only in a node where `facing` was called.
+
 Lines read the depth the pass has drawn so far, so they cost least drawn
 together: a surface drawn between two lines (a transparent one that falls
 between them by distance, or one `node.order()` puts there) makes the pass
@@ -6667,6 +6676,7 @@ that does not.
 # doctest: skip — opens a window
 let lights = view.add_lines()
 lights.color(255, 230, 160)
+lights.facing(0.0, 0.0, 1.0)   # lit windows on a wall facing +z: gone from behind it
 for i in 0..30 {
   let z = -30.0 * i
   lights.segment(-1.0, 0.3, z, 1.0, 0.3, z)
