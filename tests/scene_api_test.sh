@@ -2168,6 +2168,25 @@ for left in [0.0, 320.0, 1536.0, 1856.0] {
 println("dots far from the centre of a wide target: {row_whole}")
 row.hide()
 
+# A segment 20 m long, all but straight away from the eye (its far end 0.1 mm
+# aside), is a dot on the screen: whole in the open, none of it behind a wall
+# nearer than both its ends. Carried along a direction that was only the
+# rounding's, its depth left the 0..1 of the window on both sides of it, half
+# the dot lost and the other half through the wall.
+let pole = view.add_lines(2.0)
+pole.segment(0.1, 0.1, -20.0, 0.1001, 0.1, -40.0).build()
+let pole_eye = || view.render_to(t1, 0.1, 0.1, 0.0, 0.1, 0.1, -10.0, 0.0, 1.0, 0.0, 90.0)
+pole_eye()
+shot(t1)
+let pole_open = total(16, 16, 0)
+let pole_wall = view.add_box(20.0, 20.0, 0.1).move(0.0, 0.0, -10.0).material(view.add_material().rgb(0, 0, 255).unlit())
+pole_eye()
+shot(t1)
+let pole_hidden = total(16, 16, 0)
+pole.hide()
+pole_wall.hide()
+println("a segment seen end on: a whole dot {pole_open > 900 && pole_open < 1060}, hidden behind a wall {pole_hidden == 0}")
+
 # One-sided dots: one facing the eye (at z 0) shows, one facing away does not;
 # turned half round with their node, the other way about; facing (0, 0, 0)
 # after them is both sides again.
@@ -2692,6 +2711,7 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "a segment past the eye draws the part in front: true" \
   "a zero-length segment is a dot: true" \
   "dots far from the centre of a wide target: true" \
+  "a segment seen end on: a whole dot true, hidden behind a wall true" \
   "facing: toward the eye true, away true, turned with the node true, both sides again true" \
   "facing: before the first true, after it true, a node with none true, through a stretch true" \
   "an edge coming down hides a light by parts: true" "fog reaches a line: true" \

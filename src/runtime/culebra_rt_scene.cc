@@ -516,10 +516,10 @@ void main() {
 // projects to a straight line, so it is the direction from the start to the
 // end on the screen, and a dot's is exactly zero wherever it is drawn, where
 // the difference of its ends' projections was rounding noise that grew with
-// the distance from the screen's centre. The window depth's change a pixel
-// along the segment comes from the same derivative, not from the two ends'
-// depths over their distance apart, which a dot or a very short segment
-// would carry far past its ends.
+// the distance from the screen's centre. The segment's length on the screen
+// and the window depth's change a pixel along it come from the same
+// derivative, not from the two ends' projections, whose difference for a dot
+// or a segment seen end on was that noise.
 static const char* kVS_LINE = R"(#version 330
 in vec3 vertexPosition;   // this end
 in vec3 vertexNormal;     // the other end
@@ -571,26 +571,32 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
+  // The share of the run that is left of it in front of the near plane.
+  float kept = 1.0;
   if (a.z > lim) {
     float t = (lim - a.z) / (b.z - a.z);
     a = mix(a, b, t);
     w0 = mix(w0, w1, t);
+    kept = 1.0 - t;
   } else if (b.z > lim) {
     float t = (lim - b.z) / (a.z - b.z);
     b = mix(b, a, t);
     w1 = mix(w1, w0, t);
+    kept = 1.0 - t;
   }
   vec4 ca = matProjection * a, cb = matProjection * b, dc = matProjection * run;
   vec2 halfSize = 0.5 * targetSize;
-  vec2 sa = ca.xy / ca.w * halfSize, sb = cb.xy / cb.w * halfSize;
   // d runs start to end, and dz is the window depth's change with it (w is
   // positive in front of the near plane, so the derivatives' common 1 / w^2
-  // is left out); a segment with no length on the screen, a dot or one seen
-  // end on, draws a square dot.
+  // is left out). The segment's length on the screen is the same derivative's,
+  // over the two ends' w, so that of a dot is 0 and that of a segment seen end
+  // on is its own, not the rounding of two projections; one under 1e-4 of a
+  // pixel draws a square dot, at its start's depth.
   vec2 d = (dc.xy * ca.w - ca.xy * dc.w) * halfSize;
   float dz = 0.5 * (dc.z * ca.w - ca.z * dc.w);
   float len = length(d);
-  bool isDot = !(len > 0.0);
+  float span = kept * len / (ca.w * cb.w);
+  bool isDot = !(span > 1e-4);
   d = isDot ? vec2(1.0, 0.0) : d / len;
   // Across by the side, and out past this end by half the width (a square
   // cap, so the segments of a polyline meet without a notch), each plus the
@@ -598,8 +604,8 @@ void main() {
   float toward = atStart ? 1.0 : -1.0;
   float reach = halfWidth + 0.5;
   vec2 off = (vec2(-d.y, d.x) * vertexTexCoord.x - d * toward) * reach;
-  segStart = vec3(sa + halfSize, ca.z / ca.w * 0.5 + 0.5);
-  segDir = isDot ? vec4(d, 0.0, 0.0) : vec4(d, max(dot(sb - sa, d), 0.0), dz / len);
+  segStart = vec3(ca.xy / ca.w * halfSize + halfSize, ca.z / ca.w * 0.5 + 0.5);
+  segDir = isDot ? vec4(d, 0.0, 0.0) : vec4(d, span, dz / len);
   vec4 c = atStart ? ca : cb;
   c.xy += off / halfSize * c.w;
   gl_Position = c;
