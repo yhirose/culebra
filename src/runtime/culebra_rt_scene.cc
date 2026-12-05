@@ -1835,10 +1835,12 @@ class Node : public std::enable_shared_from_this<Node> {
     lc.insert(lc.end(), {cur_color_.r, cur_color_.g, cur_color_.b, cur_color_.a});
     return *this;
   }
-  // The facing of the segments added from here on (sticky, as color()): a
-  // segment is drawn only while the eye is on the side (nx, ny, nz) points to
-  // of the plane through its start, in the node's space; (0, 0, 0) is both
-  // sides again.
+  // The facing of the segments added from here on (sticky, as color(), and
+  // both sides again once they are built): a segment is drawn only while the
+  // eye is on the side (nx, ny, nz) points to of the plane through its start,
+  // in the node's space; (0, 0, 0) is both sides again. Only the direction
+  // counts: it is made a unit one before it is kept as floats, which a very
+  // long or very short one would not survive.
   Node& set_line_facing(double nx, double ny, double nz) {
     if (shape != Shape::Lines) {
       TraceLog(LOG_ERROR, "Scene: facing() on a node add_lines() did not make — ignored.");
@@ -1847,9 +1849,11 @@ class Node : public std::enable_shared_from_this<Node> {
     if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz))
       throw culebra::CulebraError("ValueError",
           culebra::format("lines.facing: a direction of finite numbers, got ({}, {}, {})", nx, ny, nz), 0, 0);
-    cur_facing_[0] = (float)nx;
-    cur_facing_[1] = (float)ny;
-    cur_facing_[2] = (float)nz;
+    double len = std::hypot(nx, std::hypot(ny, nz));
+    double k = len > 0 ? 1.0 / len : 0.0;
+    cur_facing_[0] = (float)(nx * k);
+    cur_facing_[1] = (float)(ny * k);
+    cur_facing_[2] = (float)(nz * k);
     facing_set_ = true;
     return *this;
   }
@@ -2107,6 +2111,9 @@ class Node : public std::enable_shared_from_this<Node> {
     std::vector<float>().swap(lv);
     std::vector<unsigned char>().swap(lc);
     std::vector<float>().swap(lf);
+    // the next segments both sides, as adopt() makes them white
+    cur_facing_[0] = cur_facing_[1] = cur_facing_[2] = 0.0f;
+    facing_set_ = false;
     return *this;
   }
 

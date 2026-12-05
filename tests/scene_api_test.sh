@@ -2159,6 +2159,30 @@ let (_, again) = sides()
 both.hide()
 println("facing: toward the eye {toward > 900}, away {away == 0}, turned with the node {turned_left > 900 && turned_right == 0}, both sides again {again > 900}")
 
+# In one pass, at x -6, -2, 2 and 6 m: a segment added before a node's first
+# facing() is two-sided, the next one faces away; a node with no facing,
+# turned half round, is two-sided though its +z faces away from the eye; a
+# facing (1, 0, 1) on a node stretched 10 times along x turns as a normal
+# does (through the normal matrix), to nearly +z, toward the eye, where the
+# model's own matrix would turn it to nearly +x, away from it.
+let first = view.add_lines(2.0)
+first.segment(-6.0, 0.0, -10.0, -6.0, 0.0, -10.0)
+first.facing(0.0, 0.0, -1.0).segment(-2.0, 0.0, -10.0, -2.0, 0.0, -10.0).build()
+let plain = view.add_lines(2.0)
+plain.move(0.0, 0.0, -20.0).yaw(Math.pi)
+plain.segment(-2.0, 0.0, -10.0, -2.0, 0.0, -10.0).build()
+let stretched = view.add_lines(2.0)
+stretched.move(0.0, 0.0, -10.0).scale3(10.0, 1.0, 1.0)
+stretched.facing(1.0, 0.0, 1.0).segment(0.6, 0.0, 0.0, 0.6, 0.0, 0.0).build()
+eye(t1, 0.0)
+shot(t1)
+let band = |x0, x1| total(x1, 16, 0) - total(x0, 16, 0)
+let (before, after, unfaced, scaled) = (band(0, 5), band(5, 8), band(8, 11), band(11, 16))
+first.hide()
+plain.hide()
+stretched.hide()
+println("facing: before the first {before > 900}, after it {after == 0}, a node with none {unfaced > 900}, through a stretch {scaled > 900}")
+
 # A light 10 m off, under the lower edge of a wall 5 m off, the edge coming
 # down across it a third of a sample at a time: above its axis it is tested at
 # its own pixels, so it goes through partly hidden, where testing at the axis
@@ -2636,6 +2660,7 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "a segment past the eye draws the part in front: true" \
   "a zero-length segment is a dot: true" \
   "facing: toward the eye true, away true, turned with the node true, both sides again true" \
+  "facing: before the first true, after it true, a node with none true, through a stretch true" \
   "an edge coming down hides a light by parts: true" "fog reaches a line: true" \
   "distance_fade on a line: fading in true, fading out true, equal true" \
   "dots by their own distance: the far one fading in true, the near one fading out true" \

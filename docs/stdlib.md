@@ -6658,7 +6658,8 @@ a mesh.
 `color` sets their colour: a segment is drawn only while the eye is on the
 side the direction points to of the plane through the segment's start, in the
 node's space (turned with the node, through its normal matrix).
-`l.facing(0.0, 0.0, 0.0)` makes the next ones two-sided again. A light on a
+`l.facing(0.0, 0.0, 0.0)` makes the next ones two-sided again, as `build()`
+does. Only the direction counts, not its length. A light on a
 wall faces out of it: from behind the wall it is gone, even where it stands a
 little out of the wall and would show past its edge. The facing costs 8 bytes
 a vertex, and only in a node where `facing` was called.
