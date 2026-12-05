@@ -49,7 +49,7 @@ ALLOWED = {
     ('include/base/process_memory.h', None),
     ('include/stdlib/proc.h', None),
     # culebra build's runtime archive cache
-    ('src/main.cc', None),
+    ('src/main.cc', 'materialize_archive'),
 }
 OPENS = re.compile(
     r'\bstd::(?:i|o)?fstream\s*(?:>\s*\(|\w+\s*\(|\()'

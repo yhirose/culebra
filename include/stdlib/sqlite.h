@@ -208,9 +208,25 @@ CULEBRA_RT_SQLITE_LINKAGE const char* libversion() {
 CULEBRA_RT_SQLITE_LINKAGE int64_t open_db(const std::string& path,
                                           std::string* err) {
   sqlite3* db = nullptr;
-  // a database is read and written in place
-  io_record(IoKind::Read, path);
-  io_record(IoKind::Write, path);
+  // A database is read and written in place. One in memory is no file, and
+  // a `file:` URI names its file before any `?`.
+  if (io_recording() && !path.empty() && path != ":memory:") {
+    std::string file = path;
+    bool memory = false;
+    if (file.starts_with("file:")) {
+      auto q = file.find('?');
+      memory = q != std::string::npos &&
+               file.find("mode=memory", q) != std::string::npos;
+      file = file.substr(5, q == std::string::npos ? std::string::npos : q - 5);
+      if (file.starts_with("//")) file = file.substr(2);  // file://<host>/path
+      if (file.starts_with("localhost/")) file = file.substr(9);
+      if (file == ":memory:") memory = true;
+    }
+    if (!memory && !file.empty()) {
+      io_record(IoKind::Read, file);
+      io_record(IoKind::Write, file);
+    }
+  }
   int rc = sqlite3_open_v2(
       path.c_str(), &db,
       SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI, nullptr);

@@ -19,10 +19,12 @@
 //            appears later would change the run)
 //   probed   paths whose existence, kind, size, metadata or listing was asked,
 //            and not read (a walk or a glob by the directory it starts in)
-//   wrote    paths created, written, removed or renamed (either name)
-// A run's own output is not its input: a path read or looked at after the
-// run wrote it is not listed as read, and one written is not listed as
-// probed. One read before it was written is both.
+//   wrote    paths created, written, removed or renamed (either name), or
+//            asked to be
+// The record says what was touched, not what it means: a path the run wrote
+// and read back is in both `wrote` and `read`, whatever the order. Which of
+// them are a step's inputs (all but its outputs, as make takes them) is the
+// build tool's to say, in one place, not the record's.
 
 #include <base/exit_hooks.h>
 #include <base/shared.h>  // json_escape
@@ -67,9 +69,9 @@ inline void flush() {
     json += std::string(k ? ",\n " : "") + "\"" + kNames[k] + "\": [";
     bool first = true;
     for (const auto& p : s.paths[k]) {
-      // looking at what was read, or at what it wrote, says nothing more
+      // looking at a file it read says nothing more
       if (k == static_cast<int>(IoKind::Probe) &&
-          (of(s, IoKind::Read).contains(p) || of(s, IoKind::Write).contains(p)))
+          of(s, IoKind::Read).contains(p))
         continue;
       json += std::string(first ? "" : ", ") + json_escape(p);
       first = false;
@@ -85,25 +87,29 @@ inline void flush() {
 }
 
 // `path` made absolute against the working directory, its directory's
-// symlinks resolved and its own name kept.
+// symlinks resolved before any `..` is taken (as the OS walks it) and its
+// own name kept. A path that ends in `.`, `..` or `/` names a directory,
+// resolved whole.
 inline std::string absolute_of(std::string_view path) {
   namespace fs = std::filesystem;
   std::error_code ec;
   fs::path abs = fs::absolute(fs::path(path), ec);
   if (ec) return std::string(path);
-  abs = abs.lexically_normal();
-  if (!abs.has_filename()) abs = abs.parent_path();  // "dir/" is dir
-  fs::path dir = fs::weakly_canonical(abs.parent_path(), ec);
-  return ec ? abs.string() : (dir / abs.filename()).string();
+  auto name = abs.filename();
+  bool dir_named = name.empty() || name == "." || name == "..";
+  fs::path at = fs::weakly_canonical(dir_named ? abs : abs.parent_path(), ec);
+  if (ec) return abs.lexically_normal().string();
+  return (dir_named ? at : at / name).string();
 }
 }  // namespace _io_record
 
 // Starts recording into `out`, written as the process ends. False, with
 // nothing started, when `out` cannot be written: the run would end without
-// its record, and the tool that asked for it would not know.
+// its record, and the tool that asked for it would not know. The test opens
+// it to append, so a record already there stays until the new one is.
 inline bool start_io_record(const std::string& out) {
   {
-    std::ofstream probe(out, std::ios::binary | std::ios::trunc);
+    std::ofstream probe(out, std::ios::binary | std::ios::app);
     if (!probe) return false;
   }
   auto& s = _io_record::state();
@@ -127,10 +133,6 @@ inline void io_record(IoKind kind, std::string_view path) {
   std::string p = _io_record::absolute_of(path);
   auto& s = _io_record::state();
   std::lock_guard lock(s.mu);
-  // what the run wrote, it reads back as its own
-  if ((kind == IoKind::Read || kind == IoKind::Probe) &&
-      _io_record::of(s, IoKind::Write).contains(p))
-    return;
   _io_record::of(s, kind).insert(std::move(p));
 }
 

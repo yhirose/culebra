@@ -26,6 +26,9 @@ fresh() {  # dir
   echo 'old' > "$d/again.txt"
   echo 'target' > "$d/target.txt"
   ln -s "$d/target.txt" "$d/link"
+  mkdir -p "$d/deep/inner"
+  echo 'up' > "$d/deep/up.txt"
+  ln -s "$d/deep/inner" "$d/lnk"
   cp "$TMP/main.cul" "$d/main.cul"
 }
 
@@ -40,6 +43,8 @@ let e = Dir.embedded('assets').read('a.txt')
 let w = FS.walk("{dir}/tree")
 let h = Isolate.spawn(|| FS.read("{dir}/iso.txt"))
 let got = h.join()
+# `..` past a symlinked directory, as the OS walks it
+let up = FS.read("{dir}/lnk/../up.txt")
 # its own output, looked at before and read back after it is written
 let fresh = FS.is_dir("{dir}/made")
 FS.mkdir("{dir}/made")
@@ -89,8 +94,9 @@ for e in "${engines[@]}"; do
   has "$rec" wrote "$D/again.txt"
   has "$rec" wrote "$D/made"
   has "$rec" wrote "$D/made/back.txt"
-  hasnt "$rec" probed "$D/made"
-  hasnt "$rec" read "$D/made/back.txt"
+  # what was touched, whatever the order: written and read back is both
+  has "$rec" read "$D/made/back.txt"
+  has "$rec" read "$D/deep/up.txt"
   # a link removed is the link, not what it led to
   has "$rec" wrote "$D/link"
   hasnt "$rec" wrote "$D/target.txt"

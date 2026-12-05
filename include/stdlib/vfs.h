@@ -241,12 +241,15 @@ struct LiveDir : Dir {
 struct RootDir : Dir {
   std::filesystem::path real;
   explicit RootDir(std::filesystem::path r) : real(std::move(r)) {}
-  // Reports `path` to --record-io (io_record.h) where it really is, once it
-  // is known to be inside the root: one outside is not touched.
+  // Reports `path` below the root to --record-io (io_record.h), named as FS
+  // would name it, once it is known to lead inside the root: one that leads
+  // out is not touched.
   void note(IoKind k, std::string_view path) const {
     if (!io_recording()) return;
     std::filesystem::path p;
-    if (reach(path, p)) io_record(k, p.string());
+    if (reach(path, p))
+      io_record(k, path.empty() ? real.string()
+                                : (real / std::filesystem::path(path)).string());
   }
   // Where `path` really is, or false when that is not inside the root. On
   // Windows a `\` is a separator and a `:` a drive, so a path holding either
