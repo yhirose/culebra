@@ -2692,10 +2692,11 @@ int run_main(int argc, const char** argv) {
 
   // Before anything is loaded, so the entry and its imports are recorded;
   // the path is made absolute now, as the program may change directory.
-  if (!options.record_io.empty()) {
-    std::error_code ec;
-    auto out = std::filesystem::absolute(options.record_io, ec);
-    culebra::start_io_record(ec ? options.record_io : out.string());
+  if (!options.record_io.empty() &&
+      !culebra::start_io_record(options.record_io)) {
+    std::println(stderr, "culebra: --record-io: cannot write '{}'",
+                 options.record_io);
+    return 1;
   }
 
   if (!run_scripts(options)) {

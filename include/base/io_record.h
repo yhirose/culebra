@@ -7,25 +7,28 @@
 // learns its inputs and outputs from the run itself, as a compiler's -MD
 // depfile tells make what a translation unit included: no list kept by hand.
 //
-// Each door that touches a file by its path reports it here (io_record), at
-// the place it touches it: the module loader, FS, File.open, Dir's live
-// directories, Dir.zip, Env.load, Tensor's and Search's files and
-// SharedBuffer.file. A child process (Proc.run) is not followed.
+// Each door that opens a file by its path reports it here (io_record), in
+// the function that opens it; tools/checks/check_io_record_door.sh holds
+// every such function to it. A child process (Proc.run) is not followed.
 //
 // The file is written when the process ends (an exit hook): JSON, an object
-// of four sorted arrays of absolute paths, symlinks resolved as far as the
-// path exists:
+// of four sorted arrays of absolute paths, each with its directory's
+// symlinks resolved and its own name kept (a link removed is the link):
 //   modules  sources loaded by the entry and its imports
-//   read     files whose content was read
+//   read     files whose content was asked for, there or not (one that
+//            appears later would change the run)
 //   probed   paths whose existence, kind, size, metadata or listing was asked,
-//            but not read (a walk or a glob is listed by the directory it
-//            starts in)
+//            and not read (a walk or a glob by the directory it starts in)
 //   wrote    paths created, written, removed or renamed (either name)
+// A run's own output is not its input: a path read or looked at after the
+// run wrote it is not listed as read, and one written is not listed as
+// probed. One read before it was written is both.
 
 #include <base/exit_hooks.h>
 #include <base/shared.h>  // json_escape
 
 #include <atomic>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -52,6 +55,10 @@ inline State& state() {
   return *s;
 }
 
+inline std::set<std::string>& of(State& s, IoKind k) {
+  return s.paths[static_cast<int>(k)];
+}
+
 inline void flush() {
   auto& s = state();
   std::lock_guard lock(s.mu);
@@ -60,9 +67,9 @@ inline void flush() {
     json += std::string(k ? ",\n " : "") + "\"" + kNames[k] + "\": [";
     bool first = true;
     for (const auto& p : s.paths[k]) {
-      // a file read was looked at too; that says nothing more
+      // looking at what was read, or at what it wrote, says nothing more
       if (k == static_cast<int>(IoKind::Probe) &&
-          s.paths[static_cast<int>(IoKind::Read)].contains(p))
+          (of(s, IoKind::Read).contains(p) || of(s, IoKind::Write).contains(p)))
         continue;
       json += std::string(first ? "" : ", ") + json_escape(p);
       first = false;
@@ -72,19 +79,41 @@ inline void flush() {
   json += "}\n";
   std::ofstream f(s.out, std::ios::binary | std::ios::trunc);
   f << json;
+  f.close();
+  if (!f) std::fprintf(stderr, "culebra: --record-io: cannot write '%s'\n",
+                       s.out.c_str());
+}
+
+// `path` made absolute against the working directory, its directory's
+// symlinks resolved and its own name kept.
+inline std::string absolute_of(std::string_view path) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path abs = fs::absolute(fs::path(path), ec);
+  if (ec) return std::string(path);
+  abs = abs.lexically_normal();
+  if (!abs.has_filename()) abs = abs.parent_path();  // "dir/" is dir
+  fs::path dir = fs::weakly_canonical(abs.parent_path(), ec);
+  return ec ? abs.string() : (dir / abs.filename()).string();
 }
 }  // namespace _io_record
 
-// Starts recording into `out` (an absolute path), written as the process
-// ends.
-inline void start_io_record(std::string out) {
+// Starts recording into `out`, written as the process ends. False, with
+// nothing started, when `out` cannot be written: the run would end without
+// its record, and the tool that asked for it would not know.
+inline bool start_io_record(const std::string& out) {
+  {
+    std::ofstream probe(out, std::ios::binary | std::ios::trunc);
+    if (!probe) return false;
+  }
   auto& s = _io_record::state();
   {
     std::lock_guard lock(s.mu);
-    s.out = std::move(out);
+    s.out = _io_record::absolute_of(out);
   }
   s.on.store(true, std::memory_order_release);
   arm_exit_hook(_io_record::flush);
+  return true;
 }
 
 inline bool io_recording() {
@@ -95,13 +124,14 @@ inline bool io_recording() {
 // absolute) as `kind`. Costs one atomic load when nothing is recorded.
 inline void io_record(IoKind kind, std::string_view path) {
   if (!io_recording() || path.empty()) return;
-  std::error_code ec;
-  auto abs = std::filesystem::weakly_canonical(
-      std::filesystem::absolute(std::filesystem::path(path), ec), ec);
-  std::string p = ec ? std::string(path) : abs.string();
+  std::string p = _io_record::absolute_of(path);
   auto& s = _io_record::state();
   std::lock_guard lock(s.mu);
-  s.paths[static_cast<int>(kind)].insert(std::move(p));
+  // what the run wrote, it reads back as its own
+  if ((kind == IoKind::Read || kind == IoKind::Probe) &&
+      _io_record::of(s, IoKind::Write).contains(p))
+    return;
+  _io_record::of(s, kind).insert(std::move(p));
 }
 
 }  // namespace culebra

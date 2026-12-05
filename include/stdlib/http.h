@@ -63,6 +63,8 @@
 #include <stdlib/vfs.h>     // Dir / LiveDir / EmbeddedDir / serve_static (static assets)
 #include <stdlib/ws_link.h>  // ws::Link (a WebSocket's connection, by id)
 
+#include <base/io_record.h>  // --record-io
+
 namespace culebra::http {
 
 using HeaderList = std::vector<std::pair<std::string, std::string>>;
@@ -107,6 +109,7 @@ struct MultipartPart {
 // when the file cannot be opened (the caller reports the error). Value-neutral
 // (pure std::ifstream), so both backends share one file-streaming path.
 inline BodySource make_file_source(const std::string& path) {
+  io_record(IoKind::Read, path);
   auto f = std::make_shared<std::ifstream>(path, std::ios::binary);
   if (!*f) return nullptr;
   return [f](std::string& out) -> bool {

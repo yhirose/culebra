@@ -835,6 +835,7 @@ inline SharedBufferRef make_shared_buffer_file(const PackableLayout& layout,
   int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL, 0644);
   if (fd < 0) {
     creator = false;
+    io_record(IoKind::Read, path);  // what another made, it maps
     fd = ::open(path.c_str(), O_RDWR, 0644);
     if (fd < 0) {
       throw CulebraError("IOError",
@@ -1112,11 +1113,14 @@ inline SharedBufferRef make_shared_buffer_file(const PackableLayout& layout,
   // mapping of it is still open — Windows' default is stricter than POSIX
   // unlink-while-open, which every other opener assumes (fswatcher.h needs
   // the same share for the directory it watches).
+  io_record(IoKind::Write, path);
   HANDLE hFile = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE,
                              FILE_SHARE_READ | FILE_SHARE_WRITE |
                                  FILE_SHARE_DELETE,
                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                              nullptr);
+  // what another made, it maps
+  if (GetLastError() == ERROR_ALREADY_EXISTS) io_record(IoKind::Read, path);
   if (hFile == INVALID_HANDLE_VALUE) {
     throw CulebraError("IOError",
         culebra::format("SharedBuffer.file: cannot open `{}`", path));

@@ -13,14 +13,21 @@ trap 'rm -rf "$TMP"' EXIT
 TMP=$(cd "$TMP" && pwd -P)
 fail=0
 
-mkdir -p "$TMP/lib" "$TMP/assets" "$TMP/tree/sub"
-echo 'fn two() { 2 }
-export {two}' > "$TMP/lib/two.cul"
-echo 'emb' > "$TMP/assets/a.txt"
-echo 'in' > "$TMP/in.txt"
-echo 'src' > "$TMP/src.txt"
-echo 'iso' > "$TMP/iso.txt"
-echo 'x' > "$TMP/tree/sub/f"
+# Each run gets a tree of its own, as a run changes it.
+fresh() {  # dir
+  local d=$1
+  mkdir -p "$d/lib" "$d/assets" "$d/tree/sub" "$d/tmp"
+  printf 'fn two() { 2 }\nexport {two}\n' > "$d/lib/two.cul"
+  echo 'emb' > "$d/assets/a.txt"
+  echo 'in' > "$d/in.txt"
+  echo 'src' > "$d/src.txt"
+  echo 'iso' > "$d/iso.txt"
+  echo 'x' > "$d/tree/sub/f"
+  echo 'old' > "$d/again.txt"
+  echo 'target' > "$d/target.txt"
+  ln -s "$d/target.txt" "$d/link"
+  cp "$TMP/main.cul" "$d/main.cul"
+}
 
 cat > "$TMP/main.cul" <<'EOF'
 import two from './lib/two.cul'
@@ -33,6 +40,15 @@ let e = Dir.embedded('assets').read('a.txt')
 let w = FS.walk("{dir}/tree")
 let h = Isolate.spawn(|| FS.read("{dir}/iso.txt"))
 let got = h.join()
+# its own output, looked at before and read back after it is written
+let fresh = FS.is_dir("{dir}/made")
+FS.mkdir("{dir}/made")
+FS.write("{dir}/made/back.txt", 'b')
+let back = FS.read("{dir}/made/back.txt")
+# read, then written over: an input and an output both
+FS.write("{dir}/again.txt", FS.read("{dir}/again.txt"))
+FS.remove("{dir}/link")
+let tmp = FS.mkdtemp("rec")
 println("{two.two()} {missing} {got.trim()}")
 throw 'after' if Sys.argv.size() > 0
 EOF
@@ -53,36 +69,59 @@ engines=(--vm)
 "$CULEBRA" --version | grep -q jit && engines+=(--jit)
 for e in "${engines[@]}"; do
   rec="$TMP/rec$e.json"
-  out=$("$CULEBRA" "$e" --record-io="$rec" "$TMP/main.cul" 2>&1)
+  D="$TMP/run$e"
+  fresh "$D"
+  # FS.mkdtemp's directory goes under the run's own tree
+  out=$(TMPDIR="$D/tmp" "$CULEBRA" "$e" --record-io="$rec" "$D/main.cul" 2>&1)
   [[ "$out" == "2 false iso" ]] || { echo "FAIL $e: ran as '$out'"; fail=1; }
   [[ -s "$rec" ]] || { echo "FAIL $e: no record"; fail=1; continue; }
-  has "$rec" modules "$TMP/main.cul"
-  has "$rec" modules "$TMP/lib/two.cul"
-  has "$rec" read "$TMP/in.txt"
-  has "$rec" read "$TMP/src.txt"
-  has "$rec" read "$TMP/assets/a.txt"
-  has "$rec" read "$TMP/iso.txt"
-  has "$rec" probed "$TMP/missing.txt"
-  has "$rec" probed "$TMP/tree"
-  has "$rec" wrote "$TMP/out.txt"
-  has "$rec" wrote "$TMP/copied.txt"
+  has "$rec" modules "$D/main.cul"
+  has "$rec" modules "$D/lib/two.cul"
+  has "$rec" read "$D/in.txt"
+  has "$rec" read "$D/src.txt"
+  has "$rec" read "$D/assets/a.txt"
+  has "$rec" read "$D/iso.txt"
+  has "$rec" probed "$D/missing.txt"
+  has "$rec" probed "$D/tree"
+  has "$rec" wrote "$D/out.txt"
+  has "$rec" wrote "$D/copied.txt"
+  has "$rec" read "$D/again.txt"
+  has "$rec" wrote "$D/again.txt"
+  has "$rec" wrote "$D/made"
+  has "$rec" wrote "$D/made/back.txt"
+  hasnt "$rec" probed "$D/made"
+  hasnt "$rec" read "$D/made/back.txt"
+  # a link removed is the link, not what it led to
+  has "$rec" wrote "$D/link"
+  hasnt "$rec" wrote "$D/target.txt"
+  grep '"wrote": \[' "$rec" | grep -qF "\"$D/tmp/rec" ||
+    { echo "FAIL $e: FS.mkdtemp's directory not in wrote"; fail=1; }
   # a file read is not listed again as only looked at (Dir.embedded asks
   # whether it is a file before it reads it)
-  hasnt "$rec" probed "$TMP/assets/a.txt"
+  hasnt "$rec" probed "$D/assets/a.txt"
 done
 if [[ ${#engines[@]} -eq 2 ]]; then
-  cmp -s "$TMP/rec--vm.json" "$TMP/rec--jit.json" ||
+  # the same but for each run's own tree and temporary directory
+  same() { sed -E -e "s#$TMP/run--(vm|jit)#D#g" -e 's#"[^"]*/rec[^"/]*"#"T"#g' "$1"; }
+  [[ "$(same "$TMP/rec--vm.json")" == "$(same "$TMP/rec--jit.json")" ]] ||
     { echo "FAIL: the VM's record differs from the JIT's"; fail=1; }
 fi
 
 # An uncaught error still writes it.
-"$CULEBRA" --vm --record-io="$TMP/thrown.json" "$TMP/main.cul" again >/dev/null 2>&1
+fresh "$TMP/thrown"
+TMPDIR="$TMP/thrown/tmp" "$CULEBRA" --vm --record-io="$TMP/thrown.json" "$TMP/thrown/main.cul" again >/dev/null 2>&1
 [[ $? -ne 0 ]] || { echo "FAIL thrown: exited 0"; fail=1; }
-names "$TMP/thrown.json" read "$TMP/in.txt" 2>/dev/null ||
+names "$TMP/thrown.json" read "$TMP/thrown/in.txt" 2>/dev/null ||
   { echo "FAIL thrown: no record of the reads"; fail=1; }
 
+# A record that cannot be written stops the run before it starts.
+fresh "$TMP/unwritable"
+out=$("$CULEBRA" --vm --record-io="$TMP/no/such/dir/rec.json" "$TMP/unwritable/main.cul" 2>"$TMP/err")
+[[ $? -ne 0 && -z "$out" ]] && grep -q 'cannot write' "$TMP/err" ||
+  { echo "FAIL unwritable: the run went on without its record"; fail=1; }
+
 # The flag needs a file.
-"$CULEBRA" --record-io= "$TMP/main.cul" >/dev/null 2>"$TMP/err"
+"$CULEBRA" --record-io= "$TMP/unwritable/main.cul" >/dev/null 2>"$TMP/err"
 [[ $? -ne 0 ]] && grep -q 'record-io' "$TMP/err" ||
   { echo "FAIL empty: --record-io= was taken"; fail=1; }
 

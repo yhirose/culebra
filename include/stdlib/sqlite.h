@@ -27,6 +27,7 @@
 #include <string_view>
 
 #include <base/id_registry.h>  // IdRegistry<T> (slot+generation handle table)
+#include <base/io_record.h>  // --record-io
 
 #include "sqlite3.h"
 
@@ -207,6 +208,9 @@ CULEBRA_RT_SQLITE_LINKAGE const char* libversion() {
 CULEBRA_RT_SQLITE_LINKAGE int64_t open_db(const std::string& path,
                                           std::string* err) {
   sqlite3* db = nullptr;
+  // a database is read and written in place
+  io_record(IoKind::Read, path);
+  io_record(IoKind::Write, path);
   int rc = sqlite3_open_v2(
       path.c_str(), &db,
       SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI, nullptr);

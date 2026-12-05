@@ -150,6 +150,7 @@ struct LiveDir : Dir {
   explicit LiveDir(std::string b) : base(std::move(b)) {}
   // Reports `path` below the base to --record-io (io_record.h).
   void note(IoKind kind, std::string_view path) const {
+    if (!io_recording()) return;
     io_record(kind, path.empty() ? base : base + "/" + std::string(path));
   }
   // What `path` is, walked one component at a time so that no symlink is
@@ -240,10 +241,12 @@ struct LiveDir : Dir {
 struct RootDir : Dir {
   std::filesystem::path real;
   explicit RootDir(std::filesystem::path r) : real(std::move(r)) {}
-  // Reports `path` below the root to --record-io (io_record.h).
+  // Reports `path` to --record-io (io_record.h) where it really is, once it
+  // is known to be inside the root: one outside is not touched.
   void note(IoKind k, std::string_view path) const {
-    io_record(k, path.empty() ? real.string()
-                              : (real / std::filesystem::path(path)).string());
+    if (!io_recording()) return;
+    std::filesystem::path p;
+    if (reach(path, p)) io_record(k, p.string());
   }
   // Where `path` really is, or false when that is not inside the root. On
   // Windows a `\` is a separator and a `:` a drive, so a path holding either

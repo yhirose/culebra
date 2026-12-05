@@ -28,6 +28,7 @@
 #define NOUSER  // CloseWindow(), ShowCursor() and the rest of the window API
 #endif
 
+#include <base/io_record.h>  // --record-io: view.font(path)
 #include <interop/value_args.h>
 #include <interop/wrap.h>
 #include <stdlib/pixel_size.h>
@@ -2808,6 +2809,7 @@ class View {
   // bytes form is for an embedded asset (Dir.embedded), so a one-binary game
   // ships its font inside itself.
   std::shared_ptr<Font> font(std::string path, int64_t size, std::string chars) {
+    culebra::io_record(culebra::IoKind::Read, path);
     return adopt_font([&](int* cps, int n) {
       return LoadFontEx(path.c_str(), (int)size, cps, n);
     }, chars, size, "view.font", "font '" + path + "'");

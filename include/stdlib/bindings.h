@@ -2495,6 +2495,7 @@ inline void _http_setup_into(JitValue into, culebra::http::HttpRequest& req,
   if (into.tag == TAG_NIL) return;
   if (into.tag == TAG_STRING || into.tag == TAG_STRINGVIEW) {
     std::string path(_culebra_str_view(into.tag, into.data));
+    culebra::io_record(culebra::IoKind::Write, path);
     st.ofs.open(path, std::ios::binary);
     if (!st.ofs) {
       throw culebra::CulebraError(
@@ -5227,6 +5228,7 @@ inline JitValue _ns_llama_load(JitValue* a, int64_t n) {
   o.n_batch = bounded(3, "n_batch", 0, 0, 1 << 20);
   o.n_slots = bounded(4, "n_slots", 1, 1, 64);
   std::string err;
+  culebra::io_record(culebra::IoKind::Read, path);
   int64_t id = culebra::llama::load(path, o, &err);
   if (id < 0) _jit_llama_throw(err, 0, 0);
   return _culebra_llama_build_model_handle(id);
@@ -11843,6 +11845,14 @@ inline JitValue _ns_fs_glob_noted(JitValue* a, int64_t n) {
   }
   return _ns_fs_glob(a, n);
 }
+// A temporary directory is made where no path was named: it is reported
+// once its name is known.
+inline JitValue _ns_fs_mkdtemp_noted(JitValue* a, int64_t n) {
+  JitValue dir = _ns_fs_mkdtemp(a, n);
+  if (culebra::io_recording())
+    culebra::io_record(culebra::IoKind::Write, _culebra_str_view(dir.tag, dir.data));
+  return dir;
+}
 
 inline const NsMethod kNsRows_FS[] = {
   {"FS",     "join",     -1, &_ns_fs_join},
@@ -11870,13 +11880,13 @@ inline const NsMethod kNsRows_FS[] = {
   {"FS",     "abspath",   1, &_ns_fs_abspath},
   {"FS",     "realpath",  1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_realpath>},
   {"FS",     "temp_dir",  0, &_ns_fs_temp_dir},
-  {"FS",     "mkdtemp",   1, &_ns_fs_mkdtemp, nullptr, "String", "prefix"},
+  {"FS",     "mkdtemp",   1, &_ns_fs_mkdtemp_noted, nullptr, "String", "prefix"},
   {"FS",     "is_symlink",1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_is_symlink>},
   {"FS",     "symlink",   2, &_ns_fs_noted<culebra::IoKind::Write, 1, _ns_fs_symlink>},
   {"FS",     "readlink",  1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_readlink>},
   {"FS",     "walk",      1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_walk>},
   {"FS",     "glob",      1, &_ns_fs_glob_noted},
-  {"FS",     "watch",     1, &_ns_fs_watch},
+  {"FS",     "watch",     1, &_ns_fs_noted<culebra::IoKind::Probe, 0, _ns_fs_watch>},
 };
 inline const NsMethod kNsRows_File[] = {
   {"File",   "open",      1, &_ns_file_open},
