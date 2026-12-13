@@ -7,6 +7,7 @@
 
 #ifdef CULEBRA_JIT_ENABLED
 
+#include <base/read_rest.h>
 #include <jit/jit.h>
 #include <aot/scan.h>  // aot_collect_names — which namespaces to link
 #include <jit/baked_address.h>  // the object file's no-live-address rule
@@ -447,9 +448,7 @@ struct Lowering {
         const char* why = f ? nullptr : "open failed";
         std::string bytes;
         if (!why) {
-          bytes.assign(std::istreambuf_iterator<char>(f),
-                       std::istreambuf_iterator<char>());
-          if (f.bad()) why = "read failed";
+          if (!read_rest(f, bytes)) why = "read failed";
         }
         if (why) {
           std::fprintf(stderr,

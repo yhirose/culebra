@@ -5,6 +5,7 @@
 // deterministically. argv[1] is the reference model (the bytes the catalog's
 // digest names); the test reads it once and serves it from memory.
 
+#include <base/read_rest.h>
 #include <stdlib/search_model.h>
 
 #include <cstdio>
@@ -31,7 +32,9 @@ int failures = 0;
 
 std::string read_file(const fs::path& p) {
   std::ifstream in(p, std::ios::binary);
-  return std::string(std::istreambuf_iterator<char>(in), {});
+  std::string out;
+  culebra::read_rest(in, out);
+  return out;
 }
 
 bool contains(const std::string& s, std::string_view needle) {

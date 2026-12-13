@@ -1,3 +1,4 @@
+#include <base/read_rest.h>
 #include "cli/init_cmd.h"
 
 #include <zlib.h>  // crc32() for the hand-rolled .vsix (STORE-only) writer
@@ -538,8 +539,7 @@ bool write_agent_block_to(const fs::path& path, std::string_view block,
   std::string scratch;
   if (existed) {
     std::ifstream in(path, std::ios::binary);
-    scratch.assign(std::istreambuf_iterator<char>(in),
-                   std::istreambuf_iterator<char>());
+    culebra::read_rest(in, scratch);
   }
   if (!upsert_block(scratch, block)) {
     if (!plan) std::println("{}: already up to date", path.string());

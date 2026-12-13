@@ -2759,8 +2759,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_debugger_break(
   // Show a few lines of source around the break point, if we can open it
   std::ifstream ifs(path);
   if (ifs) {
-    std::string src((std::istreambuf_iterator<char>(ifs)),
-                    std::istreambuf_iterator<char>());
+    std::string src;
+    culebra::read_rest(ifs, src);
     std::vector<std::string> lines;
     std::string cur;
     for (auto c : src) {

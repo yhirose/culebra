@@ -24,7 +24,21 @@ r.close()
 let r2 = File.open(p, "r")
 assert_eq(r2.read(5), "hello")
 assert_eq(r2.read(1), "\n")
+// read() after read(n): the rest from where the handle stands
+assert_eq(r2.read(), "world\n")
+assert_eq(r2.read(), "")
 r2.close()
+
+// --- a file past one read's block, every byte value, read whole each way ---
+let big = FS.join(tmp_root, "culebra_file_big.bin")
+let bytes = String.pack("u8", iota(256)).repeat(1000)
+FS.write(big, bytes)
+assert_eq(FS.read(big), bytes)
+assert_eq(Dir.disk(tmp_root).read("culebra_file_big.bin"), bytes)
+File.with(big, "r", fn (f) {
+  f.seek(100000)
+  assert_eq(f.read(), bytes.slice(100000, bytes.size()))
+})
 
 // --- seek / tell (set / cur / end) ---
 let r3 = File.open(p, "r")

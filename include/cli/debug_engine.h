@@ -16,6 +16,7 @@
 // VM keeps registers on that thread's machine stack, and the Runtime and GC
 // are per-thread).
 
+#include <base/read_rest.h>
 #include <culebra.h>
 #include <base/debug_types.h>
 #include <frontend/module_loader.h>
@@ -78,8 +79,8 @@ class VmDebugEngine : public DebugEngine {
     // `__Foreign` are unresolved (the doctest runner's lane learned this).
     culebra::install_jit_stdlib();
     std::ifstream ifs(program, std::ios::binary);
-    std::string src((std::istreambuf_iterator<char>(ifs)),
-                    std::istreambuf_iterator<char>());
+    std::string src;
+    culebra::read_rest(ifs, src);
     if (!ifs && src.empty()) {
       diag("cannot open '" + program + "'\n");
       return 1;

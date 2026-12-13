@@ -1,5 +1,6 @@
 #pragma once
 
+#include <base/read_rest.h>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -554,8 +555,8 @@ inline TestRunSummary run_tests(
                         {"open_failed", "can't open file", 0, 0});
       continue;
     }
-    std::string buff((std::istreambuf_iterator<char>(ifs)),
-                      std::istreambuf_iterator<char>());
+    std::string buff;
+    read_rest(ifs, buff);
 
     // The file's scope closes on every way out of this iteration.
     struct FileScope {

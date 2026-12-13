@@ -11,6 +11,7 @@
 // functions on the module being built — so the body of this header sits on
 // rt.h and a build without the JIT gets the whole stdlib anyway.
 
+#include <base/read_rest.h>
 #include <stdlib/compress.h>
 #include <stdlib/csv.h>
 #include <stdlib/env.h>
@@ -180,8 +181,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE const char* culebra_runtime_read_file(
     throw culebra::CulebraError("IOError",
         culebra::format("FS.read: cannot open '{}'", path), line, col);
   }
-  std::string s((std::istreambuf_iterator<char>(ifs)),
-                std::istreambuf_iterator<char>());
+  std::string s;
+  culebra::read_rest(ifs, s);
   return _culebra_heap_str(s);
 }
 
@@ -9643,8 +9644,8 @@ inline JitValue _ns_env_load(JitValue* a, int64_t n) {
   if (!ifs)
     throw culebra::CulebraError(
         "IOError", culebra::format("Env.load: cannot open '{}'", path), 0, 0);
-  std::string content((std::istreambuf_iterator<char>(ifs)),
-                      std::istreambuf_iterator<char>());
+  std::string content;
+  culebra::read_rest(ifs, content);
   auto pairs = culebra::env::parse(content);
   for (const auto& [k, v] : pairs)
     os_setenv(k.c_str(), v.c_str(), overwrite ? 1 : 0);

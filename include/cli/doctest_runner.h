@@ -8,6 +8,7 @@
 // directives (jit-only/aot-only) and `compile-only` are not yet honored —
 // see the per-marker notes below.
 
+#include <base/read_rest.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -306,8 +307,8 @@ inline TestRunSummary run_doctests(
       }
       continue;
     }
-    std::string md((std::istreambuf_iterator<char>(ifs)),
-                   std::istreambuf_iterator<char>());
+    std::string md;
+    read_rest(ifs, md);
 
     for (auto& blk : extract_doc_blocks(md)) {
       std::string name = source + "#" + std::to_string(blk.start_line);

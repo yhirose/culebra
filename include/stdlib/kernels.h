@@ -9,6 +9,7 @@
 // pulling the other in. Moved verbatim from stdlib_interp.h (Phase 4 B7-b),
 // where the compiled lanes used to reach them transitively.
 
+#include <base/read_rest.h>
 #include <stdlib/net.h>
 #include <base/os_compat.h>   // os_strptime (Time), os_* shims
 #include <base/shared.h>      // CulebraError, runtime_substate, kSlot*
@@ -462,8 +463,8 @@ inline _FileStream& _file_get(int64_t id, const char* op, int64_t line, int64_t 
 inline std::string _file_read_all(int64_t id, int64_t line, int64_t col) {
   auto& s = _file_get(id, "read", line, col);
   if (!s.readable) _file_throw("File.read: file not opened for reading", line, col);
-  std::string out((std::istreambuf_iterator<char>(s.fs())),
-                  std::istreambuf_iterator<char>());
+  std::string out;
+  culebra::read_rest(s.fs(), out);
   return out;
 }
 

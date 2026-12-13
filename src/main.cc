@@ -1,3 +1,4 @@
+#include <base/read_rest.h>
 #include <base/build_info.h>  // build_suffix() — the commit `--version` names
 #include <stdlib/codegen_binding.h>  // the CodeGen.Module wrap binding; registered
                               // by the TU-level variable below
@@ -121,32 +122,18 @@ optional<string> read_file(const char* path) {
 
   ifstream ifs(path, ios::in | ios::binary);
   if (ifs.fail()) return nullopt;
-
+  // A pipe or process substitution (`culebra <(gen.sh)`) has no size: it is
+  // read in blocks, not reported as the empty program.
   string buff;
-  if (std::filesystem::is_regular_file(path, ec) && !ec) {
-    // Sizing the buffer up front, the fast path for the file every caller
-    // actually passes.
-    auto size = static_cast<streamoff>(ifs.seekg(0, ios::end).tellg());
-    if (ifs.good() && size > 0) {
-      buff.resize(static_cast<size_t>(size));
-      ifs.seekg(0, ios::beg).read(buff.data(), static_cast<streamsize>(size));
-      if (!ifs) return nullopt;   // shrank or errored between sizing and reading
-    }
-    return buff;
-  }
-  // A pipe or process substitution (`culebra <(gen.sh)`) can't seek, so it has
-  // no size to size a buffer with; reporting the empty string there ran an
-  // empty program in place of the caller's script. Stream it instead.
-  buff.assign(istreambuf_iterator<char>(ifs), istreambuf_iterator<char>());
-  if (ifs.bad()) return nullopt;
+  if (!culebra::read_rest(ifs, buff)) return nullopt;
   return buff;
 }
 
 // Read the whole of stdin as bytes, for `culebra -` (the Python / Ruby
 // convention for piping a one-shot script in, e.g. `curl ... | culebra -`).
 optional<string> read_stdin() {
-  string buff((istreambuf_iterator<char>(cin)), istreambuf_iterator<char>());
-  if (cin.bad()) return nullopt;
+  string buff;
+  if (!culebra::read_rest(cin, buff)) return nullopt;
   return buff;
 }
 
@@ -2422,8 +2409,8 @@ int run_fmt(int argc, const char** argv) {
   };
 
   if (use_stdin) {
-    std::string src((std::istreambuf_iterator<char>(cin)),
-                    std::istreambuf_iterator<char>());
+    std::string src;
+    culebra::read_rest(cin, src);
     auto r = fmt("<stdin>", src);
     report("<stdin>", r);
     if (r.status == culebra::fmt::FormatStatus::ParseError ||

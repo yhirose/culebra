@@ -11,6 +11,7 @@
 // This header is value-neutral: it touches no culebra Value type, so the
 // lanes share one implementation (the CSV/TOML/http core pattern).
 
+#include <base/read_rest.h>
 #include <rt/macros.h>  // the registration below is a runtime helper
 #include <base/io_record.h>  // the live kinds report what they touch
 
@@ -197,9 +198,7 @@ struct LiveDir : Dir {
     if (reach(path, p) != EmbedKind::File) return false;
     std::ifstream f(p, std::ios::binary);
     if (!f) return false;
-    out.assign(std::istreambuf_iterator<char>(f),
-               std::istreambuf_iterator<char>());
-    return true;
+    return read_rest(f, out);
   }
   bool read_at(std::string_view path, std::uintmax_t at, std::uintmax_t n,
                std::string& out) const override {
@@ -294,9 +293,7 @@ struct RootDir : Dir {
     if (kind(path, p) != std::filesystem::file_type::regular) return false;
     std::ifstream f(p, std::ios::binary);
     if (!f) return false;
-    out.assign(std::istreambuf_iterator<char>(f),
-               std::istreambuf_iterator<char>());
-    return true;
+    return read_rest(f, out);
   }
   bool read_at(std::string_view path, std::uintmax_t at, std::uintmax_t n,
                std::string& out) const override {

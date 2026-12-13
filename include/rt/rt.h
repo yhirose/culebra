@@ -29,6 +29,7 @@
 #include <rt/macros.h>
 #include <base/shared.h>
 #include <base/stdout_capture.h>  // program_out() — where a program's output goes
+#include <base/read_rest.h>  // culebra_runtime_debugger_break's source
 #include <stdlib/tensor.h>
 #include <base/unicode_str.h>
 #include <unicodelib.h>
