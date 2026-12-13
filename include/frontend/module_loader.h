@@ -34,7 +34,7 @@ struct LoadedModule {
   std::vector<std::filesystem::path> deps;
   // What the module's names mean where they are written, read before the
   // lowerings (lint::scope_diagnostics) and reported once every module is
-  // read (lint::check_module).
+  // read (lint::check_module), when the program is loaded to run.
   std::vector<lint::Diagnostic> scope_diagnostics;
   // Names the program reaches at run time without writing them: what a
   // source it hands Isolate.spawn_source may name (`culebra build --with`).
@@ -85,10 +85,14 @@ class ModuleLoader {
   // `entry_source` is the already-preprocessed source for the entry
   // file (e.g. with the stdlib preamble prepended). Subsequent modules
   // are read from disk verbatim and do not receive the preamble.
+  // `check` false skips the static checks a run makes first
+  // (lint::check_module): for a reader that prints the program and runs
+  // none of it (--ast), so that what it prints does not depend on which
+  // names this build defines (a build without a window has no `Scene`).
   std::vector<LoadedModule> load_program(
       const std::filesystem::path& entry_path,
       std::string_view entry_source,
-      std::vector<std::string>& parse_msgs);
+      std::vector<std::string>& parse_msgs, bool check = true);
 
  private:
   std::unordered_map<std::string, size_t> index_;  // abs path → loaded_ idx
@@ -153,7 +157,7 @@ inline void for_each_export(const peg::Ast& module, Fn&& fn) {
 inline std::vector<LoadedModule> ModuleLoader::load_program(
     const std::filesystem::path& entry_path,
     std::string_view entry_source,
-    std::vector<std::string>& parse_msgs) {
+    std::vector<std::string>& parse_msgs, bool check) {
   std::error_code ec;
   auto entry_abs = std::filesystem::weakly_canonical(entry_path, ec);
   if (ec) entry_abs = std::filesystem::absolute(entry_path);
@@ -161,9 +165,9 @@ inline std::vector<LoadedModule> ModuleLoader::load_program(
   load_recursive(entry_abs, entry_source, parse_msgs);
   // Static lint pass: shared by interp / JIT / AOT (all backends share
   // this loader), so a sound diagnostic aborts before any of them eval.
-  for (const auto& m : loaded_) {
-    lint::check_module(*m.ast, m.scope_diagnostics);
-  }
+  if (check)
+    for (const auto& m : loaded_)
+      lint::check_module(*m.ast, m.scope_diagnostics);
   return std::move(loaded_);
 }
 

@@ -144,8 +144,10 @@ void print_culebra_error(const culebra::CulebraError& e) {
   cerr << culebra::format_error_message(e) << endl;
 }
 
-// Load the entry script plus its import graph. `splice_preamble` inlines the
-// stdlib preamble into the entry module's AST, which the JIT/AOT path needs
+// Load the entry script plus its import graph, to run it (`to_run`) or only to
+// print it (--ast). One to run is checked as a run is before anything does
+// (lint::check_module), and has the stdlib preamble spliced into the entry
+// module's AST, which the JIT/AOT path needs
 // because it doesn't honour the env's lazy bindings; it happens *after* parse so
 // user line numbers stay natural and error locations match interp (see
 // splice_stdlib_preamble). Returns false having already reported the failure —
@@ -154,16 +156,16 @@ void print_culebra_error(const culebra::CulebraError& e) {
 // `reached` are names the program reaches without writing them
 // (LoadedModule::reached_names), read before the splice, which they select.
 bool load_entry_program(
-    const string& path, std::string_view src, bool splice_preamble,
+    const string& path, std::string_view src, bool to_run,
     std::vector<culebra::LoadedModule>& modules,
     std::vector<const culebra::BakedPreamble*>* baked = nullptr,
     std::vector<string> reached = {}) {
   vector<string> msgs;
   culebra::ModuleLoader loader;
   try {
-    modules = loader.load_program(path, src, msgs);
+    modules = loader.load_program(path, src, msgs, to_run);
     if (!modules.empty()) modules.back().reached_names = std::move(reached);
-    if (splice_preamble) culebra::splice_stdlib_preamble(modules, baked);
+    if (to_run) culebra::splice_stdlib_preamble(modules, baked);
   } catch (const culebra::CulebraError& e) {
     print_culebra_error(e);
     return false;
@@ -1628,9 +1630,11 @@ bool run_source(const Options& options, const string& path,
   // Walk the dependency graph via ModuleLoader, splicing in the stdlib
   // preamble: it is where the lazy stdlib's builders are declared and
   // registered, and a lane that never compiles it cannot resolve `Time`,
-  // `assert_eq` or `__Eff` at all. --ast never reaches an engine, and the
-  // splice would make the dump name programs the user never wrote.
-  bool splice = !options.print_ast;
+  // `assert_eq` or `__Eff` at all. --ast never reaches an engine: the
+  // splice would make the dump name programs the user never wrote, and the
+  // checks a run makes first would make it depend on the names this build
+  // has (one without a window has no `Scene`).
+  bool to_run = !options.print_ast;
   std::vector<culebra::LoadedModule> modules;
   // The --jit lane calls the entries of the stdlib modules this binary baked,
   // so it takes them out at the splice and never parses their source. Every
@@ -1640,7 +1644,7 @@ bool run_source(const Options& options, const string& path,
   // `parametrize` are bound there (as `culebra lint` takes them, per file).
   if (options.vm == Options::Vm::Dump)
     culebra::set_test_ambients(culebra::default_test_cul_matcher(path));
-  if (!load_entry_program(path, user_src, splice, modules,
+  if (!load_entry_program(path, user_src, to_run, modules,
                           options.jit ? &baked : nullptr))
     return false;
   startup_profile::mark("ModuleLoader::load_program (parse)");

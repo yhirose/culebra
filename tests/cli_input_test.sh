@@ -30,6 +30,14 @@ out=$("$CULEBRA" --ast "$TMP/ast.cul" 2>&1); rc=$?
 [[ -n "$out" ]] || { echo "FAIL --ast: printed nothing"; fail=1; }
 grep -qx 'RAN' <<<"$out" && { echo "FAIL --ast: the program ran"; fail=1; }
 
+# Nor is it checked as a run is first: a name this build does not define (a
+# build without a window has no `Scene`) is no error in a dump, which reads
+# the same in every build.
+printf 'fn f() {\n  NoSuchName.new(1)\n}\n' > "$TMP/unbound.cul"
+dump=$("$CULEBRA" --ast "$TMP/unbound.cul" 2>&1); rc=$?
+[[ $rc -eq 0 && "$dump" == *NoSuchName* ]] || { echo "FAIL --ast unbound: rc=$rc out=$dump"; fail=1; }
+"$CULEBRA" --vm "$TMP/unbound.cul" >/dev/null 2>&1 && { echo "FAIL unbound: a run was not refused"; fail=1; }
+
 # One program has one parsed AST: --jit must not change the dump (it splices
 # the stdlib preamble in for its own run, which is not what was parsed).
 if "$CULEBRA" --help 2>&1 | grep -q -- '--jit'; then
