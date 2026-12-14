@@ -1032,13 +1032,13 @@ println("equal is off: {share(0.85, 0.97, 128) > 0.99}")
 mat.rgb(100, 100, 100).rim(0.0, 0.0, 1.0, 120, 120, 120, 1.0)
 shot('backlit')
 let (lit_middle, lit_outline) = (share(0.0, 0.5, 150), share(0.85, 0.97, 150))
+mat.rim(0.0, 0.0, 1.0, 120, 120, 120, 0.0)
+shot('rimoff')
+println("k 0 is off: {share(0.0, 0.97, 150) == 0.0}")
 mat.rim(0.0, 0.0, -1.0, 120, 120, 120, 1.0)
 shot('frontlit')
 let front = share(0.0, 0.97, 150)
 println("backlit, the outline takes the rim, the middle not: {lit_outline > 0.1 && lit_middle < 0.02 && front == 0.0}")
-mat.rim(0.0, 0.0, 1.0, 120, 120, 120, 0.0)
-shot('rimoff')
-println("k 0 is off: {share(0.0, 0.97, 150) == 0.0}")
 # a card facing the eye whose alpha is the facing: 255, 128, 1 and 0 in four
 # columns
 ball.hide()
@@ -1048,7 +1048,7 @@ for x, a in [255, 128, 1, 0].enumerate() {
 }
 let full = view.texture(Scene.Image.new(4, 1).fill(255, 255, 255), false, false).filter("point")
 let card_mat = view.add_material().texture(full).unlit().fog(false).cutout(0.5)
-view.add_plane(2.0, 0.5).material(card_mat).pitch(Math.pi / 2.0)
+let card = view.add_plane(2.0, 0.5).material(card_mat).pitch(Math.pi / 2.0)
 # the card's span on the screen, whole; then its texels' alpha the facing
 shot('span')
 let cols = range(160).filter(|x| red(x, 60) > 128).collect()
@@ -1084,8 +1084,35 @@ let refused = |f| try {
 println("gone past whole: {refused(|| mat.edge_fade(0.6, 0.2))}")
 println("whole past 1: {refused(|| mat.edge_fade(0.0, 1.5))}")
 let white = view.texture(Scene.Image.new(4, 4).fill(255, 255, 255), false, false)
-println("with a masked detail: {refused(|| card_mat.detail(white, 1.0, 1.0, masked: true))}")
-println("a rim with no way: {refused(|| mat.rim(0.0, 0.0, 0.0, 1, 1, 1, 1.0))}")
+let masked = |m| m.detail(white, 1.0, 1.0, masked: true)
+let mirror = |m| m.reflect_sky(strength: 1.0, masked: true)
+let fresh = || view.add_material().texture(white)
+let by_alpha = |m| m.edge_fade(0.0, 1.0, alpha: true)
+println("with a masked detail: {refused(|| masked(card_mat))} {refused(|| by_alpha(masked(fresh())))}")
+println("with a masked reflect_sky: {refused(|| mirror(by_alpha(fresh())))} {refused(|| by_alpha(mirror(fresh())))}")
+println("a rim with no way, or k under 0: {refused(|| mat.rim(0.0, 0.0, 0.0, 1, 1, 1, 1.0))} {refused(|| mat.rim(0.0, 0.0, 1.0, 1, 1, 1, -1.0))}")
+# Two balls in one frame by the same program (both cut out), the faded one
+# drawn first: the plain one keeps none of its edge fade or rim, its pixels
+# as they are with the other hidden
+card.hide()
+let first = view.add_material().rgb(100, 100, 100).unlit().fog(false).cutout(0.5)
+  .edge_fade(0.0, 0.6).rim(0.0, 0.0, 1.0, 120, 120, 120, 1.0)
+let second = view.add_material().rgb(100, 100, 100).unlit().fog(false).cutout(0.5)
+view.add_sphere(0.6).material(first).move(-1.0, 0.0, 0.0).order(1)
+view.add_sphere(0.6).material(second).move(1.0, 0.0, 0.0).order(2)
+shot('both')
+# the right ball's rows: a hole between its first and last pixel, or a pixel
+# the rim lit, is the left one's left over
+mut (holes, rimmed, rows) = (0, 0, 0)
+for y in 0..120 {
+  let xs = range(80, 160).filter(|x| red(x, y) > 50).collect()
+  continue if xs.empty()
+  rows += 1
+  holes += range(xs[0], xs[-1] + 1).filter(|x| red(x, y) <= 50).collect().size()
+  rimmed += xs.filter(|x| red(x, y) > 150).size()
+}
+let lit_left = range(80).flat_map(|x| range(120).map(|y| red(x, y))).filter(|r| r > 150).collect().size()
+println("a surface keeps none of the one drawn before's: {rows > 20 && holes == 0 && rimmed == 0 && lit_left > 0}")
 EOF
 
 cat > scene_pmip.cul <<'EOF'
@@ -2750,10 +2777,12 @@ run_pair rsky "steeply down keeps the colour, grazing takes the sky: true" "mask
 run_pair cutrt "a kept cutout is opaque in a target: true"
 run_pair edge "the ball is drawn whole: true" \
   "faced squarely it is whole, toward its outline it thins: true" "equal is off: true" \
-  "backlit, the outline takes the rim, the middle not: true" "k 0 is off: true" \
+  "k 0 is off: true" "backlit, the outline takes the rim, the middle not: true" \
   "the alpha is the facing, not coverage: true" "any alpha above 0 covers: true" \
-  "gone past whole: ValueError" \
-  "whole past 1: ValueError" "with a masked detail: ValueError" "a rim with no way: ValueError"
+  "gone past whole: ValueError" "whole past 1: ValueError" \
+  "with a masked detail: ValueError ValueError" "with a masked reflect_sky: ValueError ValueError" \
+  "a rim with no way, or k under 0: ValueError ValueError" \
+  "a surface keeps none of the one drawn before's: true"
 echo "OK: edge_fade thins a surface toward its outline, rim lights it against the light"
 echo "OK: a cutout drawn into a render target covers its pixels whole"
 echo "OK: point_majority draws a lone magnified texel round, not square"

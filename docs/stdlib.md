@@ -6713,8 +6713,8 @@ setters, so one reads as a single expression:
 | `mat.opacity(a) -> Material` | 0–255; below 255 the surface is transparent |
 | `mat.cutout(threshold) -> Material` | discard where coverage (opacity × texture alpha) is below it (a leaf card); 0 turns it off |
 | `mat.distance_fade(gone, whole) -> Material` | dither the surface away with its distance from the eye: none of its pixels at `gone`, all of them at `whole`, a 4×4 ordered dither between; `gone` beyond `whole` fades it out going away (below); equal turns it off (default `0, 0`; the shadow passes ignore it); a lines node's segments fade the same way |
-| `mat.edge_fade(gone, whole, alpha = false) -> Material` | dither the surface away by how squarely it faces the eye, its facing `\|n · v\|` (1 head on, 0 edge-on, from the mesh's normals): none of its pixels at facing `gone`, all of them at `whole`, the same dither as `distance_fade`; `alpha` takes the facing from the texture's alpha instead, and any alpha above 0 then covers its texel whole (below); `0 <= gone <= whole <= 1`, equal turns it off (default `0, 0`; the shadow passes ignore it) |
-| `mat.rim(dx, dy, dz, r, g, b, k = 1.0) -> Material` | the colour added to a share of the pixels, `k × (1 − facing)² × toward⁴` of them, by the same dither: the more as the surface is seen edge-on and the eye looks toward the light, which goes the way `(dx, dy, dz)` (from the light into the scene, as `view.sun` takes it); the facing is `edge_fade`'s; lit or unlit; `k` 0 turns it off (default) |
+| `mat.edge_fade(gone, whole, alpha = false) -> Material` | dither the surface away by how squarely it faces the eye, its facing `\|n · v\|` (1 head on, 0 edge-on, from the mesh's normals): none of its pixels at facing `gone`, all of them at `whole`, the same dither as `distance_fade`; `alpha` takes the facing from the texture's alpha instead, and any alpha above 0 then covers its texel whole (below); `0 <= gone <= whole <= 1`; equal turns the fade off (default `0, 0`), though `alpha: true` still makes the alpha the facing; the shadow passes and a lines node ignore it |
+| `mat.rim(dx, dy, dz, r, g, b, k = 1.0) -> Material` | the colour added to a share of the pixels, `k × (1 − facing)² × toward⁴` of them, by the same dither: the more as the surface is seen edge-on and the eye looks toward the light, which goes the way `(dx, dy, dz)` (from the light into the scene, as `view.sun` takes it); the facing is `edge_fade`'s; lit or unlit; `k` 0 turns it off, and a material never given one has none; a lines node ignores it |
 | `mat.blend(name) -> Material` | how a transparent surface meets what is behind it: `"over"` (default), `"add"` (lamps, glows), `"multiply"`, `"screen"` |
 | `mat.emissive(r, g, b, k = 1.0) -> Material` | light the surface gives off, added after lighting (it feeds the bloom) |
 | `mat.unlit(on = true) -> Material` | the base colour as is — no light, shadow or reflection (a mirror image, a decal) |
@@ -6794,12 +6794,12 @@ coverage: any alpha above 0 covers its texel whole (with `point` filtering, as
 a card is read; a filtered texture spreads it), and a masked `detail` or
 `reflect_sky`, which read the alpha too, is refused with it. Every share a
 pixel is weighed by (a distance fade, an edge fade, a rim) reads the same
-threshold of the dither, so they overlap rather than multiply: a fading-in
-distance fade and an edge fade keep the smaller of their two shares, and a
-crossfade pair under one edge fade keeps the edge fade's share whichever level
-holds the pixel. A fading-out distance fade reads the thresholds the other way,
-so with an edge fade it keeps the two shares' sum less 1 (none below it): its
-edges go first. `rim` lights the
+threshold of the dither, so they overlap rather than multiply: a distance
+fade that comes in going away (`gone` nearer than `whole`) and an edge fade
+keep the smaller of their two shares, and a crossfade pair under one edge fade
+keeps the edge fade's share whichever level holds the pixel. One that fades
+out going away reads the thresholds the other way, so with an edge fade it
+keeps the two shares' sum less 1 (none below it): its edges go first. `rim` lights the
 same edge when the eye looks toward the light behind it, by the same dither,
 so the added colour comes in whole dots, not a smooth glow.
 

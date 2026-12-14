@@ -257,7 +257,8 @@ in vec3 fragNormal;
 
 // How squarely the surface faces the eye, 0 seen edge-on to 1 head on: from
 // the mesh's normals, or the texture's alpha where edge_fade says so (a card
-// carrying the facing of what it pictures). A zero normal faces it.
+// carrying the facing of what it pictures). A normal the vertex shader could
+// not normalize (a zero one, NaN by here, fails l > 0) faces it.
 float facing(vec4 tex) {
   if (edgeFade.z > 0.5) return tex.a;
   float l = length(fragNormal);
