@@ -18,6 +18,13 @@ runs:
     - id: cpu
       shell: bash
       run: |
-        grep -m1 '^model name' /proc/cpuinfo
-        cpu=$( (grep -m1 '^model name' /proc/cpuinfo; grep -m1 '^flags' /proc/cpuinfo) | sha256sum | cut -c1-12 )
+        if grep -q '^model name' /proc/cpuinfo; then
+          id=$(grep -m1 '^model name' /proc/cpuinfo; grep -m1 '^flags' /proc/cpuinfo)
+        else
+          # aarch64 names no model: the implementer, the part and the features do.
+          id=$(grep -m1 '^CPU implementer' /proc/cpuinfo; grep -m1 '^CPU part' /proc/cpuinfo
+               grep -m1 '^Features' /proc/cpuinfo)
+        fi
+        sed -nE '/^(model name|CPU )/p' <<<"$id"
+        cpu=$(printf '%s\n' "$id" | sha256sum | cut -c1-12)
         echo "prefix=${{ runner.os }}-gate-jit-${{ inputs.lane }}-$cpu-" >> "$GITHUB_OUTPUT"

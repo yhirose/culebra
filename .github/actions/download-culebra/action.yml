@@ -2,15 +2,22 @@ name: Download the built culebra
 description: >-
   Fetch the driver build-ubuntu uploaded and make it executable. Every Ubuntu
   job that `needs: build-ubuntu` runs against that artifact rather than
-  building, and each of them then spells `./build/culebra` — so the name and
-  the path are fixed here rather than passed in.
+  building, and each of them then spells `./build/culebra` — so the path is
+  fixed here rather than passed in. The artifact is build-ubuntu's unless a
+  job names another (test-linux-arm64 tests linux-canvas-window's arm64
+  build).
+
+inputs:
+  artifact:
+    description: The artifact holding the driver
+    default: culebra-ubuntu
 
 runs:
   using: composite
   steps:
     - uses: actions/download-artifact@v4
       with:
-        name: culebra-ubuntu
+        name: ${{ inputs.artifact }}
         path: build
 
     # Artifacts drop file modes.

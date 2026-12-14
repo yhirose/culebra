@@ -367,6 +367,63 @@ jobs:
           du -sh .gate-jit 2>/dev/null
           ls .gate-jit 2>/dev/null | wc -l
 
+  # test-ubuntu's JIT and AOT lanes on Linux aarch64, against the arm64
+  # download's own build (linux-canvas-window's arm64 entry uploads it). Linux
+  # aarch64 is its own target for both: plain char is unsigned, and its
+  # AAPCS64 va_list is not Apple's, so neither the x64 lanes nor test-macos
+  # stands in for it. ci-gc is the vm/JIT symmetry over every tests/*.cul and
+  # the collector's axes (its register and stack scan is per-architecture);
+  # aot is every test file through `culebra build` and the system cc. The
+  # other lanes sweep the VM, refcounts and the generated corpus, which the
+  # architecture does not change. The steps are test-ubuntu's for these two
+  # lanes, and the lanes themselves are the justfile's `_run-tests`.
+  test-linux-arm64:
+    name: test-linux-arm64 (${{ matrix.lane }})
+    needs: [linux-canvas-window, scope]
+    if: needs.scope.outputs.scope == 'full'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [ci-gc, aot]
+    env:
+      CULEBRA_GATE_JIT_CACHE: ${{ github.workspace }}/.gate-jit
+      CULEBRA_JIT_CACHE_MAX_MB: "300"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch cpp-searchlib (the segmentation model its tests carry)
+        run: git submodule update --init --depth 1 vendor/cpp-searchlib
+
+      - name: Install just
+        uses: ./.github/actions/install-just
+
+      # test-ubuntu's per-CPU JIT object cache; the key names this runner's.
+      - name: Name the runner's CPU
+        if: matrix.lane == 'ci-gc'
+        id: jitkey
+        uses: ./.github/actions/gate-jit-key
+        with:
+          lane: ci-gc
+
+      - name: Restore JIT object cache
+        if: matrix.lane == 'ci-gc'
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.gate-jit
+          key: ${{ steps.jitkey.outputs.prefix }}${{ github.sha }}
+          restore-keys: |
+            ${{ steps.jitkey.outputs.prefix }}
+
+      - name: Download the arm64 culebra
+        uses: ./.github/actions/download-culebra
+        with:
+          artifact: culebra-linux-arm64
+
+      - name: Test (${{ matrix.lane }})
+        run: BIN=./build/culebra just _run-tests ${{ matrix.lane }}
+
   # Both halves of `just doctest`: the ```culebra examples in docs/ and the
   # ```cpp blocks a host author copies. Neither needs build-ubuntu's build
   # tree — everything the cpp half compiles it compiles from the checkout
@@ -1006,6 +1063,18 @@ jobs:
       # off, so each half was covered and their product — what ships — was not.
       - name: Build (window backend ON, LTO on — the Linux download's config)
         run: just build -C "$PWD/cmake/release_full.cmake" -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold
+
+      # What test-linux-arm64 runs the JIT and AOT corpora on, and the arm64
+      # download's build to try on a device before a release carries it. Right
+      # after the build, so a failure below still leaves it behind.
+      - name: Upload the arm64 binary for test-linux-arm64 and manual testing
+        if: matrix.arch == 'arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: culebra-linux-arm64
+          path: build/culebra
+          retention-days: 1
+          compression-level: 1
 
       - name: Save SDL3 + raylib statics
         uses: ./.github/actions/deps-cache
