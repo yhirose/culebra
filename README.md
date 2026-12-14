@@ -308,8 +308,9 @@ Embedding in a C++ host
 -----------------------
 
 The bytecode VM embeds into a C++23 host: the headers and a few C files
-compiled into it, no LLVM, no culebra library to build or install. C++ and the script call each other,
-so a script can be what the host is configured (or extended) with.
+compiled into it, no LLVM, no culebra library to build or install. C++
+and the script call each other, so a script can be what the host is
+configured (or extended) with.
 
 ```cpp
 #include <culebra.h>

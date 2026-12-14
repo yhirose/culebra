@@ -1502,9 +1502,10 @@ namespace closureのadapterが届いたであろうhelperへ1つのdispatch
 `canon_sigs_table.h`から読み、型付きパラメータは引数リスト全体が走った後に
 その引数の位置で`ChkTypeAt`で検査する — closure trampolineと同じ順で
 ある。LLVM変換はFloat系（`sqrt`、`sin`、`exp`、…、`abs`、`atan2`）を
-数値タグの検査の背後にinlineする — LLVM intrinsicがあればそれを使い、
-これはhelperが呼ぶlibmの当の呼び出しに落ちる — ので、タグが既知なら
-呼び出しは1命令に畳まれる。`min`、`max`、`clamp`、`f32`にも腕がある
+数値タグの検査の背後にinlineする — helperが呼ぶのと同じCORE-MATHの関数
+（`stdlib/core_math.h`。`sqrt`だけはIEEEのsqrtがもともと正しく丸めるので
+LLVM intrinsic）を呼ぶ — ので、タグが既知ならdispatchは畳まれて
+呼び出しだけが残る。`min`、`max`、`clamp`、`f32`にも腕がある
 （両方Longと、いずれかFloat）: helperの規則（`reduce_min_max`、`clamp`、
 `scalar_bytes::round_f32`）を比較とselectで綴ったもので、
 `tests/test_math_inline_arms.cul`が、emitterにタグの見えないオペランドを

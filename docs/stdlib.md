@@ -187,8 +187,9 @@ correctly rounded result: the `Float` nearest the exact value. Every
 engine computes them with the functions of
 [CORE-MATH](https://gitlab.inria.fr/core-math/core-math), not the
 platform's math library, so a result is the same bits on every machine
-and under the executor, `--jit` and a built binary. `sqrt` is correctly
-rounded by IEEE 754 itself.
+and under the executor, `--jit` and a built binary (a NaN's sign bit
+aside, which the hardware chooses). `sqrt` is correctly rounded by IEEE
+754 itself.
 
 ### Constants
 

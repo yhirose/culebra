@@ -115,7 +115,8 @@ build_core_math() {
   [ -n "$core_math_built" ] && return
   mkdir -p "$CACHE/core-math"
   for i in "${!CORE_MATH_SRCS[@]}"; do
-    emcc -O2 -ffp-contract=off -w -c "${CORE_MATH_SRCS[$i]}" \
+    emcc -O2 -ffp-contract=off -w -include playground/core_math_fenv.h \
+      -c "${CORE_MATH_SRCS[$i]}" \
       -o "${CORE_MATH_OBJS[$i]}" -MD -MF "${CORE_MATH_OBJS[$i]}.d"
   done
   core_math_built=1

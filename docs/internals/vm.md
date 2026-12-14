@@ -1596,9 +1596,10 @@ declared parameter types are read from `canon_sigs_table.h`, and a typed
 parameter is checked at its argument with `ChkTypeAt` after the whole
 list ran, which is the closure trampoline's order. The lowering inlines
 the Float family (`sqrt`, `sin`, `exp`, …, `abs`, `atan2`) behind a
-numeric tag test — the LLVM intrinsic where one exists, which is the
-very libm call the helper makes — so a known tag folds the call to one
-instruction. `min`, `max`, `clamp` and `f32` have arms too, both-Long and
+numeric tag test — the very CORE-MATH function the helper calls
+(`stdlib/core_math.h`; `sqrt` alone is the LLVM intrinsic, IEEE sqrt being
+correctly rounded already) — so a known tag folds the dispatch away and
+leaves the call. `min`, `max`, `clamp` and `f32` have arms too, both-Long and
 any-Float, spelling out the helper's rule (`reduce_min_max`, `clamp`,
 `scalar_bytes::round_f32`) as compares and selects; `tests/test_math_inline_arms.cul`
 pins them to the helper bit for bit through operands whose tags the
