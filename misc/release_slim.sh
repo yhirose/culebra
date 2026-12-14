@@ -3,7 +3,7 @@
 # what release.yml ships and ci.yml checks, from one place.
 #
 # Usage: misc/release_slim.sh <os> <arch> [tag]
-#   <os> <arch>  macos arm64 | linux x64 | windows x64
+#   <os> <arch>  macos arm64 | linux x64 | linux arm64 | windows x64
 #   [tag]        the release tag; omitted, a dry run of this checkout
 #
 # Prints the files it wrote, one per line, as package_release.sh does; the

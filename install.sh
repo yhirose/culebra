@@ -5,7 +5,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/yhirose/culebra/master/install.sh | sh
 #
-# Only macOS (Apple Silicon) and Linux (x86-64) have a release asset today —
+# Only macOS (Apple Silicon) and Linux (x86-64, ARM64) have a release asset —
 # see misc/package_release.sh and the table in README.md. Anything else exits
 # with a pointer to the manual download / brew / winget instructions there.
 #
@@ -20,6 +20,7 @@ arch=$(uname -m)
 case "$os-$arch" in
   Darwin-arm64) target=macos-arm64 ;;
   Linux-x86_64) target=linux-x64 ;;
+  Linux-aarch64) target=linux-arm64 ;;
   *)
     echo "install.sh: no release build for $os/$arch" >&2
     echo "  macOS (Apple Silicon): brew install yhirose/culebra/culebra" >&2

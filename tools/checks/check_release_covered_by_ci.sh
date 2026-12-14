@@ -47,6 +47,23 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
+# Every runner a release builds on, CI builds on too. The scripts above are
+# shared across platforms, so a release job on a new runner (arm64 Linux was
+# the first) passes the subset check while no push has ever built there. The
+# label is read where a job names it: `runs-on:`, or a matrix entry's
+# `runner:` that `runs-on:` expands.
+runners_in() {
+  grep -E '^[[:space:]]*(runs-on|runner):' "$1" | sed 's/#.*//' \
+    | grep -oE '(ubuntu|macos|windows)-[0-9a-z.]+(-arm)?' | sort -u
+}
+missing_runners=$(comm -23 <(runners_in "$rel") <(runners_in "$ci"))
+if [ -n "$missing_runners" ]; then
+  echo "release builds on runners CI never uses:" >&2
+  printf '  %s\n' $missing_runners >&2
+  echo "Give the ci.yml job that mirrors it the same runner (a matrix entry)." >&2
+  exit 1
+fi
+
 # The `gh release` calls are release-only, so nothing else runs them. Under an
 # msys2 shell gh is found only with MSYS2_PATH_TYPE: inherit (windows-x64's
 # "Package and upload" says why); v0.9.0's windows-x64-slim built for 20
@@ -72,4 +89,4 @@ if [ -n "$no_gh_path" ]; then
   exit 1
 fi
 
-echo "release-covered-by-ci OK ($(scripts_in "$rel" | wc -l | tr -d ' ') scripts)"
+echo "release-covered-by-ci OK ($(scripts_in "$rel" | wc -l | tr -d ' ') scripts, $(runners_in "$rel" | wc -l | tr -d ' ') runners)"

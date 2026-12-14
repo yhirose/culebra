@@ -50,17 +50,5 @@ done
 if [ "$window" = ON ]; then
   misc/aot_axes/verify_canvas_window.sh "$build"
   misc/aot_axes/verify_scene_axis.sh "$build"
-  # SDL3 reaches these through dlopen; linking one would stop a headless start.
-  if grep -iE 'libX11|libGL|libEGL|libwayland|libSDL|libasound|libpulse' <<< "$needed"; then
-    echo "ERROR: the driver links a display or audio library" >&2
-    exit 1
-  fi
-  # SDL3 drops Wayland silently when its pkg-config or wayland-scanner is
-  # missing. nm is read once: `nm | grep -q` fails under pipefail.
-  syms=$(nm build-linux/culebra)
-  for backend in X11 Wayland; do
-    grep -q " ${backend}_bootstrap$" <<< "$syms" ||
-      { echo "ERROR: SDL3 built without its $backend backend" >&2; exit 1; }
-  done
-  echo "OK: SDL3 has its X11 and Wayland backends"
+  misc/aot_axes/verify_sdl3_stack.sh "$build"
 fi

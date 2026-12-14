@@ -61,7 +61,7 @@ conventions.
 
 The first line, `install.sh`, downloads the archive for your OS and
 architecture, verifies its checksum, and installs `culebra` into
-`/usr/local/bin` (macOS Apple Silicon and Linux x86-64 only; set
+`/usr/local/bin` (macOS Apple Silicon, Linux x86-64 and Linux ARM64 only; set
 `CULEBRA_INSTALL_DIR` to change the destination). On Windows, or to
 install by hand, download the archive for your platform:
 
@@ -69,6 +69,7 @@ install by hand, download the archive for your platform:
 |---|---|---|
 | macOS 15+ (Apple Silicon) | [culebra-macos-arm64.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-macos-arm64.tar.gz) | [culebra-macos-arm64-slim.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-macos-arm64-slim.tar.gz) |
 | Linux (x86-64) | [culebra-linux-x64.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-linux-x64.tar.gz) | [culebra-linux-x64-slim.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-linux-x64-slim.tar.gz) |
+| Linux (ARM64) | [culebra-linux-arm64.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-linux-arm64.tar.gz) | [culebra-linux-arm64-slim.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-linux-arm64-slim.tar.gz) |
 | Windows (x86-64) | [culebra-windows-x64.zip](https://github.com/yhirose/culebra/releases/latest/download/culebra-windows-x64.zip) | [culebra-windows-x64-slim.zip](https://github.com/yhirose/culebra/releases/latest/download/culebra-windows-x64-slim.zip) |
 
 The full download is everything the documentation describes: both engines,

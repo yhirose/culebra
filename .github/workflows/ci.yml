@@ -411,18 +411,33 @@ jobs:
         run: BIN=./build/culebra just _check-quick-guide
 
   # The slim download (CULEBRA_SLIM), built, checked and packaged by the
-  # script release.yml runs. Also the no-LLVM gate: main.cc's
+  # script release.yml runs, on both of its Linux architectures (the same
+  # matrix as release.yml's linux-slim). Also the no-LLVM gate: main.cc's
   # CULEBRA_JIT_ENABLED #ifdefs break this build first, and the VM corpus is
   # what proves the VM stayed out of the LLVM guard.
   linux-slim:
     needs: scope
     if: needs.scope.outputs.scope == 'full'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    name: linux-slim (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            cache: linux
+          # linux-canvas-window's arm64 entry says why three jobs.
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            cache: linux-arm64
+            build-jobs: '3'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CULEBRA_BUILD_JOBS: ${{ matrix.build-jobs }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -433,17 +448,17 @@ jobs:
 
       # Outside the shared `Linux-ccache-` prefix like the other variant jobs
       # (canvas/webview/assert), so build-ubuntu's fallback restore can never
-      # land on this cache and miss on every TU.
+      # land on this cache and miss on every TU. One lineage per architecture.
       - name: Restore ccache
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: linux-slim-ccache-${{ github.sha }}
+          key: ${{ matrix.cache }}-slim-ccache-${{ github.sha }}
           restore-keys: |
-            linux-slim-ccache-
+            ${{ matrix.cache }}-slim-ccache-
 
       - name: Build, check and dry-run the packaging (the slim driver)
-        run: misc/release_slim.sh linux x64
+        run: misc/release_slim.sh linux ${{ matrix.arch }}
 
       - name: Report ccache stats
         run: ccache -s
@@ -905,11 +920,34 @@ jobs:
   # it, so this job proves the parts that differ — that the window build
   # compiles and links, that the headless path still works inside it, that the
   # AOT weak choke resolves, and that a window really opens (under Xvfb).
+  #
+  # It is also each Linux download's configuration, built with release.yml's
+  # `linux` matrix: x64, and arm64 on GitHub's arm64 runner, which nothing but
+  # this job builds before a tag does. The Webview headers are installed for
+  # that reason alone (linux-webview is where Webview is tested); without them
+  # this build would not be the one that ships.
   linux-canvas-window:
     needs: scope
     if: needs.scope.outputs.scope == 'full'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    name: linux-canvas-window (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            cache: linux
+          # GitHub's free arm64 runner for public repositories: 4 vCPU, 16 GB.
+          # A runtime TU peaks at ~4.4 GB here (misc/repro_ubuntu/build.sh),
+          # so `just build`'s 2 GB a job would run four and run out of memory.
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            cache: linux-arm64
+            build-jobs: '3'
+    runs-on: ${{ matrix.runner }}
+    # The arm64 runner's cold build (no ccache, no vendored statics) is the
+    # long one.
+    timeout-minutes: 90
     env:
       # Deliberately no CULEBRA_CANVAS_WINDOW_DEFAULT — this job wants CMake's
       # own Linux default, which is ON once SDL3's build dependencies are
@@ -921,26 +959,31 @@ jobs:
       # Keep the vendored-statics cache inside the workspace so actions/cache
       # can carry it between runs (it defaults to ~/.cache/culebra/deps).
       CULEBRA_DEPS_CACHE: ${{ github.workspace }}/.deps-cache
+      # Empty for x64: the justfile then sizes the jobs itself.
+      CULEBRA_BUILD_JOBS: ${{ matrix.build-jobs }}
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: recursive
 
-      # xvfb is for the window smoke below; the SDL3 deps are what leave the
+      # xvfb is for the window smokes below; the SDL3 deps are what leave the
       # Canvas window at CMake's Linux default, which is this job's subject. The
-      # Vulkan tools are Llama's GPU backend (cmake/release_full.cmake).
+      # Webview headers and the Vulkan tools (Llama's GPU backend,
+      # cmake/release_full.cmake) make it the download's configuration.
       - name: Install toolchain
         uses: ./.github/actions/setup-linux-toolchain
         with:
           sdl3-deps: 'true'
+          webview-deps: 'true'
           extra-packages: xvfb libvulkan-dev glslc spirv-headers
 
       # The SDL3 + raylib statics are ~4 min of build; the key is what CMake
-      # names them by (.github/actions/deps-cache).
+      # names them by (.github/actions/deps-cache). One prefix per architecture,
+      # which release.yml's `linux` restores.
       - name: Restore SDL3 + raylib statics
         uses: ./.github/actions/deps-cache
         with:
-          prefix: linux-canvas-deps
+          prefix: ${{ matrix.cache }}-canvas-deps
           step: restore
 
       # No cross-job fallback key, for linux-assert's reason: the window knob is
@@ -951,9 +994,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: linux-canvas-ccache-${{ github.sha }}
+          key: ${{ matrix.cache }}-canvas-ccache-${{ github.sha }}
           restore-keys: |
-            linux-canvas-ccache-
+            ${{ matrix.cache }}-canvas-ccache-
 
       # Full `just build`, not the DEV_NO_RT inner-loop build: the window knob
       # also splits culebra_rt's Canvas ops into weak headless stubs and adds
@@ -967,19 +1010,21 @@ jobs:
       - name: Save SDL3 + raylib statics
         uses: ./.github/actions/deps-cache
         with:
-          prefix: linux-canvas-deps
+          prefix: ${{ matrix.cache }}-canvas-deps
           step: save
 
       - name: Report ccache stats
         run: ccache -s || true
 
       # Without this the job goes green against a headless build, having proved
-      # nothing it exists for. Same script release.yml runs on its assets, so
-      # the two cannot end up asserting different cache entries.
+      # nothing it exists for. Same scripts release.yml runs on its assets, so
+      # the two cannot end up asserting different things.
       - name: Verify the window backend is actually in this build
         run: misc/aot_axes/verify_canvas_window.sh build
       - name: Verify Scene is in this build too (it follows the window)
         run: misc/aot_axes/verify_scene_axis.sh build
+      - name: Verify the Webview axis is in this build
+        run: misc/aot_axes/verify_webview_axis.sh build
       - name: Verify Llama and its Vulkan backend are in this build
         run: misc/aot_axes/verify_llama_axis.sh build
 
@@ -1008,6 +1053,11 @@ jobs:
       - name: AOT link + run (Canvas force-load axis)
         run: misc/aot_axes/probe_canvas_aot_link.sh ./build/culebra .
 
+      # linux-scene proves Scene on its own LTO-off build; this is the download's
+      # link of it, which on arm64 nothing else makes.
+      - name: AOT link + run (Scene force-load axis)
+        run: misc/aot_axes/probe_scene_aot_link.sh ./build/culebra
+
       # The only step that exercises raylib itself: window creation, a present,
       # and teardown against Xvfb's software GL. Everything above passes on a
       # binary whose raylib bodies are never entered.
@@ -1027,21 +1077,24 @@ jobs:
           [ "$out" = "window ok" ] || { echo "::error::windowed run: [$out]" >&2; exit 1; }
           echo "OK: window opened and presented"
 
-      # The reason CMakeLists.txt can default this ON for everyone: SDL3 dlopens
-      # X11/GL/audio on first use, so a window build still starts on a headless
-      # machine. A DT_NEEDED entry on any of them would break that promise — and
-      # break every displayless `culebra --version`. Same guard release.yml runs
-      # on its Linux asset; last here so a surprise in it can't mask the build
-      # and run results above, which are what this job primarily exists for.
-      - name: Verify no display stack in the link
+      # Scene's GL and shader path, on both engines, in the download's build.
+      - name: Render a Scene frame (Xvfb, vm / JIT)
         run: |
-          deps=$(ldd build/culebra)
-          echo "$deps"
-          if echo "$deps" | grep -iE 'libX11|libGL|libEGL|libwayland|libSDL|libasound|libpulse'; then
-            echo "::error::the window build needs a display/audio stack to start" >&2
-            exit 1
-          fi
-          echo "OK: no display runtime dependency"
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a \
+            misc/aot_axes/probe_scene_window.sh ./build/culebra
+
+      # The reason CMakeLists.txt can default this ON for everyone: SDL3 dlopens
+      # X11/Wayland/GL/audio on first use, so a window build still starts on a
+      # headless machine, and the Webview binding dlopens GTK/WebKit. A
+      # DT_NEEDED entry on any of them would break that promise — and break
+      # every displayless `culebra --version`. The same two scripts release.yml
+      # runs on its Linux assets; last here so a surprise in them can't mask the
+      # build and run results above, which are what this job primarily exists
+      # for.
+      - name: Verify no desktop runtime in the link
+        run: |
+          tools/checks/check_webview_dynload.sh build
+          misc/aot_axes/verify_sdl3_stack.sh build
 
       # The packaging release.yml runs, on every push rather than only on a
       # `v*` tag — which is how its bare engine smoke stayed broken until a
@@ -1050,7 +1103,7 @@ jobs:
       # path. The archive is not uploaded; what is checked is that the script
       # runs.
       - name: Dry-run the release packaging
-        run: misc/package_release.sh ./build/culebra - linux x64
+        run: misc/package_release.sh ./build/culebra - linux ${{ matrix.arch }}
 
   # The macOS half of the job above: test-macos pins the window OFF, so this is
   # the macOS download's configuration and nothing but a `v*` tag used to build

@@ -102,6 +102,7 @@ that has never built anything does not have
 |---|---|---|
 | macOS 15+ (Apple Silicon) | [culebra-macos-arm64.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-macos-arm64.tar.gz) | [culebra-macos-arm64-slim.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-macos-arm64-slim.tar.gz) |
 | Linux (x86-64) | [culebra-linux-x64.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-linux-x64.tar.gz) | [culebra-linux-x64-slim.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-linux-x64-slim.tar.gz) |
+| Linux (ARM64) | [culebra-linux-arm64.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-linux-arm64.tar.gz) | [culebra-linux-arm64-slim.tar.gz](https://github.com/yhirose/culebra/releases/latest/download/culebra-linux-arm64-slim.tar.gz) |
 | Windows (x86-64) | [culebra-windows-x64.zip](https://github.com/yhirose/culebra/releases/latest/download/culebra-windows-x64.zip) | [culebra-windows-x64-slim.zip](https://github.com/yhirose/culebra/releases/latest/download/culebra-windows-x64-slim.zip) |
 
 The full download is everything the documentation describes: both engines,
@@ -125,7 +126,7 @@ culebra --version
 
 Or skip the manual steps — `install.sh` downloads the right archive for
 your OS/arch, verifies its checksum, and installs it to `/usr/local/bin`
-(macOS Apple Silicon and Linux x86-64 only; use `CULEBRA_INSTALL_DIR` to
+(macOS Apple Silicon, Linux x86-64 and Linux ARM64 only; use `CULEBRA_INSTALL_DIR` to
 change the destination):
 
 ```bash

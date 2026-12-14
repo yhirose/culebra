@@ -152,15 +152,38 @@ jobs:
           assets=$(misc/package_release.sh ./build/culebra "$TAG" macos arm64)
           gh release upload "$TAG" --clobber $assets
 
-  linux-x64:
+  # The Linux downloads, x64 and arm64 from one definition, so the two cannot
+  # drift into different configurations. ci.yml's linux-canvas-window builds
+  # the same configuration with the same matrix on every push, which is what
+  # makes a tag not the first build of either.
+  linux:
     needs: prepare
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    name: linux-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            cache: linux
+          # GitHub's free arm64 runner for public repositories: 4 vCPU, 16 GB.
+          # A runtime TU peaks at ~4.4 GB here (misc/repro_ubuntu/build.sh),
+          # so `just build`'s 2 GB a job would run four and run out of memory.
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            cache: linux-arm64
+            build-jobs: '3'
+    runs-on: ${{ matrix.runner }}
+    # The arm64 runner's cold build (no ccache, no vendored statics) is the
+    # long one.
+    timeout-minutes: 90
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       CULEBRA_DEPS_CACHE: ${{ github.workspace }}/.deps-cache
+      # Empty for x64: the justfile then sizes the jobs itself.
+      CULEBRA_BUILD_JOBS: ${{ matrix.build-jobs }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -169,12 +192,13 @@ jobs:
       # The same toolchain every Linux CI job builds with, plus both windowed
       # axes: this download is the one build that must carry everything a
       # contributor's local `just build` does. Neither axis costs the binary a
-      # load-time dependency — SDL3 dlopens X11/GL/audio, and the Webview
-      # binding dlopens gtk4/webkitgtk — which is what lets this asset ship them
-      # and still start on a headless server. It used to be built with Webview
-      # off for the opposite reason: linking the engine put libgtk-4.so.1 and
-      # libwebkitgtk-6.0.so.4 in DT_NEEDED and the binary would not start at
-      # all. The checks below are what keep that from coming back.
+      # load-time dependency — SDL3 dlopens X11/Wayland/GL/audio, and the
+      # Webview binding dlopens gtk4/webkitgtk — which is what lets this asset
+      # ship them and still start on a headless server. It used to be built
+      # with Webview off for the opposite reason: linking the engine put
+      # libgtk-4.so.1 and libwebkitgtk-6.0.so.4 in DT_NEEDED and the binary
+      # would not start at all. The checks below are what keep that from
+      # coming back.
       - name: Install toolchain
         uses: ./.github/actions/setup-linux-toolchain
         with:
@@ -183,19 +207,22 @@ jobs:
           # Llama's Vulkan backend (cmake/release_full.cmake): headers, glslc,
           # the SPIR-V headers. The loader is opened at run time, not linked.
           extra-packages: libvulkan-dev glslc spirv-headers
+      # Falls back to the cache ci.yml's linux-canvas-window keeps warm on
+      # master for this architecture: the same configuration, flags and
+      # runner image (see macos-arm64's restore for why a tag needs it).
       - name: Restore ccache
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: release-linux-ccache-${{ github.sha }}
+          key: release-${{ matrix.cache }}-ccache-${{ github.sha }}
           restore-keys: |
-            release-linux-ccache-
-            ${{ runner.os }}-ccache-
+            release-${{ matrix.cache }}-ccache-
+            ${{ matrix.cache }}-canvas-ccache-
       # The vendored statics as ci.yml's linux-canvas-window publishes them.
       - name: Restore the vendored statics
         uses: ./.github/actions/deps-cache
         with:
-          prefix: linux-canvas-deps
+          prefix: ${{ matrix.cache }}-canvas-deps
           step: restore
       - run: just build -C "$PWD/cmake/release_full.cmake" -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold
       - run: ccache -s || true
@@ -214,32 +241,21 @@ jobs:
       # The asset's load-time contract, checked on the artifact itself: nothing
       # a desktop provides may appear in DT_NEEDED, or this download needs a
       # display just to print its --version. Both windowed stacks are meant to
-      # arrive through dlopen — SDL3 does it for X11/GL/audio, and Webview for
-      # GTK/WebKit.
-      #
-      # The engine half is the test gate's own ratchet, run here against the
-      # artifact: one definition of "the engine stays behind dlopen", covering
-      # the dynamic symbol table and a `culebra build` output as well as this
-      # binary's DT_NEEDED. The display half has no such script — SDL3's stack
-      # is named here, where naming it keeps the check from firing on unrelated
-      # legitimate deps.
+      # arrive through dlopen — SDL3 does it for X11/Wayland/GL/audio, and
+      # Webview for GTK/WebKit. Each half is a script ci.yml runs too: the
+      # engine's is the test gate's own ratchet (the dynamic symbol table and a
+      # `culebra build` output as well as DT_NEEDED), and SDL3's also asserts
+      # the video and audio backends it must not have dropped.
       - name: Verify no desktop runtime crept into the link
         run: |
           tools/checks/check_webview_dynload.sh build
-          deps=$(ldd build/culebra)
-          echo "Shared library dependencies:"
-          echo "$deps"
-          if echo "$deps" | grep -iE 'libX11|libGL|libEGL|libwayland|libSDL|libasound|libpulse'; then
-            echo "ERROR: the binary needs a display/audio stack to start" >&2
-            exit 1
-          fi
-          echo "OK: no display runtime dependency"
+          misc/aot_axes/verify_sdl3_stack.sh build
       - name: Package and upload
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          assets=$(misc/package_release.sh ./build/culebra "$TAG" linux x64)
+          assets=$(misc/package_release.sh ./build/culebra "$TAG" linux ${{ matrix.arch }})
           gh release upload "$TAG" --clobber $assets
 
   windows-x64:
@@ -423,15 +439,29 @@ jobs:
           gh release upload "$TAG" --clobber $assets
 
   # The slim downloads (CULEBRA_SLIM), built, checked and packaged by the script
-  # ci.yml's linux-slim, macos-slim and windows-slim run.
-  linux-x64-slim:
+  # ci.yml's linux-slim, macos-slim and windows-slim run. Linux's two
+  # architectures share one definition, as `linux` does (its matrix says why).
+  linux-slim:
     needs: prepare
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    name: linux-${{ matrix.arch }}-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            cache: linux
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            cache: linux-arm64
+            build-jobs: '3'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CULEBRA_BUILD_JOBS: ${{ matrix.build-jobs }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -443,16 +473,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: release-linux-slim-ccache-${{ github.sha }}
+          key: release-${{ matrix.cache }}-slim-ccache-${{ github.sha }}
           restore-keys: |
-            release-linux-slim-ccache-
-            linux-slim-ccache-
+            release-${{ matrix.cache }}-slim-ccache-
+            ${{ matrix.cache }}-slim-ccache-
       - name: Build, check, package and upload
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          assets=$(misc/release_slim.sh linux x64 "$TAG")
+          assets=$(misc/release_slim.sh linux ${{ matrix.arch }} "$TAG")
           gh release upload "$TAG" --clobber $assets
 
   macos-arm64-slim:
@@ -545,7 +575,7 @@ jobs:
   # per-asset digests back off the release rather than passing artifacts around,
   # which also proves each upload actually landed.
   finalize:
-    needs: [macos-arm64, linux-x64, windows-x64, linux-x64-slim, macos-arm64-slim, windows-x64-slim]
+    needs: [macos-arm64, linux, windows-x64, linux-slim, macos-arm64-slim, windows-x64-slim]
     runs-on: ubuntu-24.04
     steps:
       - name: Aggregate SHA256SUMS

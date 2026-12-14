@@ -6,8 +6,9 @@
 # Also the base image for .devcontainer/devcontainer.json (GitHub Codespaces
 # / VS Code Dev Containers) — a toolchain bump here reaches both consumers.
 #
-# On an Apple Silicon Mac it builds a Linux arm64 driver natively (no release
-# ships one), with the window and Scene; build.sh prints what it needs to run.
+# On an Apple Silicon Mac it builds a Linux arm64 driver natively, with the
+# window and Scene, for trying a change on an ARM device before a release
+# carries it; build.sh prints what it needs to run.
 # The volumes keep this checkout's build dir and a ccache every checkout shares:
 #
 #   docker build --build-arg WINDOW=ON -t culebra-ubuntu:window \
