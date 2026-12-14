@@ -13,9 +13,11 @@ let show = fn (label, f) {
 }
 
 // Every answer here is correctly rounded (sqrt by IEEE-754, the rest by
-// CORE-MATH), so its digits are the same everywhere; the transcendental
-// ones are still shown rounded, as what this case is watching for is the
-// call shape, which a wrong one moves far more than the last place.
+// CORE-MATH), so its digits are the same on every machine. The
+// transcendental ones are still shown rounded: what this case is watching
+// for is the call shape, which a wrong one moves far more than the last
+// place. (The errors below are pinned with their lines, so this comment
+// keeps its six.)
 let approx = fn (label, f) {
   show(label, || Math.round(f() * 1e9) / 1e9)
 }

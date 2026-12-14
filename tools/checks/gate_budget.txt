@@ -292,8 +292,12 @@
 # 391 since test_typed_arith.cul (an operator over two Floats or two Longs
 # runs the generic operator's numeric arm alone, with its results, wrapping
 # and zero-divisor errors at the same place; 0.03 s under --vm, 0.35 s under
-# --jit).
-tests.cul 391
+# --jit). 392 since test_math_correctly_rounded.cul (Math's log, exp,
+# trigonometry and a Float `**` return the correctly rounded result,
+# checked against MPFR at inputs where macOS's libm is an ulp away, each
+# called with a constant, a run-time operand and as a value; 0.02 s under
+# --vm, 0.38 s under --jit).
+tests.cul 392
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
