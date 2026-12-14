@@ -530,7 +530,9 @@ ctest.entries 48
 # §17, en and ja), a block that runs.
 # 1284 since Proc.exec's restart example (en and ja), a skipped block, as it
 # would replace the process.
-docs.blocks 1284
+# 1286 since a material's edge_fade and rim example (Scene, en and ja), a
+# skipped block, as it needs a window.
+docs.blocks 1286
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130
