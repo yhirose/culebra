@@ -200,12 +200,13 @@ include_directories(./vendor/stb)
 # (include/stdlib/core_math.h). Not optional: the runtime headers call them,
 # so the driver, the AOT core archive and every target that includes the
 # runtime link these objects. Each file is a TU of its own (they share static
-# helper names). FMA contraction off, and never fast-math: CORE-MATH wants
-# contraction everywhere or nowhere and asks for an FMA itself where it needs
-# one. The directory is the list, as playground/build.sh and
-# `culebra embed-flags --sources` read it too.
+# helper names), compiled through src/runtime/core_math/<fn>.c, which
+# includes src/runtime/core_math_prelude.h before it. FMA contraction off,
+# and never fast-math: CORE-MATH wants contraction everywhere or nowhere and
+# asks for an FMA itself where it needs one. The directory is the list, as
+# playground/build.sh and `culebra embed-flags --sources` read it too.
 file(GLOB _core_math_sources CONFIGURE_DEPENDS
-     ${CMAKE_CURRENT_SOURCE_DIR}/vendor/core-math/src/binary64/*/*.c)
+     ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/core_math/*.c)
 add_library(culebra_core_math OBJECT ${_core_math_sources})
 target_compile_options(culebra_core_math PRIVATE
   -ffp-contract=off -w -ffunction-sections -fdata-sections)

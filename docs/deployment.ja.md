@@ -454,7 +454,7 @@ c++ $(culebra embed-flags --cflags) host.cpp *.o \
 ```
 
 `--sources`は、ホストがコンパイルするculebra側の`.c` / `.cc`を出力します。
-CORE-MATHのファイル（`vendor/core-math`、MIT）はいつも含まれます。
+CORE-MATHのファイル（`src/runtime/core_math/`。`vendor/core-math`のファイルを1つずつ、プラットフォームに無いものを補って読むもの。MIT）はいつも含まれます。
 `Math`と`Float`の`**`がどのエンジンでも計算に使う、正しく丸める`log`・
 `exp`・三角関数で（[stdlib §1](stdlib.ja.md#math-correctly-rounded)）、
 ホストの結果はCLIとビット単位で一致します。これらはCで、FMAの縮約を
@@ -495,7 +495,7 @@ OpenSSLとLLVMはホスト側のものです。prefixはculebraが決める話�
 ホストのものです。VMレーンにLLVMは要りません:
 
 ```sh
-cc -O2 -ffp-contract=off -w -c culebra/vendor/core-math/src/binary64/*/*.c
+cc -O2 -ffp-contract=off -w -c culebra/src/runtime/core_math/*.c
 c++ -std=c++23 \
     -I culebra/include \
     -I culebra/vendor/cpp-peglib \

@@ -8,7 +8,8 @@
 // calls to them by name, never to libm's `sin` or an llvm.sin intrinsic,
 // which LLVM would fold with the build machine's libm.
 //
-// The C sources are every vendor/core-math/src/binary64/*/*.c — CMake, the
+// The C sources are every src/runtime/core_math/*.c, each one of
+// vendor/core-math's with what a target lacks made up for first — CMake, the
 // playground build and `culebra embed-flags --sources` all list that
 // directory — so anything that includes the runtime links them.
 

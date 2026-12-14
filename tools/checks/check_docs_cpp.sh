@@ -436,7 +436,7 @@ lanes=(
 # Every lane links CORE-MATH, which the runtime headers call for Math
 # (deployment.md): one object per file, FMA contraction off.
 core_math_objs=()
-for src in vendor/core-math/src/binary64/*/*.c; do
+for src in src/runtime/core_math/*.c; do
   o="$TMP/link/core_math_$(basename "${src%.c}").o"
   "${CULEBRA_DOCS_CC:-${CC:-cc}}" -O0 -ffp-contract=off -w -c "$src" -o "$o"
   core_math_objs+=("$o")

@@ -64,7 +64,7 @@ Print what a C++ host needs to embed culebra (docs/deployment.md §2):
   --sources          culebra .c/.cc files this configuration asks the host
                      to compile, each with its own language's driver (one
                      per line). Always the CORE-MATH files Math computes
-                     with (vendor/core-math), which take -ffp-contract=off
+                     with (src/runtime/core_math), which take -ffp-contract=off
 
 Features (off by default, and absent from the script when off):
 
@@ -167,14 +167,15 @@ int run_embed_flags(int argc, const char** argv) {
   }
   if (sources) {
     // CORE-MATH, which the runtime headers call for Math's log, exp and
-    // trigonometry (stdlib/core_math.h): not a feature, so always. The
-    // directory is the list, as CMakeLists.txt reads it.
+    // trigonometry (stdlib/core_math.h): not a feature, so always. Each file
+    // includes vendor/core-math's with what a target lacks made up for
+    // first (core_math_prelude.h). The directory is the list, as
+    // CMakeLists.txt reads it.
     std::vector<std::string> core_math;
     std::error_code ec;
-    for (const auto& fn : std::filesystem::directory_iterator(
-             src_dir + "/vendor/core-math/src/binary64", ec))
-      for (const auto& f : std::filesystem::directory_iterator(fn.path(), ec))
-        if (f.path().extension() == ".c") core_math.push_back(f.path().string());
+    for (const auto& f : std::filesystem::directory_iterator(
+             src_dir + "/src/runtime/core_math", ec))
+      if (f.path().extension() == ".c") core_math.push_back(f.path().string());
     std::sort(core_math.begin(), core_math.end());
     out.insert(out.end(), core_math.begin(), core_math.end());
     // The SQLite amalgamation is compiled with culebra's own options, which

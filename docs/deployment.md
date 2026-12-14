@@ -497,7 +497,8 @@ c++ $(culebra embed-flags --cflags) host.cpp *.o \
 ```
 
 `--sources` names the culebra `.c` / `.cc` files the host compiles. It
-always names the CORE-MATH files (`vendor/core-math`, MIT): the correctly
+always names the CORE-MATH files (`src/runtime/core_math/`, each one of
+`vendor/core-math`'s, MIT, with what a platform lacks made up for): the correctly
 rounded `log`, `exp` and trigonometry that `Math` and a `Float` `**`
 compute with in every engine
 ([stdlib §1](stdlib.md#math-correctly-rounded)), so a host's results are
@@ -540,7 +541,7 @@ out — with the caveat that a written page has one platform's link line
 and the command has the host's. The VM lane needs no LLVM at all:
 
 ```sh
-cc -O2 -ffp-contract=off -w -c culebra/vendor/core-math/src/binary64/*/*.c
+cc -O2 -ffp-contract=off -w -c culebra/src/runtime/core_math/*.c
 c++ -std=c++23 \
     -I culebra/include \
     -I culebra/vendor/cpp-peglib \

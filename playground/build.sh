@@ -101,11 +101,12 @@ fingerprint() {  # $1 = dep file, $2 = output .js, $3… = the emcc command line
   } | shasum -a 256 | cut -d' ' -f1
 }
 
-# CORE-MATH (include/stdlib/core_math.h): C, one object per file, with FMA
-# contraction off as CMakeLists.txt compiles it, linked into both engines. The
+# CORE-MATH (include/stdlib/core_math.h): C, one object per file
+# (src/runtime/core_math/<fn>.c), with FMA contraction off as CMakeLists.txt
+# compiles it, linked into both engines. The
 # directory is the list. Built at most once a run, and only when an engine is
 # rebuilt; their inputs join that engine's dep file, so editing one rebuilds.
-CORE_MATH_SRCS=(vendor/core-math/src/binary64/*/*.c)
+CORE_MATH_SRCS=(src/runtime/core_math/*.c)
 CORE_MATH_OBJS=()
 for src in "${CORE_MATH_SRCS[@]}"; do
   CORE_MATH_OBJS+=("$CACHE/core-math/$(basename "${src%.c}").o")
@@ -115,7 +116,7 @@ build_core_math() {
   [ -n "$core_math_built" ] && return
   mkdir -p "$CACHE/core-math"
   for i in "${!CORE_MATH_SRCS[@]}"; do
-    emcc -O2 -ffp-contract=off -w -include playground/core_math_fenv.h \
+    emcc -O2 -ffp-contract=off -w \
       -c "${CORE_MATH_SRCS[$i]}" \
       -o "${CORE_MATH_OBJS[$i]}" -MD -MF "${CORE_MATH_OBJS[$i]}.d"
   done
