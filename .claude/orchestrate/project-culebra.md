@@ -78,7 +78,7 @@ SKILL.mdの原則と手順をculebraに当てはめるための事実。今のma
 - 同じci/ブランチにpushし直すと、走っているrunは取り消される（`cancel-in-progress`）。runの途中で積み増さない。重ねてからpushする。
 - **CIが読まないファイル**：スコープnone（`.claude/`の下と`CLAUDE.md`）。これだけを変えたpushではCIは起動しない。計画と見積もりにCIの待ちを入れない。
 - 同時に流すrunは2本まで（3本目からはmacOSの枠で待つ）。pushの前に`gh run list`を見る。
-- **着地の前に回す静的な検査**：`just check`は`check-generated`も`_check-quick-guide`も回さないが、着地のゲート（test-dev）は回す。着地の失敗の約3分の1はこれだった（記録の約30回中10回）。着地の前に`just check-generated`を回し、docs、テスト、標準ライブラリ、文法を変えたら`just check-quick-guide`も回す。
+- **ci/のpushの前と着地の前に回す静的な検査**：`just check`は`check-generated`も`_check-quick-guide`も回さないが、着地のゲート（test-dev）とCIの`build-ubuntu`の最初の段は回す。着地の失敗の約3分の1はこれだった（記録の約30回中10回）。ci/では、1つ目の失敗で段が止まり、後ろの検査の失敗が次のrunまで隠れる（2026-12-14、flight-break #469：予算で止まった後ろに層の失敗があり、CIを3回回した）。ci/のpushの前と着地の前に、§3の表の、変えたパスの行（vm_cases、gate budgetなど）と`just check-generated`を回し、docs、テスト、標準ライブラリ、文法を変えたら`just check-quick-guide`も回す。
 - **変更のスコープ**（`tools/checks/change_scopes.txt`）で、着地とCIは回す範囲を自分で絞る。`just land`のままでよい。表を変えたら`just check-change-scopes`。
 - **後片付け**：リモートのci/ブランチの削除は自動判定に拒否されるので、まとめてuserに頼む。worktreeは`ExitWorktree`の`remove`で消す（`rm -rf`は使わない）。担当のworktreeは、担当が終わるまで消せない。
 - **別のworktreeのブランチの着地が衝突したとき**：`just land`は相手のworktreeでrebaseをabortして止まる。セッションのgitが自分のworktreeに閉じているときは、自分のworktreeに一時ブランチ（そのコミットから）を作ってrebaseし、衝突を解いて`just land <一時ブランチ>`で着地させる。元のworktreeは`git worktree remove --force`（submoduleがあるので要る、サンドボックスの外）で消す。
