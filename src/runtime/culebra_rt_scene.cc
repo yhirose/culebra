@@ -98,8 +98,8 @@ static void trace_log(int level, const char* text, va_list args) {
 //
 // The fragment shader is one source and four programs (SurfaceShader): LIT is
 // everything a light needs (the normal, the shadow cascades, specular, the
-// reflected sky), and DISCARD the two ways a fragment is dropped
-// (distance_fade, cutout). A surface is drawn by the program that holds only
+// reflected sky), and DISCARD the ways a fragment is dropped
+// (distance_fade, edge_fade, cutout, alpha_to_coverage). A surface is drawn by the program that holds only
 // what its material asks for: an unlit one computes no lighting to throw
 // away, and a program with no `discard` in it lets the GPU reject hidden
 // fragments before it shades them (early depth, a tiled GPU's hidden-surface
@@ -243,6 +243,16 @@ vec3 skyGradient(vec3 dir) {
 #ifdef DISCARD
 // Per-material (see Material): the coverage a surface drops fragments by.
 uniform float cutoff;     // > 0: discard where coverage is below it (leaf cards)
+// alpha_to_coverage: 1 when the vertex colour's alpha is the share of the
+// pixels kept, by the dither
+uniform float alphaCover;
+// The dither's threshold for this pixel shifted by an amount of its
+// triangle's own (the golden ratio's steps, spread evenly however many): two
+// triangles over one another keep pixels apart, a share of what the other
+// left, as two blended ones would; one triangle keeps the dither's even spread.
+float coverThreshold() {
+  return fract(ditherAt() + float(gl_PrimitiveID) * 0.6180339887);
+}
 #endif
 // edge_fade: (gone, whole, 1 when the facing is the texture's alpha); gone ==
 // whole: none.
@@ -432,6 +442,7 @@ void main() {
 #ifdef DISCARD
   if (edgeDrops(c)) discard;
   if (cutoff > 0.0 && cover < cutoff) discard;
+  if (alphaCover > 0.5 && fragColor.a <= coverThreshold()) discard;
 #endif
   vec3 base = fragColor.rgb * colDiffuse.rgb * tex.rgb;
 #ifdef LIT
@@ -797,7 +808,7 @@ struct SurfaceShader {
   int dir = -1, lcol = -1, amb = -1, lvp0 = -1, lvp1 = -1;
   // Every program's.
   int skytop = -1, skybot = -1, lodbias = -1;
-  Uniform<1> metallic, rough, cutoff, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso;
+  Uniform<1> metallic, rough, cutoff, alpha_cover, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso;
   Uniform<1> fogon, alphamode, opacity;
   Uniform<2> fade, fogto;
   Uniform<3> emissive, sky_reflect, edge_fade, rim_color;
@@ -814,7 +825,7 @@ struct SurfaceShader {
     lvp0 = at("lightVP0"), lvp1 = at("lightVP1");
     skytop = at("skyTop"), skybot = at("skyBot"), lodbias = at("lodBias");
     metallic.loc = at("metallic"), rough.loc = at("roughness");
-    cutoff.loc = at("cutoff"), fade.loc = at("fade"), emissive.loc = at("emissive");
+    cutoff.loc = at("cutoff"), alpha_cover.loc = at("alphaCover"), fade.loc = at("fade"), emissive.loc = at("emissive");
     texfilter.loc = at("texelFilter"), texbias.loc = at("texelBias"), texaniso.loc = at("texelAniso"), uv.loc = at("uvXform"), nstrength.loc = at("normalStrength");
     detail_uv.loc = at("detailXform"), detail_k.loc = at("detailStrength");
     detail_masked.loc = at("detailMasked"), detail_filter.loc = at("detailFilter");
@@ -1331,6 +1342,7 @@ class Material : public std::enable_shared_from_this<Material> {
   float roughness = 0.85f;
   int64_t opacity_ = 255;
   float cutoff = 0.0f;
+  bool alpha_cover_ = false;   // alpha_to_coverage: the vertex alpha is the share kept
   Vector2 fade_{0, 0};   // (gone, whole) distances; equal: none
   Vector3 edge_{0, 0, 0};   // edge_fade: (gone, whole, 1: the facing is the alpha)
   Vector3 rim_dir_{0, -1, 0}, rim_color_{0, 0, 0};   // rim: its light's way, its colour
@@ -1394,6 +1406,9 @@ class Material : public std::enable_shared_from_this<Material> {
   Material& texture(const Texture* t) { tex = t ? t->shared_from_this() : nullptr; return *this; }
   Material& opacity(int64_t a) { opacity_ = chan(a); return *this; }
   Material& cutout(double t) { cutoff = (float)t; return *this; }
+  // Keep the share of the surface's pixels its vertex colours' alpha says, by
+  // the dither: it stays opaque.
+  Material& alpha_to_coverage(bool on) { alpha_cover_ = on; return *this; }
   // Dither the surface away with the distance from the eye: none of it at
   // `gone`, all of it at `whole`.
   Material& distance_fade(double gone, double whole) {
@@ -3228,7 +3243,8 @@ class View {
     if (t) uv = t->upright(uv);
     bool lit = !(m && m->unlit_);
     Vector3 edge = m ? m->edge_ : Vector3{0, 0, 0};
-    bool drops = cutoff > 0.0f || fade.x != fade.y || edge.x != edge.y;
+    float alpha_cover = m && m->alpha_cover_ ? 1.0f : 0.0f;
+    bool drops = cutoff > 0.0f || fade.x != fade.y || edge.x != edge.y || alpha_cover > 0.0f;
     SurfaceShader& s = surf_[(lit ? kSurfLit : 0u) | (drops ? kSurfDiscard : 0u)];
     s.mat.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
     s.mat.maps[MATERIAL_MAP_DIFFUSE].texture = t ? t->tex : white_;
@@ -3269,6 +3285,7 @@ class View {
     s.detail_uv.set(s.sh, &duv.x);
     if (drops) {
       s.cutoff.set(s.sh, &cutoff);
+      s.alpha_cover.set(s.sh, &alpha_cover);
       s.fade.set(s.sh, &fade.x);
     }
     // every program reads these (the alpha's meaning, the rim), so every draw
@@ -3938,6 +3955,7 @@ const bool registered = [] {
       .borrowed_method<&gfx::Material::texture>("texture", {"tex"})
       .borrowed_method<&gfx::Material::opacity>("opacity", {"a"})
       .borrowed_method<&gfx::Material::cutout>("cutout", {"threshold"})
+      .borrowed_method<&gfx::Material::alpha_to_coverage>("alpha_to_coverage", {{"on", true}})
       .borrowed_method<&gfx::Material::distance_fade>("distance_fade", {"gone", "whole"})
       .borrowed_method<&gfx::Material::edge_fade>("edge_fade", {"gone", "whole", {"alpha", false}})
       .borrowed_method<&gfx::Material::rim>("rim", {"dx", "dy", "dz", "r", "g", "b", {"k", 1.0}})

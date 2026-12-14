@@ -397,7 +397,7 @@ let blue = view.add_material().rgb(0, 0, 255).unlit().opacity(128)
 let green = view.add_material().rgb(0, 255, 0).unlit().opacity(128)
 # every other knob, on a plate off to the side, so each binding runs
 let odd = view.add_material().rgb(255, 255, 0).blend("add").depth_write(false).depth_test(true).double_sided()
-odd.cutout(0.5).emissive(255, 128, 0, 0.5).fog(false).casts_shadow(false).uv(2.0, 2.0, 0.25, 0.0).blend("nosuch")
+odd.cutout(0.5).alpha_to_coverage().emissive(255, 128, 0, 0.5).fog(false).casts_shadow(false).uv(2.0, 2.0, 0.25, 0.0).blend("nosuch")
   .detail(view.texture(Scene.Image.new(4, 4).fill(128, 128, 128)), 4.0, 4.0, strength: 0.3, masked: true)
 let back = view.add_box(6.0, 6.0, 0.2).material(red)
 let plate_b = view.add_box(2.0, 2.0, 0.2).move(0.0, 0.0, 2.0).material(blue)
@@ -2005,6 +2005,76 @@ println("equal distances turn it off: {px.all(|(x, y)| rgb(x, y) == [255, 0, 0] 
 view.drop()
 EOS
 
+# alpha_to_coverage: a mesh of white quads seen from 100 above, their vertex
+# alpha the share of their pixels kept. At 1x every pixel is wholly kept or
+# not; at 4x an output pixel averages all sixteen thresholds, so its grey is
+# the alpha. On the left one quad; on the right one over another 10 below,
+# both at half: their triangles keep pixels apart, so the two cover more than
+# one, as two blended ones would (three quarters on average), and less than
+# all. The surface stays opaque: it writes depth, and with the setting off the
+# alpha is not read.
+cat > scene_cover.cul <<'EOS'
+let view = Scene.View.new(80, 40, "scene cover")
+view.background(0, 0, 0)
+view.post_process(false)
+view.supersample(1)
+let mat = view.add_material().rgb(255, 255, 255).unlit().fog(false).alpha_to_coverage()
+# a quad from x0 to x1 across, at height y, facing up
+fn quad(x0, x1, y) {
+  [x0, y, -200.0, x0, y, 200.0, x1, y, 200.0, x1, y, -200.0]
+}
+let pos = quad(-200.0, 0.0, 0.0) + quad(0.0, 200.0, 0.0) + quad(0.0, 200.0, -10.0)
+let idx = iota(3).flat_map(|q| [0, 1, 2, 0, 2, 3].map(|i| 4 * q + i))
+fn colours(a) {
+  String.pack("u8", iota(12).flat_map(|_| [255, 255, 255, a]))
+}
+let mesh = view.add_mesh().material(mat)
+mesh.load(String.pack("f32", pos), String.pack("u16", idx), colours: colours(128))
+let plain = view.render_target(32, 32)
+let fine = view.render_target(32, 32, supersample: 4)
+Canvas.init(80, 40)
+fn shoot() {
+  for t in [plain, fine] { view.render_to(t, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 90.0) }
+  view.begin_2d()
+  view.sprite(plain, 0.0, 0.0, 32.0, 32.0)
+  view.sprite(fine, 40.0, 0.0, 32.0, 32.0)
+  view.screenshot("cover.png")
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read("cover.png")).draw(0, 0)
+}
+let red = |x, y| Canvas.get_pixel(x, y) & 255
+# the mean of a target's half (`at` 0 the 1x one, 40 the 4x), 0 to 1,
+# a pixel in from its edges
+fn mean(at, left) {
+  let xs = left ? 1..15 : 17..31
+  mut (n, sum) = (0, 0)
+  for y in 1..31 {
+    for x in xs {
+      n += 1
+      sum += red(at + x, y)
+    }
+  }
+  sum / (255.0 * n)
+}
+shoot()
+let whole = iota(32).all(|y| iota(32).all(|x| [0, 255].contains(red(x, y))))
+println("1x: each pixel wholly kept or not, some of each: {whole && mean(0, true) > 0.3 && mean(0, true) < 0.7}")
+let (one, two) = (mean(40, true), mean(40, false))
+println("4x: half the alpha is half grey: {Math.abs(one - 0.5) < 0.07}")
+println("4x: one over another covers more than one, less than all: {two > 0.62 && two < 0.9}")
+let levels = [255, 192, 64, 0].map(|a| {
+  mesh.load_colours(colours(a))
+  shoot()
+  Math.abs(mean(40, true) - a / 255.0) < 0.07
+})
+println("4x: the grey is the alpha, all to none: {levels.all(|ok| ok)}")
+mat.alpha_to_coverage(false)
+shoot()
+println("off, the alpha is not read: {mean(0, true) == 1.0 && mean(40, true) == 1.0}")
+view.drop()
+EOS
+
 # The surface shader is four programs (lit or not, able to drop a fragment or
 # not), and a material is drawn by the one that holds only what it asks for.
 # A cutout or a distance_fade that drops none of a surface's pixels takes it
@@ -2844,6 +2914,12 @@ run_pair fade "1x: each pixel wholly one of the pair, both in the band: true" \
   "4x: the far one's share is the distance's place in the band: true" \
   "equal distances turn it off: true"
 echo "OK: distance_fade dithers a pair of coplanar levels across a band, each pixel once"
+run_pair cover "1x: each pixel wholly kept or not, some of each: true" \
+  "4x: half the alpha is half grey: true" \
+  "4x: one over another covers more than one, less than all: true" \
+  "4x: the grey is the alpha, all to none: true" \
+  "off, the alpha is not read: true"
+echo "OK: alpha_to_coverage keeps the share of a surface's pixels its vertex alpha says"
 run_pair programs "the ball is drawn: true" \
   "lit: a cutout and a fade that drop nothing leave the picture: true" \
   "unlit: a cutout and a fade that drop nothing leave the picture: true" \

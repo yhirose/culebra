@@ -6712,6 +6712,7 @@ setters, so one reads as a single expression:
 | `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false) -> Material` | mix in the colour of the sky (`view.sky`'s gradient, no sun) in the direction the surface mirrors, by how glancing it is seen: Schlick's Fresnel, `f0` head on (water's 0.02 by default), all of it at grazing, times `strength`; `masked` makes the texture's alpha where (below); `strength` 0 turns it off |
 | `mat.opacity(a) -> Material` | 0–255; below 255 the surface is transparent |
 | `mat.cutout(threshold) -> Material` | discard where coverage (opacity × texture alpha) is below it (a leaf card); 0 turns it off |
+| `mat.alpha_to_coverage(on = true) -> Material` | keep the share of the surface's pixels its vertex colours' alpha says, by the dither of `distance_fade`, each triangle reading it shifted by its own amount: the surface stays opaque (below); `false` turns it off; the shadow passes ignore it |
 | `mat.distance_fade(gone, whole) -> Material` | dither the surface away with its distance from the eye: none of its pixels at `gone`, all of them at `whole`, a 4×4 ordered dither between; `gone` beyond `whole` fades it out going away (below); equal turns it off (default `0, 0`; the shadow passes ignore it); a lines node's segments fade the same way |
 | `mat.edge_fade(gone, whole, alpha = false) -> Material` | dither the surface away by how squarely it faces the eye, its facing `\|n · v\|` (1 head on, 0 edge-on, from the mesh's normals): none of its pixels at facing `gone`, all of them at `whole`, the same dither as `distance_fade`; `alpha` takes the facing from the texture's alpha instead, and any alpha above 0 then covers its texel whole (below); `0 <= gone <= whole <= 1`; equal turns the fade off (default `0, 0`), though `alpha: true` still makes the alpha the facing; the shadow passes and a lines node ignore it |
 | `mat.rim(dx, dy, dz, r, g, b, k = 1.0) -> Material` | the colour added to a share of the pixels, `k × (1 − facing)² × toward⁴` of them, by the same dither: the more as the surface is seen edge-on and the eye looks toward the light, which goes the way `(dx, dy, dz)` (from the light into the scene, as `view.sun` takes it); the facing is `edge_fade`'s; lit or unlit; `k` 0 turns it off, and a material never given one has none; a lines node ignores it |
@@ -6803,6 +6804,19 @@ keeps the two shares' sum less 1 (none below it): its edges go first. `rim` ligh
 same edge when the eye looks toward the light behind it, by the same dither,
 so the added colour comes in whole dots, not a smooth glow.
 
+`alpha_to_coverage` draws a surface fainter while it stays opaque: a vertex
+of alpha `a` keeps `a / 255` of the pixels about it, so a thin thing drawn
+wider than it is to keep it from breaking up (a cable afar, drawn three
+times as wide at alpha 85) covers no more of the picture than it does, and
+a supersample of 4 averages that into each output pixel's colour. It writes
+depth and sorts as any opaque surface, so it hides what is behind it where
+it keeps a pixel and needs no order among the transparent ones. Each
+triangle shifts the dither's thresholds by an amount of its own, so where
+two overlap they keep pixels apart as two blended surfaces would cover
+(two halves three quarters, on average), not the same pixels twice. The
+vertex alpha is read by nothing else (a mesh's colours multiply the
+material's, their alpha unused), so a surface without this setting ignores it.
+
 ```culebra
 # doctest: skip
 let sun = (0.3, -0.5, 0.8)                                    # the light's way
@@ -6815,7 +6829,7 @@ let card = view.add_material().unlit().cutout(0.5).edge_fade(0.1, 0.4, alpha: tr
 A surface is drawn by a shader that holds only what its material asks for.
 The shader of an `unlit()` material has no lighting, shadow or reflection in
 it, so a scene of baked colours computes none. Only a material with a `cutout`,
-a `distance_fade` or an `edge_fade` is drawn by a shader that can discard a pixel, and a GPU
+a `distance_fade`, an `edge_fade` or `alpha_to_coverage` is drawn by a shader that can discard a pixel, and a GPU
 shades every pixel such a shader covers, hidden or not; the other surfaces'
 hidden pixels it rejects before shading them. So give those setters to the
 surfaces that need them (the meshes a crossfade's band reaches, not every
