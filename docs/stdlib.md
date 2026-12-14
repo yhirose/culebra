@@ -7034,6 +7034,7 @@ points, angles are degrees, and every call takes the shared `alpha()`.
 | `view.alpha(a)` | opacity (0–255) for the 2D draws that follow |
 | `view.text(s, x, y, size, r, g, b, font = nil, spacing = 0.0, rot = 0.0)` | draw text in a `Font`, or in the built-in bitmap font when `font` is `nil`; `rot` turns it about `(x, y)` |
 | `view.text_width(s, size, font = nil, spacing = 0.0) -> Float` / `view.text_height(s, size, font = nil, spacing = 0.0) -> Float` | the box `text` would cover, for aligning |
+| `view.text_baseline(size, font = nil, spacing = 0.0) -> Float` / `view.text_em(size, font = nil, spacing = 0.0) -> Float` | how far below `text`'s `y` the baseline falls, and the em square's height, for text drawn at `size` — to put fonts on one baseline and size them by their em |
 | `view.rect(x, y, w, h, r, g, b)` / `view.rect_line(x, y, w, h, thick, r, g, b)` | filled / outlined rectangle |
 | `view.rect_round(x, y, w, h, roundness, r, g, b)` / `view.rect_round_line(x, y, w, h, roundness, thick, r, g, b)` | rounded corners (`roundness` 0–1) |
 | `view.rect_gradient(x, y, w, h, r1,g1,b1, r2,g2,b2, horizontal = false)` | top → bottom (or left → right) gradient |
@@ -7103,6 +7104,19 @@ a square of `size`: past that — about 750 for printable ASCII, about 160 for
 300 is too large`) before anything is rasterized; list fewer characters or
 use a smaller size. `font.size() -> Float` and `font.glyphs() -> Long` read back
 what was made. Like a texture, a font belongs to the view that made it.
+
+`size` is the font's height from its ascender to its descender (raylib's and
+stb_truetype's measure), not its em, so two fonts at one `size` can show
+letters of different sizes. `view.text_baseline(size, font)` gives how far
+below the `y` of `text` the baseline falls, and `view.text_em(size, font)` the
+em square's height, both for text drawn at `size`. With `font` nil they are
+the built-in font's, whose em is its whole cell; like `text`, it draws a size
+under 10 at 10 unless `spacing` is set, which is what `spacing` is for here.
+A pixel font stays crisp when its em is its height in dots times a whole
+number of pixels:
+load it once, then again at `size * em / view.text_em(size, font)`, `em`
+being that height in pixels. Text in two fonts on one line shares a baseline
+when each is drawn `text_baseline` above it.
 
 ### Input
 

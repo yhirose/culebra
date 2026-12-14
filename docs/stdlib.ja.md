@@ -6749,6 +6749,7 @@ let road = view.add_material().texture(view.texture(asphalt)).pbr(0.0, 0.9)
 | `view.alpha(a)` | 以降の2D描画の不透明度（0–255） |
 | `view.text(s, x, y, size, r, g, b, font = nil, spacing = 0.0, rot = 0.0)` | `Font`で、`font`が`nil`なら組み込みビットマップフォントでテキスト描画。`rot`は`(x, y)`まわりの回転 |
 | `view.text_width(s, size, font = nil, spacing = 0.0) -> Float` / `view.text_height(s, size, font = nil, spacing = 0.0) -> Float` | `text`が占める矩形（右寄せ・中央寄せ用） |
+| `view.text_baseline(size, font = nil, spacing = 0.0) -> Float` / `view.text_em(size, font = nil, spacing = 0.0) -> Float` | `size`で描いた文字の、`text`の`y`からベースラインまでの距離と、emの高さ（フォントをベースラインでそろえ、emで大きさを決める用） |
 | `view.rect(x, y, w, h, r, g, b)` / `view.rect_line(x, y, w, h, thick, r, g, b)` | 塗り / 枠線の矩形 |
 | `view.rect_round(x, y, w, h, roundness, r, g, b)` / `view.rect_round_line(x, y, w, h, roundness, thick, r, g, b)` | 丸角（`roundness`は0–1） |
 | `view.rect_gradient(x, y, w, h, r1,g1,b1, r2,g2,b2, horizontal = false)` | 上 → 下（または左 → 右）のグラデーション |
@@ -6815,6 +6816,17 @@ ASCII）。数字と数語のHUDはそれだけ列挙して小さなアトラス
 大きさを下げてください。`font.size() -> Float`と
 `font.glyphs() -> Long`で作った内容を読み戻せます。テクスチャと同じく、フォントは
 作ったviewのものです。
+
+`size`はフォントのアセンダーからディセンダーまでの高さ（raylibとstb_truetypeの
+測り方）で、emではありません。そのため、同じ`size`の2つのフォントで文字の大きさが
+違うことがあります。`view.text_baseline(size, font)`は`text`の`y`からベースライン
+までの距離を、`view.text_em(size, font)`はemの高さを、どちらも`size`で描いたときの
+値で返します。`font`がnilなら組み込みフォントの値で、そのemはセルの高さです。
+`text`と同じく、`spacing`が0なら10より小さい`size`は10で描きます。`spacing`は
+このためにあります。ピクセルフォントは、emがドット数の整数倍のピクセルになると
+にじみません。一度読み込み、そのemのピクセルの高さを`em`として
+`size * em / view.text_em(size, font)`で読み直します。2つのフォントの文字を1行に
+並べるときは、それぞれを`text_baseline`だけ上に描けば、ベースラインがそろいます。
 
 ### 入力
 

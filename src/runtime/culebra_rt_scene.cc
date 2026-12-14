@@ -29,6 +29,7 @@
 #endif
 
 #include <base/io_record.h>  // --record-io: view.font(path)
+#include <base/read_rest.h>
 #include <interop/value_args.h>
 #include <interop/wrap.h>
 #include <stdlib/pixel_size.h>
@@ -41,6 +42,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -1493,7 +1495,7 @@ class Font {
     }
     // The atlas texture went with the context, but the glyph images and the
     // rectangles are plain heap — the same split unload_mesh() makes. Both
-    // calls take a null (adopt_font leaves ::Font{} behind on failure).
+    // calls take a null (font_from leaves ::Font{} behind on failure).
     UnloadFontData(font.glyphs, font.glyphCount);
     MemFree(font.recs);
   }
@@ -1503,6 +1505,41 @@ class Font {
   bool live() const { return epoch == gl_epoch(); }
   double size() const { return font.baseSize; }
   int64_t glyphs() const { return font.glyphCount; }
+  // At baseSize: how far below the top of a line the baseline falls, and the
+  // em square's height (view.text_baseline / view.text_em scale them).
+  double baseline = 0, em = 0;
+};
+
+// The vertical metrics raylib sizes a TTF/OTF by — stb_truetype's: size is
+// hhea's ascender minus its descender, the baseline the ascender scaled and
+// truncated (rtext.c's LoadFontData) — and head's units per em, read from the
+// font's bytes. A table that is not there reads as 0.
+struct FontMetrics {
+  int ascent = 0, descent = 0, units_per_em = 0;
+
+  static FontMetrics of(std::string_view d) {
+    auto u16 = [&](size_t at) -> int {
+      return at + 2 <= d.size() ? ((uint8_t)d[at] << 8) | (uint8_t)d[at + 1] : 0;
+    };
+    auto u32 = [&](size_t at) { return ((uint32_t)u16(at) << 16) | (uint32_t)u16(at + 2); };
+    FontMetrics m;
+    for (int i = 0, n = u16(4); i < n; ++i) {
+      const size_t rec = 12 + 16 * (size_t)i;
+      if (rec + 16 > d.size()) break;
+      const std::string_view tag = d.substr(rec, 4);
+      const size_t at = u32(rec + 8);
+      if (tag == "head") m.units_per_em = u16(at + 18);
+      if (tag == "hhea") m.ascent = (int16_t)u16(at + 4), m.descent = (int16_t)u16(at + 6);
+    }
+    return m;
+  }
+  // Font::baseline and Font::em for a font loaded at `size`.
+  void place(Font& f, int64_t size) const {
+    if (ascent - descent <= 0) return;
+    const float scale = (float)size / (float)(ascent - descent);   // stbtt_ScaleForPixelHeight
+    f.baseline = (int)((float)ascent * scale);
+    f.em = (double)units_per_em * (double)size / (double)(ascent - descent);
+  }
 };
 
 // A CPU image: the baker for the procedural textures a scene is dressed with
@@ -3050,15 +3087,12 @@ class View {
   // ships its font inside itself.
   std::shared_ptr<Font> font(std::string path, int64_t size, std::string chars) {
     culebra::io_record(culebra::IoKind::Read, path);
-    return adopt_font([&](int* cps, int n) {
-      return LoadFontEx(path.c_str(), (int)size, cps, n);
-    }, chars, size, "view.font", "font '" + path + "'");
+    std::string data;   // a file that cannot be read stays empty, which font_from refuses
+    if (std::ifstream in{path, std::ios::binary}) culebra::read_rest(in, data);
+    return font_from(data, size, chars, "view.font", "font '" + path + "'");
   }
   std::shared_ptr<Font> font_bytes(std::string data, int64_t size, std::string chars) {
-    return adopt_font([&](int* cps, int n) {
-      return LoadFontFromMemory(".ttf", reinterpret_cast<const unsigned char*>(data.data()),
-                                (int)data.size(), (int)size, cps, n);
-    }, chars, size, "view.font_bytes", "font from bytes");
+    return font_from(data, size, chars, "view.font_bytes", "font from bytes");
   }
 
   std::shared_ptr<Node> add_node() { return push(std::make_shared<Node>()); }
@@ -3504,6 +3538,18 @@ class View {
   double text_height(std::string s, int64_t size, const Font* font, double spacing) const {
     return measure(s, size, font, spacing).y;
   }
+  // Where the baseline falls below the y `text` is given, and the em square's
+  // height, for text drawn at `size`: what lets fonts of different designs
+  // share a baseline and be sized by their em. The built-in font's em is its
+  // whole cell.
+  double text_baseline(int64_t size, const Font* font, double spacing) const {
+    if (!font_live(font)) return builtin_baseline() * builtin_px(size, font, spacing) / GetFontDefault().baseSize;
+    return font->baseline * (double)size / font->font.baseSize;
+  }
+  double text_em(int64_t size, const Font* font, double spacing) const {
+    if (!font_live(font)) return builtin_px(size, font, spacing);
+    return font->em * (double)size / font->font.baseSize;
+  }
 
   void rect(double x, double y, double w, double h, int64_t r, int64_t g, int64_t b) {
     DrawRectangle((int)x, (int)y, (int)w, (int)h, col(r, g, b, alpha_));
@@ -3681,6 +3727,18 @@ class View {
     const int px = std::max((int)size, 10);
     return {(float)px, (float)(px / 10)};
   }
+  // The size the built-in font is drawn at, and its baseline in its cell at
+  // its base size: the row under its capital H (raylib keeps no ascent for it).
+  static double builtin_px(int64_t size, const Font* font, double spacing) {
+    return is_draw_text(font, spacing) ? draw_text_size(size).size : (double)size;
+  }
+  static double builtin_baseline() {
+    static const double row = [] {
+      const Rectangle ink = GetImageAlphaBorder(GetGlyphInfo(GetFontDefault(), 'H').image, 0.0f);
+      return (double)(ink.y + ink.height);
+    }();
+    return row;
+  }
   static Vector2 measure(const std::string& s, int64_t size, const Font* font, double spacing) {
     if (is_draw_text(font, spacing)) {
       auto [px, gap] = draw_text_size(size);
@@ -3704,28 +3762,35 @@ class View {
     const double side = (double)std::max<int64_t>(size, 0) + 2 * kRaylibGlyphPadding;
     return side * side * kRaylibPackSlack * glyphs <= kFontAtlasSide * kFontAtlasSide;
   }
-  // Load a font through `load(codepoints, count)`: `chars` empty = raylib's
-  // printable-ASCII default. A failed load in raylib is not an error but a
-  // font that is not the one asked for — the built-in one, or an empty
-  // struct — which would silently give a HUD the wrong metrics. So both
-  // shapes of "not ours" are the error here.
-  template <class L>
-  std::shared_ptr<Font> adopt_font(L load, const std::string& chars, int64_t size,
-                                   std::string_view ctx, const std::string& what) {
+  // A TTF/OTF's bytes at `size`, with the metrics view.text_baseline and
+  // view.text_em read: `chars` empty = raylib's printable-ASCII default. A
+  // failed load in raylib is not an error but a font that is not the one
+  // asked for — the built-in one, or an empty struct — which would silently
+  // give a HUD the wrong metrics. So both shapes of "not ours" are the error
+  // here.
+  std::shared_ptr<Font> font_from(std::string_view data, int64_t size, const std::string& chars,
+                                  std::string_view ctx, const std::string& what) {
     const int glyphs = chars.empty() ? kRaylibAsciiGlyphs : GetCodepointCount(chars.c_str());
     if (!atlas_fits(size, glyphs))
       culebra::throw_too_large(
           culebra::format("{}: {} glyphs at size {}", ctx, glyphs, size), 0, 0);
+    // stb_truetype reads a header's worth of bytes with no bounds check of its
+    // own (as Canvas's font loader, font_ttf.h's kTtfMinBytes); raylib only
+    // checks the pointer, so a shorter buffer — an unreadable file's — would
+    // be read past.
+    if (data.size() < 12) throw std::runtime_error("Scene: cannot load " + what);
     int n = 0;
     int* cps = chars.empty() ? nullptr : LoadCodepoints(chars.c_str(), &n);
     auto f = std::make_shared<Font>();
-    f->font = load(cps, n);
+    f->font = LoadFontFromMemory(".ttf", reinterpret_cast<const unsigned char*>(data.data()),
+                                 (int)data.size(), (int)size, cps, n);
     if (cps) UnloadCodepoints(cps);
     if (f->font.texture.id == 0 || f->font.glyphCount == 0 ||
         f->font.texture.id == GetFontDefault().texture.id) {
       f->font = ::Font{};   // not ours to unload
       throw std::runtime_error("Scene: cannot load " + what);
     }
+    FontMetrics::of(data).place(*f, size);
     return f;
   }
   // Supersampled targets: the scene + post render at ss_x the window, then
@@ -4132,6 +4197,8 @@ const bool registered = [] {
                                          {"spacing", 0.0}, {"rot", 0.0}})
       .method<&gfx::View::text_width>("text_width", {"s", "size", {"font", nullptr}, {"spacing", 0.0}})
       .method<&gfx::View::text_height>("text_height", {"s", "size", {"font", nullptr}, {"spacing", 0.0}})
+      .method<&gfx::View::text_baseline>("text_baseline", {"size", {"font", nullptr}, {"spacing", 0.0}})
+      .method<&gfx::View::text_em>("text_em", {"size", {"font", nullptr}, {"spacing", 0.0}})
       .method<&gfx::View::rect>("rect", {"x", "y", "w", "h", "r", "g", "b"})
       .method<&gfx::View::rect_line>("rect_line", {"x", "y", "w", "h", "thick", "r", "g", "b"})
       .method<&gfx::View::rect_round>("rect_round", {"x", "y", "w", "h", "roundness", "r", "g", "b"})

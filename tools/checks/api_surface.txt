@@ -765,6 +765,8 @@ view.alpha(a)
 view.text(s, x, y, size, r, g, b, font = nil, spacing = 0.0, rot = 0.0)
 view.text_width(s, size, font = nil, spacing = 0.0) -> Float
 view.text_height(s, size, font = nil, spacing = 0.0) -> Float
+view.text_baseline(size, font = nil, spacing = 0.0) -> Float
+view.text_em(size, font = nil, spacing = 0.0) -> Float
 view.rect(x, y, w, h, r, g, b)
 view.rect_line(x, y, w, h, thick, r, g, b)
 view.rect_round(x, y, w, h, roundness, r, g, b)

@@ -121,6 +121,17 @@ let ttf = Sys.argv[0]
 let digits = view.font(ttf, 24, "0123456789:.")
 let same = view.font_bytes(FS.read(ttf), 24, "0123456789:.")
 println("font {digits.size()} glyphs {digits.glyphs()} bytes-form {same.size()} {same.glyphs()}")
+# where the baseline falls and how tall the em is: at the size loaded, drawn at
+# twice it, and the built-in font's (drawn at no less than 10); a flat-footed
+# 1 ends its ink on the baseline
+let one = Scene.Image.new(32, 32).fill(0, 0, 0).text("1", 0, 0, 24, 255, 255, 255, 255, same)
+mut one_end = 0
+for y in 0..32 {
+  for x in 0..32 {
+    one_end = y + 1 if ((one.get(x, y) >> 24) & 255) > 128
+  }
+}
+println("font metrics: baseline {view.text_baseline(24, same)} em {view.text_em(24, same):.3f} ink {one_end} | at 48 {view.text_baseline(48, digits)} {view.text_em(48, digits):.3f} | built-in 20 {view.text_baseline(20)} {view.text_em(20)} | built-in 5 {view.text_baseline(5)} {view.text_em(5)}")
 # an atlas past what raylib counts in int is refused before a glyph is drawn
 let big_font = size_err(fn () {
   view.font(ttf, 100000, "0123456789:.")
@@ -220,7 +231,13 @@ let nofont = try {
 } catch e {
   e.kind
 }
-println("missing font: {nofont}")
+let nobytes = try {
+  view.font_bytes("", 12)
+  "accepted"
+} catch e {
+  e.kind
+}
+println("missing font: {nofont} | no bytes: {nobytes}")
 
 # --- culling that changes nothing visible ---
 # Before the fullscreen toggle below: leaving fullscreen is asynchronous under
@@ -3013,6 +3030,7 @@ expect "fullscreen-was true"
 expect "mouse true dx true wheel 0.0 false false false"
 expect "resized frame drew: true"
 expect "font 24.0 glyphs 12 bytes-form 24.0 12"
+expect "font metrics: baseline 19.0 em 19.835 ink 19 | at 48 38.0 39.671 | built-in 20 16.0 20.0 | built-in 5 8.0 10.0"
 expect "font sizes: ValueError: view.font: 12 glyphs at size 100000 is too large | ValueError: view.font_bytes: 95 glyphs at size 1024 is too large"
 expect "text_width grows true default true height true"
 expect "image text too large: ValueError true true"
@@ -3023,7 +3041,7 @@ expect "find/child_at errors: RuntimeError RuntimeError"
 expect "removed 0 false"
 expect "root removed false"
 expect "culling invisible: true"
-expect "missing font: RuntimeError"
+expect "missing font: RuntimeError | no bytes: RuntimeError"
 expect "2d frame drew: true"
 expect "fills drawn: [true, true, true, true, true, true]"
 expect "clip cut: true"
