@@ -101,11 +101,32 @@ fingerprint() {  # $1 = dep file, $2 = output .js, $3… = the emcc command line
   } | shasum -a 256 | cut -d' ' -f1
 }
 
+# CORE-MATH (include/stdlib/core_math.h): C, one object per file, with FMA
+# contraction off as CMakeLists.txt compiles it, linked into both engines. The
+# directory is the list. Built at most once a run, and only when an engine is
+# rebuilt; their inputs join that engine's dep file, so editing one rebuilds.
+CORE_MATH_SRCS=(vendor/core-math/src/binary64/*/*.c)
+CORE_MATH_OBJS=()
+for src in "${CORE_MATH_SRCS[@]}"; do
+  CORE_MATH_OBJS+=("$CACHE/core-math/$(basename "${src%.c}").o")
+done
+core_math_built=
+build_core_math() {
+  [ -n "$core_math_built" ] && return
+  mkdir -p "$CACHE/core-math"
+  for i in "${!CORE_MATH_SRCS[@]}"; do
+    emcc -O2 -ffp-contract=off -w -c "${CORE_MATH_SRCS[$i]}" \
+      -o "${CORE_MATH_OBJS[$i]}" -MD -MF "${CORE_MATH_OBJS[$i]}.d"
+  done
+  core_math_built=1
+}
+
 compile() {  # $1 = label, $2 = output .js, $3… = flags on top of COMMON
   local label=$1 out=$2; shift 2
   local base; base="$CACHE/$(basename "${out%.js}")"
   local dep="$base.d" stamp="$base.stamp" want
-  local cmd=("${COMMON[@]}" "$@" playground/wasm_main.cc -o "$out")
+  local cmd=("${COMMON[@]}" "$@" playground/wasm_main.cc "${CORE_MATH_OBJS[@]}"
+             -o "$out")
   # A vanished input makes fingerprint fail, which reads as "rebuild".
   if [ -s "$dep" ] && [ -f "$stamp" ] && [ -f "${out%.js}.wasm" ] &&
      want=$(fingerprint "$dep" "$out" "${cmd[@]}") && [ "$want" = "$(cat "$stamp")" ]; then
@@ -116,7 +137,9 @@ compile() {  # $1 = label, $2 = output .js, $3… = flags on top of COMMON
   # em++, not emcc: this is one C++ TU compiled and linked in a single step,
   # and emcc links as C — 6.0.8 leaves operator new and the libc++ internals
   # undefined, where older toolchains inferred C++ from the input's extension.
+  build_core_math
   em++ "${cmd[@]}" -MD -MF "$dep"
+  cat "${CORE_MATH_OBJS[@]/%/.d}" >>"$dep"
   fingerprint "$dep" "$out" "${cmd[@]}" >"$stamp" || rm -f "$stamp"
 }
 

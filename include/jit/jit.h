@@ -8,6 +8,7 @@
 #include <rt/rt.h>
 
 #include <frontend/module_loader.h>  // LoadedModule — the embedding entries' argument
+#include <stdlib/core_math.h>  // the C functions Math lowers to
 #include <stdlib/preamble.h>  // baked_preambles — symbols every JITDylib defines
 #include <vm/script_teardown.h>  // ScriptTeardownGuard, at the end of exec()
 #include <base/exit_hooks.h>  // arm_exit_hook (Reoptimizer)
@@ -1126,6 +1127,7 @@ struct JIT {
             jit->getDataLayout().getGlobalPrefix()));
     jd.addGenerator(std::move(gen));
     define_baked_preambles(*jit, jd);
+    define_core_math(*jit, jd);
     cantFail(jd.define(orc::absoluteSymbols(
         {{jit->mangleAndIntern(kReoptRequest),
           orc::ExecutorSymbolDef(
@@ -1154,6 +1156,20 @@ struct JIT {
               orc::ExecutorAddr::fromPtr(bp.init),
               JITSymbolFlags::Exported | JITSymbolFlags::Callable);
     if (!syms.empty()) cantFail(jd.define(orc::absoluteSymbols(std::move(syms))));
+  }
+
+  // The CORE-MATH functions Math lowers to (stdlib/core_math.h): C names
+  // outside the `culebra_*` export list, so defined from their addresses in
+  // this image, as the baked preambles are.
+  static void define_core_math(llvm::orc::LLJIT& jit,
+                               llvm::orc::JITDylib& jd) {
+    using namespace llvm;
+    orc::SymbolMap syms;
+    for (const auto& s : core_math::kSymbols)
+      syms[jit.mangleAndIntern(s.name)] = orc::ExecutorSymbolDef(
+          orc::ExecutorAddr::fromPtr(s.addr),
+          JITSymbolFlags::Exported | JITSymbolFlags::Callable);
+    cantFail(jd.define(orc::absoluteSymbols(std::move(syms))));
   }
 
 #ifdef _WIN32
@@ -4140,11 +4156,10 @@ struct JIT {
 
   // Op::NsCall — the namespace functions vm.h compiles a direct `Math.f(x)`
   // to (nsfn_specs). Where the answer is a double function of numeric
-  // operands (the unary Float family, abs, atan2), a numeric tag takes the
-  // libm call inline — through the LLVM intrinsic that stands for it where
-  // one exists, which lowers to the very call the helper makes — so a known
-  // tag lets SCCP fold the dispatch away. Everything else, and every other
-  // function, is the runtime's one dispatch over the same helpers
+  // operands (the unary Float family, abs, atan2), a numeric tag makes the
+  // helper's own call inline (a CORE-MATH function, or sqrt's intrinsic) —
+  // so a known tag lets SCCP fold the dispatch away. Everything else, and
+  // every other function, is the runtime's one dispatch over the same helpers
   // (culebra_runtime_ns_call), which also owns every error. `slab` is the
   // entry-block scratch that arm hands the arguments over in.
   llvm::Value* emit_ns_call(NsFn id, const std::vector<llvm::Value*>& args,
@@ -4173,12 +4188,21 @@ struct JIT {
     auto as_double = [&](size_t k) {
       return num_as_double(is_long(k), data[k], "ns");
     };
-    auto libm = [&](const char* name, llvm::ArrayRef<llvm::Value*> xs) {
+    // A CORE-MATH function (stdlib/core_math.h), named so that LLVM knows
+    // nothing of it: no libm name, no intrinsic, so nothing folds it with the
+    // build machine's libm. It touches no memory and cannot throw, which
+    // leaves the optimizer free to share or hoist a call as it could libm's.
+    auto call_core_math = [&](const char* name,
+                              llvm::ArrayRef<llvm::Value*> xs) {
       std::vector<llvm::Type*> tys(xs.size(), doubleTy);
-      return builder_.CreateCall(
-          module_->getOrInsertFunction(
-              name, llvm::FunctionType::get(doubleTy, tys, false)),
-          xs, name);
+      auto callee = module_->getOrInsertFunction(
+          name, llvm::FunctionType::get(doubleTy, tys, false));
+      if (auto* f = llvm::dyn_cast<llvm::Function>(callee.getCallee())) {
+        f->setDoesNotThrow();
+        f->setDoesNotAccessMemory();
+        f->setWillReturn();
+      }
+      return builder_.CreateCall(callee, xs, name);
     };
     // Every arm ends by handing its result to the merge.
     auto done = [&](llvm::Value* r) {
@@ -4202,25 +4226,19 @@ struct JIT {
         auto d = as_double(0);
         llvm::Value* r = nullptr;
         switch (id) {
-          case NsFn::MathLog:
-            r = builder_.CreateUnaryIntrinsic(llvm::Intrinsic::log, d);
-            break;
-          case NsFn::MathExp:
-            r = builder_.CreateUnaryIntrinsic(llvm::Intrinsic::exp, d);
-            break;
           case NsFn::MathSqrt:
+            // IEEE sqrt is correctly rounded already, so the intrinsic (one
+            // instruction) gives the bits CORE-MATH would.
             r = builder_.CreateUnaryIntrinsic(llvm::Intrinsic::sqrt, d);
             break;
-          case NsFn::MathSin:
-            r = builder_.CreateUnaryIntrinsic(llvm::Intrinsic::sin, d);
-            break;
-          case NsFn::MathCos:
-            r = builder_.CreateUnaryIntrinsic(llvm::Intrinsic::cos, d);
-            break;
-          case NsFn::MathTan: r = libm("tan", {d}); break;
-          case NsFn::MathAsin: r = libm("asin", {d}); break;
-          case NsFn::MathAcos: r = libm("acos", {d}); break;
-          case NsFn::MathAtan: r = libm("atan", {d}); break;
+          case NsFn::MathLog: r = call_core_math("cr_log", {d}); break;
+          case NsFn::MathExp: r = call_core_math("cr_exp", {d}); break;
+          case NsFn::MathSin: r = call_core_math("cr_sin", {d}); break;
+          case NsFn::MathCos: r = call_core_math("cr_cos", {d}); break;
+          case NsFn::MathTan: r = call_core_math("cr_tan", {d}); break;
+          case NsFn::MathAsin: r = call_core_math("cr_asin", {d}); break;
+          case NsFn::MathAcos: r = call_core_math("cr_acos", {d}); break;
+          case NsFn::MathAtan: r = call_core_math("cr_atan", {d}); break;
           default: assert(false && "not a unary Float function"); break;
         }
         done(make_float(r));
@@ -4231,7 +4249,8 @@ struct JIT {
         builder_.CreateCondBr(builder_.CreateAnd(is_num(0), is_num(1)), numBB,
                               slowBB);
         builder_.SetInsertPoint(numBB);
-        done(make_float(libm("atan2", {as_double(0), as_double(1)})));
+        done(make_float(
+            call_core_math("cr_atan2", {as_double(0), as_double(1)})));
         break;
       }
       case NsFn::MathAbs: {

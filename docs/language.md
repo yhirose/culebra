@@ -737,8 +737,9 @@ Division or modulo by zero raises `divide by 0 error at L:C` for both
   on overflow). `2 ** 10 == 1024`.
 * `Long ** negative Long → Float`. `2 ** -1 == 0.5`. `0 ** -1`
   raises `divide by 0 error`.
-* Either operand `Float` → `Float` (via `std::pow`). `2.0 ** 0.5 ≈
-  1.4142`.
+* Either operand `Float` → `Float`, correctly rounded and the same
+  bits on every machine ([stdlib §1](stdlib.md#math-correctly-rounded)).
+  `2.0 ** 0.5 ≈ 1.4142`.
 * `**` is right-associative and binds tighter than unary minus. Its
   RHS accepts a unary prefix, so both `2 ** 3 ** 4 == 2 ** 81` and
   `2 ** -1 == 0.5` parse.

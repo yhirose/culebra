@@ -1,6 +1,6 @@
 // Math trigonometry: sin / cos / tan / asin / acos / atan / atan2.
-// Self-hosted via std::*; interp and JIT/AOT share the same runtime so the
-// results match. All return Float (radians); Long input coerces to Float.
+// Computed with CORE-MATH (include/stdlib/core_math.h) on every engine, so the
+// results match to the bit. All return Float (radians); Long input coerces to Float.
 
 let tol = 0.000000001
 let pi = Math.pi

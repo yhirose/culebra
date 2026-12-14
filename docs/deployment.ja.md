@@ -356,7 +356,9 @@ file ./my-program-linux
 
 ## 2. C++ ホストへの Culebra 埋め込み
 
-Culebraはheader-onlyです。ヘッダをincludeし、JITを使う場合は
+ホストはチェックアウトからculebraを自分の中にビルドします。ヘッダに加えて、
+いくつかのCファイル（`Math`が計算に使う正しく丸める関数。
+[下](#ホストプログラムのビルド)）を一緒にコンパイルします。JITを使う場合は
 LLVMをリンクすれば、C++ からbytecode VMやJITを駆動できます。
 
 ### 最小例
@@ -441,23 +443,35 @@ stdlibモジュールと組み込みtraitに届きます。
 culebraのチェックアウトに対して直接コンパイルします。ヘッダがvendor配下の
 ライブラリを参照するのでそれらのディレクトリもinclude pathに入り、stdlibは
 スクリプトが使うかどうかに関わらずzlibと（macOSでは）3つのシステム
-フレームワークに届きます。`culebra embed-flags`は、スクリプトを実行する
-そのバイナリ自身から、この一式を出力します:
+フレームワークに届き、いくつかのCファイルをホストに組み込みます。
+`culebra embed-flags`は、スクリプトを実行するそのバイナリ自身から、
+この一式を出力します:
 
 ```sh
-c++ $(culebra embed-flags --cflags) host.cpp \
+cc -O2 -ffp-contract=off -w -c $(culebra embed-flags --sources)
+c++ $(culebra embed-flags --cflags) host.cpp *.o \
     $(culebra embed-flags --libs) -o host
 ```
 
+`--sources`は、ホストがコンパイルするculebra側の`.c` / `.cc`を出力します。
+CORE-MATHのファイル（`vendor/core-math`、MIT）はいつも含まれます。
+`Math`と`Float`の`**`がどのエンジンでも計算に使う、正しく丸める`log`・
+`exp`・三角関数で（[stdlib §1](stdlib.ja.md#math-correctly-rounded)）、
+ホストの結果はCLIとビット単位で一致します。これらはCで、FMAの縮約を
+切って（`-ffp-contract=off`）コンパイルします。CORE-MATHがそう求めて
+いるためです（GCCの既定は、式によって縮約したりしなかったりします）。
+これらを入れ忘れたホストはリンクで止まり、`cr_sin`などが未定義と
+報告されます。プラットフォームの数学ライブラリに黙って切り替わることは
+ありません。
+
 機能はフラグで足します（`--http`・`--tls`・`--sqlite`・`--codegen`・
-`--jit`）。`--sources`は、その構成でホストがコンパイルすべきculebra側の
-`.c` / `.cc`を出力します:
+`--jit`）。`--sources`は、その構成が求めるファイルを加えて出力します:
 
 ```sh
 flags="--http --tls --sqlite"
-cc -O2 -w -c $(culebra embed-flags --sources $flags) -o culebra_sqlite3.o
+cc -O2 -ffp-contract=off -w -c $(culebra embed-flags --sources $flags)
 c++ $(culebra embed-flags --cflags $flags) $(pkg-config --cflags openssl) \
-    host.cpp culebra_sqlite3.o \
+    host.cpp *.o \
     $(culebra embed-flags --libs $flags) $(pkg-config --libs openssl) -o host
 ```
 
@@ -481,6 +495,7 @@ OpenSSLとLLVMはホスト側のものです。prefixはculebraが決める話�
 ホストのものです。VMレーンにLLVMは要りません:
 
 ```sh
+cc -O2 -ffp-contract=off -w -c culebra/vendor/core-math/src/binary64/*/*.c
 c++ -std=c++23 \
     -I culebra/include \
     -I culebra/vendor/cpp-peglib \
@@ -491,7 +506,7 @@ c++ -std=c++23 \
     -I culebra/vendor/cpp-fstlib \
     -I culebra/vendor/cpp-searchlib/include \
     -isystem culebra/vendor/cpp-searchlib/third_party \
-    host.cpp -lz -o host
+    host.cpp *.o -lz -o host
 ```
 
 どれも省けません。`vendor/stb`が無いと`font_ttf.h`で、
@@ -502,7 +517,8 @@ c++ -std=c++23 \
 これは、stdlibがどれも無条件に参照するためです。`-lz`はAOTのリンクが
 必要とするzlibと同じもので（[§1](#ホスト側に必要なもの)）、
 `Compress`とPNGライタが参照するため、スクリプトが使うかどうかに
-関わらずホスト側でリンクします。
+関わらずホスト側でリンクします。`*.o`は1行目がコンパイルするCORE-MATHの
+オブジェクトで、どのホストもリンクします。
 
 macOSでは、stdlibが無条件に参照するシステムフレームワークもリンクに
 加えます。`FS.watch`（FSEvents）の`CoreServices`と、`Tensor`
@@ -510,7 +526,7 @@ macOSでは、stdlibが無条件に参照するシステムフレームワーク
 
 ```sh
 c++ -std=c++23 ...上の-Iリスト... \
-    host.cpp -lz -framework CoreServices -framework Accelerate \
+    host.cpp *.o -lz -framework CoreServices -framework Accelerate \
     -framework Metal -o host
 ```
 
@@ -521,7 +537,7 @@ LLVMレーン（`JIT::run`・`JIT::build_object`）では、該当ヘッダを
 c++ -std=c++23 -DCULEBRA_JIT_ENABLED \
     -I "$(llvm-config --includedir)" \
     ...上の-Iリスト... \
-    host.cpp $(llvm-config --ldflags --libs --system-libs) -lz -o host
+    host.cpp *.o $(llvm-config --ldflags --libs --system-libs) -lz -o host
 ```
 
 LLVMは20以降が要ります（`CMakeLists.txt`がculebra自身のビルドに課している
@@ -550,7 +566,7 @@ c++ -std=c++23 ...上の-Iリスト... \
     -DCULEBRA_HTTP_ENABLED \
     -DCPPHTTPLIB_OPENSSL_SUPPORT $(pkg-config --cflags openssl) \
     -I culebra/vendor/cpp-httplib \
-    host.cpp $(pkg-config --libs openssl) -lz -o host
+    host.cpp *.o $(pkg-config --libs openssl) -lz -o host
 # macOS ではさらに: -framework CoreFoundation -framework Security
 ```
 
@@ -564,7 +580,7 @@ CLIと同じ動作のSQLiteになります。Cとして一度だけコンパイ�
 cc -O2 -w -c culebra/src/runtime/culebra_sqlite3.c -o culebra_sqlite3.o
 c++ -std=c++23 ...上の-Iリスト... \
     -DCULEBRA_SQLITE_ENABLED -I culebra/vendor/sqlite \
-    host.cpp culebra_sqlite3.o -lz -o host
+    host.cpp *.o -lz -o host
 ```
 
 `CodeGen`はヘッダではなくドライバが登録します。wrapのレジストラが
@@ -586,7 +602,7 @@ const bool codegen_registered = culebra::register_codegen_binding();
 
 ```sh
 c++ -std=c++23 ...上の-Iリスト... -I culebra/vendor/cpp-vmlib \
-    host.cpp culebra/src/runtime/codegen_rt.cc -lz -o host
+    host.cpp culebra/src/runtime/codegen_rt.cc *.o -lz -o host
 ```
 
 残るのは、ウィンドウシステムか専用のビルドが要るものです。`Scene`・
@@ -935,7 +951,7 @@ callableに入る前に呼び出し側でcatch可能な`TypeError`として弾�
 
 ### 自分の embedder から AOT 経路を組み込む
 
-通常のembedderに`libculebra_rt.a`は関係ありません。サポートされる経路はヘッダオンリーのincludeで、
+通常のembedderに`libculebra_rt.a`は関係ありません。サポートされる経路はヘッダのinclude（と上のCファイルのコンパイル）で、
 スクリプトをin-processで走らせるだけならarchiveは要りません。archiveが必要になるのは1つの場合だけで、
 `culebra build`と同じく`culebra::JIT::build_object`を駆動して**standaloneバイナリを出力したい**ときです
 （[§1](#1-standalone-バイナリビルドculebra-build)）。archiveは`culebra_aot_bootstrap`と、
@@ -990,7 +1006,7 @@ Mach-Oなら`-Wl,-force_load,<archive>`、ELFなら`-Wl,--whole-archive <archive
 （`--rt-lib=<path>`はCLI側の上書き用オプションで、crossビルドしたarchiveなどを指すのに使います。）
 
 `CULEBRA_RT_DEFINE_RUNTIME`マクロは、`CULEBRA_RT_INLINE`タグ付きヘルパを`inline`から`extern "C"`に切り替えて、
-archive側のTUがそれらのシンボルを唯一定義する場所になるようにします。ヘッダオンリーembedderは**絶対に定義してはいけません**。
+archive側のTUがそれらのシンボルを唯一定義する場所になるようにします。ヘッダをincludeするembedderは**絶対に定義してはいけません**。
 このマクロを定義してよいのは、AOT archiveの生成元TU（`src/runtime/culebra_rt.cc`）だけです。
 
 ### スモークテスト

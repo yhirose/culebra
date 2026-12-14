@@ -181,6 +181,15 @@ Sub-groups in this section: **constants** (`Math.pi`, `Math.e`,
 `atan`, `atan2`, in radians). Integer-sequence factories `range` / `iota`
 are language-core globals — see [§19](language.md#19-core-built-in-functions).
 
+<a id="math-correctly-rounded"></a>
+`log`, `exp`, the trigonometric functions and a `Float` `**` return the
+correctly rounded result: the `Float` nearest the exact value. Every
+engine computes them with the functions of
+[CORE-MATH](https://gitlab.inria.fr/core-math/core-math), not the
+platform's math library, so a result is the same bits on every machine
+and under the executor, `--jit` and a built binary. `sqrt` is correctly
+rounded by IEEE 754 itself.
+
 ### Constants
 
 `Math.pi`, `Math.e`, `Math.inf`, `Math.nan` are `Float` properties.

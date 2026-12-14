@@ -176,6 +176,14 @@
 `atan`、`atan2`、ラジアン）です。整数列ファクトリ`range` / `iota`は
 言語コアグローバルで、[言語仕様 §19](language.ja.md#19-コア組み込み関数) を参照。
 
+<a id="math-correctly-rounded"></a>
+`log`、`exp`、三角関数と`Float`の`**`は、正しく丸めた結果（真の値に最も
+近い`Float`）を返します。どのエンジンもプラットフォームの数学ライブラリ
+ではなく[CORE-MATH](https://gitlab.inria.fr/core-math/core-math)の関数で
+計算するので、結果はどのマシンでも、executor、`--jit`、ビルドした
+バイナリのどれでも同じビットです。`sqrt`はIEEE 754そのものが正しく
+丸めます。
+
 ### 定数
 
 `Math.pi` / `Math.e` / `Math.inf` / `Math.nan`は`Float`の

@@ -30,6 +30,7 @@
 #include <base/shared.h>
 #include <base/stdout_capture.h>  // program_out() — where a program's output goes
 #include <base/read_rest.h>  // culebra_runtime_debugger_break's source
+#include <stdlib/core_math.h>  // cr_pow, a Float `**`
 #include <stdlib/tensor.h>
 #include <base/unicode_str.h>
 #include <unicodelib.h>

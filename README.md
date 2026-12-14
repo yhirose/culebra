@@ -307,8 +307,8 @@ in [`docs/deployment.md`](docs/deployment.md#1-standalone-binary-build-culebra-b
 Embedding in a C++ host
 -----------------------
 
-The bytecode VM embeds into a C++23 host: header-only, no LLVM, no
-culebra library to build or install. C++ and the script call each other,
+The bytecode VM embeds into a C++23 host: the headers and a few C files
+compiled into it, no LLVM, no culebra library to build or install. C++ and the script call each other,
 so a script can be what the host is configured (or extended) with.
 
 ```cpp
@@ -346,11 +346,16 @@ int main() {
 }
 ```
 
-Build it with the flags the engine itself reports:
+Build it with the flags and sources the engine itself reports:
 
 ```sh
-c++ $(culebra embed-flags --cflags) host.cpp $(culebra embed-flags --libs) -o host
+cc -O2 -ffp-contract=off -w -c $(culebra embed-flags --sources)
+c++ $(culebra embed-flags --cflags) host.cpp *.o $(culebra embed-flags --libs) -o host
 ```
+
+The C files are CORE-MATH's correctly rounded functions, which `Math`
+computes with so that a result is the same bits on every machine; a host
+without them stops at the link.
 
 A failure in script code arrives as `culebra::CulebraError`, with the
 kind, message and position the script's own `catch` sees.

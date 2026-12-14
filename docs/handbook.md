@@ -2056,7 +2056,8 @@ is ~0.3 MB where a program force-loading every feature archive is
 
 ## 17. Embedding overview
 
-Culebra is a header-friendly C++23 library. Minimal embed:
+Culebra is a C++23 library a host builds from its headers and a few C files
+([deployment.md §2](deployment.md#building-your-host-program)). Minimal embed:
 
 ```cpp
 #include <culebra.h>

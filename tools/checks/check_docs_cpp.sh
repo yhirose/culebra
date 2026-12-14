@@ -433,13 +433,23 @@ lanes=(
   "site|||true false"
 )
 "${CULEBRA_DOCS_CC:-${CC:-cc}}" -O0 -w -c src/runtime/culebra_sqlite3.c -o "$TMP/link/culebra_sqlite3.o"
+# Every lane links CORE-MATH, which the runtime headers call for Math
+# (deployment.md): one object per file, FMA contraction off.
+core_math_objs=()
+for src in vendor/core-math/src/binary64/*/*.c; do
+  o="$TMP/link/core_math_$(basename "${src%.c}").o"
+  "${CULEBRA_DOCS_CC:-${CC:-cc}}" -O0 -ffp-contract=off -w -c "$src" -o "$o"
+  core_math_objs+=("$o")
+done
+export CORE_MATH_OBJS="${core_math_objs[*]}"
 
 export LIBS_STR="${LIBS[*]}"
 printf '%s\n' "${lanes[@]}" | xargs -P "$build_jobs" -I{} bash -c '
   IFS="|" read -r name flags extra want <<< "$1"
   read -ra inc <<< "$INCS"; read -ra libs <<< "$LIBS_STR"; read -ra fl <<< "$flags"
+  read -ra cm <<< "$CORE_MATH_OBJS"
   src="$TMP/link/$name.cc"; exe="$TMP/link/$name"
-  if ! "$CXXBIN" -std=c++23 -O0 -w "${inc[@]}" "${fl[@]}" "$src" $extra "${libs[@]}" -o "$exe" 2>"$exe.err"; then
+  if ! "$CXXBIN" -std=c++23 -O0 -w "${inc[@]}" "${fl[@]}" "$src" $extra "${cm[@]}" "${libs[@]}" -o "$exe" 2>"$exe.err"; then
     echo "BAD $name (build)"; exit 0
   fi
   got=$("$exe" 2>>"$exe.err") || { echo "BAD $name (run)"; exit 0; }
@@ -528,9 +538,10 @@ printf '%s\n' "${ef_lanes[@]}" | xargs -P "$build_jobs" -I{} bash -c '
     [[ -n $src ]] || continue
     o="$TMP/link/ef_${name}_$(basename "${src%.*}").o"
     # Each source through its own language driver: the SQLite amalgamation is
-    # C, and a C++ compiler stops on the first `new` it uses as a name.
+    # C, and a C++ compiler stops on the first `new` it uses as a name. The C
+    # ones with the flag deployment.md gives them, which CORE-MATH asks for.
     if [[ $src == *.c ]]; then
-      "${CULEBRA_DOCS_CC:-${CC:-cc}}" -w -c "$src" -o "$o" 2>>"$err" || { echo "BAD $name (sources)"; exit 0; }
+      "${CULEBRA_DOCS_CC:-${CC:-cc}}" -ffp-contract=off -w -c "$src" -o "$o" 2>>"$err" || { echo "BAD $name (sources)"; exit 0; }
     else
       "$CXXBIN" -w "${cf[@]}" -c "$src" -o "$o" 2>>"$err" || { echo "BAD $name (sources)"; exit 0; }
     fi

@@ -302,8 +302,9 @@ Tools）とLinux（`cc`）で、Windowsではバイナリ自身がリンカを�
 C++ホストへの組み込み
 ---------------------
 
-バイトコードVMはC++23のホストに埋め込めます。ヘッダオンリーで、LLVMも、
-culebra側のビルドやインストールも要りません。C++とスクリプトは互いを
+バイトコードVMはC++23のホストに埋め込めます。ヘッダといくつかのCファイルを
+ホストと一緒にコンパイルするだけで、LLVMも、culebra側のビルドや
+インストールも要りません。C++とスクリプトは互いを
 呼べるので、ホストの設定や拡張をスクリプトで書けます。
 
 ```cpp
@@ -340,11 +341,16 @@ int main() {
 }
 ```
 
-ビルドには、エンジン自身が出力するフラグを使います:
+ビルドには、エンジン自身が出力するフラグとソースを使います:
 
 ```sh
-c++ $(culebra embed-flags --cflags) host.cpp $(culebra embed-flags --libs) -o host
+cc -O2 -ffp-contract=off -w -c $(culebra embed-flags --sources)
+c++ $(culebra embed-flags --cflags) host.cpp *.o $(culebra embed-flags --libs) -o host
 ```
+
+CファイルはCORE-MATHの正しく丸める関数で、`Math`はこれで計算するので
+結果はどのマシンでも同じビットになります。入れ忘れたホストはリンクで
+止まります。
 
 スクリプト内の失敗は`culebra::CulebraError`として届き、種別・メッセージ・
 位置はスクリプト側の`catch`が見るものと同じです。

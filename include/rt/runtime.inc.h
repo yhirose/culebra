@@ -2664,7 +2664,7 @@ inline bool _culebra_value_less(JitValue a, JitValue b, int64_t line,
 
 // Power with full Python-style semantics:
 //   Long ** non-negative Long  → Long (exp-by-squaring, wraps)
-//   Long ** negative Long      → Float (promotes via std::pow)
+//   Long ** negative Long      → Float (promotes via cr_pow)
 //   any Float                  → Float
 // In-place Tensor compound assignment: `lhs OP= rhs`. When lhs is a
 // Tensor that owns its storage and the op is + - * / **, mutate lhs's
@@ -2727,13 +2727,13 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_num_pow_borrow(
                                   static_cast<int>(line),
                                   static_cast<int>(col));
     return {TAG_FLOAT,
-            _culebra_double_to_bits(std::pow(static_cast<double>(a),
-                                             static_cast<double>(e)))};
+            _culebra_double_to_bits(cr_pow(static_cast<double>(a),
+                                            static_cast<double>(e)))};
   }
   _arith_guard_numeric("**", lt, rt, line, col);
   auto a = _culebra_coerce_num(lt, ld);
   auto b = _culebra_coerce_num(rt, rd);
-  return {TAG_FLOAT, _culebra_double_to_bits(std::pow(a, b))};
+  return {TAG_FLOAT, _culebra_double_to_bits(cr_pow(a, b))};
 }
 
 CUL_NUM_INPLACE(pow, Op::Pow)

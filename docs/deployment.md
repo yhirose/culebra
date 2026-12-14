@@ -402,8 +402,10 @@ file ./my-program-linux
 
 ## 2. Embedding Culebra in a C++ host
 
-Culebra is header-only. Include the headers, link LLVM if you want the
-JIT, and you can drive the bytecode VM or the JIT from C++.
+A host builds culebra into itself from a checkout: the headers, plus a
+few C files compiled beside them (the correctly rounded functions `Math`
+computes with, [below](#building-your-host-program)). Link LLVM if you
+want the JIT, and you can drive the bytecode VM or the JIT from C++.
 
 ### Minimal example
 
@@ -483,25 +485,36 @@ and built-in traits it names.
 
 There is no install step and no library to build: a host compiles against
 a culebra checkout. The headers reach into the vendored libraries, so
-those directories are on the include path too, and the stdlib reaches
+those directories are on the include path too, the stdlib reaches
 zlib and (on macOS) three system frameworks whether or not the script
-does. `culebra embed-flags` prints that whole set, from the binary that
-will run the scripts:
+does, and a few C files are compiled into the host. `culebra embed-flags`
+prints that whole set, from the binary that will run the scripts:
 
 ```sh
-c++ $(culebra embed-flags --cflags) host.cpp \
+cc -O2 -ffp-contract=off -w -c $(culebra embed-flags --sources)
+c++ $(culebra embed-flags --cflags) host.cpp *.o \
     $(culebra embed-flags --libs) -o host
 ```
 
+`--sources` names the culebra `.c` / `.cc` files the host compiles. It
+always names the CORE-MATH files (`vendor/core-math`, MIT): the correctly
+rounded `log`, `exp` and trigonometry that `Math` and a `Float` `**`
+compute with in every engine
+([stdlib §1](stdlib.md#math-correctly-rounded)), so a host's results are
+the CLI's to the bit. They are C, compiled with FMA contraction off
+(`-ffp-contract=off`, as CORE-MATH asks: GCC's default contracts some
+expressions and not others). A host that leaves them out stops at the
+link, with `cr_sin` and the rest undefined; nothing falls back to the
+platform's math library.
+
 It takes a feature per flag — `--http`, `--tls`, `--sqlite`, `--codegen`,
-`--jit` — and `--sources` names the culebra `.c` / `.cc` files that
-configuration asks the host to compile:
+`--jit` — and `--sources` adds the files that configuration asks for:
 
 ```sh
 flags="--http --tls --sqlite"
-cc -O2 -w -c $(culebra embed-flags --sources $flags) -o culebra_sqlite3.o
+cc -O2 -ffp-contract=off -w -c $(culebra embed-flags --sources $flags)
 c++ $(culebra embed-flags --cflags $flags) $(pkg-config --cflags openssl) \
-    host.cpp culebra_sqlite3.o \
+    host.cpp *.o \
     $(culebra embed-flags --libs $flags) $(pkg-config --libs openssl) -o host
 ```
 
@@ -527,6 +540,7 @@ out — with the caveat that a written page has one platform's link line
 and the command has the host's. The VM lane needs no LLVM at all:
 
 ```sh
+cc -O2 -ffp-contract=off -w -c culebra/vendor/core-math/src/binary64/*/*.c
 c++ -std=c++23 \
     -I culebra/include \
     -I culebra/vendor/cpp-peglib \
@@ -537,7 +551,7 @@ c++ -std=c++23 \
     -I culebra/vendor/cpp-fstlib \
     -I culebra/vendor/cpp-searchlib/include \
     -isystem culebra/vendor/cpp-searchlib/third_party \
-    host.cpp -lz -o host
+    host.cpp *.o -lz -o host
 ```
 
 Every entry is load-bearing: the build stops in `font_ttf.h` without
@@ -548,7 +562,8 @@ segmenter behind `Search.segmenter`) without
 `vendor/cpp-searchlib/third_party`, because the stdlib reaches all five
 unconditionally. `-lz` is the zlib an AOT link needs
 for the same reason ([§1](#host-requirements)) — `Compress` and the PNG
-writer refer to it whether or not the script does.
+writer refer to it whether or not the script does. The `*.o` are the
+CORE-MATH objects the first line compiles, which every host links.
 
 On macOS the link also names the system frameworks the stdlib reaches
 unconditionally: `CoreServices` for `FS.watch` (FSEvents), and
@@ -556,7 +571,7 @@ unconditionally: `CoreServices` for `FS.watch` (FSEvents), and
 
 ```sh
 c++ -std=c++23 ...the -I list above... \
-    host.cpp -lz -framework CoreServices -framework Accelerate \
+    host.cpp *.o -lz -framework CoreServices -framework Accelerate \
     -framework Metal -o host
 ```
 
@@ -567,7 +582,7 @@ turns those headers on, plus LLVM:
 c++ -std=c++23 -DCULEBRA_JIT_ENABLED \
     -I "$(llvm-config --includedir)" \
     ...the -I list above... \
-    host.cpp $(llvm-config --ldflags --libs --system-libs) -lz -o host
+    host.cpp *.o $(llvm-config --ldflags --libs --system-libs) -lz -o host
 ```
 
 It has to be LLVM 20 or newer — the floor `CMakeLists.txt` enforces for
@@ -596,7 +611,7 @@ c++ -std=c++23 ...the -I list above... \
     -DCULEBRA_HTTP_ENABLED \
     -DCPPHTTPLIB_OPENSSL_SUPPORT $(pkg-config --cflags openssl) \
     -I culebra/vendor/cpp-httplib \
-    host.cpp $(pkg-config --libs openssl) -lz -o host
+    host.cpp *.o $(pkg-config --libs openssl) -lz -o host
 # macOS also needs: -framework CoreFoundation -framework Security
 ```
 
@@ -611,7 +626,7 @@ it once as C:
 cc -O2 -w -c culebra/src/runtime/culebra_sqlite3.c -o culebra_sqlite3.o
 c++ -std=c++23 ...the -I list above... \
     -DCULEBRA_SQLITE_ENABLED -I culebra/vendor/sqlite \
-    host.cpp culebra_sqlite3.o -lz -o host
+    host.cpp *.o -lz -o host
 ```
 
 `CodeGen` is registered by the driver, not by the headers, because its
@@ -633,7 +648,7 @@ const bool codegen_registered = culebra::register_codegen_binding();
 
 ```sh
 c++ -std=c++23 ...the -I list above... -I culebra/vendor/cpp-vmlib \
-    host.cpp culebra/src/runtime/codegen_rt.cc -lz -o host
+    host.cpp culebra/src/runtime/codegen_rt.cc *.o -lz -o host
 ```
 
 What is left is what needs a window system or a build of its own:
@@ -987,8 +1002,8 @@ surface — methods, handles, keyword binding — declare a class through
 
 ### Bundling the AOT pathway from your own embedder
 
-For most embedders `libculebra_rt.a` is irrelevant — header-only
-inclusion is the supported path, and running scripts in-process needs
+For most embedders `libculebra_rt.a` is irrelevant — including the
+headers (and compiling the C files above) is the supported path, and running scripts in-process needs
 no archive at all. It matters in exactly one case: your embedder wants
 to *emit standalone binaries*, driving `culebra::JIT::build_object`
 the way `culebra build` does ([§1](#1-standalone-binary-build-culebra-build)).
@@ -1056,8 +1071,8 @@ override for pointing at a non-default archive, e.g. a cross-built one.)
 
 The macro `CULEBRA_RT_DEFINE_RUNTIME` switches every
 `CULEBRA_RT_INLINE`-tagged helper from `inline` to `extern "C"` so the
-archive's TU is the single owner of those symbols. Header-only
-embedders **must not** define it; the AOT archive's source
+archive's TU is the single owner of those symbols. An embedder that
+includes the headers **must not** define it; the AOT archive's source
 (`src/runtime/culebra_rt.cc`) is the only TU that should.
 
 ### Smoke tests

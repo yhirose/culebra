@@ -1887,7 +1887,8 @@ macOSはXcode Command Line Tools、Linuxは`cc`です。`build`は開始前に�
 
 ## 17. 埋め込み概観
 
-Culebraはヘッダだけで使えるC++23ライブラリです。最小の埋め込み例を示します:
+Culebraは、ヘッダといくつかのCファイルからホストがビルドするC++23ライブラリです
+（[deployment.ja.md §2](deployment.ja.md#ホストプログラムのビルド)）。最小の埋め込み例を示します:
 
 ```cpp
 #include <culebra.h>

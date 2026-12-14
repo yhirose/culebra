@@ -1,5 +1,6 @@
 #include "cli/embed_flags_cmd.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <print>
 #include <string>
@@ -62,7 +63,8 @@ Print what a C++ host needs to embed culebra (docs/deployment.md §2):
   --libs             the libraries and frameworks, for the link step
   --sources          culebra .c/.cc files this configuration asks the host
                      to compile, each with its own language's driver (one
-                     per line; empty without a feature)
+                     per line). Always the CORE-MATH files Math computes
+                     with (vendor/core-math), which take -ffp-contract=off
 
 Features (off by default, and absent from the script when off):
 
@@ -164,6 +166,17 @@ int run_embed_flags(int argc, const char** argv) {
 #endif
   }
   if (sources) {
+    // CORE-MATH, which the runtime headers call for Math's log, exp and
+    // trigonometry (stdlib/core_math.h): not a feature, so always. The
+    // directory is the list, as CMakeLists.txt reads it.
+    std::vector<std::string> core_math;
+    std::error_code ec;
+    for (const auto& fn : std::filesystem::directory_iterator(
+             src_dir + "/vendor/core-math/src/binary64", ec))
+      for (const auto& f : std::filesystem::directory_iterator(fn.path(), ec))
+        if (f.path().extension() == ".c") core_math.push_back(f.path().string());
+    std::sort(core_math.begin(), core_math.end());
+    out.insert(out.end(), core_math.begin(), core_math.end());
     // The SQLite amalgamation is compiled with culebra's own options, which
     // live in that TU so a host and this binary run the same SQLite.
     if (sqlite) out.emplace_back(src_dir + "/src/runtime/culebra_sqlite3.c");

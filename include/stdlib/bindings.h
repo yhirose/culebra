@@ -238,16 +238,16 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_math_wrap(
                 _math_num(tag, data, line, col),                        \
                 [](double x) { return fn(x); }))};                      \
   }
-CUL_MATH_F2F(log,  std::log)
+CUL_MATH_F2F(log,  cr_log)
 CUL_MATH_F2F(f32,  culebra::scalar_bytes::round_f32)
-CUL_MATH_F2F(exp,  std::exp)
+CUL_MATH_F2F(exp,  cr_exp)
 CUL_MATH_F2F(sqrt, std::sqrt)
-CUL_MATH_F2F(sin,  std::sin)
-CUL_MATH_F2F(cos,  std::cos)
-CUL_MATH_F2F(tan,  std::tan)
-CUL_MATH_F2F(asin, std::asin)
-CUL_MATH_F2F(acos, std::acos)
-CUL_MATH_F2F(atan, std::atan)
+CUL_MATH_F2F(sin,  cr_sin)
+CUL_MATH_F2F(cos,  cr_cos)
+CUL_MATH_F2F(tan,  cr_tan)
+CUL_MATH_F2F(asin, cr_asin)
+CUL_MATH_F2F(acos, cr_acos)
+CUL_MATH_F2F(atan, cr_atan)
 #undef CUL_MATH_F2F
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_math_atan2(

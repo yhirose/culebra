@@ -195,6 +195,21 @@ include_directories(SYSTEM ./vendor/cpp-searchlib/third_party)
 # Canvas.Font, same shape — header-only, no link dependency; see
 # include/stdlib/font_ttf.h.
 include_directories(./vendor/stb)
+# CORE-MATH (vendor/core-math, MIT): the correctly rounded functions Math's
+# log, exp, trigonometry and a Float `**` compute with in every engine
+# (include/stdlib/core_math.h). Not optional: the runtime headers call them,
+# so the driver, the AOT core archive and every target that includes the
+# runtime link these objects. Each file is a TU of its own (they share static
+# helper names). FMA contraction off, and never fast-math: CORE-MATH wants
+# contraction everywhere or nowhere and asks for an FMA itself where it needs
+# one. The directory is the list, as playground/build.sh and
+# `culebra embed-flags --sources` read it too.
+file(GLOB _core_math_sources CONFIGURE_DEPENDS
+     ${CMAKE_CURRENT_SOURCE_DIR}/vendor/core-math/src/binary64/*/*.c)
+add_library(culebra_core_math OBJECT ${_core_math_sources})
+target_compile_options(culebra_core_math PRIVATE
+  -ffp-contract=off -w -ffunction-sections -fdata-sections)
+
 # Builtin SQLite namespace. OFF drops the amalgamation entirely (no sqlite3
 # object, no link, no `SQLite` name in either backend) — the WASM playground
 # build uses this to shed ~1.2 MB. Mirrors the CULEBRA_ENABLE_HTTP gate.
@@ -1288,7 +1303,10 @@ inline const auto FS = ::cpp_embedlib::EmbeddedFS{_entries};
   # references `culebra_runtime_*` symbols; the link step pulls those
   # definitions out of this archive (no LLVM dependency required for
   # the produced binary).
-  add_library(culebra_rt STATIC ./src/runtime/culebra_rt.cc)
+  # The CORE-MATH objects ride in the core archive, which every AOT binary
+  # links, so a built program computes Math with the same functions.
+  add_library(culebra_rt STATIC ./src/runtime/culebra_rt.cc
+    $<TARGET_OBJECTS:culebra_core_math>)
   # Isolate.spawn_source's runtime: the same translation unit with the front end
   # and the executor added (src/runtime/culebra_rt_source.cc). Its one object
   # stands in for the core's culebra_rt.cc.o in a program that names
@@ -1897,7 +1915,7 @@ if(APPLE)
 else()
   set(_core_frameworks "")
 endif()
-target_link_libraries(culebra ${_core_frameworks})
+target_link_libraries(culebra ${_core_frameworks} culebra_core_math)
 if(CULEBRA_ENABLE_SQLITE)
   target_link_libraries(culebra culebra_sqlite3)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -2209,6 +2227,8 @@ if(CULEBRA_ENABLE_ZIP)
 endif()
 # ... and the same stack reaches fswatcher.h, which calls FSEvents on macOS.
 target_link_libraries(smoke_suite ${_core_frameworks})
+# ... and the CORE-MATH functions the Math helpers call.
+target_link_libraries(smoke_suite culebra_core_math)
 # ... and sqlite.h inline wrappers, which call sqlite3_* directly.
 if(CULEBRA_ENABLE_SQLITE)
   target_link_libraries(smoke_suite culebra_sqlite3)

@@ -1,0 +1,136 @@
+# Math's log, exp, trigonometry and a Float `**` return the correctly rounded
+# result (CORE-MATH, include/stdlib/core_math.h), so the same bits on every
+# machine and in every engine. Each input below is one where a platform libm
+# (macOS's) is a last-bit ulp away; every expected value was checked against
+# MPFR. The same call is made three ways — a constant operand (which LLVM
+# would fold with the build machine's libm if it knew the function), an
+# operand whose tag only the run knows (the JIT's inline arm), and the
+# function as a value (the runtime's dispatch) — so each engine's every path
+# is held to the bit.
+#
+# Run: ./build/culebra tests/test_math_correctly_rounded.cul
+#      ./build/culebra --jit tests/test_math_correctly_rounded.cul
+
+let bad = []
+fn check(what, got, want) {
+  if got != want { bad.push("{what}: {got}, not {want}") }
+}
+
+# One operand: [name, function, input, correctly rounded result].
+let way = Math.pi / 2.0 / 256.0
+let unary = [
+  ["cos", Math.cos, to_float(108) * way, 0.7883464276266063],
+  ["cos", Math.cos, to_float(65) * way, 0.921514039342042],
+  ["sin", Math.sin, to_float(9) * way, 0.055195244349689934],
+  ["sin", Math.sin, to_float(159) * way, 0.8280450452577558],
+  ["cos", Math.cos, to_float(120) * way, 0.7409511253549591],
+  ["sin", Math.sin, to_float(194) * way, 0.9285060804732155],
+  ["sin", Math.sin, 0.117, 0.11673324714446584],
+  ["cos", Math.cos, 0.24, 0.9713379748520297],
+  ["tan", Math.tan, 0.002, 0.0020000026666709336],
+  ["tan", Math.tan, 0.007, 0.007000114335574311],
+  ["asin", Math.asin, 0.022, 0.02200177505330046],
+  ["asin", Math.asin, 0.056, 0.05602931071548392],
+  ["acos", Math.acos, 0.001, 1.56979632662823],
+  ["acos", Math.acos, 0.008, 1.5627962414591057],
+  ["atan", Math.atan, 0.044, 0.04397163827103558],
+  ["atan", Math.atan, 0.118, 0.11745685316268935],
+  ["exp", Math.exp, 0.814, 2.256917625888753],
+  ["exp", Math.exp, 1.336, 3.8037978429971537],
+  ["log", Math.log, 0.436, -0.8301130356331027],
+  ["log", Math.log, 4.249, 1.4466836611326743],
+]
+for c in unary {
+  check("{c[0]}({c[2]}) through the function value", c[1](c[2]), c[3])
+}
+
+# The same inputs, each through a direct call on an operand read at run time.
+let xs = unary.map(|c| c[2])
+check("Math.cos(xs[0])", Math.cos(xs[0]), unary[0][3])
+check("Math.cos(xs[1])", Math.cos(xs[1]), unary[1][3])
+check("Math.sin(xs[2])", Math.sin(xs[2]), unary[2][3])
+check("Math.sin(xs[3])", Math.sin(xs[3]), unary[3][3])
+check("Math.cos(xs[4])", Math.cos(xs[4]), unary[4][3])
+check("Math.sin(xs[5])", Math.sin(xs[5]), unary[5][3])
+check("Math.sin(xs[6])", Math.sin(xs[6]), unary[6][3])
+check("Math.cos(xs[7])", Math.cos(xs[7]), unary[7][3])
+check("Math.tan(xs[8])", Math.tan(xs[8]), unary[8][3])
+check("Math.tan(xs[9])", Math.tan(xs[9]), unary[9][3])
+check("Math.asin(xs[10])", Math.asin(xs[10]), unary[10][3])
+check("Math.asin(xs[11])", Math.asin(xs[11]), unary[11][3])
+check("Math.acos(xs[12])", Math.acos(xs[12]), unary[12][3])
+check("Math.acos(xs[13])", Math.acos(xs[13]), unary[13][3])
+check("Math.atan(xs[14])", Math.atan(xs[14]), unary[14][3])
+check("Math.atan(xs[15])", Math.atan(xs[15]), unary[15][3])
+check("Math.exp(xs[16])", Math.exp(xs[16]), unary[16][3])
+check("Math.exp(xs[17])", Math.exp(xs[17]), unary[17][3])
+check("Math.log(xs[18])", Math.log(xs[18]), unary[18][3])
+check("Math.log(xs[19])", Math.log(xs[19]), unary[19][3])
+
+# And on constant operands.
+check("Math.sin(0.117)", Math.sin(0.117), 0.11673324714446584)
+check("Math.cos(0.24)", Math.cos(0.24), 0.9713379748520297)
+check("Math.tan(0.002)", Math.tan(0.002), 0.0020000026666709336)
+check("Math.asin(0.022)", Math.asin(0.022), 0.02200177505330046)
+check("Math.acos(0.001)", Math.acos(0.001), 1.56979632662823)
+check("Math.atan(0.044)", Math.atan(0.044), 0.04397163827103558)
+check("Math.exp(0.814)", Math.exp(0.814), 2.256917625888753)
+check("Math.log(0.436)", Math.log(0.436), -0.8301130356331027)
+
+# Two operands.
+let atan2 = Math.atan2
+let pair = [0.6, 1.5, 0.3, 2.6]
+check("atan2(0.6, 1.5) through the function value", atan2(0.6, 1.5), 0.38050637711236485)
+check("Math.atan2(pair[0], pair[1])", Math.atan2(pair[0], pair[1]), 0.38050637711236485)
+check("Math.atan2(0.3, 2.6)", Math.atan2(0.3, 2.6), 0.11487660541689912)
+check("Math.atan2(pair[2], pair[3])", Math.atan2(pair[2], pair[3]), 0.11487660541689912)
+
+let bases = [6.0, 7.8, 10.5]
+let exps = [7.9, 3.7, 2.6]
+check("6.0 ** 7.9", 6.0 ** 7.9, 1404089.779310937)
+check("7.8 ** 3.7", 7.8 ** 3.7, 1998.7111257406)
+check("10.5 ** 2.6", 10.5 ** 2.6, 451.9518594981476)
+check("bases[0] ** exps[0]", bases[0] ** exps[0], 1404089.779310937)
+check("bases[1] ** exps[1]", bases[1] ** exps[1], 1998.7111257406)
+check("bases[2] ** exps[2]", bases[2] ** exps[2], 451.9518594981476)
+let mut acc = 6
+acc **= 7.9
+check("acc **= 7.9", acc, 1404089.779310937)
+
+for line in bad { println(line) }
+assert_eq(bad.size(), 0)
+
+# The special values are IEEE's, as before: NaN in, NaN out; the infinities,
+# the signed zeros and pow's edges.
+fn is_nan(x) { x != x }
+fn is_neg_zero(x) { x == 0.0 && String.unpack("i64", String.pack("f64", [x]))[0] < 0 }
+assert_true(is_nan(Math.sin(Math.inf)))
+assert_true(is_nan(Math.cos(-Math.inf)))
+assert_true(is_nan(Math.tan(Math.nan)))
+assert_true(is_nan(Math.asin(2.0)))
+assert_true(is_nan(Math.acos(-1.5)))
+assert_true(is_nan(Math.log(-1.0)))
+assert_eq(Math.log(0.0), -Math.inf)
+assert_eq(Math.log(Math.inf), Math.inf)
+assert_eq(Math.exp(-Math.inf), 0.0)
+assert_eq(Math.exp(710.0), Math.inf)
+assert_eq(Math.exp(-750.0), 0.0)
+assert_true(is_neg_zero(Math.tan(-0.0)))
+assert_true(is_neg_zero(Math.asin(-0.0)))
+assert_eq(Math.atan(Math.inf), Math.pi / 2.0)
+assert_true(is_neg_zero(Math.sin(-0.0)))
+assert_true(is_neg_zero(Math.atan(-0.0)))
+assert_eq(Math.atan2(0.0, -1.0), Math.pi)
+assert_eq(Math.atan2(-0.0, -1.0), -Math.pi)
+assert_true(is_neg_zero(Math.atan2(-0.0, 1.0)))
+assert_eq(0.0 ** -1.0, Math.inf)
+assert_eq((-0.0) ** -1.0, -Math.inf)
+assert_eq(Math.nan ** 0.0, 1.0)
+assert_eq(1.0 ** Math.nan, 1.0)
+assert_eq((-1.0) ** Math.inf, 1.0)
+assert_true(is_nan((-8.0) ** (1.0 / 3.0)))
+assert_eq((-8.0) ** 3.0, -512.0)
+assert_eq(2 ** -2, 0.25)
+assert_eq(2.0 ** 0.5, Math.sqrt(2.0))
+
+inspect("math correctly rounded tests passed")

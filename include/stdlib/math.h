@@ -18,6 +18,7 @@
 // the position they already hold).
 
 #include <base/shared.h>
+#include <stdlib/core_math.h>
 
 #include <cmath>
 #include <cstdint>
@@ -127,7 +128,7 @@ Num f2l(const Num& x, Fn&& fn, PosFn&& pos) {
 
 // atan2(y, x): two numerics -> Float (radians).
 inline double atan2(const Num& y, const Num& x) {
-  return std::atan2(to_double(y), to_double(x));
+  return cr_atan2(to_double(y), to_double(x));
 }
 
 }  // namespace culebra::math
