@@ -6713,6 +6713,8 @@ setters, so one reads as a single expression:
 | `mat.opacity(a) -> Material` | 0–255; below 255 the surface is transparent |
 | `mat.cutout(threshold) -> Material` | discard where coverage (opacity × texture alpha) is below it (a leaf card); 0 turns it off |
 | `mat.distance_fade(gone, whole) -> Material` | dither the surface away with its distance from the eye: none of its pixels at `gone`, all of them at `whole`, a 4×4 ordered dither between; `gone` beyond `whole` fades it out going away (below); equal turns it off (default `0, 0`; the shadow passes ignore it); a lines node's segments fade the same way |
+| `mat.edge_fade(gone, whole, alpha = false) -> Material` | dither the surface away by how squarely it faces the eye, its facing `\|n · v\|` (1 head on, 0 edge-on, from the mesh's normals): none of its pixels at facing `gone`, all of them at `whole`, the same dither as `distance_fade`; `alpha` takes the facing from the texture's alpha instead, and any alpha above 0 then covers its texel whole (below); `0 <= gone <= whole <= 1`, equal turns it off (default `0, 0`; the shadow passes ignore it) |
+| `mat.rim(dx, dy, dz, r, g, b, k = 1.0) -> Material` | the colour added to a share of the pixels, `k × (1 − facing)² × toward⁴` of them, by the same dither: the more as the surface is seen edge-on and the eye looks toward the light, which goes the way `(dx, dy, dz)` (from the light into the scene, as `view.sun` takes it); the facing is `edge_fade`'s; lit or unlit; `k` 0 turns it off (default) |
 | `mat.blend(name) -> Material` | how a transparent surface meets what is behind it: `"over"` (default), `"add"` (lamps, glows), `"multiply"`, `"screen"` |
 | `mat.emissive(r, g, b, k = 1.0) -> Material` | light the surface gives off, added after lighting (it feeds the bloom) |
 | `mat.unlit(on = true) -> Material` | the base colour as is — no light, shadow or reflection (a mirror image, a decal) |
@@ -6781,12 +6783,41 @@ let near = view.add_material().unlit().distance_fade(5000.0, 4500.0)   # outline
 let far = view.add_material().unlit().distance_fade(4500.0, 5000.0)    # boxes, whole from 5 km
 ```
 
+An edge fade softens an outline the same way: the share of a surface's pixels
+kept follows how squarely it faces the eye, so a rounded thing (a cloud, a
+bush) thins out in dots toward its silhouette, where it is seen edge-on. The
+facing comes from the mesh's normals (a mesh without them faces up, as it is
+lit), or, with `alpha: true`, from the texture's alpha: a card standing for a
+rounded thing carries, texel by texel, the facing of what it pictures, so the
+card and the mesh it stands in for thin out alike. That alpha is no longer
+coverage: any alpha above 0 covers its texel whole (with `point` filtering, as
+a card is read; a filtered texture spreads it), and a masked `detail` or
+`reflect_sky`, which read the alpha too, is refused with it. Every share a
+pixel is weighed by (a distance fade, an edge fade, a rim) reads the same
+threshold of the dither, so they overlap rather than multiply: a fading-in
+distance fade and an edge fade keep the smaller of their two shares, and a
+crossfade pair under one edge fade keeps the edge fade's share whichever level
+holds the pixel. A fading-out distance fade reads the thresholds the other way,
+so with an edge fade it keeps the two shares' sum less 1 (none below it): its
+edges go first. `rim` lights the
+same edge when the eye looks toward the light behind it, by the same dither,
+so the added colour comes in whole dots, not a smooth glow.
+
+```culebra
+# doctest: skip
+let sun = (0.3, -0.5, 0.8)                                    # the light's way
+let body = view.add_material().unlit().edge_fade(0.1, 0.4)    # a mesh with normals
+  .rim(sun[0], sun[1], sun[2], 60, 55, 40, 0.8)
+let card = view.add_material().unlit().cutout(0.5).edge_fade(0.1, 0.4, alpha: true)
+  .rim(sun[0], sun[1], sun[2], 60, 55, 40, 0.8)
+```
+
 A surface is drawn by a shader that holds only what its material asks for.
 The shader of an `unlit()` material has no lighting, shadow or reflection in
-it, so a scene of baked colours computes none. Only a material with a `cutout`
-or a `distance_fade` is drawn by a shader that can discard a pixel, and a GPU
+it, so a scene of baked colours computes none. Only a material with a `cutout`,
+a `distance_fade` or an `edge_fade` is drawn by a shader that can discard a pixel, and a GPU
 shades every pixel such a shader covers, hidden or not; the other surfaces'
-hidden pixels it rejects before shading them. So give those two setters to the
+hidden pixels it rejects before shading them. So give those setters to the
 surfaces that need them (the meshes a crossfade's band reaches, not every
 mesh of the two levels) and the rest of the scene costs what is seen of it.
 

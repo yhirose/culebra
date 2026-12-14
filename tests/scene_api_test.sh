@@ -983,6 +983,111 @@ let (land, water) = halves(100)
 println("the alpha 0 half takes the outside strength: {water > 115 && water < 140 && land > 55 && land < 75}")
 EOF
 
+cat > scene_edge.cul <<'EOF'
+# edge_fade and rim: a sphere (the primitive's normals) and a card whose alpha
+# is the facing, read pixel by pixel at 1x
+let view = Scene.View.new(160, 120, "scene edge")
+view.background(20, 20, 20)
+view.post_process(false)
+view.supersample(1)
+let mat = view.add_material().rgb(255, 255, 255).unlit().fog(false)
+let ball = view.add_sphere(1.0).material(mat)
+view.camera(0.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 30.0)
+Canvas.init(160, 120)
+fn shot(name) {
+  view.render_3d()
+  view.screenshot("edge_{name}.png")
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read("edge_{name}.png")).draw(0, 0)
+}
+let red = |x, y| Canvas.get_pixel(x, y) & 255
+# the ball's radius on the screen, from the frame with nothing faded
+shot('whole')
+let rad = range(160).filter(|x| red(x, 60) > 128).collect().size() / 2.0
+# the share of the pixels between lo and hi radii from the middle that are
+# brighter than `at`
+fn share(lo, hi, at) {
+  mut (n, lit) = (0, 0)
+  for y in 0..120 {
+    for x in 0..160 {
+      let d = Math.sqrt((x - 79.5) ** 2 + (y - 59.5) ** 2) / rad
+      continue unless d >= lo && d < hi
+      n += 1
+      lit += 1 if red(x, y) > at
+    }
+  }
+  n == 0 ? 0.0 : lit / to_float(n)
+}
+println("the ball is drawn whole: {rad > 20.0 && share(0.0, 0.9, 128) > 0.99}")
+mat.edge_fade(0.0, 0.6)
+shot('faded')
+let (middle, outline) = (share(0.0, 0.5, 128), share(0.85, 0.97, 128))
+println("faced squarely it is whole, toward its outline it thins: {middle > 0.99 && outline > 0.1 && outline < 0.85}")
+mat.edge_fade(0.0, 0.0)
+shot('off')
+println("equal is off: {share(0.85, 0.97, 128) > 0.99}")
+# the rim: grey, the light behind the ball coming toward the eye; then from
+# behind the eye
+mat.rgb(100, 100, 100).rim(0.0, 0.0, 1.0, 120, 120, 120, 1.0)
+shot('backlit')
+let (lit_middle, lit_outline) = (share(0.0, 0.5, 150), share(0.85, 0.97, 150))
+mat.rim(0.0, 0.0, -1.0, 120, 120, 120, 1.0)
+shot('frontlit')
+let front = share(0.0, 0.97, 150)
+println("backlit, the outline takes the rim, the middle not: {lit_outline > 0.1 && lit_middle < 0.02 && front == 0.0}")
+mat.rim(0.0, 0.0, 1.0, 120, 120, 120, 0.0)
+shot('rimoff')
+println("k 0 is off: {share(0.0, 0.97, 150) == 0.0}")
+# a card facing the eye whose alpha is the facing: 255, 128, 1 and 0 in four
+# columns
+ball.hide()
+let img = Scene.Image.new(4, 1)
+for x, a in [255, 128, 1, 0].enumerate() {
+  img.pixel(x, 0, 255, 255, 255, a)
+}
+let full = view.texture(Scene.Image.new(4, 1).fill(255, 255, 255), false, false).filter("point")
+let card_mat = view.add_material().texture(full).unlit().fog(false).cutout(0.5)
+view.add_plane(2.0, 0.5).material(card_mat).pitch(Math.pi / 2.0)
+# the card's span on the screen, whole; then its texels' alpha the facing
+shot('span')
+let cols = range(160).filter(|x| red(x, 60) > 128).collect()
+let (x0, x1) = (cols.min() ?? 0, cols.max() ?? 0)
+let quarter = (x1 - x0 + 1) / 4.0
+card_mat.texture(view.texture(img, false, false).filter("point")).edge_fade(0.0, 1.0, alpha: true)
+shot('card')
+# the share of the lit pixels in column i of the four, rows about the middle
+fn column(i) {
+  mut (n, lit) = (0, 0)
+  for x in to_long(x0 + i * quarter + 2.0)..to_long(x0 + (i + 1) * quarter - 2.0) {
+    for y in 57..63 {
+      n += 1
+      lit += 1 if red(x, y) > 128
+    }
+  }
+  n == 0 ? -1.0 : lit / to_float(n)
+}
+let shares = range(4).map(|i| column(i)).collect()
+let (c0, c1, c2, c3) = (shares[0], shares[1], shares[2], shares[3])
+println("the alpha is the facing, not coverage: {c0 > 0.99 && c1 > 0.3 && c1 < 0.7 && c2 >= 0.0 && c2 < 0.1 && c3 == 0.0}")
+# with no fade the alpha still is the facing: any above 0 covers its texel
+card_mat.edge_fade(0.0, 0.0, alpha: true)
+shot('cover')
+let covered = range(4).map(|i| column(i)).collect()
+println("any alpha above 0 covers: {covered[0] > 0.99 && covered[1] > 0.99 && covered[2] > 0.99 && covered[3] == 0.0}")
+let refused = |f| try {
+  f()
+  'no'
+} catch e {
+  e.kind
+}
+println("gone past whole: {refused(|| mat.edge_fade(0.6, 0.2))}")
+println("whole past 1: {refused(|| mat.edge_fade(0.0, 1.5))}")
+let white = view.texture(Scene.Image.new(4, 4).fill(255, 255, 255), false, false)
+println("with a masked detail: {refused(|| card_mat.detail(white, 1.0, 1.0, masked: true))}")
+println("a rim with no way: {refused(|| mat.rim(0.0, 0.0, 0.0, 1, 1, 1, 1.0))}")
+EOF
+
 cat > scene_pmip.cul <<'EOF'
 # The frame is read pixel by pixel as the filters drew it: 320 x 240 at 1x,
 # so no downsample of the window's supersample greys a pixel a texel edge
@@ -2643,6 +2748,13 @@ run_pair dmaj "a detail texture's majority keeps near texels pure and averages f
 run_pair rsky "steeply down keeps the colour, grazing takes the sky: true" "masked, the alpha 0 half reflects none: true" \
   "strength 0 reflects none: true" "strength 0 masks nothing: true" "f0 past 1: ValueError" "outside under 0: ValueError" "the alpha 0 half takes the outside strength: true"
 run_pair cutrt "a kept cutout is opaque in a target: true"
+run_pair edge "the ball is drawn whole: true" \
+  "faced squarely it is whole, toward its outline it thins: true" "equal is off: true" \
+  "backlit, the outline takes the rim, the middle not: true" "k 0 is off: true" \
+  "the alpha is the facing, not coverage: true" "any alpha above 0 covers: true" \
+  "gone past whole: ValueError" \
+  "whole past 1: ValueError" "with a masked detail: ValueError" "a rim with no way: ValueError"
+echo "OK: edge_fade thins a surface toward its outline, rim lights it against the light"
 echo "OK: a cutout drawn into a render target covers its pixels whole"
 echo "OK: point_majority draws a lone magnified texel round, not square"
 run_pair tmips "size 64.0x64.0" "near is level 0: true" "far is a given level: true" \

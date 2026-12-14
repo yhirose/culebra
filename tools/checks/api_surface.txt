@@ -686,6 +686,8 @@ mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false) -> Material
 mat.opacity(a) -> Material
 mat.cutout(threshold) -> Material
 mat.distance_fade(gone, whole) -> Material
+mat.edge_fade(gone, whole, alpha = false) -> Material
+mat.rim(dx, dy, dz, r, g, b, k = 1.0) -> Material
 mat.blend(name) -> Material
 mat.emissive(r, g, b, k = 1.0) -> Material
 mat.unlit(on = true) -> Material

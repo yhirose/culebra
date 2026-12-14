@@ -164,6 +164,15 @@ uniform float alphaMode;
 // spread too, so a 2x resolve averages four levels and a 4x one all sixteen.
 const float kBayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
                                    3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+// This pixel's threshold of the dither, (0, 1): a share k of a surface's
+// pixels is kept, or takes a colour, where the threshold is below k. Every
+// share a pixel is weighed by reads the same threshold, so two shares of one
+// surface overlap as far as they can: the pixels the smaller keeps, the
+// larger keeps too.
+float ditherAt() {
+  ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
+  return (kBayer[cell.y * 4 + cell.x] + 0.5) / 16.0;
+}
 // Distance fade: the share of the pixels kept goes from none at `gone` to all
 // at `whole`, by the eye's distance to `world`. A fading-out one (gone > whole)
 // reads each threshold as its complement, so the pair with the two distances
@@ -171,8 +180,7 @@ const float kBayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
 bool fadeDrops(vec3 world) {
   if (fade.x == fade.y) return false;
   float kept = clamp((length(world - viewPos) - fade.x) / (fade.y - fade.x), 0.0, 1.0);
-  ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
-  float t = (kBayer[cell.y * 4 + cell.x] + 0.5) / 16.0;
+  float t = ditherAt();
   return kept < (fade.x > fade.y ? 1.0 - t : t);
 }
 vec4 finish(vec3 col, vec3 world, float cover) {
@@ -236,10 +244,35 @@ vec3 skyGradient(vec3 dir) {
 // Per-material (see Material): the coverage a surface drops fragments by.
 uniform float cutoff;     // > 0: discard where coverage is below it (leaf cards)
 #endif
+// edge_fade: (gone, whole, 1 when the facing is the texture's alpha); gone ==
+// whole: none.
+uniform vec3 edgeFade;
+// rim: the way its light goes (from the light into the scene), its share k
+// (w), and the colour it adds; black: none.
+uniform vec4 rimDir;
+uniform vec3 rimColor;
 out vec4 finalColor;
+// Every program's: unlit ones read it for edge_fade and rim.
+in vec3 fragNormal;
+
+// How squarely the surface faces the eye, 0 seen edge-on to 1 head on: from
+// the mesh's normals, or the texture's alpha where edge_fade says so (a card
+// carrying the facing of what it pictures). A zero normal faces it.
+float facing(vec4 tex) {
+  if (edgeFade.z > 0.5) return tex.a;
+  float l = length(fragNormal);
+  return l > 0.0 ? abs(dot(fragNormal / l, normalize(-fragEye))) : 1.0;
+}
+#ifdef DISCARD
+// Edge fade: the share of the pixels kept goes from none at facing `gone` to
+// all at `whole`, by the same dither as the distance fade.
+bool edgeDrops(float c) {
+  if (edgeFade.x == edgeFade.y) return false;
+  return clamp((c - edgeFade.x) / (edgeFade.y - edgeFade.x), 0.0, 1.0) < ditherAt();
+}
+#endif
 
 #ifdef LIT
-in vec3 fragNormal;
 // Shadow cascades carried on raylib's own material-map samplers (texture1 =
 // MAP_SPECULAR, texture2 = MAP_NORMAL) — the same proven binding path as
 // texture0. Binding them as ad-hoc extra samplers read a zero texture on macOS.
@@ -383,8 +416,11 @@ void main() {
   // texture0 defaults to a 1x1 white texture, so untextured shapes are
   // unaffected (white * colour). A material can swap in a real texture.
   vec4 tex = filtered(texture0, fragUV, texelFilter, texelBias, texelAniso);
+  // (worked out only for a material that reads it: a uniform branch)
+  float c = edgeFade.x != edgeFade.y || rimColor != vec3(0.0) ? facing(tex) : 1.0;
   bool masked = detailMasked > 0.5 || skyReflect.z > 0.5;
-  float cover = opacity * (masked ? 1.0 : tex.a);
+  // an alpha that is the facing covers its texel whole wherever it is above 0
+  float cover = opacity * (masked ? 1.0 : edgeFade.z > 0.5 ? step(1e-6, tex.a) : tex.a);
   // Added about grey 128, so a pattern averaging it — as its far mip levels
   // do — leaves the colour's mean alone.
   if (detailStrength != 0.0) {
@@ -393,6 +429,7 @@ void main() {
     tex.rgb = clamp(tex.rgb + d * k, 0.0, 1.0);
   }
 #ifdef DISCARD
+  if (edgeDrops(c)) discard;
   if (cutoff > 0.0 && cover < cutoff) discard;
 #endif
   vec3 base = fragColor.rgb * colDiffuse.rgb * tex.rgb;
@@ -470,6 +507,13 @@ void main() {
       float F = skyReflect.x + (1.0 - skyReflect.x) * pow(1.0 - clamp(dot(P, V), 0.0, 1.0), 5.0);
       col = mix(col, skyGradient(reflect(-V, P)), clamp(F * w, 0.0, 1.0));
     }
+  }
+  // The rim: a share of the pixels takes its colour, the more as the surface
+  // is seen edge-on and the eye looks toward the light, by the dither.
+  if (rimColor != vec3(0.0)) {
+    float toward = max(dot(normalize(fragEye), -normalize(rimDir.xyz)), 0.0);
+    float edge = 1.0 - c;
+    if (rimDir.w * edge * edge * pow(toward, 4.0) > ditherAt()) col += rimColor;
   }
   col += emissive;
   finalColor = finish(col, fragWorld, cover);
@@ -755,8 +799,8 @@ struct SurfaceShader {
   Uniform<1> metallic, rough, cutoff, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso;
   Uniform<1> fogon, alphamode, opacity;
   Uniform<2> fade, fogto;
-  Uniform<3> emissive, sky_reflect;
-  Uniform<4> uv, detail_uv;
+  Uniform<3> emissive, sky_reflect, edge_fade, rim_color;
+  Uniform<4> uv, detail_uv, rim_dir;
   OptionalMap normal_map, detail_map;
 
   void load(unsigned variant) {
@@ -775,6 +819,7 @@ struct SurfaceShader {
     detail_masked.loc = at("detailMasked"), detail_filter.loc = at("detailFilter");
     detail_outside.loc = at("detailOutside"), sky_reflect.loc = at("skyReflect");
     detail_bias.loc = at("detailBias"), detail_aniso.loc = at("detailAniso");
+    edge_fade.loc = at("edgeFade"), rim_dir.loc = at("rimDir"), rim_color.loc = at("rimColor");
     fogon.loc = fin.fogon, fogto.loc = fin.fogto;
     alphamode.loc = fin.alphamode, opacity.loc = fin.opacity;
     // DrawMesh binds maps[i] to shader.locs[MAP_DIFFUSE + i]; raylib fills the
@@ -1286,6 +1331,9 @@ class Material : public std::enable_shared_from_this<Material> {
   int64_t opacity_ = 255;
   float cutoff = 0.0f;
   Vector2 fade_{0, 0};   // (gone, whole) distances; equal: none
+  Vector3 edge_{0, 0, 0};   // edge_fade: (gone, whole, 1: the facing is the alpha)
+  Vector3 rim_dir_{0, -1, 0}, rim_color_{0, 0, 0};   // rim: its light's way, its colour
+  float rim_k_ = 0.0f;                                // rim: its share; 0: none
   Vector3 emissive_{0, 0, 0};
   bool unlit_ = false, double_sided_ = false, depth_write_ = true, depth_test_ = true;
   bool casts_shadow_ = true, fog_ = true;
@@ -1302,6 +1350,13 @@ class Material : public std::enable_shared_from_this<Material> {
   Vector3 sky_reflect_{0, 0, 0};   // (F0, strength, masked); strength 0: none
 
   Material& rgb(int64_t r, int64_t g, int64_t b) { color = col(r, g, b); return *this; }
+  // edge_fade's alpha is the facing, so nothing else may read the alpha.
+  [[noreturn]] static void alpha_taken(const char* who) {
+    throw culebra::CulebraError(
+        "ValueError",
+        std::string(who) + ": edge_fade's alpha and a masked detail or reflect_sky both read the texture's alpha",
+        0, 0);
+  }
   // A tangent-space normal map (Scene.Image.to_normal makes one); nil removes it.
   Material& normal_map(const Texture* t, double strength) {
     normal = t ? t->shared_from_this() : nullptr;
@@ -1314,6 +1369,7 @@ class Material : public std::enable_shared_from_this<Material> {
                    double outside) {
     if (!(outside >= 0.0))
       throw culebra::CulebraError("ValueError", "mat.detail: outside must be 0 or more", 0, 0);
+    if (t && masked && edge_.z > 0.5f) alpha_taken("mat.detail");
     detail_tex = t ? t->shared_from_this() : nullptr;
     detail_uv = Vector4{(float)us, (float)vs, 0, 0};
     detail_strength = t ? (float)strength : 0.0f;
@@ -1329,6 +1385,7 @@ class Material : public std::enable_shared_from_this<Material> {
       throw culebra::CulebraError("ValueError", "mat.reflect_sky: f0 must be 0 to 1", 0, 0);
     if (!(strength >= 0.0))
       throw culebra::CulebraError("ValueError", "mat.reflect_sky: strength must be 0 or more", 0, 0);
+    if (strength > 0.0 && masked && edge_.z > 0.5f) alpha_taken("mat.reflect_sky");
     sky_reflect_ = Vector3{(float)f0, (float)strength, strength > 0.0 && masked ? 1.0f : 0.0f};
     return *this;
   }
@@ -1340,6 +1397,30 @@ class Material : public std::enable_shared_from_this<Material> {
   // `gone`, all of it at `whole`.
   Material& distance_fade(double gone, double whole) {
     fade_ = Vector2{(float)gone, (float)whole}; return *this;
+  }
+  // Dither the surface away by how squarely it faces the eye (|n . v|, from
+  // the mesh's normals, or the texture's alpha): none of it at `gone`, all of
+  // it at `whole`.
+  Material& edge_fade(double gone, double whole, bool alpha) {
+    if (!(gone >= 0.0 && gone <= whole && whole <= 1.0))
+      throw culebra::CulebraError("ValueError",
+                                  "mat.edge_fade: gone and whole must be 0 <= gone <= whole <= 1",
+                                  0, 0);
+    if (alpha && (detail_masked || sky_reflect_.z > 0.5f)) alpha_taken("mat.edge_fade");
+    edge_ = Vector3{(float)gone, (float)whole, alpha ? 1.0f : 0.0f};
+    return *this;
+  }
+  // Colour added to a share of the pixels seen edge-on with the light behind
+  // them: k * (1 - facing)^2 * (the eye's line toward the light)^4.
+  Material& rim(double dx, double dy, double dz, int64_t r, int64_t g, int64_t b, double k) {
+    if (!(k >= 0.0))
+      throw culebra::CulebraError("ValueError", "mat.rim: k must be 0 or more", 0, 0);
+    if (k > 0.0 && dx == 0.0 && dy == 0.0 && dz == 0.0)
+      throw culebra::CulebraError("ValueError", "mat.rim: the light's way must not be zero", 0, 0);
+    rim_dir_ = k > 0.0 ? Vector3{(float)dx, (float)dy, (float)dz} : Vector3{0, -1, 0};
+    rim_color_ = rgb01(r, g, b, k > 0.0 ? 1.0 : 0.0);
+    rim_k_ = (float)k;
+    return *this;
   }
   Material& emissive(int64_t r, int64_t g, int64_t b, double k) { emissive_ = rgb01(r, g, b, k); return *this; }
   Material& unlit(bool on) { unlit_ = on; return *this; }
@@ -3145,7 +3226,8 @@ class View {
     Vector4 uv = m ? m->uv_ : Vector4{1, 1, 0, 0};
     if (t) uv = t->upright(uv);
     bool lit = !(m && m->unlit_);
-    bool drops = cutoff > 0.0f || fade.x != fade.y;
+    Vector3 edge = m ? m->edge_ : Vector3{0, 0, 0};
+    bool drops = cutoff > 0.0f || fade.x != fade.y || edge.x != edge.y;
     SurfaceShader& s = surf_[(lit ? kSurfLit : 0u) | (drops ? kSurfDiscard : 0u)];
     s.mat.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
     s.mat.maps[MATERIAL_MAP_DIFFUSE].texture = t ? t->tex : white_;
@@ -3188,6 +3270,14 @@ class View {
       s.cutoff.set(s.sh, &cutoff);
       s.fade.set(s.sh, &fade.x);
     }
+    // every program reads these (the alpha's meaning, the rim), so every draw
+    // sends them, or a surface would keep the last one's
+    Vector4 rim_dir = m ? Vector4{m->rim_dir_.x, m->rim_dir_.y, m->rim_dir_.z, m->rim_k_}
+                        : Vector4{0, -1, 0, 0};
+    Vector3 rim_color = m ? m->rim_color_ : Vector3{0, 0, 0};
+    s.edge_fade.set(s.sh, &edge.x);
+    s.rim_dir.set(s.sh, &rim_dir.x);
+    s.rim_color.set(s.sh, &rim_color.x);
     s.emissive.set(s.sh, &emissive.x);
     s.texfilter.set(s.sh, &texfilter);
     s.texbias.set(s.sh, &texbias);
@@ -3848,6 +3938,8 @@ const bool registered = [] {
       .borrowed_method<&gfx::Material::opacity>("opacity", {"a"})
       .borrowed_method<&gfx::Material::cutout>("cutout", {"threshold"})
       .borrowed_method<&gfx::Material::distance_fade>("distance_fade", {"gone", "whole"})
+      .borrowed_method<&gfx::Material::edge_fade>("edge_fade", {"gone", "whole", {"alpha", false}})
+      .borrowed_method<&gfx::Material::rim>("rim", {"dx", "dy", "dz", "r", "g", "b", {"k", 1.0}})
       .borrowed_method<&gfx::Material::emissive>("emissive", {"r", "g", "b", {"k", 1.0}})
       .borrowed_method<&gfx::Material::unlit>("unlit", {{"on", true}})
       .borrowed_method<&gfx::Material::double_sided>("double_sided", {{"on", true}})
