@@ -2419,7 +2419,9 @@ class View {
     if (!IsWindowReady())
       throw std::runtime_error(
           "Scene: cannot open a window (no usable display/GL)");
-    culebra::os_window::stop_text_input();  // keys are polled, never typed
+    // keys are polled; text is typed only between text_input(true) and (false)
+    culebra::os_window::stop_text_input();
+    culebra::os_window::typed_text().watch();
     ++gl_epoch();   // a fresh context: nothing an earlier View uploaded survives
     // raylib's own default: Esc alone force-closes the window, one frame too
     // late for a script to ask "are you sure?" — a pause menu cannot exist.
@@ -2496,6 +2498,7 @@ class View {
       UnloadShader(post_);
       UnloadShader(grade_);
       UnloadShader(box_);
+      culebra::os_window::typed_text().unwatch();
       CloseWindow();
     }
     // Plain heap (raylib allocates one MaterialMap array per material), so it
@@ -2541,6 +2544,24 @@ class View {
   // (a chase camera's mouse look).
   void mouse_capture(bool on) { if (on) DisableCursor(); else EnableCursor(); }
   std::string clipboard() const { const char* s = GetClipboardText(); return s ? s : ""; }
+  // Typed text, for a line being entered: off when the window opens, since it
+  // routes held keys through the platform's compose/IME (macOS's press-and-hold
+  // accent picker on a key held to fly). SDL is told only of a change: starting
+  // it again rebuilds its state and can bring an on-screen keyboard back.
+  void text_input(bool on) {
+    if (on == text_input_) return;
+    text_input_ = on;
+    if (on) {
+      culebra::os_window::start_text_input();
+    } else {
+      culebra::os_window::stop_text_input();
+      culebra::os_window::typed_text().take();  // what came before it stopped
+      typed_.clear();
+    }
+  }
+  // The text typed this frame, as key_pressed answers for the frame: the same
+  // string however often it is asked.
+  std::string typed() const { return typed_; }
   void set_clipboard(std::string s) { SetClipboardText(s.c_str()); }
 
   // --- the post stack: each pass's strength, and a colour-grading LUT ------
@@ -3337,6 +3358,7 @@ class View {
   void present() {
     EndDrawing();
     frame_open_ = false;
+    typed_ = culebra::os_window::typed_text().take();
   }
 
   // --- 2D: the overlay after render_3d(), a whole frame after begin_2d(), or
@@ -3712,6 +3734,8 @@ class View {
   std::shared_ptr<Texture> open_canvas_;   // the canvas being drawn into, while open
   bool frame_open_ = false;   // between render_3d()/begin_2d() and present()
   bool quit_ = false;
+  bool text_input_ = false;   // text_input(on)
+  std::string typed_;         // this frame's typed text, taken at present()
   std::vector<Vector2> path_;   // the 2D path being built (path_begin / path_to)
   Texture2D white_{};
   std::array<SurfaceShader, kSurfVariants> surf_;   // the surface shader's programs
@@ -3909,6 +3933,8 @@ const bool registered = [] {
       .method<&gfx::View::mouse_capture>("mouse_capture", {"on"})
       .method<&gfx::View::clipboard>("clipboard")
       .method<&gfx::View::set_clipboard>("set_clipboard", {"s"})
+      .method<&gfx::View::text_input>("text_input", {"on"})
+      .method<&gfx::View::typed>("typed")
       .method<&gfx::View::post_process>("post_process", {"on"})
       .method<&gfx::View::exposure>("exposure", {"k"})
       .method<&gfx::View::saturation>("saturation", {"k"})

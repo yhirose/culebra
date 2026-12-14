@@ -781,6 +781,8 @@ view.clip_end()
 view.key(name) -> Bool
 view.key_pressed(name) -> Bool
 key_released(name) -> Bool
+view.text_input(on)
+view.typed() -> String
 view.pad_available(index = 0) -> Bool
 view.pad_axis(name, index = 0) -> Float
 view.pad(name, index = 0) -> Bool

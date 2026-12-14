@@ -11,8 +11,13 @@
 // macOS), not the SDL_Window*, so the window comes from SDL's own list.
 #pragma once
 
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_video.h>
+
+#include <mutex>
+#include <string>
+#include <utility>
 
 namespace culebra::os_window {
 
@@ -61,6 +66,51 @@ inline void stop_text_input(SDL_Window* w = the()) {
 
 inline void start_text_input(SDL_Window* w = the()) {
   if (w != nullptr) SDL_StartTextInput(w);
+}
+
+// The text the platform's text input delivers, whole. SDL3 sends a commit (an
+// IME's word, a dead key and the letter after it) as one event, of which
+// raylib's GetCharPressed keeps the first character only; a watch on SDL's
+// events sees each string as it is queued. The window's opener calls watch()
+// once it is up and unwatch() before it closes; take() hands over what came
+// since the last take, as present() pumps the events.
+class TypedText {
+ public:
+  void watch() {
+    if (!watching_) watching_ = SDL_AddEventWatch(&TypedText::seen, this);
+  }
+  void unwatch() {
+    if (!watching_) return;
+    SDL_RemoveEventWatch(&TypedText::seen, this);
+    watching_ = false;
+    take();
+  }
+  std::string take() {
+    std::lock_guard lock(m_);
+    return std::exchange(pending_, {});
+  }
+
+ private:
+  // Bounded for a program that never takes; a string is kept whole or not at
+  // all, so a UTF-8 sequence is never cut.
+  static constexpr size_t kCap = 4096;
+  static bool SDLCALL seen(void* self, SDL_Event* e) {
+    if (e->type == SDL_EVENT_TEXT_INPUT && e->text.text != nullptr) {
+      auto* t = static_cast<TypedText*>(self);
+      std::lock_guard lock(t->m_);
+      if (t->pending_.size() < kCap) t->pending_ += e->text.text;
+    }
+    return true;
+  }
+  std::mutex m_;  // SDL may queue an event off the main thread
+  std::string pending_;
+  bool watching_ = false;
+};
+
+// The process's one: there is one window to type into.
+inline TypedText& typed_text() {
+  static TypedText t;
+  return t;
 }
 
 }  // namespace culebra::os_window

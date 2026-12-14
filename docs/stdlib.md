@@ -7061,6 +7061,19 @@ does and comes up when the last does. Letters name the
 physical key, so Shift+E still holds `"e"`. Esc is an ordinary key here, not a way out of the window: the
 loop ends at the close box or at `view.quit()`.
 
+A line being entered (a name, a search) is read as text, not as keys:
+`view.text_input(true)` turns on the platform's text input, and
+`view.typed()` gives the text typed this frame, in the order it was typed,
+with Shift, the keyboard layout and an input method (IME) applied. It is off
+when the window opens, and `typed()` is empty while it is off: text input
+routes held keys through the platform's compose and IME (macOS's
+press-and-hold accent picker), which a key held to steer should not meet, so
+a program turns it on while a text field is open and off again after. The
+keys still read as pressed while it is on, except those an IME takes into a
+composition, which are neither pressed nor typed until it is committed.
+Where `Canvas.typed()` drains a queue, `typed()` answers for the frame, as
+`key_pressed` does.
+
 Gamepad buttons and axes are named too, by the layout SDL's mapping DB
 normalizes every pad to: face buttons `"a"` `"b"` `"x"` `"y"` (the Xbox letters
 — `"a"` is Cross on a PlayStation pad), d-pad `"up"` `"down"` `"left"`
@@ -7074,6 +7087,7 @@ The mouse reports in window points; its buttons are `"left"`, `"right"` and
 | --- | --- |
 | `view.key(name) -> Bool` | key is held now |
 | `view.key_pressed(name) -> Bool` / `key_released(name) -> Bool` | key went down / came up this frame |
+| `view.text_input(on)` / `view.typed() -> String` | the platform's text input on or off (off when the window opens) / the text typed this frame while it is on |
 | `view.pad_available(index = 0) -> Bool` | a gamepad is connected |
 | `view.pad_axis(name, index = 0) -> Float` | axis value: a stick -1..1, centred at 0; a trigger -1 released, 1 fully pulled |
 | `view.pad(name, index = 0) -> Bool` / `pad_pressed(name, index = 0) -> Bool` | button held / just pressed |

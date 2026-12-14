@@ -33,8 +33,6 @@
 #include <string>
 #include <string_view>
 
-#include <unicodelib_encodings.h>  // unicode::utf8::encode_codepoint
-
 #include "raylib.h"
 #include "rlgl.h"  // viewport + projection, to correct raylib's on a HighDPI window
 #include <SDL3/SDL_init.h>
@@ -257,6 +255,7 @@ void ensure_window() {
       return;
     }
     os_window::stop_text_input();
+    os_window::typed_text().watch();
     SetTargetFPS(60);  // pin the game clock to 60 fps like the browser loop
     // raylib's own default: Esc alone force-closes the window with no
     // chance for a script to intercept it (closing() would report it exactly
@@ -290,24 +289,16 @@ int64_t held_button(int key, int64_t bit) { return IsKeyDown(key) ? bit : 0; }
 // The name table itself lives in stdlib/keynames.h, shared with the Scene
 // backend so the two namespaces cannot drift apart on what a key is called.
 
-// A unicode code point as UTF-8, for the typed-characters queue. A negative
-// or non-scalar value (raylib hands over whatever the platform reported)
-// yields the empty string rather than ill-formed bytes.
-std::string utf8_of(int cp) {
-  std::string out;
-  if (cp >= 0) unicode::utf8::encode_codepoint(static_cast<char32_t>(cp), out);
-  return out;
-}
-
-// Pressed-key and typed-character queues, drained by the script through
+// Pressed-key and typed-text queues, drained by the script through
 // key_pop/char_pop. Capped so a program that never reads them stays bounded;
 // the oldest events fall off first (matching worker.js's cap).
 constexpr size_t kKeyQueueCap = 256;
 std::deque<std::string> g_key_queue;
 std::deque<std::string> g_char_queue;
 
-// Pull raylib's per-frame pressed/typed events into the queues. Called from
-// present(), right after EndDrawing has pumped the platform events.
+// Pull the frame's pressed keys (raylib's) and typed text (os_window's watch,
+// whole where raylib keeps a commit's first character) into the queues.
+// Called from present(), right after EndDrawing has pumped the platform events.
 void drain_key_events() {
   std::vector<int> codes;
   for (int c = GetKeyPressed(); c != 0; c = GetKeyPressed()) codes.push_back(c);
@@ -315,9 +306,9 @@ void drain_key_events() {
     if (g_key_queue.size() >= kKeyQueueCap) g_key_queue.pop_front();
     g_key_queue.push_back(std::move(n));
   }
-  for (int c = GetCharPressed(); c != 0; c = GetCharPressed()) {
+  if (std::string s = os_window::typed_text().take(); !s.empty()) {
     if (g_char_queue.size() >= kKeyQueueCap) g_char_queue.pop_front();
-    g_char_queue.push_back(utf8_of(c));
+    g_char_queue.push_back(std::move(s));
   }
 }
 
@@ -327,6 +318,7 @@ void exit_teardown() {
   if (g_window_ready && IsWindowReady()) {
     UnloadTexture(g_tex);
     if (g_screen_tex_w > 0) UnloadTexture(g_screen_tex);
+    os_window::typed_text().unwatch();
     CloseWindow();
     g_window_ready = false;
   }
