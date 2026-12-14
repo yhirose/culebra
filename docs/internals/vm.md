@@ -1597,7 +1597,7 @@ parameter is checked at its argument with `ChkTypeAt` after the whole
 list ran, which is the closure trampoline's order. The lowering inlines
 the Float family (`sqrt`, `sin`, `exp`, …, `abs`, `atan2`) behind a
 numeric tag test — the very CORE-MATH function the helper calls
-(`stdlib/core_math.h`; `sqrt` alone is the LLVM intrinsic, IEEE sqrt being
+(`base/core_math.h`; `sqrt` alone is the LLVM intrinsic, IEEE sqrt being
 correctly rounded already) — so a known tag folds the dispatch away and
 leaves the call. `min`, `max`, `clamp` and `f32` have arms too, both-Long and
 any-Float, spelling out the helper's rule (`reduce_min_max`, `clamp`,

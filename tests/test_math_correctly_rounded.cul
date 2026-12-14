@@ -1,5 +1,5 @@
 # Math's log, exp, trigonometry and a Float `**` return the correctly rounded
-# result (CORE-MATH, include/stdlib/core_math.h), so the same bits on every
+# result (CORE-MATH, include/base/core_math.h), so the same bits on every
 # machine and in every engine. Each input below is one where a platform libm
 # (macOS's) is a last-bit ulp away; every expected value was checked against
 # MPFR. The same call is made three ways — a constant operand (which LLVM

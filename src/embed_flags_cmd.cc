@@ -167,7 +167,7 @@ int run_embed_flags(int argc, const char** argv) {
   }
   if (sources) {
     // CORE-MATH, which the runtime headers call for Math's log, exp and
-    // trigonometry (stdlib/core_math.h): not a feature, so always. Each file
+    // trigonometry (base/core_math.h): not a feature, so always. Each file
     // includes vendor/core-math's with what a target lacks made up for
     // first (core_math_prelude.h). The directory is the list, as
     // CMakeLists.txt reads it.

@@ -18,7 +18,7 @@
 // the position they already hold).
 
 #include <base/shared.h>
-#include <stdlib/core_math.h>
+#include <base/core_math.h>
 
 #include <cmath>
 #include <cstdint>

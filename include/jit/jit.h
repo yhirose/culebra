@@ -8,7 +8,7 @@
 #include <rt/rt.h>
 
 #include <frontend/module_loader.h>  // LoadedModule — the embedding entries' argument
-#include <stdlib/core_math.h>  // the C functions Math lowers to
+#include <base/core_math.h>  // the C functions Math lowers to
 #include <stdlib/preamble.h>  // baked_preambles — symbols every JITDylib defines
 #include <vm/script_teardown.h>  // ScriptTeardownGuard, at the end of exec()
 #include <base/exit_hooks.h>  // arm_exit_hook (Reoptimizer)
@@ -1158,7 +1158,7 @@ struct JIT {
     if (!syms.empty()) cantFail(jd.define(orc::absoluteSymbols(std::move(syms))));
   }
 
-  // The CORE-MATH functions Math lowers to (stdlib/core_math.h): C names
+  // The CORE-MATH functions Math lowers to (base/core_math.h): C names
   // outside the `culebra_*` export list, so defined from their addresses in
   // this image, as the baked preambles are.
   static void define_core_math(llvm::orc::LLJIT& jit,
@@ -4188,7 +4188,7 @@ struct JIT {
     auto as_double = [&](size_t k) {
       return num_as_double(is_long(k), data[k], "ns");
     };
-    // A CORE-MATH function (stdlib/core_math.h), named so that LLVM knows
+    // A CORE-MATH function (base/core_math.h), named so that LLVM knows
     // nothing of it: no libm name, no intrinsic, so nothing folds it with the
     // build machine's libm. It touches no memory and cannot throw, which
     // leaves the optimizer free to share or hoist a call as it could libm's.

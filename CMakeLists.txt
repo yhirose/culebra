@@ -197,7 +197,7 @@ include_directories(SYSTEM ./vendor/cpp-searchlib/third_party)
 include_directories(./vendor/stb)
 # CORE-MATH (vendor/core-math, MIT): the correctly rounded functions Math's
 # log, exp, trigonometry and a Float `**` compute with in every engine
-# (include/stdlib/core_math.h). Not optional: the runtime headers call them,
+# (include/base/core_math.h). Not optional: the runtime headers call them,
 # so the driver, the AOT core archive and every target that includes the
 # runtime link these objects. Each file is a TU of its own (they share static
 # helper names), compiled through src/runtime/core_math/<fn>.c, which

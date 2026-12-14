@@ -1,5 +1,5 @@
 // Math trigonometry: sin / cos / tan / asin / acos / atan / atan2.
-// Computed with CORE-MATH (include/stdlib/core_math.h) on every engine, so the
+// Computed with CORE-MATH (include/base/core_math.h) on every engine, so the
 // results match to the bit. All return Float (radians); Long input coerces to Float.
 
 let tol = 0.000000001

@@ -3,7 +3,7 @@
 Correctly rounded binary64 functions from the CORE-MATH project. `Math.log`,
 `Math.exp`, `Math.sin`, `Math.cos`, `Math.tan`, `Math.asin`, `Math.acos`,
 `Math.atan`, `Math.atan2` and a Float `**` call these in every engine
-(`include/stdlib/core_math.h`), so their results are the same bits on every
+(`include/base/core_math.h`), so their results are the same bits on every
 machine rather than whatever the platform's libm returns.
 
 - **Source:** https://gitlab.inria.fr/core-math/core-math

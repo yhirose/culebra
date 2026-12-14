@@ -101,7 +101,7 @@ fingerprint() {  # $1 = dep file, $2 = output .js, $3… = the emcc command line
   } | shasum -a 256 | cut -d' ' -f1
 }
 
-# CORE-MATH (include/stdlib/core_math.h): C, one object per file
+# CORE-MATH (include/base/core_math.h): C, one object per file
 # (src/runtime/core_math/<fn>.c), with FMA contraction off as CMakeLists.txt
 # compiles it, linked into both engines. The
 # directory is the list. Built at most once a run, and only when an engine is
