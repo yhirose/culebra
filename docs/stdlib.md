@@ -6810,10 +6810,13 @@ wider than it is to keep it from breaking up (a cable afar, drawn three
 times as wide at alpha 85) covers no more of the picture than it does, and
 a supersample of 4 averages that into each output pixel's colour. It writes
 depth and sorts as any opaque surface, so it hides what is behind it where
-it keeps a pixel and needs no order among the transparent ones. Each
-triangle shifts the dither's thresholds by an amount of its own, so where
-two overlap they keep pixels apart as two blended surfaces would cover
-(two halves three quarters, on average), not the same pixels twice. The
+it keeps a pixel and needs no order among the transparent ones. Its
+thresholds are 256 levels over each 16 × 16 pixels, the sixteen of
+`distance_fade` in each 4 × 4 of them, so a share under a sixteenth is kept
+too, as a share of those blocks. Each triangle shifts them by an amount of
+its own, so where two triangles of one mesh overlap they keep pixels apart,
+on average as two blended surfaces would cover (two halves three quarters),
+not the same pixels twice. The
 vertex alpha is read by nothing else (a mesh's colours multiply the
 material's, their alpha unused), so a surface without this setting ignores it.
 

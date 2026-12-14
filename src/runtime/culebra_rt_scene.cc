@@ -246,12 +246,17 @@ uniform float cutoff;     // > 0: discard where coverage is below it (leaf cards
 // alpha_to_coverage: 1 when the vertex colour's alpha is the share of the
 // pixels kept, by the dither
 uniform float alphaCover;
-// The dither's threshold for this pixel shifted by an amount of its
-// triangle's own (the golden ratio's steps, spread evenly however many): two
-// triangles over one another keep pixels apart, a share of what the other
-// left, as two blended ones would; one triangle keeps the dither's even spread.
+// This pixel's threshold for alpha_to_coverage, (0, 1): the dither's, made
+// 256 levels fine by the 4x4 block it is in (each block holds the sixteen
+// coarse ones, so a 4x resolve still averages them all into an output pixel,
+// and a share under a sixteenth shows as a share of the blocks, not none or a
+// sixteenth), and shifted by an amount of its triangle's own (the golden
+// ratio's steps): two triangles of a mesh over one another keep pixels apart,
+// on average a share of what the other left, as two blended ones would.
 float coverThreshold() {
-  return fract(ditherAt() + float(gl_PrimitiveID) * 0.6180339887);
+  ivec2 block = (ivec2(gl_FragCoord.xy) >> 2) & 3;
+  float fine = (kBayer[block.y * 4 + block.x] + 0.5) / 16.0 - 0.5;
+  return fract(ditherAt() + fine / 16.0 + float(gl_PrimitiveID) * 0.6180339887);
 }
 #endif
 // edge_fade: (gone, whole, 1 when the facing is the texture's alpha); gone ==
@@ -442,7 +447,9 @@ void main() {
 #ifdef DISCARD
   if (edgeDrops(c)) discard;
   if (cutoff > 0.0 && cover < cutoff) discard;
-  if (alphaCover > 0.5 && fragColor.a <= coverThreshold()) discard;
+  // the alpha as the byte it was given, which interpolation may leave a hair
+  // under 1 where all three corners are 255
+  if (alphaCover > 0.5 && floor(fragColor.a * 255.0 + 0.5) <= coverThreshold() * 255.0) discard;
 #endif
   vec3 base = fragColor.rgb * colDiffuse.rgb * tex.rgb;
 #ifdef LIT

@@ -2011,8 +2011,9 @@ EOS
 # the alpha. On the left one quad; on the right one over another 10 below,
 # both at half: their triangles keep pixels apart, so the two cover more than
 # one, as two blended ones would (three quarters on average), and less than
-# all. The surface stays opaque: it writes depth, and with the setting off the
-# alpha is not read.
+# all. A share under a sixteenth is kept within one triangle too (the top
+# left quarter is one), not none of it nor a sixteenth. The surface stays
+# opaque: it writes depth, and with the setting off the alpha is not read.
 cat > scene_cover.cul <<'EOS'
 let view = Scene.View.new(80, 40, "scene cover")
 view.background(0, 0, 0)
@@ -2044,18 +2045,21 @@ fn shoot() {
   Canvas.Sprite.from_png(FS.read("cover.png")).draw(0, 0)
 }
 let red = |x, y| Canvas.get_pixel(x, y) & 255
-# the mean of a target's half (`at` 0 the 1x one, 40 the 4x), 0 to 1,
-# a pixel in from its edges
-fn mean(at, left) {
-  let xs = left ? 1..15 : 17..31
+# the mean of a target's pixels xs by ys (`at` 0 the 1x one, 40 the 4x),
+# 0 to 1
+fn region(at, xs, ys) {
   mut (n, sum) = (0, 0)
-  for y in 1..31 {
+  for y in ys {
     for x in xs {
       n += 1
       sum += red(at + x, y)
     }
   }
   sum / (255.0 * n)
+}
+# a target's half, a pixel in from its edges
+fn mean(at, left) {
+  region(at, left ? 1..15 : 17..31, 1..31)
 }
 shoot()
 let whole = iota(32).all(|y| iota(32).all(|x| [0, 255].contains(red(x, y))))
@@ -2069,6 +2073,9 @@ let levels = [255, 192, 64, 0].map(|a| {
   Math.abs(mean(40, true) - a / 255.0) < 0.07
 })
 println("4x: the grey is the alpha, all to none: {levels.all(|ok| ok)}")
+mesh.load_colours(colours(8))
+shoot()
+println("4x: an alpha of 8 is that share within one triangle: {Math.abs(region(40, 0..16, 0..16) - 8.0 / 255.0) < 0.008}")
 mat.alpha_to_coverage(false)
 shoot()
 println("off, the alpha is not read: {mean(0, true) == 1.0 && mean(40, true) == 1.0}")
@@ -2918,6 +2925,7 @@ run_pair cover "1x: each pixel wholly kept or not, some of each: true" \
   "4x: half the alpha is half grey: true" \
   "4x: one over another covers more than one, less than all: true" \
   "4x: the grey is the alpha, all to none: true" \
+  "4x: an alpha of 8 is that share within one triangle: true" \
   "off, the alpha is not read: true"
 echo "OK: alpha_to_coverage keeps the share of a surface's pixels its vertex alpha says"
 run_pair programs "the ball is drawn: true" \
