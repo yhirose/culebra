@@ -1,1 +1,2 @@
 ImmutableError: Shared values are immutable at 5:1.
+  at error_prop_shared_coalesce.cul:5:1

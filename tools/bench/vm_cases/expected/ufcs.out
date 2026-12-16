@@ -37,3 +37,4 @@ TypeError: to_long: 'zz' is not an integer
 TypeError: type error: expected Long, got Float
 300
 TypeError: unhashable type: 'Array' at 92:1.
+  at ufcs.cul:92:1

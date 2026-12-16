@@ -1,2 +1,3 @@
 rhs
 AttributeError: namespace 'Math' has no member 'zzz' at 4:6.
+  at error_prop_ns_unknown.cul:4:6

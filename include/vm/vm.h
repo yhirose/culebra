@@ -659,9 +659,15 @@ enum class Op : uint8_t {
                // prologue's order); it also stashes the depth the frame's
                // handlers restore to. a=0 brackets a default expression,
                // which runs before the frame is counted and would otherwise
-               // recurse uncounted — paired with RecLeave.
+               // recurse uncounted — paired with RecLeave. Either writes the
+               // frame's entry on the frame stack, at the call site regs[b]
+               // (PosSnap's, taken before the prologue ran code of its own)
+               // or, with b < 0, the one the caller published.
   RecLeave,    // uncount the default expression's frame. Skipped by a throw,
                // like the JIT's; the enclosing frame's restore corrects it.
+  ModuleEnter, // the module whose top level runs from here, for an error's
+               // trace (culebra_runtime_trace_module): the path consts[a], or
+               // none (a < 0) where the top level ends. Chunk 0 only.
   NsGet,       // regs[a] = stdlib global consts[b] (+1), resolved through
                // culebra_runtime_namespace_get — the per-Runtime cached
                // closure the JIT's emit_builtin_var_get slow path returns,
@@ -1085,8 +1091,9 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::JumpIfFilled,     OpFlow::Branch,  OpOut::None,      kReadsA, 0},
     {Op::ArgsRest,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::KwRest,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::RecEnter,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::RecEnter,         OpFlow::Fall,    OpOut::None,      kReadsB, 0},
     {Op::RecLeave,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
+    {Op::ModuleEnter,      OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
     {Op::NsGet,            OpFlow::Fall,    OpOut::Clobber,   kReadsNone, kWritesA | kDestOnly},
     {Op::SetOpPos,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
     {Op::BoundPos,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
@@ -3276,6 +3283,17 @@ struct Chunk {
   // and the drift was observable: one `C.new()` left the counter at -1, so
   // a method chain after it got one frame more than the other backends.
   bool counts_frame = false;
+  // Who this chunk's frames are in an error's trace (JitFrameDesc), which
+  // RecEnter writes with the count: the file as a trace prints it — empty for
+  // library code, whose frames a trace leaves out — and the function's name
+  // (MemberOpts::trace_name). `trace_continues`: a `defer` body's, run in the
+  // frame it is written in, which a trace shows as that one frame.
+  // `frame_desc` points at `frame_desc_parts` over them, or is null for
+  // library code, once compile_unit has settled the chunks.
+  std::string trace_file, trace_function;
+  bool trace_continues = false;
+  JitFrameDesc frame_desc_parts{};
+  const JitFrameDesc* frame_desc = nullptr;
   // A generator fn compiled as written (Op::GenStart / Op::Yield).
   bool is_generator = false;
   // Its stack map, by suspension point (chunk_gen_owned_table): what a
@@ -4169,6 +4187,11 @@ struct MemberOpts {
   // promised, exactly as it does for a class-typed parameter.
   const culebra::ClassFieldTypes* owner_fields = nullptr;
   const culebra::ClassFieldClasses* owner_field_classes = nullptr;
+  // The function an error's trace names this chunk's frames by
+  // (Chunk::trace_function): its declaration's, or the enclosing function's
+  // for its code run as a frame of its own (Compiler::trace_name_for_code).
+  // Unset for a lambda.
+  std::optional<std::string> trace_name;
 };
 
 // What a call in a postfix chain reaches, when the compiler can name it: the
@@ -5115,6 +5138,7 @@ inline bool owned_registers(Op op) {
     case Op::Safepoint:
     case Op::RecEnter:
     case Op::RecLeave:
+    case Op::ModuleEnter:
     case Op::CellGet: return false;
     default: return true;  // includes every jump/call/construction/write op
   }
@@ -5532,6 +5556,13 @@ class Compiler {
       for (Chunk& c : prog.chunks) shape_elide_chunk(c);
       // Last, because every pass above moves pcs.
       for (Chunk& c : prog.chunks) build_pos_index(c);
+      // The chunks are where they stay: their descriptors can point at them.
+      for (Chunk& c : prog.chunks) {
+        if (c.trace_file.empty()) continue;
+        c.frame_desc_parts = {c.trace_file.c_str(), c.trace_function.c_str(),
+                              c.trace_continues};
+        c.frame_desc = &c.frame_desc_parts;
+      }
       // And what a pass left owning a register is what a suspended frame
       // owns: a generator chunk's stack map is read off the final tables.
       for (Chunk& c : prog.chunks)
@@ -5672,6 +5703,7 @@ class Compiler {
         main.info_ = &dep_infos[i];
         main.push_scope(dep, /*owned_mark=*/false);
         main.publishing_ = publishing(dep);
+        main.emit_module_enter(&dep);
         run_prologue(&dep);
         main.emit_module_export(dep);
         main.publishing_ = nullptr;
@@ -5679,6 +5711,7 @@ class Compiler {
         main.info_ = saved;
         main.repl_ = saved_repl;
       }
+      main.emit_module_enter(&ast);
       if (opts.repl) {
         // The interp REPL echoes what `interpret()` returns — the value of
         // the last statement — so the line's body compiles the way a
@@ -5712,6 +5745,7 @@ class Compiler {
       main.publishing_ = nullptr;
       if (main.frame_defer_mark_ >= 0)
         main.emit(Op::DeferRunTo, main.frame_defer_mark_);
+      main.emit_module_enter(nullptr);
       // Program exit releases the top level's bindings without running their
       // `drop` — docs §17, and the JIT's suppressed __culebra_main epilogue.
       // The throw path is program exit too, so the frame step of the unwind
@@ -8695,11 +8729,12 @@ class Compiler {
       compile_decorated_fn(ast, dec_end, name, mo);
       return;
     }
-    int32_t idx = compile_fn_chunk(ast, ast.nodes[1].get(),
-                                   *ast.nodes.back(), mo);
     // An effect fn's maker is named as the effect fn (Chunk::multifn_name).
     const auto& fn_from = analysis_.func_info.at(&ast).fn_from;
-    prog_.chunks[idx].multifn_name = fn_from.empty() ? name : fn_from;
+    mo.trace_name = fn_from.empty() ? name : fn_from;
+    int32_t idx = compile_fn_chunk(ast, ast.nodes[1].get(),
+                                   *ast.nodes.back(), mo);
+    prog_.chunks[idx].multifn_name = *mo.trace_name;
     int32_t cls = alloc_temp(ast);
     emit(Op::MakeClosure, cls, idx);
     if (!b || !b->is_cell)
@@ -8757,6 +8792,7 @@ class Compiler {
   // `@dec fn name(...) {…}` — the declaration binds the decorator's result.
   void compile_decorated_fn(const peg::Ast& ast, size_t dec_end,
                             const std::string& name, MemberOpts mo) {
+    mo.trace_name = name;
     int32_t idx = compile_fn_chunk(ast, ast.nodes[dec_end + 1].get(),
                                    *ast.nodes.back(), mo);
     // The declaration's own name, as the undecorated path sets it: what the
@@ -9197,6 +9233,18 @@ class Compiler {
         static_field_vals.push_back(dst);
       }
     }
+    // What a trace names the members' frames: `C.m`, or for a class the
+    // effect lowering declares around the user's code, the user's function.
+    std::optional<std::string> lowered_as;
+    if (culebra::is_lowered_state_class(ast)) {
+      auto effect_fn = culebra::effect_fn_of_computation_class(class_name);
+      lowered_as = effect_fn.empty() ? trace_name_for_code()
+                                     : std::string(effect_fn);
+    }
+    auto member_trace_name = [&](std::string_view member) {
+      return lowered_as ? *lowered_as
+                        : culebra::format("{}.{}", class_name, member);
+    };
     std::vector<int32_t> method_chunks;
     for (auto* m : method_asts) {
       auto mv = culebra::view_method(*m);
@@ -9205,7 +9253,8 @@ class Compiler {
                            {.receiver = true,
                             .owner_ctor_chunk = ctor_chunk_idx,
                             .owner_fields = own_fields,
-                            .owner_field_classes = own_field_classes}));
+                            .owner_field_classes = own_field_classes,
+                            .trace_name = member_trace_name(mv.name)}));
       auto& ch = prog_.chunks[method_chunks.back()];
       ch.multifn_name = std::string(mv.name);
       if (mv.is_getter) ch.is_getter = true;
@@ -9217,7 +9266,9 @@ class Compiler {
       // object as its `self`, which is what the interp's namespace call
       // does (probed — a detached `let f = S.f` keeps that receiver).
       static_chunks.push_back(
-          compile_fn_chunk(*m, mv.params, **mv.body, {.receiver = true}));
+          compile_fn_chunk(*m, mv.params, **mv.body,
+                           {.receiver = true,
+                            .trace_name = member_trace_name(mv.name)}));
       prog_.chunks[static_chunks.back()].multifn_name = std::string(mv.name);
     }
     // The field-init thunk is compiled — and bound under its hidden name —
@@ -9255,7 +9306,8 @@ class Compiler {
                                       .fields_packable = is_packable,
                                       .fields_value_params =
                                           is_value ? &type_params : nullptr,
-                                      .thunk_params = &field_params});
+                                      .thunk_params = &field_params,
+                                      .trace_name = member_trace_name("new")});
       int32_t t = alloc_temp(ast);
       emit(Op::MakeClosure, t, idx);
       finit_slot = alloc_cell_slot(ast, "(field.init)");
@@ -9281,7 +9333,8 @@ class Compiler {
            .finit_params = fields_need_a_thunk ? &field_params : nullptr,
            .owner_ctor_chunk = ctor_chunk_idx,
            .owner_fields = own_fields,
-           .owner_field_classes = own_field_classes}));
+           .owner_field_classes = own_field_classes,
+           .trace_name = member_trace_name("new")}));
     }
 
     // The shared meta: one closure per member name in a contiguous run —
@@ -9540,8 +9593,10 @@ class Compiler {
         emit_wk_err(m, tv.name, tv.name_line, tv.name_col);
       }
       // A default is a method: its frame owns the ABI receiver as `self`.
-      int32_t idx =
-          compile_fn_chunk(m, tv.params, *tv.body, {.receiver = true});
+      int32_t idx = compile_fn_chunk(
+          m, tv.params, *tv.body,
+          {.receiver = true,
+           .trace_name = culebra::format("{}.{}", spec.name, tv.name)});
       TempScope ts(*this);
       int32_t t = alloc_temp(m);
       emit(Op::MakeClosure, t, idx);
@@ -9735,6 +9790,28 @@ class Compiler {
     return caps;
   }
 
+  // The file an error's trace names module `m`'s code by, or empty: library
+  // code, and a source with no path, are no one's.
+  static std::string trace_file_of(const peg::Ast* m) {
+    if (!m || m->path.empty() || culebra::is_library_path(m->path)) return {};
+    return culebra::display_path(m->path);
+  }
+
+  // Where a module's top level starts in chunk 0, for an error's trace (null:
+  // where the program's ends). Library code is no module of a trace's.
+  void emit_module_enter(const peg::Ast* m) {
+    auto file = trace_file_of(m);
+    if (m && file.empty()) return;
+    emit(Op::ModuleEnter, m ? kconst_str(file) : -1);
+  }
+
+  // The name a trace gives a frame that runs code written in the function
+  // being compiled here — a `defer` body, what the effect lowering wraps
+  // around the user's code: that function's, the frame being an
+  // implementation's and the code the user's. Empty at the top level, which
+  // a trace names by its file alone.
+  std::string trace_name_for_code() const { return chunk_.trace_function; }
+
   // One function literal -> one chunk, compiled by a fresh Compiler (frame
   // state is per chunk; the program and analysis are shared). free_vars
   // resolve against THIS frame's bindings — each must already be a declared
@@ -9818,6 +9895,14 @@ class Compiler {
     fc.library_ = library_;
     fc.module_root_ = module_root_;
     fc.stamp(ast);
+    // Who the frame is in an error's trace. Library code is no one: its
+    // frames are left out, as its positions are.
+    fc.chunk_.trace_file = trace_file_of(module_root_);
+    if (!fc.chunk_.trace_file.empty()) {
+      fc.chunk_.trace_function = mo.trace_name ? *mo.trace_name
+                                 : info.lowered_frame ? trace_name_for_code()
+                                                      : "<lambda>";
+    }
     // The frame scope: params + captures + the `fn` handle. Its owned mark
     // waits until the ABI slots are laid out (establish_frame_owned_mark).
     fc.push_scope(ast, /*owned_mark=*/false);
@@ -10057,12 +10142,20 @@ class Compiler {
     fc.establish_frame_owned_mark(ast);
     // A library function keeps its entering call site (vm.md §6.2), taken
     // before a default expression's own calls clobber it. The slot reads nil
-    // until then, which the frame step skips.
+    // until then, which the frame step skips. So does a frame whose prologue
+    // runs code before it is counted (a default, a destructured parameter):
+    // its RecEnter writes the frame's entry at that site, where every other
+    // reads the call site the caller published.
     int32_t site = -1;
-    if (fc.library_) {
+    const bool runs_code_first =
+        !pat_params.empty() ||
+        std::ranges::any_of(plans, [](const ParamPlan& pl) {
+          return pl.default_expr != nullptr;
+        });
+    if (fc.library_ || runs_code_first) {
       site = fc.alloc_slot(ast, "(site)");
       fc.emit(Op::PosSnap, site, fc.def_pos_const(ast), -1);
-      fc.scopes_.front().site_slot = site;
+      if (fc.library_) fc.scopes_.front().site_slot = site;
     }
     // Where a return-value type error reports: resolved once here, as the
     // JIT's prologue snapshot does (see PosSnap).
@@ -10299,7 +10392,7 @@ class Compiler {
         size_t filled = fc.emit(Op::JumpIfFilled, pl.slot);
         {
           StampGuard pos(fc, *pl.default_expr);
-          fc.emit(Op::RecEnter, 0);
+          fc.emit(Op::RecEnter, 0, site);
           fc.compile_scoped_expr_into(*pl.default_expr, pl.slot);
           fc.emit(Op::RecLeave);
         }
@@ -10396,7 +10489,7 @@ class Compiler {
     // (a TypeError there outranks RecursionError — the interp checks
     // caller-side, before entering the body closure) and before any user
     // code the body runs.
-    fc.emit(Op::RecEnter, 1);
+    fc.emit(Op::RecEnter, 1, site);
     fc.chunk_.counts_frame = true;
     // The field parameters, now bound: what this `new` supplies to the
     // field stores below, wherever they are emitted.
@@ -10499,7 +10592,10 @@ class Compiler {
   // Its `fn` is the enclosing function's, a free variable like any other
   // (FuncInfo::lowered_frame).
   int32_t compile_defer_chunk(const peg::Ast& ast) {
-    return compile_fn_chunk(ast, /*params=*/nullptr, *ast.nodes[0]);
+    int32_t idx = compile_fn_chunk(ast, /*params=*/nullptr, *ast.nodes[0],
+                                   {.trace_name = trace_name_for_code()});
+    prog_.chunks[idx].trace_continues = true;
+    return idx;
   }
 
   // `import name from './rel.cul'` — the dependency already ran (the loader
@@ -17562,6 +17658,7 @@ inline const char* op_name(Op op) {
       "ChkArg",    "ArgTag",    "JumpIfFilled", "ArgsRest",   "KwRest",
       "RecEnter",
       "RecLeave",
+      "ModuleEnter",
       "NsGet",
       "SetOpPos",  "BoundPos",  "Disp",       "Fmt",          "StrCat",
       "Throw",     "Rethrow",    "CaughtPos",
@@ -17727,6 +17824,7 @@ struct Exec {
   // echo calls a `__str__`). `carry`: see run_carrying.
   template <bool carry = false, class Body>
   static void at_boundary(Body&& body) {
+    JitTopLevelScope top_level;
     try {
       body();
     } catch (const CulebraException& e) {
@@ -17852,7 +17950,10 @@ struct Exec {
     int64_t marks[c.owned_depths > 0 ? c.owned_depths : 1];
     // The depth first: a RecursionError here leaves the frame suspended
     // and whole, nothing of it having moved.
-    int64_t depth = c.counts_frame ? culebra_runtime_recursion_enter() : -1;
+    int64_t depth = c.counts_frame
+                        ? culebra_runtime_recursion_enter(
+                              c.frame_desc, _jit_published_call_site(_jit_thread))
+                        : -1;
     JitGenActive active(g);  // a throw out of the body leaves the frame Done
     const bool tracking = dbg_state().tracking;
     VmFrame base = gen_restore(g, c, regs, marks, closing, depth, tracking);
@@ -18797,7 +18898,8 @@ struct Exec {
         &&L_FieldsInit, &&L_FieldInit, &&L_SelfMerge,
         &&L_TraitReset, &&L_TraitDefault, &&L_TraitReg, &&L_PosSnap,
         &&L_ChkTypeAt, &&L_ChkArg, &&L_ArgTag, &&L_JumpIfFilled, &&L_ArgsRest,
-        &&L_KwRest, &&L_RecEnter, &&L_RecLeave, &&L_NsGet, &&L_SetOpPos,
+        &&L_KwRest, &&L_RecEnter, &&L_RecLeave, &&L_ModuleEnter, &&L_NsGet,
+        &&L_SetOpPos,
         &&L_BoundPos, &&L_Disp, &&L_Fmt, &&L_StrCat, &&L_Throw, &&L_Rethrow,
         &&L_CaughtPos, &&L_DeferMark,
         &&L_DeferPush, &&L_DeferRunTo, &&L_ForOpen, &&L_ForNext,
@@ -20960,7 +21062,9 @@ struct Exec {
       L_RecEnter:
         do {
           [[maybe_unused]] const Insn& in = *ip;
-          int64_t d = culebra_runtime_recursion_enter();
+          int64_t d = culebra_runtime_recursion_enter(
+              c.frame_desc,
+              in.b >= 0 ? regs[in.b].data : _jit_published_call_site(_jit_thread));
           if (in.a) f->frame_depth = d;
           ++ip;
           break;
@@ -20970,6 +21074,16 @@ struct Exec {
         do {
           [[maybe_unused]] const Insn& in = *ip;
           culebra_runtime_recursion_leave();
+          ++ip;
+          break;
+        } while (0);
+        VM_NEXT();
+      L_ModuleEnter:
+        do {
+          [[maybe_unused]] const Insn& in = *ip;
+          culebra_runtime_trace_module(
+              in.a >= 0 ? reinterpret_cast<const char*>(c.consts[in.a].data)
+                        : nullptr);
           ++ip;
           break;
         } while (0);

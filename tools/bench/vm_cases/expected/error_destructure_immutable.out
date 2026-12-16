@@ -1,1 +1,2 @@
 ImmutableError: cannot reassign 'frozen' (declared without 'mut') at 5:1.
+  at error_destructure_immutable.cul:5:1

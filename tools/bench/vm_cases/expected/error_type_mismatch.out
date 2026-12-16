@@ -1,1 +1,2 @@
 TypeError: type error: cannot apply '+' to Long and String at 4:9.
+  at error_type_mismatch.cul:4:9

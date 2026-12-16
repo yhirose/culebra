@@ -6,3 +6,4 @@
 {kind: 'ArityError', message: ''range' takes 1 to 2 arguments but 3 given', line: 9, col: 7}
 {kind: 'ArityError', message: ''iota' takes 1 to 2 arguments but 0 given', line: 10, col: 7}
 ArityError: expected 1 positional argument, got 0 at 11:1.
+  at error_stdlib_arity.cul:11:1

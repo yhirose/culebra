@@ -71,6 +71,7 @@ extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE int culebra_aot_bootstrap(
   // isolate prints comes before it on every engine.
   auto uncaught = [&]() -> std::optional<culebra::UncaughtReport> {
     ScriptTeardownGuard script_teardown_guard;
+    JitTopLevelScope top_level;
     try {
       main_fn();
     } catch (const CulebraException& e) {

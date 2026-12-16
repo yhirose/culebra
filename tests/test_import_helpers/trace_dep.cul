@@ -1,0 +1,7 @@
+# A module whose function fails, for test_error_trace.cul: its frame is
+# named in this file.
+
+fn fail_in_dep(x) {
+  x.size()
+}
+export {fail_in_dep}

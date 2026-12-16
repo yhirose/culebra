@@ -1,1 +1,2 @@
 ArityError: missing required argument '__destructure_0' at 4:1.
+  at error_fn_pattern_arity.cul:4:1

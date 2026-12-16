@@ -1361,6 +1361,42 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_set_ic(
   if (name.view() == culebra::kDropHook) _jit_owned_bind_drop(obj);
 }
 
+// What `e.trace` reads on an error a catch pad built: an Array with one
+// Object per call, innermost first, each `{file, line, column, function}` —
+// `function` nil at a module's top level, `line`/`column` 0 where the call has
+// no position. Made at the first read and kept on the error, so the read is
+// borrowed like any other property's; nil when the error carries no trace.
+inline JitValue _jit_error_trace_value(JitObject* err) {
+  auto* et = err->error_trace_of();
+  if (!et) return {TAG_NIL, 0};
+  if (et->array.tag != TAG_NIL) return et->array;
+  const auto& frames = et->trace->frames;
+  auto line = _jit_long_slot(err, "line").value_or(0);
+  auto col = _jit_long_slot(err, "col").value_or(0);
+  auto* arr = culebra_runtime_array_new_reserved(
+      static_cast<int64_t>(frames.size()));
+  auto str = [](const std::string& v) {
+    return reinterpret_cast<int64_t>(_culebra_heap_str(v));
+  };
+  for (size_t i = 0; i < frames.size(); i++) {
+    const auto& f = frames[i];
+    auto [l, c] = culebra::trace_frame_pos(f, i, line, col);
+    auto* rec = culebra_runtime_object_new();
+    culebra_runtime_object_set(rec, "file", false, TAG_STRING, str(f.names->file), 0,
+                               0);
+    culebra_runtime_object_set(rec, "line", false, TAG_LONG, l, 0, 0);
+    culebra_runtime_object_set(rec, "column", false, TAG_LONG, c, 0, 0);
+    if (f.names->function.empty())
+      culebra_runtime_object_set(rec, "function", false, TAG_NIL, 0, 0, 0);
+    else
+      culebra_runtime_object_set(rec, "function", false, TAG_STRING,
+                                 str(f.names->function), 0, 0);
+    culebra_runtime_array_push(arr, TAG_OBJECT, reinterpret_cast<int64_t>(rec));
+  }
+  et->array = {TAG_ARRAY, reinterpret_cast<int64_t>(arr)};
+  return et->array;
+}
+
 // Build a structured Error Object for a C++ exception that has reached a
 // try/catch landingpad, from the pending carrier a CulebraError recorded at its
 // construction (see culebra_note_pending_error). This replaces an older
@@ -1394,7 +1430,10 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_try_translate() {
     culebra_runtime_object_set(obj, "line", false, TAG_LONG, line, 0, 0);
     culebra_runtime_object_set(obj, "col", false, TAG_LONG, col, 0, 0);
     obj->is_error = true;
+    if (rt.pending_trace)
+      obj->error_trace = new JitErrorTrace{std::move(rt.pending_trace)};
   }
+  rt.pending_trace = nullptr;
   rt.thrown_tag = TAG_OBJECT;
   rt.thrown_data = reinterpret_cast<int64_t>(obj);
   rt.is_throw = 1;
@@ -1594,6 +1633,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_object_get_ic(
     culebra::throw_namespace_missing_member_at(obj->ns_name, key, line, col);
   }
   if (obj->module_loading) _jit_module_loading_miss(obj, key, line, col);
+  // An error's calls, which are not one of its slots (JitErrorTrace).
+  if (obj->is_error && std::string_view(key) == "trace")
+    return _jit_error_trace_value(obj);
   // Trait default-method fallback (T4 part 2), raising an ambiguous one at
   // the read.
   if (auto d = _jit_at_pos(line, col, [&] {

@@ -22,3 +22,4 @@ bc
 20
 3
 KeyError: key not present at 54:9.
+  at safe_index.cul:54:9

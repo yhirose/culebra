@@ -1,0 +1,95 @@
+# Conformance: docs/language.md §15, "Runtime errors": a caught runtime
+# error's `trace`, the calls that led to it — innermost first, each a
+# `{file, line, column, function}`.
+#
+# NOTE: the expected values below are POSITIONS IN THIS FILE — editing the
+# file shifts them. Keep additions at the bottom.
+
+import dep from './test_import_helpers/trace_dep.cul'
+
+fn caught(thunk) {
+  try {
+    thunk()
+    nil
+  } catch e {
+    e
+  }
+}
+# `function@line:column` per call, the file left to the cases that test it.
+fn calls(e) {
+  e.trace.map(fn (f) { "{f.function ?? '-'}@{f.line}:{f.column}" })
+}
+
+# Nested functions: the innermost is where the error is; each one below is
+# where it called the next; a module's top level has no function.
+fn inner(x) { x.size() }
+fn outer() { inner(nil) }
+let e1 = caught(fn () { outer() })
+assert_eq(calls(e1), ['inner@25:15', 'outer@26:14', '<lambda>@27:25', 'caught@12:5', '-@27:10'])
+assert_true(e1.trace[0].file.ends_with('test_error_trace.cul'))
+assert_eq(e1.trace[0].line, e1.line)
+assert_eq(e1.trace[0].column, e1.col)
+
+# What `e` was before: four fields, printed as before.
+assert_eq(e1.keys(), ['kind', 'message', 'line', 'col'])
+assert_eq("{e1}".contains('trace'), false)
+
+# Methods, constructors, trait defaults.
+trait Greets {
+  label()
+  greet() { @label().size() }
+}
+class Box {
+  new(@name) { @check() }
+  label() { @name }
+  check() { if @name == 'bad' { nil.x() } }
+  static make(n) { Box.new(n) }
+}
+assert_eq(calls(caught(fn () { Box.make('bad') })),
+          ['Box.check@45:33', 'Box.new@43:16', 'Box.make@46:20', '<lambda>@48:32', 'caught@12:5', '-@48:17'])
+assert_eq(calls(caught(fn () { Box.new(nil).greet() })),
+          ['Greets.greet@40:13', '<lambda>@50:32', 'caught@12:5', '-@50:17'])
+
+# A call into the library is a call of the user's: the library's frames are
+# left out, and the user's frame reads where it called into it.
+let e3 = caught(fn () { [1, 'a'].map(fn (v) { v + 1 }) })
+assert_eq(calls(e3), ['<lambda>@55:47', '<lambda>@55:25', 'caught@12:5', '-@55:10'])
+
+# A frame in another module names that module's file.
+let e4 = caught(fn () { dep.fail_in_dep(3) })
+assert_eq(calls(e4)[0], 'fail_in_dep@5:3')
+assert_true(e4.trace[0].file.ends_with('trace_dep.cul'))
+assert_true(e4.trace[1].file.ends_with('test_error_trace.cul'))
+
+# Rethrown, an error keeps the trace it was raised with: a `throw e`, and a
+# typed `catch` it does not match.
+let e5 = caught(fn () {
+  try { outer() } catch e { throw e }
+})
+assert_eq(calls(e5)[0..2], ['inner@25:15', 'outer@26:14'])
+assert_eq(calls(e5)[2], '<lambda>@67:9')
+let e6 = caught(fn () {
+  try { outer() } catch e: ValueError { 0 }
+})
+assert_eq(calls(e6)[0..3], ['inner@25:15', 'outer@26:14', '<lambda>@72:9'])
+
+# A `defer` body runs in the frame it is written in.
+fn deferring() {
+  defer { [][1] }
+  1
+}
+assert_eq(calls(caught(fn () { deferring() }))[0], 'deferring@78:11')
+
+# Recursion: every frame is there (only an uncaught report folds repeats).
+fn down(n) { down(n + 1) }
+let e7 = caught(fn () { down(0) })
+assert_eq(e7.kind, 'RecursionError')
+assert_eq(e7.trace.filter(fn (f) { f.function == 'down' }).size(), 1000 - 2)
+
+# A `defer` body inside another is still the function both are written in.
+fn twice_deferred() {
+  defer { defer { [][1] } }
+  1
+}
+assert_eq(calls(caught(fn () { twice_deferred() }))[0..2],
+          ['twice_deferred@91:19', '<lambda>@94:32'])

@@ -1,1 +1,2 @@
 IndexError: index out of range at 3:9.
+  at error_safe_index_oob.cul:3:9

@@ -411,6 +411,9 @@ inline std::string _jit_class_meta_names(const JitObject* o) {
 //   is_shared_val     left behind: a node of its own (SharedVal)
 //   module_loading    left behind: the names still to come are the sender's
 //                     module table's; a copy holds the members bound so far
+//   error_trace       left behind: a sent error Object reads no `trace`; an
+//                     error that crosses at join() is a CulebraError, and
+//                     carries its own
 // object-facts: end
 
 // The flags the table says are carried, by position in ObjectFacts::bits.

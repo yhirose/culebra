@@ -11,3 +11,5 @@ u defer
 drop u local
 top-level defer
 IndexError: index out of range at 40:13.
+  at defer_throw_replaces.cul:40:13 in u
+  at defer_throw_replaces.cul:45:1

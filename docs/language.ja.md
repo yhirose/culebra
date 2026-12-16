@@ -4759,6 +4759,41 @@ shutdownパターン）は、`Signal.notify`でチャネルを登録します（
 指すことはありません。ライブラリから呼ばれたユーザの関数の中で起きた
 エラーは、その関数の中の位置のままです。
 
+実行時エラーは`e.trace`も持ちます。そのエラーに至った呼び出しを
+`{file, line, column, function}`のレコードで内側から並べたArrayです。
+先頭はエラーが起きた位置（`line`と`col`）で、その後の各要素は、その関数が
+一つ前の関数を呼んだ位置です。`function`は宣言された名前で、`f`、
+メソッドは`C.m`、コンストラクタは`C.new`、traitのデフォルトは`T.m`、
+関数リテラルは`<lambda>`、モジュールのトップレベルは`nil`です。
+`defer`の本体は、それが書かれた関数の一部として数えます。標準ライブラリの
+中の呼び出しは、その位置と同じく除かれ、ライブラリを呼び出した関数の
+要素がその呼び出しの位置を示します。`file`は、ファイルが作業ディレクトリの
+下にあればそこからの相対パス、そうでなければ書かれたとおりのパスで、
+構文エラーが示すパスと同じです。`trace`は`e.trace`として読むもので、
+エラーのキーではありません。エラーの表示、`keys()`、`==`、`e['trace']`、
+分解のパターンが見るのは上の4つです。
+
+```culebra
+fn inner(x) {
+  x.size()
+}
+fn outer() {
+  inner(nil)
+}
+let e = try {
+  outer()
+} catch e {
+  e
+}
+inspect(e.trace.map(fn (f) { "{f.function ?? 'top'}:{f.line}" }))
+# => ['inner:2', 'outer:5', 'top:8']
+```
+
+`catch`が先へ渡したエラーはtraceを保ちます。どの節も受けなかったエラーも、
+節がもう一度投げたエラー（`catch e { throw e }`）も、`throw`ではなく
+エラーが起きたところまでの呼び出しを示します。isolateから渡ってきた
+エラー（`join()`）は、そのisolateの中での呼び出しを持ちます。
+
 kindは型名でもあり、型名としてそのkindのエラーを受けます。
 `catch`節、`match`のアーム、型注釈、multimethodのディスパッチの
 いずれでも同じです:
@@ -4847,17 +4882,28 @@ unionとしての順位で、`Object`より下です。
 パーサがそれ以上進めなかった位置と、そこで何があれば先へ進めたかを
 示します:
 
-    SyntaxError: failed to parse module '/home/me/prog.cul'
-      /home/me/prog.cul:1:7: syntax error, unexpected '2', expecting ',', ')' or an operator.
+    SyntaxError: failed to parse module 'prog.cul'
+      prog.cul:1:7: syntax error, unexpected '2', expecting ',', ')' or an operator.
 
 その位置で必要だったトークン（閉じ括弧、キーワード、区切り）はその文字列で
 列挙されます。完結した式の後ならいつでも続けられる演算子はまとめて
 `an operator`、式の先頭になれるものは`an expression`と書かれます。空白と
 コメントは列挙されません。
 
-未catchのエラーは`Kind: message at LINE:COL.`形式で表示し終了コード1で
-終了します（未catchのCtrl+Cは`interrupted`を表示して130）。`culebra`でも
-`culebra build`で作ったバイナリでも同じです。ユーザが`throw expr`で投げた
+未catchのエラーは`Kind: message at LINE:COL.`形式の行と、そこに至った
+呼び出し（`e.trace`）を表示し、終了コード1で終了します（未catchのCtrl+Cは
+`interrupted`を表示して130）。`culebra`でも`culebra build`で作った
+バイナリでも同じです:
+
+    TypeError: type error: expected Function, got Nil ('size' is not a method of Nil) at 2:3.
+      at lib.cul:2:3 in inner
+      at lib.cul:5:3 in outer
+      at main.cul:2:1
+
+同じ行が4回以上続くときは3回表示し、残りを
+`[previous line repeated N more times]`とまとめるので、`RecursionError`も
+千行ではなく数行で済みます。プログラムが投げた値も、その`throw`に至った
+呼び出しを同じように表示します。ユーザが`throw expr`で投げた
 値は`uncaught: {value} at LINE:COL.`
 で表示され、位置は`throw`自身のものです。ただし`catch`が実行時エラーと
 して受け取った値を投げた場合は、isolate境界を越えた後でも、そのエラー
@@ -7712,8 +7758,9 @@ VM・JIT・AOTすべてのビルドで同一が保証されます:
   スコープ離脱時にdropされます。closureが保持する循環とトップレベルの循環はGC
   バックストップで発火します（コレクション駆動で順序は未規定、§17参照）。
 * **エラー報告.** §15に列挙された各`kind`は両backendで同じ
-  条件で発生し、`e.message` / `e.line` / `e.col`にも同じ値が入ります。
-  未捕捉エラーは`Kind: message at L:C.`の形式で表示されます。
+  条件で発生し、`e.message` / `e.line` / `e.col` / `e.trace`にも同じ値が
+  入ります。未捕捉エラーは`Kind: message at L:C.`の形式と同じtraceで
+  表示されます。
 * **`class`構文 (§10)、`static`メソッド、不変な`self`、
   自動合成される`parameters()`リフレクション。**
 * **モジュールスコープ評価.** 文の実行順、トップレベルclosure、

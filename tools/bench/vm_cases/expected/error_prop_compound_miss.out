@@ -1,2 +1,3 @@
 rhs
 AttributeError: compound assignment on missing property. at 5:3.
+  at error_prop_compound_miss.cul:5:3

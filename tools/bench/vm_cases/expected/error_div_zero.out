@@ -1,1 +1,2 @@
 ZeroDivisionError: divide by 0 error at 3:9.
+  at error_div_zero.cul:3:9

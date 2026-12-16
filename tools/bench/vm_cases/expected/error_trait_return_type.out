@@ -1,2 +1,4 @@
 before
 TypeError: type error: return value expects String at 18:1.
+  at error_trait_return_type.cul:18:1 in Strict.as_str
+  at error_trait_return_type.cul:18:1

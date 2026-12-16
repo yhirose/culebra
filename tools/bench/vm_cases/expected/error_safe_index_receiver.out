@@ -1,1 +1,2 @@
 TypeError: type error: expected Array, got Long at 3:9.
+  at error_safe_index_receiver.cul:3:9

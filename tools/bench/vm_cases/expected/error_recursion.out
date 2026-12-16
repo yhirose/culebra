@@ -1,1 +1,6 @@
 RecursionError: maximum recursion depth exceeded (1000) at 2:18.
+  at error_recursion.cul:2:18 in <lambda>
+  at error_recursion.cul:2:18 in <lambda>
+  at error_recursion.cul:2:18 in <lambda>
+  [previous line repeated 997 more times]
+  at error_recursion.cul:3:9

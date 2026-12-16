@@ -1,1 +1,2 @@
 ArityError: missing required argument 'b' at 4:9.
+  at error_param_arity_default.cul:4:9

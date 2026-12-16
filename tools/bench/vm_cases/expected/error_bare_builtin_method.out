@@ -6,3 +6,4 @@
 nil
 nil
 TypeError: built-in method 'size' cannot be used as a value (call it, or wrap it in a lambda) at 16:16.
+  at error_bare_builtin_method.cul:16:16

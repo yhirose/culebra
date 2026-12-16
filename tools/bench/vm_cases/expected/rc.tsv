@@ -112,6 +112,7 @@ error_stdlib_arity	1
 error_stdlib_type	1
 error_tensor_axis_type	1
 error_tensor_rank	1
+error_trace	1
 error_trait_dup_method	1
 error_trait_return_type	1
 error_trait_wellknown	1

@@ -1,3 +1,5 @@
 work defer
 top defer
 uncaught: {code: 7} at 9:3.
+  at error_catch_passes.cul:9:3 in work
+  at error_catch_passes.cul:13:3

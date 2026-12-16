@@ -535,6 +535,10 @@ inline void _culebra_value_release_node(int8_t tag, int64_t data) {
           delete handle;
           o->handle = nullptr;
         }
+        if (auto* et = o->error_trace_of()) {  // its Array went with the edges
+          delete et;
+          o->error_trace = nullptr;
+        }
         // Sidecar teardown. Both `key_order` and the AnyKeyMap hold
         // a +1 ref on each refcounted (Tuple) key, plus the map holds
         // a +1 on each entry value. Each loop drops its own ref so the
@@ -811,6 +815,7 @@ inline constexpr auto recursion_enter     = "culebra_runtime_recursion_enter";
 inline constexpr auto recursion_leave     = "culebra_runtime_recursion_leave";
 inline constexpr auto recursion_depth     = "culebra_runtime_recursion_depth";
 inline constexpr auto recursion_restore   = "culebra_runtime_recursion_restore";
+inline constexpr auto trace_module        = "culebra_runtime_trace_module";
 inline constexpr auto param_pos           = "culebra_runtime_param_pos";
 inline constexpr auto type_check_param    = "culebra_runtime_type_check_param";
 // Trailing underscore on `throw_` dodges C++ keyword collision.

@@ -1,1 +1,2 @@
 ArityError: missing required argument 'b' at 3:9.
+  at error_fn_arity.cul:3:9

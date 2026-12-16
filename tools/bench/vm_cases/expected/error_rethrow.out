@@ -1,1 +1,3 @@
 IndexError: index out of range at 5:5.
+  at error_rethrow.cul:5:5 in load
+  at error_rethrow.cul:10:1

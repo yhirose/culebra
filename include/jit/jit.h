@@ -1052,8 +1052,10 @@ struct JIT {
   }
 
   // The source key of a JIT run (see FileObjectCache): this binary, the
-  // codegen flags and every module's source, under kCacheKeyTag — or a plain
-  // name, which the cache ignores, when it is off. Single source for both the
+  // codegen flags and every module's source and path, under kCacheKeyTag — or
+  // a plain name, which the cache ignores, when it is off. The path is the
+  // one an error's trace prints (display_path, relative to the working
+  // directory), which the lowered module holds. Single source for both the
   // single- and multi-module entry points.
   static std::string jit_module_name(const std::vector<LoadedModule>& modules,
                                      bool fast_codegen, int opt_level) {
@@ -1066,7 +1068,7 @@ struct JIT {
     // different programs would share one entry, so don't cache at all.
     for (const auto& m : modules) {
       if (!m.source) return "culebra";
-      acc += '|' + *m.source;
+      acc += '|' + display_path(m.abs_path.string()) + '|' + *m.source;
     }
     return hashed_key(acc);
   }
@@ -2192,14 +2194,37 @@ struct JIT {
     return current_owned_hot_;
   }
 
-  // The recursion guard's two halves as loads and stores on the thread state:
-  // enter tests the counter against the thread's gate and bumps it; at or
-  // past the gate the helper does both, with the checks that may throw (the
-  // limit, the native stack), so the RecursionError is the executor's to the
-  // byte. Leave decrements. Enter returns the new depth for the cleanup pads.
-  llvm::Value* emit_recursion_enter() {
+  // The call site the caller published, packed as a frame entry keeps it
+  // (_jit_published_call_site).
+  llvm::Value* emit_published_call_site() {
     auto i64Ty = builder_.getInt64Ty();
+    auto i8Ty = builder_.getInt8Ty();
     auto ts = thread_state_ptr();
+    auto line = builder_.CreateLoad(
+        i64Ty, builder_.CreateConstInBoundsGEP1_64(
+                   i8Ty, ts, offsetof(JitThreadState, call_line)),
+        "call.line");
+    auto col = builder_.CreateLoad(
+        i64Ty, builder_.CreateConstInBoundsGEP1_64(
+                   i8Ty, ts, offsetof(JitThreadState, call_col)),
+        "call.col");
+    return builder_.CreateOr(
+        builder_.CreateShl(line, 32),
+        builder_.CreateAnd(col, builder_.getInt64(0xffffffff)), "call.site");
+  }
+
+  // The recursion guard's two halves as loads and stores on the thread state:
+  // enter tests the counter against the thread's gate and bumps it, and
+  // writes the frame's entry on the frame stack (`desc`, and `site` or the
+  // published call site when null); at or past the gate the helper does all
+  // three, with the checks that may throw (the limit, the native stack), so
+  // the RecursionError is the executor's to the byte. Leave decrements.
+  // Enter returns the new depth for the cleanup pads.
+  llvm::Value* emit_recursion_enter(llvm::Value* desc, llvm::Value* site) {
+    auto i64Ty = builder_.getInt64Ty();
+    auto ptrTy = llvm::PointerType::get(ctx_, 0);
+    auto ts = thread_state_ptr();
+    if (!site) site = emit_published_call_site();
     auto depthP = builder_.CreateConstInBoundsGEP1_64(
         builder_.getInt8Ty(), ts, offsetof(JitThreadState, depth), "rec.p");
     auto gateP = builder_.CreateConstInBoundsGEP1_64(
@@ -2217,12 +2242,26 @@ struct JIT {
                           mdb.createBranchWeights(1, 1u << 20));
     builder_.SetInsertPoint(overBB);
     auto checked = emit_call(
-        module_->getOrInsertFunction(rt::recursion_enter, i64Ty), {});
+        module_->getOrInsertFunction(rt::recursion_enter, i64Ty, ptrTy, i64Ty),
+        {desc, site});
     auto checkedBB = builder_.GetInsertBlock();
     builder_.CreateBr(doneBB);
     builder_.SetInsertPoint(okBB);
     auto next = builder_.CreateAdd(depth, builder_.getInt64(1), "rec.depth");
     builder_.CreateStore(next, depthP);
+    auto frames = builder_.CreateLoad(
+        ptrTy,
+        builder_.CreateConstInBoundsGEP1_64(builder_.getInt8Ty(), ts,
+                                            offsetof(JitThreadState, frames)),
+        "rec.frames");
+    auto entry = builder_.CreateInBoundsGEP(
+        builder_.getInt8Ty(), frames,
+        builder_.CreateShl(next, 4, "rec.off"), "rec.entry");
+    static_assert(sizeof(JitFrameEntry) == 16 &&
+                  offsetof(JitFrameEntry, site) == 8);
+    builder_.CreateStore(desc, entry);
+    builder_.CreateStore(site, builder_.CreateConstInBoundsGEP1_64(
+                                   builder_.getInt8Ty(), entry, 8));
     builder_.CreateBr(doneBB);
     builder_.SetInsertPoint(doneBB);
     auto phi = builder_.CreatePHI(i64Ty, 2, "rec.entered");
@@ -6632,6 +6671,7 @@ struct JIT {
         _jit_drop_suppressed() = saved;
       }
     } collect_guard;
+    JitTopLevelScope top_level;
     try {
       mainFn();
       time_phase("run", phase_t);

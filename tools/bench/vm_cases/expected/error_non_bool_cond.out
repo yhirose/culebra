@@ -1,1 +1,2 @@
 TypeError: type error: expected Bool, Long, or Float, got String at 2:4.
+  at error_non_bool_cond.cul:2:4

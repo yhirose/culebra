@@ -1,0 +1,7 @@
+settling
+uncaught: {code: 'overdrawn', want: 5} at 7:23.
+  at import_helpers/failing.cul:7:23 in Account.withdraw
+  at import_helpers/failing.cul:13:24 in <lambda>
+  at import_helpers/failing.cul:13:3 in pay_all
+  at error_trace.cul:10:3 in settle
+  at error_trace.cul:13:1

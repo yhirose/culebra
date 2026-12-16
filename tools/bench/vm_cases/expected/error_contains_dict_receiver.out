@@ -1,2 +1,3 @@
 ran 1
 TypeError: type error: expected Function, got Nil ('contains' is not a method of Object) at 8:9.
+  at error_contains_dict_receiver.cul:8:9

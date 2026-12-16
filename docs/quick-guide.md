@@ -392,11 +392,6 @@ inspect(try {
 } catch e {
   e
 })  # => 'negative: -1'
-inspect(try {
-  check(7)
-} catch _ {
-  0
-})  # => 7
 ```
 
 What follows `catch` is a pattern, as in a `match` arm, and a `try` takes
@@ -414,8 +409,6 @@ wait = fn (v) {
     'slow'
   } catch Timeout {
     'timeout'
-  } catch IOError {
-    'io'
   } catch e {
     "other: {e}"
   }
@@ -435,6 +428,9 @@ inspect(try {
   e.kind
 })  # => 'ZeroDivisionError'
 ```
+
+`e.trace` lists the calls that led there, innermost first; an uncaught
+error prints them.
 
 `defer` runs on every exit path from the enclosing block, in LIFO
 order. An Object with a no-arg `__drop__` property has it called when the

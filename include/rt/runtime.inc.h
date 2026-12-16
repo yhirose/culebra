@@ -331,6 +331,30 @@ inline auto _jit_at_pos(int64_t line, int64_t col, F&& op) -> decltype(op()) {
 // which has no cap — see the typed-param position notes).
 inline constexpr int _JIT_ARGPOS_MAX = 64;
 
+// What an error's trace says of one call (culebra::ErrorTrace): the file the
+// function is in, as the trace prints it, and its name — empty at a module's
+// top level. The compiler makes one per chunk of user source; library code
+// has none, and its frames are left out of a trace. `continues`: a `defer`
+// body's, which runs as a frame of its own on top of the frame it is written
+// in, and which a trace shows in that frame's place (_jit_capture_trace).
+// Lives as long as the code that names it: the program's (the executor), the
+// lowered module's global (the JIT, AOT), or the process's (a module's top
+// level, culebra_runtime_trace_module); a trace holds `names` instead, the
+// same two interned for the process (culebra::TraceNames), which the first
+// capture that meets the frame looks up and leaves here for the next.
+struct JitFrameDesc {
+  const char* file = nullptr;
+  const char* function = nullptr;
+  bool continues = false;
+  const culebra::TraceNames* names = nullptr;  // atomic_ref: any thread fills
+};
+// One open call: who it is, and the call site that entered it, packed
+// line<<32|col — a position in the frame below it.
+struct JitFrameEntry {
+  const JitFrameDesc* desc;
+  int64_t site;
+};
+
 // What a call frame publishes and counts, in ONE thread-local object rather
 // than one variable each.
 //
@@ -364,6 +388,13 @@ struct JitThreadState {
   // native stack (_jit_recursion_check). Zero until the first frame on this
   // thread, and again after every Runtime switch, so that frame computes it.
   int64_t depth_gate = 0;
+  // The calls open on this thread, `frames[1..depth]`, each written by its
+  // frame's entry with the recursion count it shares (_jit_recursion_enter);
+  // `frames[0]` is the module whose top level runs below them. Never
+  // shrinks: what lies above `depth` is stale and never read. The gate stays
+  // below `frames_cap`, so an entry under it writes without a bounds check.
+  JitFrameEntry* frames = nullptr;
+  int64_t frames_cap = 0;
 
   // The operation currently executing, published by the JIT right before a
   // fallible runtime call whose helper raises a *positionless* CulebraError
@@ -994,14 +1025,92 @@ struct JitBorrowedCallSite {
   }
 };
 
+// The calls open on this thread, innermost first, as an error's trace keeps
+// them (culebra::ErrorTrace): each frame of `frames[0..depth]` that has a
+// descriptor, at the call site of the frame above it — the innermost at the
+// error's own position, which the trace leaves for the error to say.
+// A descriptor's interned names (JitFrameDesc::names), looked up once. Two
+// threads that race store the same pointer.
+inline const culebra::TraceNames* _jit_frame_names(const JitFrameDesc& d) {
+  std::atomic_ref<const culebra::TraceNames*> cached(
+      const_cast<JitFrameDesc&>(d).names);
+  auto* names = cached.load(std::memory_order_acquire);
+  if (!names) {
+    names = culebra::intern_trace_names(d.file, d.function);
+    cached.store(names, std::memory_order_release);
+  }
+  return names;
+}
+
+inline culebra::ErrorTracePtr _jit_capture_trace() {
+  auto& t = _jit_thread;
+  const int64_t top = std::min(t.depth, t.frames_cap - 1);
+  if (top < 0) return nullptr;
+  auto out = std::make_shared<culebra::ErrorTrace>();
+  out->frames.reserve(static_cast<size_t>(top) + 1);
+  for (int64_t k = top; k >= 0; k--) {
+    const JitFrameDesc* d = t.frames[k].desc;
+    if (!d) continue;
+    int64_t line = 0, col = 0;
+    if (k < top) {
+      auto at = _jit_unpack_pos(t.frames[k + 1].site);
+      if (culebra::is_user_line(at.line)) {
+        line = at.line;
+        col = at.col;
+      }
+    }
+    out->frames.push_back({_jit_frame_names(*d), line, col});
+    // A `defer` body stands in for the frame it runs on top of, the one it
+    // is written in: that one is passed over, and the next one down reads
+    // its position where it called that frame, as it would without the body.
+    // One nested in another body stands in for that body's frame as well.
+    for (const JitFrameDesc* below = d; below && below->continues && k > 0;)
+      below = t.frames[--k].desc;
+  }
+  if (out->frames.empty()) return nullptr;
+  return out;
+}
+
+// Room for `frames[0..need-1]`, what is there kept. The buffer is the thread's
+// for good; the first one on a thread arms its release at the thread's exit,
+// and installs the capture every error takes its trace from.
+struct _JitFramesRelease {
+  ~_JitFramesRelease() {
+    std::free(_jit_thread.frames);
+    _jit_thread.frames = nullptr;
+    _jit_thread.frames_cap = 0;
+    _jit_thread.depth_gate = 0;
+  }
+};
+[[gnu::cold]] inline void _jit_frames_reserve(JitThreadState& t,
+                                              int64_t need) {
+  if (need <= t.frames_cap) return;
+  if (!t.frames) {
+    static thread_local _JitFramesRelease release;
+    (void)release;
+    culebra::culebra_trace_capture_hook.store(&_jit_capture_trace,
+                                              std::memory_order_relaxed);
+  }
+  int64_t cap = std::max({need, t.frames_cap * 2, int64_t{64}});
+  auto* p = static_cast<JitFrameEntry*>(
+      std::realloc(t.frames, static_cast<size_t>(cap) * sizeof(JitFrameEntry)));
+  if (!p) throw std::bad_alloc();
+  std::fill(p + t.frames_cap, p + cap, JitFrameEntry{nullptr, 0});
+  t.frames = p;
+  t.frames_cap = cap;
+}
+
 // A frame's entry at or past the gate: refresh the gate from the current
-// Runtime, then check the limit and, past the default, the native stack
-// (shared.h's kCulebraRecursionLimit says why). Reports at the call site the
-// caller published.
+// Runtime and make room for the frame's entry, then check the limit and,
+// past the default, the native stack (shared.h's kCulebraRecursionLimit says
+// why). Reports at the call site the caller published. The gate stays below
+// the frame stack's end, so an entry under it has room for its own.
 [[gnu::cold]] inline void _jit_recursion_check(JitThreadState& t) {
   culebra::_culebra_rt.on_switch = &_jit_thread_forget_runtime;
   const int64_t limit = culebra::current_runtime().recursion_limit;
-  t.depth_gate = std::min(limit, culebra::kCulebraRecursionLimit);
+  _jit_frames_reserve(t, t.depth + 2);
+  t.depth_gate =
+      std::min({limit, culebra::kCulebraRecursionLimit, t.frames_cap - 1});
   if (t.depth < t.depth_gate) return;
   if (t.depth >= limit)
     culebra::throw_recursion_limit(limit, t.call_line, t.call_col);
@@ -1012,10 +1121,19 @@ struct JitBorrowedCallSite {
 
 // The recursion guard on a thread state already in hand, for a runtime entry
 // that makes several of these steps (a generator's resume). The extern "C"
-// pair below is these on `_jit_thread`.
-inline int64_t _jit_recursion_enter(JitThreadState& t) {
+// pair below is these on `_jit_thread`. Counting a frame is also writing its
+// entry on the frame stack: who it is, and the call site that entered it.
+inline int64_t _jit_recursion_enter(JitThreadState& t, const JitFrameDesc* desc,
+                                    int64_t site) {
   if (t.depth >= t.depth_gate) _jit_recursion_check(t);
-  return ++t.depth;
+  int64_t d = ++t.depth;
+  t.frames[d] = {desc, site};
+  return d;
+}
+
+// The call site the caller published, packed as a frame entry keeps it.
+inline int64_t _jit_published_call_site(const JitThreadState& t) {
+  return _jit_pack_pos(t.call_line, t.call_col);
 }
 
 extern "C" {
@@ -1027,11 +1145,35 @@ extern "C" {
 // Unwinding skips the leaves, so cleanup pads and catch entries `restore` to
 // an absolute depth snapshot instead — by the time a catch body (or an
 // unwinding frame's defers) runs, the count agrees with the frame's own.
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_recursion_enter() {
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_recursion_enter(
+    const JitFrameDesc* desc, int64_t site) {
   // Reports at the call site the caller published (set_call_site), which is
   // what the interp reads back out of `__LINE__`/`__COLUMN__`. Returns the
-  // new depth so the prologue can stash it for its cleanup pads.
-  return _jit_recursion_enter(_jit_thread);
+  // new depth so the prologue can stash it for its cleanup pads. `site` is
+  // that call site, which a prologue that runs code of its own first
+  // (a default argument's) snapshots before it is overwritten.
+  return _jit_recursion_enter(_jit_thread, desc, site);
+}
+// The module whose top level runs at this depth, by its path as a trace
+// prints it — `frames[depth]`, below every call it makes; null when it ends.
+// Interned for the process, so a frame stack a run left behind never names
+// freed memory.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_trace_module(
+    const char* file) {
+  auto& t = _jit_thread;
+  if (!file && !t.frames) return;
+  _jit_frames_reserve(t, t.depth + 1);
+  const JitFrameDesc* desc = nullptr;
+  if (file) {
+    static std::mutex mu;
+    static std::unordered_map<std::string, JitFrameDesc>* interned =
+        new std::unordered_map<std::string, JitFrameDesc>();
+    std::lock_guard lock(mu);
+    auto [it, fresh] = interned->try_emplace(file, JitFrameDesc{});
+    if (fresh) it->second = {it->first.c_str(), ""};
+    desc = &it->second;
+  }
+  t.frames[t.depth] = {desc, 0};
 }
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_recursion_leave() {
   --_jit_thread.depth;
@@ -1047,6 +1189,25 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_recursion_restore(
   // own cleanup pad without touching the count.
   if (depth >= 0) _jit_thread.depth = depth;
 }
+
+}  // extern "C" (resumed below)
+
+// An engine boundary's hold on the frame stack's top-level entry: a run's
+// chunk 0 writes the module it is in there (culebra_runtime_trace_module), and
+// what it leaves — an uncaught error ends it before its own last word — goes
+// with the run, back to what the code around the boundary had there.
+struct JitTopLevelScope {
+  int64_t depth = _jit_thread.depth;
+  JitFrameEntry saved = depth < _jit_thread.frames_cap
+                            ? _jit_thread.frames[depth]
+                            : JitFrameEntry{nullptr, 0};
+  ~JitTopLevelScope() {
+    auto& t = _jit_thread;
+    if (depth < t.frames_cap) t.frames[depth] = saved;
+  }
+};
+
+extern "C" {
 
 // Name-aware arity error: callee passes its declared parameter name
 // table (a const char* array, NUL-terminated entries) and the runtime
@@ -1086,8 +1247,12 @@ class CulebraException {
   // across an isolate boundary carries none, since the throw that produced
   // it ran on another thread.
   int64_t line = 0, col = 0;
-  CulebraException(int8_t t, int64_t d, int64_t ln = 0, int64_t cl = 0)
-      : tag(t), data(d), line(ln), col(cl) {}
+  // The calls open at the `throw` (culebra::ErrorTrace), or those of the
+  // throw a `catch` passed on.
+  culebra::ErrorTracePtr trace;
+  CulebraException(int8_t t, int64_t d, int64_t ln = 0, int64_t cl = 0,
+                   culebra::ErrorTracePtr tr = nullptr)
+      : tag(t), data(d), line(ln), col(cl), trace(std::move(tr)) {}
 };
 
 // A script-thrown value as a host reports it: an Object's `kind`/`message`
@@ -1101,6 +1266,7 @@ class CulebraException {
 struct ThrownReport {
   std::string kind, message;
   int64_t line = 0, col = 0;
+  culebra::ErrorTracePtr trace;  // an error Object's own, or null
 };
 inline ThrownReport describe_thrown_value(JitValue v) {
   ThrownReport r;
@@ -1112,9 +1278,17 @@ inline ThrownReport describe_thrown_value(JitValue v) {
       // Only a Long is a position: the program may have set anything there.
       r.line = _jit_long_slot(o, "line").value_or(0);
       r.col = _jit_long_slot(o, "col").value_or(0);
+      if (auto* et = o->error_trace_of()) r.trace = et->trace;
     }
   }
   if (r.message.empty()) r.message = _culebra_uncaught_display(v.tag, v.data);
+  return r;
+}
+// A thrown value as it left: its calls are an error Object's own, where the
+// error was raised, else the `throw`'s.
+inline ThrownReport describe_thrown_exception(const CulebraException& e) {
+  auto r = describe_thrown_value(JitValue{e.tag, e.data});
+  if (!r.trace) r.trace = e.trace;
   return r;
 }
 
@@ -1126,11 +1300,14 @@ inline ThrownReport describe_thrown_value(JitValue v) {
 inline std::string format_uncaught_throw(const CulebraException& e) {
   if (e.tag == TAG_OBJECT &&
       reinterpret_cast<const JitObject*>(e.data)->is_error) {
-    auto r = describe_thrown_value({e.tag, e.data});
-    return culebra::format_error_message(r.kind, r.message, r.line, r.col);
+    auto r = describe_thrown_exception(e);
+    return culebra::format_error_message(r.kind, r.message, r.line, r.col) +
+           culebra::format_error_trace(r.trace.get(), r.line, r.col);
   }
   return culebra::format_error_message(
-      "uncaught", _culebra_uncaught_display(e.tag, e.data), e.line, e.col);
+             "uncaught", _culebra_uncaught_display(e.tag, e.data), e.line,
+             e.col) +
+         culebra::format_error_trace(e.trace.get(), e.line, e.col);
 }
 
 CULEBRA_RT_KEEP void culebra_runtime_value_retain(int8_t tag,
@@ -1239,10 +1416,10 @@ auto culebra_runtime_call_from_host(Call&& call) -> decltype(call()) {
   try {
     return call();
   } catch (const CulebraException& e) {
-    auto r = describe_thrown_value({e.tag, e.data});
+    auto r = describe_thrown_exception(e);
     culebra_runtime_consume_throw(e);
     culebra::CulebraError out(r.kind.empty() ? "RuntimeError" : r.kind,
-                              r.message, r.line, r.col);
+                              r.message, r.line, r.col, std::move(r.trace));
     culebra::drop_library_pos(out);
     throw out;
   } catch (culebra::CulebraError& e) {
@@ -1275,7 +1452,9 @@ struct _PendingSnapshot {
   int8_t error;
   std::string kind, msg;
   int64_t line, col;
+  culebra::ErrorTracePtr trace;
   int64_t thrown_line, thrown_col;
+  culebra::ErrorTracePtr thrown_trace;
   int8_t passed;
   _PassedError passed_object;
 };
@@ -1306,8 +1485,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_save_thrown(
   if (rt.is_throw) culebra_runtime_value_retain(rt.thrown_tag, rt.thrown_data);
   _pending_save_stack().push_back({rt.pending_error, rt.pending_kind,
                                    rt.pending_msg, rt.pending_line,
-                                   rt.pending_col, rt.thrown_line,
-                                   rt.thrown_col, rt.pending_passed,
+                                   rt.pending_col, rt.pending_trace,
+                                   rt.thrown_line, rt.thrown_col,
+                                   rt.thrown_trace, rt.pending_passed,
                                    std::move(_passed_error(rt))});
   // The guarded call runs over an *empty* carrier. A stale is_throw makes
   // try_translate hand a handler inside the callee the in-flight payload
@@ -1344,11 +1524,30 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_restore_thrown(
     rt.pending_msg = std::move(s.msg);
     rt.pending_line = s.line;
     rt.pending_col = s.col;
+    rt.pending_trace = std::move(s.trace);
     rt.thrown_line = s.thrown_line;
     rt.thrown_col = s.thrown_col;
+    rt.thrown_trace = std::move(s.thrown_trace);
     rt.pending_passed = s.passed;
     _passed_error(rt) = std::move(s.passed_object);
   }
+}
+
+// A user throw's carrier, with the calls it was raised under: a `throw`'s
+// own, or for a `catch` passing it on (culebra_runtime_rethrow_caught) the
+// ones it first had. The callers throw it themselves, after the full expression that made `trace`
+// is gone: a frame that throws with nothing to destroy is passed over by the
+// unwinder without a landing pad, and a user throw that is caught at once
+// is the cost of a try/catch used to leave a loop.
+inline void _jit_note_thrown(int8_t tag, int64_t data, int64_t line,
+                             int64_t col, culebra::ErrorTracePtr trace) {
+  auto& rt = culebra::current_runtime();
+  rt.thrown_tag = tag;
+  rt.thrown_data = data;
+  rt.is_throw = 1;
+  rt.thrown_line = line;
+  rt.thrown_col = col;
+  rt.thrown_trace = std::move(trace);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_throw(int8_t tag,
@@ -1362,13 +1561,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_throw(int8_t tag,
   // (exec / aot_bootstrap release it). A retain here on top of the caller's
   // +1 double-counted the payload: it could never reach refcount 0, so a
   // caught heap payload leaked and its drop() never fired.
-  auto& rt = culebra::current_runtime();
-  rt.thrown_tag = tag;
-  rt.thrown_data = data;
-  rt.is_throw = 1;
-  rt.thrown_line = line;
-  rt.thrown_col = col;
-  throw CulebraException(tag, data, line, col);
+  _jit_note_thrown(tag, data, line, col, culebra::capture_error_trace());
+  throw CulebraException(tag, data, line, col,
+                         culebra::current_runtime().thrown_trace);
 }
 
 // A `catch` none of whose clauses took the value passes it on as it was
@@ -1388,7 +1583,15 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_rethrow_caught(
     int8_t tag, int64_t data, int64_t raised_at) {
   if (raised_at != kCaughtEngineError) {
     auto at = _jit_unpack_pos(raised_at);
-    culebra_runtime_throw(tag, data, at.line, at.col);
+    // The carrier still describes the throw this handler received, unless a
+    // guard threw and caught one of its own since. Then its calls are gone,
+    // and the value goes on with none rather than with this handler's.
+    auto& rt = culebra::current_runtime();
+    bool same = rt.thrown_tag == tag && rt.thrown_data == data &&
+                rt.thrown_line == at.line && rt.thrown_col == at.col;
+    _jit_note_thrown(tag, data, at.line, at.col,
+                     same ? rt.thrown_trace : nullptr);
+    throw CulebraException(tag, data, at.line, at.col, rt.thrown_trace);
   }
   auto r = describe_thrown_value({tag, data});
   // The next pad fills a positionless error from the published op position,
@@ -1400,7 +1603,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_rethrow_caught(
   try {
     if (r.kind == culebra::kInterruptedKind)
       throw culebra::Interrupted(std::move(r.message));
-    throw culebra::CulebraError(r.kind, r.message, r.line, r.col);
+    throw culebra::CulebraError(r.kind, r.message, r.line, r.col,
+                                std::move(r.trace));
   } catch (...) {
     // Constructed and published as the pending error by now, which is what
     // the Object is named after: constructing it cleared the name.

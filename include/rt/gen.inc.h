@@ -39,6 +39,9 @@ struct JitGenFrame {
   bool (*resume)(JitGenFrame&, JitValue& out, bool closing) = nullptr;
   JitGenBody body = nullptr;  // a lowered body's entry
   bool counts_frame = false;
+  // Who the frame is in a trace, written with the count at each resume (a
+  // lowered body's; the executor reads its chunk's).
+  const JitFrameDesc* desc = nullptr;
   // The stack map: for each suspension point the slots that own a reference
   // there, each as `slot * 2 + is_cell`. Laid out as the number of points,
   // where each point's run starts (and where the last ends), the runs. The
@@ -207,7 +210,9 @@ inline bool _jit_gen_resume_lowered(JitGenFrame& g, JitValue& out,
   // The depth first: a RecursionError here leaves the frame suspended and
   // whole, nothing of it having moved.
   JitThreadState& t = _jit_thread;  // the one lookup, for enter and leave
-  g.jit.depth = g.counts_frame ? _jit_recursion_enter(t) : -1;
+  g.jit.depth = g.counts_frame ? _jit_recursion_enter(t, g.desc,
+                                                       _jit_published_call_site(t))
+                                : -1;
   g.jit.defer_delta = _jit_gen_defers_back(g);
   JitGenActive active(g);  // a throw out of the body leaves the frame Done
   g.jit.yielded = 0;
@@ -357,10 +362,12 @@ inline JitValue _jit_gen_iterator(JitGenFrame* g) {
 extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_gen_ramp(
     JitValue* ret, JitClosure* cls, int8_t st, int64_t sd, int64_t n,
     JitValue* args, void* body, int64_t n_slots, int64_t n_marks,
-    int64_t n_scratch, int64_t counts_frame, const int32_t* owned) {
+    int64_t n_scratch, int64_t counts_frame, const int32_t* owned,
+    const JitFrameDesc* desc) {
   JitGenFrame* g = _jit_gen_frame_new(cls, owned, &_jit_gen_resume_lowered);
   g->body = reinterpret_cast<JitGenBody>(body);
   g->counts_frame = counts_frame != 0;
+  g->desc = desc;
   g->regs.assign(static_cast<size_t>(n_slots), JitValue{TAG_NIL, 0});
   g->marks.assign(static_cast<size_t>(n_marks), 0);
   g->scratch.assign(static_cast<size_t>(n_scratch), 0);

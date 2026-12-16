@@ -1,1 +1,2 @@
 DispatchError: no matching method for `plus` at 7:9.
+  at error_class_overload_dispatch.cul:7:9

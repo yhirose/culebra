@@ -1,1 +1,2 @@
 TypeError: type error: parameter 'b' expects Long at 6:11.
+  at error_param_type_arg.cul:6:11

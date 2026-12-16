@@ -385,11 +385,6 @@ inspect(try {
 } catch e {
   e
 })  # => 'negative: -1'
-inspect(try {
-  check(7)
-} catch _ {
-  0
-})  # => 7
 ```
 
 `catch`の後ろは`match`の腕と同じパターンで、`try`には節をいくつも
@@ -407,8 +402,6 @@ wait = fn (v) {
     'slow'
   } catch Timeout {
     'timeout'
-  } catch IOError {
-    'io'
   } catch e {
     "other: {e}"
   }
@@ -428,6 +421,9 @@ inspect(try {
   e.kind
 })  # => 'ZeroDivisionError'
 ```
+
+`e.trace`はそこに至った呼び出しを内側から並べたもので、捕まらなかった
+エラーはこれを表示します。
 
 `defer`は囲むブロックのあらゆる脱出経路でLIFO順に走ります。引数
 なしの`__drop__`プロパティを持つObjectは、最後の参照が消えた時点で

@@ -1,2 +1,4 @@
 before
 NameError: undefined variable 'early' at 2:26.
+  at error_multifn_unbound.cul:2:26 in <lambda>
+  at error_multifn_unbound.cul:4:9

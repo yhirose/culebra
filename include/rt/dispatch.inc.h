@@ -1313,6 +1313,7 @@ inline void _jit_gc_sweep_object(void* obj, uint8_t tag) {
       if (o->is_class_meta) delete o->specials;
       if (auto* frame = o->generator_frame()) _jit_gen_frame_sweep(frame);
       delete o->handle_of();
+      delete o->error_trace_of();  // the sweep frees its Array on its own
       _jit_enum_forget(o);
       delete o;
       break;

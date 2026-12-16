@@ -1,3 +1,4 @@
 AssertionError at 3:1: assert_eq failed:
   left:  foo
   right: bar
+  at error_multiline_message.cul:3:1

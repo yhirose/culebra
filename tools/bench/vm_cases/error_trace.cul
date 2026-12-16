@@ -1,0 +1,13 @@
+# An uncaught error prints the calls that led to it under its first line,
+# innermost first, each as `at FILE:LINE:COL in FUNCTION`: across modules,
+# through a callback the library calls (whose own frames are left out), down
+# to the entry module's top level, which names no function.
+
+import bank from './import_helpers/failing.cul'
+
+fn settle(amounts) {
+  let acct = bank.Account.new(10)
+  bank.pay_all(acct, amounts)
+}
+println('settling')
+settle([3, 4, 5])

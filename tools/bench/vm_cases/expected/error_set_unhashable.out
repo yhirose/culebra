@@ -1,1 +1,2 @@
 TypeError: unhashable type: 'Array' at 3:9.
+  at error_set_unhashable.cul:3:9

@@ -572,10 +572,10 @@ struct Lowering {
       args.insert(args.end(),
                   {body, b.getInt64(ch.num_slots), b.getInt64(ch.owned_depths),
                    b.getInt64(n_scratch), b.getInt64(ch.counts_frame),
-                   tableGV});
+                   tableGV, frame_desc_global(j, p, i)});
       auto rampParams = jitFnTy->params().vec();
       rampParams.insert(rampParams.end(),
-                        {ptrTy, i64Ty, i64Ty, i64Ty, i64Ty, ptrTy});
+                        {ptrTy, i64Ty, i64Ty, i64Ty, i64Ty, ptrTy, ptrTy});
       b.CreateCall(j.module_->getOrInsertFunction(
                        rt::gen_ramp,
                        FunctionType::get(b.getVoidTy(), rampParams, false)),
@@ -798,6 +798,35 @@ struct Lowering {
       pc = end;
     }
     return runs;
+  }
+
+  // Chunk `i`'s frame descriptor (JitFrameDesc) as a constant of the module,
+  // or null for library code, whose frames a trace leaves out.
+  static llvm::Constant* frame_desc_global(JIT& j, const VmProgram& p,
+                                           size_t i) {
+    const Chunk& c = p.chunks[i];
+    auto ptrTy = llvm::PointerType::get(j.ctx_, 0);
+    if (c.trace_file.empty()) return llvm::ConstantPointerNull::get(ptrTy);
+    auto name = std::format("__vm_frame_{}", i);
+    if (auto* gv = j.module_->getNamedGlobal(name)) return gv;
+    auto str = [&](const std::string& v) {
+      return j.get_or_create_global_str(v, ".frame.s");
+    };
+    auto* i8Ty = j.builder_.getInt8Ty();
+    auto* ty = llvm::StructType::get(j.ctx_, {ptrTy, ptrTy, i8Ty, ptrTy});
+    static_assert(sizeof(bool) == 1 &&
+                  offsetof(JitFrameDesc, continues) == 2 * sizeof(void*) &&
+                  offsetof(JitFrameDesc, names) == 3 * sizeof(void*) &&
+                  sizeof(JitFrameDesc) == 4 * sizeof(void*));
+    // Not constant: the first capture leaves the interned names in it.
+    return new llvm::GlobalVariable(
+        *j.module_, ty, /*isConstant=*/false,
+        llvm::GlobalValue::PrivateLinkage,
+        llvm::ConstantStruct::get(
+            ty, {str(c.trace_file), str(c.trace_function),
+                 llvm::ConstantInt::get(i8Ty, c.trace_continues),
+                 llvm::ConstantPointerNull::get(ptrTy)}),
+        name);
   }
 
   // `gen_body` is a generator chunk's body function (lower_program): the
@@ -5342,23 +5371,12 @@ struct Lowering {
           int64_t def = c.consts[in.b].data;
           if (in.c < 0) {
             // param_pos without an argument index, inlined: every library
-            // function's prologue runs it (Cleanup::site_slot).
-            auto i8Ty = b.getInt8Ty();
-            auto ts = j.thread_state_ptr();
-            auto line = b.CreateLoad(
-                i64Ty, b.CreateConstInBoundsGEP1_64(
-                           i8Ty, ts, offsetof(JitThreadState, call_line)),
-                "call.line");
-            auto col = b.CreateLoad(
-                i64Ty, b.CreateConstInBoundsGEP1_64(
-                           i8Ty, ts, offsetof(JitThreadState, call_col)),
-                "call.col");
-            auto site = b.CreateOr(
-                b.CreateShl(line, 32),
-                b.CreateAnd(col, b.getInt64(0xffffffff)), "call.site");
+            // function's prologue runs it (Cleanup::site_slot). A packed
+            // site's line is its high half, so a site is one with a line.
+            auto site = j.emit_published_call_site();
             auto packed = b.CreateSelect(
-                b.CreateICmpNE(line, b.getInt64(0)), site, b.getInt64(def),
-                "vm.errpos");
+                b.CreateICmpUGE(site, b.getInt64(int64_t{1} << 32)), site,
+                b.getInt64(def), "vm.errpos");
             b.CreateStore(j.make_value(b.getInt8(TAG_LONG), packed),
                           slots[in.a]);
             break;
@@ -5474,12 +5492,21 @@ struct Lowering {
           break;
         }
         case Op::RecEnter: {
-          auto d = j.emit_recursion_enter();
+          auto d = j.emit_recursion_enter(
+              frame_desc_global(j, p, chunk_idx),
+              in.b >= 0 ? j.extract_data(load_slot(in.b)) : nullptr);
           if (in.a && depthSlot) b.CreateStore(d, depthSlot);
           break;
         }
         case Op::RecLeave:
           j.emit_recursion_leave();
+          break;
+        case Op::ModuleEnter:
+          j.emit_call(
+              j.module_->getOrInsertFunction(rt::trace_module, b.getVoidTy(),
+                                             ptrTy),
+              {in.a >= 0 ? vm_str_const(in.a, ".module")
+                         : llvm::ConstantPointerNull::get(ptrTy)});
           break;
         case Op::NsGet: {
           // The JIT's own bare-builtin slow path; nothrow for allowlisted

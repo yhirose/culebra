@@ -1,1 +1,2 @@
 TypeError: type error: cannot set 'k' on Array at 4:1.
+  at error_prop_receiver.cul:4:1

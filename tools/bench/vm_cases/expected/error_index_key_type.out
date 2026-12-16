@@ -1,1 +1,2 @@
 TypeError: type error: expected Long, got Float at 3:1.
+  at error_index_key_type.cul:3:1

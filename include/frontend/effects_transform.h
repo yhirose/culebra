@@ -2036,9 +2036,8 @@ class EffectsLowerer {
 
     // Named from the prefix; both backends recognize the state class by the
     // mark build_computation_class writes (culebra::is_lowered_state_class).
-    auto class_name = std::format("{}{}_{}_{}",
-                                  culebra::kEffectComputationClassPrefix, name,
-                                  ast->line, ast->column);
+    auto class_name =
+        culebra::effect_computation_class_name(name, ast->line, ast->column);
     auto rv_name = std::format("_rv_{}_{}", ast->line, ast->column);
     std::string cls;
     {

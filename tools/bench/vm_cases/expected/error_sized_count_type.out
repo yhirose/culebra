@@ -1,1 +1,2 @@
 TypeError: type error: expected Long, got String at 3:9.
+  at error_sized_count_type.cul:3:9

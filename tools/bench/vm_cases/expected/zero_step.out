@@ -1,1 +1,2 @@
 ValueError: range() step must not be zero at 3:10.
+  at zero_step.cul:3:10

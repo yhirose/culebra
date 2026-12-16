@@ -1,1 +1,3 @@
 ImmutableError: cannot reassign 'self' (declared without 'mut') at 5:5.
+  at error_class_self_immutable.cul:5:5 in S.bad
+  at error_class_self_immutable.cul:8:1

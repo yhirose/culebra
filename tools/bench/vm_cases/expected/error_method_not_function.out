@@ -7,3 +7,4 @@ side
 {kind: 'TypeError', message: 'type error: expected Function, got Long', line: 16, col: 7}
 0
 TypeError: type error: expected Function, got Nil ('nope' is not a method of Object) at 21:1.
+  at error_method_not_function.cul:21:1

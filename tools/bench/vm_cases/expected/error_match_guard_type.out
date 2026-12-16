@@ -1,2 +1,3 @@
 before
 TypeError: type error: expected Bool, Long, or Float, got String at 6:8.
+  at error_match_guard_type.cul:6:8

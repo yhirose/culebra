@@ -113,6 +113,20 @@ same throw_cold throw_warm || bad "an uncaught throw reports differently on a hi
 run throw_vm "" --vm "$TMP/throws.cul"
 same throw_vm throw_warm || bad "a hit's uncaught throw differs from the executor's"
 
+# --- the path a trace prints is part of the key -------------------------------
+# A trace names the file relative to the working directory, and the lowered
+# module holds that name: a run from another directory is another program.
+printf 'fn f(n) {\n  [][n]\n}\nf(1)\n' > "$TMP/trace.cul"
+mkdir -p "$TMP/sub"
+( cd "$TMP" && CULEBRA_JIT_CACHE="$TMP/p" "$CULEBRA" --jit trace.cul ) \
+  > /dev/null 2> "$TMP/path_here.err"
+( cd "$TMP/sub" && CULEBRA_JIT_CACHE="$TMP/p" "$CULEBRA" --jit ../trace.cul ) \
+  > /dev/null 2> "$TMP/path_sub.err"
+grep -q '^  at trace.cul:2:3 in f$' "$TMP/path_here.err" \
+  || bad "the trace named no trace.cul: $(cat "$TMP/path_here.err")"
+grep -q "^  at $(cd "$TMP" && pwd -P)/trace.cul:2:3 in f\$" "$TMP/path_sub.err" \
+  || bad "a run from another directory printed the first run's path: $(cat "$TMP/path_sub.err")"
+
 # --- the options are part of the key ----------------------------------------
 run o0 "$TMP/c" --jit -O0 "$TMP/a.cul"
 run fast "$TMP/c" --jit-faststart "$TMP/a.cul"

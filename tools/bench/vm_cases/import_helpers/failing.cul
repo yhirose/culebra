@@ -1,0 +1,15 @@
+# A dependency whose method throws, for error_trace.cul: the frames in it
+# name this file.
+
+class Account {
+  new(@balance) {}
+  withdraw(n) {
+    if n > @balance { throw {code: 'overdrawn', want: n} }
+    @balance -= n
+  }
+}
+
+fn pay_all(account, amounts) {
+  amounts.map(fn (n) { account.withdraw(n) })
+}
+export {Account, pay_all}

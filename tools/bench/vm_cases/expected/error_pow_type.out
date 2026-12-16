@@ -1,1 +1,2 @@
 TypeError: type error: cannot apply '**' to Long and String at 3:9.
+  at error_pow_type.cul:3:9

@@ -4989,6 +4989,42 @@ of your call into the library: `line` and `col` never point into library
 source. An error raised in a function of yours that the library calls keeps
 its own position.
 
+A runtime error also carries `e.trace`, the calls that led to it: an Array
+of `{file, line, column, function}` records, innermost first. The first is
+where the error was raised (its `line` and `col`), and each one after it is
+where that function called the one before. `function` is the name the
+function was declared with: `f`, `C.m` for a method, `C.new` for a
+constructor, `T.m` for a trait default, `<lambda>` for a function literal,
+and `nil` for a module's top level. A `defer` body is part of the function
+it is written in. The standard library's own calls are left out, as its
+positions are: the call into it is the position of the function that made
+it. `file` is the source path relative to the working directory when the
+file lies below it, and as written otherwise, the same path a syntax error
+names. `trace` is read as `e.trace` and is not one of the error's keys:
+printing the error, `keys()`, `==`, `e['trace']` and a destructuring
+pattern see the four above.
+
+```culebra
+fn inner(x) {
+  x.size()
+}
+fn outer() {
+  inner(nil)
+}
+let e = try {
+  outer()
+} catch e {
+  e
+}
+inspect(e.trace.map(fn (f) { "{f.function ?? 'top'}:{f.line}" }))
+# => ['inner:2', 'outer:5', 'top:8']
+```
+
+An error a `catch` passes on keeps its trace: one no clause takes, and one
+the clause throws again (`catch e { throw e }`), report the calls where it
+was raised, not the `throw`. An error that crossed from an isolate
+(`join()`) carries the calls made in that isolate.
+
 A kind is also a type name, and as one it takes an error of that kind —
 in a `catch` clause, a `match` arm, an annotation, and multimethod
 dispatch:
@@ -5076,8 +5112,8 @@ A source that does not parse is refused before any of it runs, with the
 position the parser could not get past and what would have let it go on
 from there:
 
-    SyntaxError: failed to parse module '/home/me/prog.cul'
-      /home/me/prog.cul:1:7: syntax error, unexpected '2', expecting ',', ')' or an operator.
+    SyntaxError: failed to parse module 'prog.cul'
+      prog.cul:1:7: syntax error, unexpected '2', expecting ',', ')' or an operator.
 
 A token that was due at that point is listed by its text: a closing
 bracket, a keyword, a separator. The operators that may follow any
@@ -5085,9 +5121,20 @@ complete expression are named together as `an operator`, and whatever may
 start an expression as `an expression`. Whitespace and comments are never
 listed.
 
-Uncaught errors print as `Kind: message at LINE:COL.` and exit with
-status 1 (an uncaught Ctrl+C prints `interrupted` and exits with 130),
-from `culebra` and from a `culebra build` binary alike. User-thrown
+Uncaught errors print as `Kind: message at LINE:COL.`, followed by the
+calls that led there (`e.trace`), and exit with status 1 (an uncaught
+Ctrl+C prints `interrupted` and exits with 130), from `culebra` and from a
+`culebra build` binary alike:
+
+    TypeError: type error: expected Function, got Nil ('size' is not a method of Nil) at 2:3.
+      at lib.cul:2:3 in inner
+      at lib.cul:5:3 in outer
+      at main.cul:2:1
+
+The same line more than three times in a row prints three times and then
+as `[previous line repeated N more times]`, so a `RecursionError` takes a
+few lines rather than a thousand. A value the program throws prints the
+calls that led to its `throw` the same way. User-thrown
 values via `throw expr` print as
 `uncaught: {value} at LINE:COL.`, the position being the `throw`'s own —
 unless the value is the error a `catch` received for a runtime error,
@@ -8043,8 +8090,8 @@ builds:
   (collection-timed, order unspecified — see §17).
 * **Error reporting.** Every `kind` listed in §15 fires under the
   same trigger condition on both backends; `e.message`, `e.line`,
-  and `e.col` are populated identically. Uncaught errors print as
-  `Kind: message at L:C.`.
+  `e.col` and `e.trace` are populated identically. Uncaught errors print
+  as `Kind: message at L:C.` and the same trace.
 * **Class sugar (§10), `static` methods, immutable `self`, and the
   auto-synthesized `parameters()` reflection.**
 * **Module-scope evaluation.** Statement order, top-level closures,

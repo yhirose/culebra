@@ -1,2 +1,3 @@
 traced
 TypeError: type error: expected Long, got Float at 4:9.
+  at error_bitwise_type.cul:4:9

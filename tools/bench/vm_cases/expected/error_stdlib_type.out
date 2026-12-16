@@ -6,3 +6,4 @@
 {kind: 'TypeError', message: 'type error: expected Long, got String', line: 8, col: 7}
 {kind: 'TypeError', message: 'type error', line: 10, col: 7}
 TypeError: to_long: 'nope' is not an integer at 11:1.
+  at error_stdlib_type.cul:11:1

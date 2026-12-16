@@ -1,1 +1,2 @@
 TypeError: cannot spread Long into an array (Array/Tuple/Set only) at 3:13.
+  at error_spread_type.cul:3:13

@@ -1,1 +1,2 @@
 TypeError: type error: expected Long or Float, got String at 3:9.
+  at error_slice_endpoint_type.cul:3:9

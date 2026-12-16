@@ -1,1 +1,2 @@
 TypeError: type error: expected Function, got Long at 3:9.
+  at error_not_callable.cul:3:9

@@ -2,3 +2,5 @@ work defer
 top defer
 dropped on the error
 IndexError: index out of range at 19:5.
+  at error_catch_passes_held.cul:19:5 in work
+  at error_catch_passes_held.cul:28:3

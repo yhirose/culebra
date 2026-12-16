@@ -1,1 +1,2 @@
 ValueError: Tensor: tl::dot: batched shape mismatch (1,2,2) @ (2,2) at 12:1.
+  at error_tensor_rank.cul:12:1

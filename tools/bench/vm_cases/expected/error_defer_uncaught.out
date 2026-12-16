@@ -2,3 +2,5 @@ scope-d
 fn-d
 top-d
 uncaught: boom at 9:5.
+  at error_defer_uncaught.cul:9:5 in <lambda>
+  at error_defer_uncaught.cul:12:1

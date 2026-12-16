@@ -21,6 +21,21 @@
 
 namespace culebra {
 
+// A source path as an error names it — a syntax error and each call of a
+// trace alike: relative to the working directory when the file lies under
+// it, which reads as the name a program run from its own directory typed,
+// and as it is otherwise (an absolute path; `<stdin>` and the like).
+inline std::string display_path(std::string_view path) {
+  std::filesystem::path p(path);
+  std::error_code ec;
+  if (!p.is_absolute()) return std::string(path);
+  auto cwd = std::filesystem::current_path(ec);
+  if (ec) return std::string(path);
+  auto rel = p.lexically_relative(cwd);
+  if (rel.empty() || *rel.begin() == "..") return std::string(path);
+  return rel.string();
+}
+
 // One module after parse: absolute on-disk path, parsed AST, and the
 // absolute paths of every module it `import`s. `deps` is in source
 // order — the loader's topological sort uses it to schedule evaluation.
@@ -220,15 +235,18 @@ inline void ModuleLoader::load_recursive(
     }
   }
 
-  auto ast = culebra::parse(abs_path.string(), *src_buf, parse_msgs);
+  std::vector<ParseFailure> failures;
+  auto ast = culebra::parse(abs_path.string(), *src_buf, failures);
   if (!ast) {
-    // PEG diagnostics live in parse_msgs (path:line:col: ...). Fold them
-    // into the error so the CLI catch handler prints the actual hint.
+    // Fold the PEG diagnostics (path:line:col: ...) into the error so the
+    // CLI catch handler prints the actual hint.
+    auto shown = display_path(abs_path.string());
     std::string detail;
-    for (const auto& m : parse_msgs) detail += "\n  " + m;
+    for (const auto& f : failures)
+      detail += "\n  " + format_parse_failure(shown, f);
     throw CulebraError("SyntaxError",
-                       std::format("failed to parse module '{}'{}",
-                                   abs_path.string(), detail));
+                       std::format("failed to parse module '{}'{}", shown,
+                                   detail));
   }
   // The scope checks read the module as written, so before the lowerings.
   auto scope = lint::scope_diagnostics(*ast);

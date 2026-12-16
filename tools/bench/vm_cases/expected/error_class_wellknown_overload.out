@@ -1,3 +1,4 @@
 before
 static field ran
 DropContractError: type error: 'next' must be a Function taking no arguments: a `for` calls it for each element. Give a function that takes arguments another name. at 13:3.
+  at error_class_wellknown_overload.cul:13:3

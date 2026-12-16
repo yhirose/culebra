@@ -762,6 +762,16 @@ inline culebra::Shape* dict_shape() {
 
 struct JitGenFrame;  // rt/gen.inc.h
 
+// What an error Object a catch pad built (JitObject::is_error) keeps of the
+// calls it was raised under: the trace itself, and the Array `e.trace` reads,
+// made the first time something reads it (_jit_error_trace_value). Not a
+// slot, so the error shows, compares and enumerates as it did without one.
+// The Array is an edge of the Object (_jit_handle_each_value).
+struct JitErrorTrace {
+  culebra::ErrorTracePtr trace;
+  JitValue array{0, 0};  // nil until read; then +1, the Object's
+};
+
 // The C++ half of a handle Object (JitObject::has_handle): what the value
 // stands for outside this Runtime's heap: a channel end, a fan_in's merged
 // rx, an rx's cursor, a SharedBuffer, a view of one's bytes and a view's
@@ -970,7 +980,8 @@ struct JitObject {
   // A declared enum's object: `enum_ref` is its weak handle, which it clears
   // as it is freed (_jit_enum_forget). Never GEP'd.
   bool is_enum = false;
-  // One trailing pointer, seven exclusive roles: a declared enum's weak handle
+  // One trailing pointer, eight exclusive roles: an error's trace
+  // (`is_error`, see error_trace_of), a declared enum's weak handle
   // (`is_enum`, see JitEnumRef), a builtin namespace's name (`is_namespace`), a generator's frame (`is_gen_frame`,
   // see generator_frame), a handle's C++ half (`has_handle`, see handle_of),
   // the class object any other value with a `proto`
@@ -990,6 +1001,7 @@ struct JitObject {
     JitEnumRef* enum_ref;
     JitGenFrame* gen_frame;  // `is_gen_frame`
     JitHandle* handle;       // `has_handle`
+    JitErrorTrace* error_trace;  // `is_error`, owned
   };
 
   // The meta a class object's instances share, or null: set by
@@ -1023,6 +1035,12 @@ struct JitObject {
 
   // A handle's C++ half, or null: not a handle.
   JitHandle* handle_of() const { return has_handle ? handle : nullptr; }
+
+  // The calls an error was raised under, or null: not an error a catch pad
+  // built, or one raised where no culebra frame was open.
+  JitErrorTrace* error_trace_of() const {
+    return is_error ? error_trace : nullptr;
+  }
 
   // A generator's frame, or null: not a generator, or one being torn down
   // whose frame has gone ahead of it.
@@ -1348,14 +1366,16 @@ inline void _jit_enum_forget(JitObject* obj) {
   obj->enum_ref->release();
   obj->enum_ref = nullptr;
 }
-// Each value a handle owns (JitHandle::each_value) — an edge the release
-// path, the collector and the trial-deletion walk follow beside the slots.
+// Each value a handle owns (JitHandle::each_value), and the Array an error's
+// trace was read as — an edge the release path, the collector and the
+// trial-deletion walk follow beside the slots.
 template <class F>
 inline void _jit_handle_each_value(JitObject* obj, F&& f) {
   if (auto* h = obj->handle_of())
     h->each_value(
         [](void* ctx, JitValue& v) { (*static_cast<decltype(&f)>(ctx))(v); },
         &f);
+  if (auto* et = obj->error_trace_of()) f(et->array);
 }
 
 // culebra_runtime_build_class_meta's flag bits (Chunk::name_table_flags).

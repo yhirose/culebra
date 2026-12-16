@@ -1,1 +1,2 @@
 TypeError: type error: cannot apply '+' to Function and Long at 4:1.
+  at error_compound_builtin.cul:4:1

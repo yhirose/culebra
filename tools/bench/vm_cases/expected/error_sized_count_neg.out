@@ -1,1 +1,2 @@
 ValueError: array size must not be negative at 3:9.
+  at error_sized_count_neg.cul:3:9

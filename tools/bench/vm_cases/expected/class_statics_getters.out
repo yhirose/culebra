@@ -41,3 +41,4 @@ getter
 ['g', 'g', ['p']]
 dict
 TypeError: type error: cannot read 'name' of Long at 148:10.
+  at class_statics_getters.cul:148:10

@@ -304,7 +304,10 @@
 # 395 since test_import_cycle.cul (two modules import each other; a member
 # read before its module binds it is an ImportError at the read; 0.03 s
 # under --vm, 0.22 s under --jit).
-tests.cul 395
+# 396 since test_error_trace.cul (a runtime error's `e.trace`: the calls that
+# led to it, innermost first, kept through a rethrow; 0.04 s under --vm,
+# 0.50 s under --jit).
+tests.cul 396
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
@@ -350,7 +353,9 @@ tests.gen_frames 7
 # error it declined is dropped where the error leaves the program).
 # 191 since error_effect_static_field_perform.cul (a static field's value is
 # part of the effect body its class is declared in).
-vm_cases 191
+# 192 since error_trace.cul (an uncaught error prints the calls that led to
+# it, across modules and through a callback the library calls).
+vm_cases 192
 
 # ctest entries. The shell-driven ones also make up the landing gate's CLI
 # phase (tools/checks/ctest_shell_driven.py names them).
@@ -554,7 +559,8 @@ ctest.entries 48
 # blocks that run.
 # 1306 since Range.reversed (language §12) and Math.log2 (stdlib), en and ja,
 # one block each that runs.
-docs.blocks 1306
+# 1308 since `e.trace` (language §15, en and ja), one block each that runs.
+docs.blocks 1308
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

@@ -1,1 +1,2 @@
 TypeError: type error: expected Function, got Nil ('upper' is not a method of Long) at 4:9.
+  at error_builtin_receiver_scalar.cul:4:9

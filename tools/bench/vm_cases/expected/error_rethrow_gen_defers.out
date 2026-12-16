@@ -1,3 +1,5 @@
 1
 second
 IndexError: index out of range at 4:11.
+  at error_rethrow_gen_defers.cul:4:11 in g
+  at error_rethrow_gen_defers.cul:8:1

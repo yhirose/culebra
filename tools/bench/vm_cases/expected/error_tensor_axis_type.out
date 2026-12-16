@@ -1,1 +1,2 @@
 TypeError: type error: parameter 'axis' expects Long? at 7:5.
+  at error_tensor_axis_type.cul:7:5

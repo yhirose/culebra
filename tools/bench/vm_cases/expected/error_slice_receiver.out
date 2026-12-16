@@ -1,1 +1,2 @@
 TypeError: type error: expected Array, got Long at 3:1.
+  at error_slice_receiver.cul:3:1

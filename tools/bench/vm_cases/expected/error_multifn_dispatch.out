@@ -1,2 +1,3 @@
 before
 DispatchError: no matching method for `only2` at 6:9.
+  at error_multifn_dispatch.cul:6:9

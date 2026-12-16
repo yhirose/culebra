@@ -18,6 +18,7 @@
 #include <format>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <random>
 #include <optional>
 #include <shared_mutex>
@@ -208,6 +209,55 @@ struct sv_equal {
 
 // --- Structured runtime error ---
 
+// The calls that were open where an error was raised, innermost first: what
+// an uncaught error prints under its first line and what a caught one reads
+// as `e.trace` (language.md, "Errors"). Library frames are left out, as their
+// positions are (vm.md §6.2). Taken whole when the error is raised, as a JS
+// Error's stack is, so an error thrown again keeps it.
+//
+// Who a frame is, interned for the process (intern_trace_names): a capture
+// copies one pointer per frame however long the names, and a trace outlives
+// the program, module or isolate that made it without naming freed memory.
+// There is one per distinct pair a run's code has met an error under.
+struct TraceNames {
+  std::string file;      // as display_path spells it
+  std::string function;  // empty at a module's top level
+};
+inline const TraceNames* intern_trace_names(std::string_view file,
+                                            std::string_view function) {
+  static std::mutex mu;
+  static auto* interned = new std::unordered_map<std::string, TraceNames>();
+  std::string key;
+  key.reserve(file.size() + function.size() + 1);
+  key.append(file).push_back('\0');
+  key.append(function);
+  std::lock_guard lock(mu);
+  auto [it, fresh] = interned->try_emplace(std::move(key));
+  if (fresh) it->second = {std::string(file), std::string(function)};
+  return &it->second;
+}
+struct ErrorTrace {
+  struct Frame {
+    const TraceNames* names;
+    // 0:0 on the innermost frame stands for the error's own position, which
+    // a positionless error only gets once it reaches a catch or a boundary.
+    int64_t line = 0, col = 0;
+  };
+  std::vector<Frame> frames;
+};
+using ErrorTracePtr = std::shared_ptr<const ErrorTrace>;
+
+// The calls open on this thread right now, or null where no culebra code
+// runs. Installed by the runtime layer (rt/runtime.inc.h), which keeps them,
+// when a thread first enters a culebra frame; null before that, and in a
+// binary without that layer, where an error carries no trace.
+inline constinit std::atomic<ErrorTracePtr (*)()> culebra_trace_capture_hook{
+    nullptr};
+inline ErrorTracePtr capture_error_trace() {
+  auto* capture = culebra_trace_capture_hook.load(std::memory_order_relaxed);
+  return capture ? capture() : nullptr;
+}
+
 // Records a just-constructed CulebraError into the current Runtime's pending
 // carrier (defined after Runtime is complete). The JIT try/catch pad reads that
 // carrier instead of re-inspecting the in-flight C++ exception with `throw;` —
@@ -215,7 +265,8 @@ struct sv_equal {
 // can call it; a no-op for anything that ignores the carrier (the interpreter).
 inline void culebra_note_pending_error(const std::string& kind,
                                        const std::string& msg, int64_t line,
-                                       int64_t col);
+                                       int64_t col,
+                                       ErrorTracePtr trace = nullptr);
 
 // Both backends throw this; try/catch machinery translates it into a
 // culebra Object with `kind`/`message`/`line`/`col` fields. Inherits
@@ -226,31 +277,45 @@ class CulebraError : public std::runtime_error {
   std::string kind;
   int64_t line = 0;   // int64_t: positions round-trip through Value Longs
   int64_t col = 0;
+  // The calls open where it was raised (ErrorTrace); null where none ran.
+  ErrorTracePtr trace;
 
   CulebraError(std::string k, std::string msg, int64_t l = 0, int64_t c = 0)
+      : CulebraError(std::move(k), std::move(msg), l, c,
+                     capture_error_trace()) {}
+  // The error again, raised where it was first (a caught one passed on keeps
+  // the calls it was raised under).
+  CulebraError(std::string k, std::string msg, int64_t l, int64_t c,
+               ErrorTracePtr t)
       : std::runtime_error(std::move(msg)),
         kind(std::move(k)),
         line(l),
-        col(c) {
+        col(c),
+        trace(std::move(t)) {
     // Publish this error as the current pending one at construction — which
     // immediately precedes the throw at every call site — so a JIT catch pad
     // can materialize it from the carrier without a `throw;` re-inspection.
-    culebra_note_pending_error(kind, what(), line, col);
+    culebra_note_pending_error(kind, what(), line, col, trace);
   }
   // Copy/move must publish too: an isolate re-surfaces a producer's stored error
   // at join() with `throw *stored`, which COPIES — and that copy is what unwinds,
   // so the JIT catch pad must find it in the carrier exactly as a fresh throw
   // would. Assignment is plain storage (not a throw), so it stays defaulted.
   CulebraError(const CulebraError& o)
-      : std::runtime_error(o), kind(o.kind), line(o.line), col(o.col) {
-    culebra_note_pending_error(kind, what(), line, col);
+      : std::runtime_error(o),
+        kind(o.kind),
+        line(o.line),
+        col(o.col),
+        trace(o.trace) {
+    culebra_note_pending_error(kind, what(), line, col, trace);
   }
   CulebraError(CulebraError&& o)
       : std::runtime_error(std::move(o)),
         kind(std::move(o.kind)),
         line(o.line),
-        col(o.col) {
-    culebra_note_pending_error(kind, what(), line, col);
+        col(o.col),
+        trace(std::move(o.trace)) {
+    culebra_note_pending_error(kind, what(), line, col, trace);
   }
   CulebraError& operator=(const CulebraError&) = default;
   CulebraError& operator=(CulebraError&&) = default;
@@ -289,7 +354,7 @@ class Interrupted {
 // positionless error and rethrows). Keeps the carrier the JIT pad reads in sync
 // with the exception object. One place maps a CulebraError to the carrier.
 inline void culebra_note_pending_error(const CulebraError& e) {
-  culebra_note_pending_error(e.kind, e.what(), e.line, e.col);
+  culebra_note_pending_error(e.kind, e.what(), e.line, e.col, e.trace);
 }
 
 // The exit status of a program that ends on an uncaught error, and on an
@@ -353,6 +418,52 @@ inline std::string format_error_message(const CulebraError& e) {
   return format_error_message(e.kind, e.what(), e.line, e.col);
 }
 
+// The position of `f`, frame `i` of a trace whose error is at line:col: the
+// innermost frame stands for the error's own (ErrorTrace::Frame).
+inline LineCol trace_frame_pos(const ErrorTrace::Frame& f, size_t i,
+                                 int64_t line, int64_t col) {
+  if (i == 0 && f.line == 0 && f.col == 0 && is_user_line(line))
+    return {line, col};
+  return {f.line, f.col};
+}
+
+// What an uncaught error prints under its first line: one line per call,
+// innermost first — "  at FILE:L:C in FN", or "  at FILE:L:C" at a module's
+// top level. A run of one line, which a recursion makes, prints three times
+// and then how many more there were, as Python's traceback does. Empty when
+// the error carries no trace. Every engine and the AOT bootstrap print it
+// through uncaught_report and format_uncaught_throw.
+inline std::string format_error_trace(const ErrorTrace* t, int64_t line,
+                                      int64_t col) {
+  if (!t) return {};
+  constexpr size_t kShown = 3;
+  std::string out, last;
+  size_t repeats = 0;
+  auto flush = [&] {
+    if (repeats > kShown)
+      out += culebra::format("\n  [previous line repeated {} more time{}]",
+                             repeats - kShown,
+                             repeats - kShown == 1 ? "" : "s");
+  };
+  for (size_t i = 0; i < t->frames.size(); i++) {
+    const auto& f = t->frames[i];
+    auto [l, c] = trace_frame_pos(f, i, line, col);
+    std::string at = f.names->file;
+    if (l > 0) at += culebra::format(":{}:{}", l, c);
+    if (!f.names->function.empty()) at += " in " + f.names->function;
+    if (at == last) {
+      if (++repeats <= kShown) out += "\n  at " + at;
+      continue;
+    }
+    flush();
+    out += "\n  at " + at;
+    last = std::move(at);
+    repeats = 1;
+  }
+  flush();
+  return out;
+}
+
 // The same, for an interrupt a loop host reports rather than propagates.
 inline std::string format_error_message(const Interrupted& e) {
   return culebra::format("Interrupted: {}", e.what());
@@ -369,7 +480,8 @@ inline UncaughtReport uncaught_report(std::string line) {
   return {std::move(line), kUncaughtExitStatus};
 }
 inline UncaughtReport uncaught_report(const CulebraError& e) {
-  return uncaught_report(format_error_message(e));
+  return uncaught_report(format_error_message(e) +
+                         format_error_trace(e.trace.get(), e.line, e.col));
 }
 inline UncaughtReport uncaught_report(const std::exception& e) {
   return uncaught_report(std::string(e.what()));
@@ -2764,9 +2876,11 @@ struct Runtime {
   int8_t thrown_tag = 0;
   int64_t thrown_data = 0;
   int8_t is_throw = 0;
-  // The CulebraException's line/col, for culebra_runtime_reanchor.
+  // The CulebraException's line/col, for culebra_runtime_reanchor, and the
+  // calls it was thrown under (ErrorTrace).
   int64_t thrown_line = 0;
   int64_t thrown_col = 0;
+  ErrorTracePtr thrown_trace;
   // How the value the last handler received had arrived: an engine error the
   // pad made into an Object (try_translate), or a user throw. A `catch` that
   // passes the value on raises that again (culebra_runtime_rethrow_caught).
@@ -2790,6 +2904,7 @@ struct Runtime {
   std::string pending_msg;
   int64_t pending_line = 0;
   int64_t pending_col = 0;
+  ErrorTracePtr pending_trace;
   int8_t pending_error = 0;
   // The pending error is one a handler caught and passed on, and the Object
   // that handler saw waits in kSlotPassedError for the next. Any error
@@ -2920,12 +3035,13 @@ inline Runtime& current_runtime() {
 // interpret, or JIT.
 inline void culebra_note_pending_error(const std::string& kind,
                                        const std::string& msg, int64_t line,
-                                       int64_t col) {
+                                       int64_t col, ErrorTracePtr trace) {
   auto& rt = current_runtime();
   rt.pending_kind = kind;
   rt.pending_msg = msg;
   rt.pending_line = line;
   rt.pending_col = col;
+  rt.pending_trace = std::move(trace);
   rt.pending_error = 1;
   rt.pending_passed = 0;
 }
@@ -3367,6 +3483,24 @@ inline int8_t prop_key_kind(std::string_view name) {
 // name but its mark (is_lowered_state_class, parser.h).
 inline constexpr std::string_view kEffectComputationClassPrefix = "_EffComp_";
 inline constexpr std::string_view kEffectBodyClassPrefix = "_EffBody_";
+
+// An effect fn's computation class is named for the fn and the place it is
+// declared at; an error's trace names the class's frames by the fn again.
+inline std::string effect_computation_class_name(std::string_view fn,
+                                                 int64_t line, int64_t col) {
+  return std::format("{}{}_{}_{}", kEffectComputationClassPrefix, fn, line,
+                     col);
+}
+inline std::string_view effect_fn_of_computation_class(std::string_view cls) {
+  if (!cls.starts_with(kEffectComputationClassPrefix)) return {};
+  cls.remove_prefix(kEffectComputationClassPrefix.size());
+  for (int i = 0; i < 2; i++) {  // the `_<line>_<col>` the name ends in
+    auto at = cls.rfind('_');
+    if (at == std::string_view::npos) return {};
+    cls = cls.substr(0, at);
+  }
+  return cls;
+}
 
 // Whether `parse_path`, an AST node's parse label, is a lowering's: one
 // re-parses its synthesized source under a `<stem#N>` label

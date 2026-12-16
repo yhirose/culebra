@@ -1,1 +1,2 @@
 NilError: `!!` applied to nil at 4:13.
+  at error_nonnull_nil.cul:4:13

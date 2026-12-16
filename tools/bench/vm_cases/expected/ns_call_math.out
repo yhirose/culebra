@@ -67,3 +67,4 @@ shadowed: 9
 safe nav: 3.0
 uncaught below: 0
 TypeError: type error at 110:1.
+  at ns_call_math.cul:110:1

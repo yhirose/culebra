@@ -1,2 +1,4 @@
 cleanup
 IndexError: index out of range at 7:3.
+  at error_rethrow_handle.cul:7:3 in body
+  at error_rethrow_handle.cul:9:3
