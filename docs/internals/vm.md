@@ -542,7 +542,9 @@ scope never registers a droppable resource. `compile_unit` compiles once,
 then deletes what two static analyses prove unneeded, to a fixpoint:
 deleting one instruction can make another provably dead (a `Release`
 that turns out to hold the last read of a slot the analysis had to
-assume was live). Both analyses fail safe: an op or a branch neither one models forces the
+assume was live). Both analyses read one chunk and nothing else, so each
+chunk is run to its own fixpoint and one a round leaves alone is not
+walked again. Both analyses fail safe: an op or a branch neither one models forces the
 region to keep its bookkeeping rather than getting elided, so a missed
 case costs performance, never correctness.
 
@@ -632,7 +634,11 @@ non-refcounted value there is already a no-op. For the same reason a
 liveness pass: it does nothing to whatever value is there, nil or not, so
 it does not keep an earlier `Release`'s nil alive. Counted as a read, the
 `Release` of a slot each statement reuses waited for the next statement's
-to go, and the fixpoint took one round per statement.
+to go, and the fixpoint took one round per statement. The liveness
+worklist hands out the last pc first, since liveness flows backward:
+handed out first to last, each pc was walked again for every change below
+it, and a module chunk of n top-level functions (n slots, about 6n pcs)
+took O(n²) walks of an n-bit set, 2.1 s of a 2.4 s start at n = 4000.
 
 **Owned-stack elision** (`owned_plan_for_chunk`) targets `OwnedMark`/
 `OwnedExit` pairs (§5.5, `memory.md` §"owned stack"): a nested scope's

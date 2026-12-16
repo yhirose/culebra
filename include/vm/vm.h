@@ -4253,32 +4253,25 @@ struct Coalesce {
   int32_t dest;
 };
 
+// One chunk's plan. The analyses read that chunk and nothing else.
 struct RcPlan {
-  // Per chunk, one byte per instruction: 1 where the instruction is dead —
-  // provably a no-op — and may be deleted. Three analyses fill this in, over
-  // disjoint op sets (Release; OwnedMark/OwnedExit; the `Take` a producer
-  // can absorb), so their answers just OR together into one plan.
-  std::vector<std::vector<char>> dead;
-  // Per chunk, the destination rewrites the third one asks for. A rewrite,
-  // not a delete, so it rides beside `dead` rather than in it.
-  std::vector<std::vector<Coalesce>> coalesce;
-  // Per chunk, the instructions whose op changes: a `MoveRetain` whose
-  // retain does nothing into a `Move`, or one followed by its source's
-  // `Release` (which `dead` carries) into a `Take`; an arithmetic operator
-  // over two Floats or two Longs into its typed op.
-  std::vector<std::vector<std::pair<uint32_t, Op>>> retag;
+  // One byte per instruction: 1 where the instruction is dead — provably a
+  // no-op — and may be deleted. Three analyses fill this in, over disjoint
+  // op sets (Release; OwnedMark/OwnedExit; the `Take` a producer can
+  // absorb), so their answers just OR together into one plan.
+  std::vector<char> dead;
+  // The destination rewrites the third one asks for. A rewrite, not a
+  // delete, so it rides beside `dead` rather than in it.
+  std::vector<Coalesce> coalesce;
+  // The instructions whose op changes: a `MoveRetain` whose retain does
+  // nothing into a `Move`, or one followed by its source's `Release` (which
+  // `dead` carries) into a `Take`; an arithmetic operator over two Floats or
+  // two Longs into its typed op.
+  std::vector<std::pair<uint32_t, Op>> retag;
 
   bool any() const {
-    bool rewrites =
-        std::any_of(coalesce.begin(), coalesce.end(),
-                    [](const std::vector<Coalesce>& v) { return !v.empty(); }) ||
-        std::any_of(retag.begin(), retag.end(), [](const auto& v) {
-          return !v.empty();
-        });
-    return rewrites ||
-           std::any_of(dead.begin(), dead.end(), [](const std::vector<char>& d) {
-             return std::find(d.begin(), d.end(), 1) != d.end();
-           });
+    return !coalesce.empty() || !retag.empty() ||
+           std::find(dead.begin(), dead.end(), 1) != dead.end();
   }
 };
 
@@ -4813,7 +4806,13 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
   // where control leaves the chunk) and an unmodeled op's read_all is what
   // pushes a slot back into liveness. Seeding only the pinned ones left the
   // walk with nothing to do, and every slot then read as dead.
-  for (size_t pc = n; pc-- > 0;) {
+  //
+  // Queued first to last, so the stack hands out the last pc first: liveness
+  // flows backward, and in that order a straight run settles in one pass.
+  // Handed out first to last, each pc was taken again for every change below
+  // it, which made a module chunk of n top-level functions (n slots, ~6n
+  // pcs) cost O(n^2) transfers of n bits: 2.1 s of a 2.4 s start for 4000.
+  for (size_t pc = 0; pc < n; ++pc) {
     if (!s.queued[pc]) { s.queued[pc] = 1; s.work.push_back(pc); }
   }
   while (!s.work.empty()) {
@@ -5198,22 +5197,12 @@ inline void owned_plan_for_chunk(const Chunk& c, std::vector<char>& dead) {
 
 }  // namespace owned_detail
 
-// The plan for `p`: one forward dataflow per chunk.
-inline RcPlan plan_rc_elision(const VmProgram& p) {
+// The plan for chunk `c`: a forward dataflow over it, and the owned-stack
+// scan.
+inline RcPlan plan_rc_elision(const Chunk& c, rc_detail::RcScratch& scratch) {
   RcPlan plan;
-  plan.dead.reserve(p.chunks.size());
-  plan.coalesce.reserve(p.chunks.size());
-  plan.retag.reserve(p.chunks.size());
-  rc_detail::RcScratch scratch;
-  for (const Chunk& c : p.chunks) {
-    std::vector<Coalesce> co;
-    std::vector<std::pair<uint32_t, Op>> rt;
-    auto dead = rc_detail::rc_plan_for_chunk(c, scratch, co, rt);
-    owned_detail::owned_plan_for_chunk(c, dead);
-    plan.dead.push_back(std::move(dead));
-    plan.coalesce.push_back(std::move(co));
-    plan.retag.push_back(std::move(rt));
-  }
+  plan.dead = rc_detail::rc_plan_for_chunk(c, scratch, plan.coalesce, plan.retag);
+  owned_detail::owned_plan_for_chunk(c, plan.dead);
   return plan;
 }
 
@@ -5306,19 +5295,16 @@ inline void delete_marked(Chunk& c, const std::vector<char>& dead) {
   }
 }
 
-inline void apply_rc_elision(Chunk& c, const std::vector<char>& dead,
-                             const std::vector<Coalesce>& coalesce,
-                             const std::vector<std::pair<uint32_t, Op>>&
-                                 retag) {
+inline void apply_rc_elision(Chunk& c, const RcPlan& plan) {
   const size_t n = c.code.size();
   // The rewrites first, in the old numbering: each just redirects a
   // producer's destination or changes a MoveRetain's op, and an instruction
   // one absorbs is in `dead`.
-  for (const auto& co : coalesce)
+  for (const auto& co : plan.coalesce)
     if (co.at < n) c.code[co.at].a = co.dest;
-  for (auto [at, op] : retag)
+  for (auto [at, op] : plan.retag)
     if (at < n) c.code[at].op = op;
-  delete_marked(c, dead);
+  delete_marked(c, plan.dead);
 }
 
 // Bookkeeping the SHAPE of the code makes redundant, rather than anything its
@@ -5383,14 +5369,6 @@ inline void shape_elide_chunk(Chunk& c) {
   delete_marked(c, dead);
 }
 
-// Run the elision over a whole program.
-inline void apply_rc_elision(VmProgram& p, const RcPlan& plan) {
-  size_t n = std::min({p.chunks.size(), plan.dead.size(),
-                       plan.coalesce.size(), plan.retag.size()});
-  for (size_t ci = 0; ci < n; ++ci)
-    apply_rc_elision(p.chunks[ci], plan.dead[ci], plan.coalesce[ci],
-                     plan.retag[ci]);
-}
 // What a lane that calls baked preamble entries (stdlib_preamble.h) leaves
 // out of the unit, and what it has to hand back so the compile still sees
 // everything the spliced source would have shown it.
@@ -5528,11 +5506,13 @@ class Compiler {
   //
   // Run to a fixpoint: a rewrite changes what the walks see (a deleted
   // instruction's read is gone, a typed operator's result has one kind), so
-  // a round can uncover the next one. Each round is a sweep over the finished chunks rather than
-  // another compile — which is the whole reason this is a deletion pass and
-  // not a second emission — and it terminates because every round deletes an
-  // instruction, turns a MoveRetain into a Move or an operator into a typed
-  // one, and nothing makes a new MoveRetain or operator.
+  // a round can uncover the next one. Each round is a sweep over a finished
+  // chunk rather than another compile — which is the whole reason this is a
+  // deletion pass and not a second emission — and it terminates because
+  // every round deletes an instruction, turns a MoveRetain into a Move or an
+  // operator into a typed one, and nothing makes a new MoveRetain or
+  // operator. The walks read one chunk and nothing else, so each chunk is
+  // run to its own fixpoint: one a round leaves alone is not walked again.
   //
   // The postcondition is total rather than a comparison of two compiles: the
   // analysis over what SHIPPED must find nothing left to drop. That says the
@@ -5542,14 +5522,12 @@ class Compiler {
   static VmProgram compile_unit(const peg::Ast& ast, UnitOpts opts) {
     try {
       VmProgram prog = compile_module_impl(ast, opts);
-      for (;;) {
-        RcPlan plan = plan_rc_elision(prog);
-        if (!plan.any()) break;
-        apply_rc_elision(prog, plan);
-      }
+      rc_detail::RcScratch scratch;
+      for (Chunk& c : prog.chunks)
+        for (RcPlan plan; (plan = plan_rc_elision(c, scratch)).any();)
+          apply_rc_elision(c, plan);
       // Before the fusion below, whose ReleaseMany the walk reads as making
       // every slot anything.
-      rc_detail::RcScratch scratch;
       for (Chunk& c : prog.chunks)
         rc_detail::plan_unwind(c, scratch,
                                /*keep_all=*/opts.debug != Debug::Off);
@@ -5571,7 +5549,10 @@ class Compiler {
       // last looked at. It is also the only thing that hands the four
       // analysis switches an `Op::ReleaseMany` — the shape pass runs after
       // them, so without this their `default` arms are never exercised.
-      assert(!plan_rc_elision(prog).any());
+      assert(std::none_of(prog.chunks.begin(), prog.chunks.end(),
+                          [&](const Chunk& c) {
+                            return plan_rc_elision(c, scratch).any();
+                          }));
       // pos_ix restates the covering-row rule as a sweep; a pass added after
       // the build, or a drift between the two formulations, shows up here.
       assert(pos_index_agrees(prog));
