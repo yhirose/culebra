@@ -251,6 +251,17 @@ Natural logarithm of `x`. `Math.log(0)` is `-inf`; `Math.log` of a
 negative value is `nan`. The return type is always `Float` even when
 the result is mathematically an integer.
 
+### `Math.log2(x: Long|Float) -> Float`
+
+Base-2 logarithm of `x`, correctly rounded like the rest of `Math`, so a
+power of two gives its exponent exactly, where `Math.log(x) / Math.log(2)`
+can miss it by a bit. `0` gives `-inf` and a negative value `nan`.
+
+```culebra
+inspect(Math.log2(536870912))  # => 29.0
+inspect(Math.log2(0.125))      # => -3.0
+```
+
 ### `Math.exp(x: Long|Float) -> Float`
 
 `e` raised to `x`.

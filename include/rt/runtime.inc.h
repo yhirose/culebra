@@ -295,6 +295,7 @@ enum class NsFn : uint8_t {
   MathCeil,
   MathRound,
   MathF32,
+  MathLog2,
 };
 
 // Stamp a position onto a still-positionless error. Re-notes the pending

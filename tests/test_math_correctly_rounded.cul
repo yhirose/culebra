@@ -1,8 +1,8 @@
-# Math's log, exp, trigonometry and a Float `**` return the correctly rounded
+# Math's log, log2, exp, trigonometry and a Float `**` return the correctly rounded
 # result (CORE-MATH, include/base/core_math.h), so the same bits on every
 # machine and in every engine. Each input below is one where a platform libm
 # (macOS's) is a last-bit ulp away; every expected value was checked against
-# MPFR. The same call is made three ways — a constant operand (which LLVM
+# MPFR (log2's against Python's decimal at 80 digits). The same call is made three ways — a constant operand (which LLVM
 # would fold with the build machine's libm if it knew the function), an
 # operand whose tag only the run knows (the JIT's inline arm), and the
 # function as a value (the runtime's dispatch) — so each engine's every path
@@ -39,6 +39,8 @@ let unary = [
   ["exp", Math.exp, 1.336, 3.8037978429971537],
   ["log", Math.log, 0.436, -0.8301130356331027],
   ["log", Math.log, 4.249, 1.4466836611326743],
+  ["log2", Math.log2, 6.33, 2.662205499653617],
+  ["log2", Math.log2, 6.692, 2.742437445376266],
 ]
 for c in unary {
   check("{c[0]}({c[2]}) through the function value", c[1](c[2]), c[3])
@@ -66,6 +68,8 @@ check("Math.exp(xs[16])", Math.exp(xs[16]), unary[16][3])
 check("Math.exp(xs[17])", Math.exp(xs[17]), unary[17][3])
 check("Math.log(xs[18])", Math.log(xs[18]), unary[18][3])
 check("Math.log(xs[19])", Math.log(xs[19]), unary[19][3])
+check("Math.log2(xs[20])", Math.log2(xs[20]), unary[20][3])
+check("Math.log2(xs[21])", Math.log2(xs[21]), unary[21][3])
 
 # And on constant operands.
 check("Math.sin(0.117)", Math.sin(0.117), 0.11673324714446584)
@@ -76,6 +80,7 @@ check("Math.acos(0.001)", Math.acos(0.001), 1.56979632662823)
 check("Math.atan(0.044)", Math.atan(0.044), 0.04397163827103558)
 check("Math.exp(0.814)", Math.exp(0.814), 2.256917625888753)
 check("Math.log(0.436)", Math.log(0.436), -0.8301130356331027)
+check("Math.log2(6.33)", Math.log2(6.33), 2.662205499653617)
 
 # Two operands.
 let atan2 = Math.atan2
@@ -112,6 +117,10 @@ assert_true(is_nan(Math.acos(-1.5)))
 assert_true(is_nan(Math.log(-1.0)))
 assert_eq(Math.log(0.0), -Math.inf)
 assert_eq(Math.log(Math.inf), Math.inf)
+assert_true(is_nan(Math.log2(-1.0)))
+assert_eq([Math.log2(0), Math.log2(Math.inf)], [-Math.inf, Math.inf])
+# A power of two gives its exponent exactly, where log(x) / log(2) misses.
+assert_eq([Math.log2(536870912), Math.log2(1), Math.log2(0.125)], [29.0, 0.0, -3.0])
 assert_eq(Math.exp(-Math.inf), 0.0)
 assert_eq(Math.exp(710.0), Math.inf)
 assert_eq(Math.exp(-750.0), 0.0)

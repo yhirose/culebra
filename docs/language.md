@@ -3341,6 +3341,14 @@ inspect((0..10).contains('a'))       # => false
 each call walking it from the start; `map` and the other non-terminals
 give an Iterator, so `.collect()` makes an `Array` of one.
 
+**Backwards** — `r.reversed()` walks the same values last first, as an
+Iterator: `(1..=3).reversed()` gives 3, 2, 1, and `(0..10 by 3)` gives
+9, 6, 3, 0.
+
+```culebra
+inspect((0..10 by 3).reversed().collect())  # => [9, 6, 3, 0]
+```
+
 **Binary search** — `r.partition_point(p)`, for a `p` that holds over the
 first values of the walk and fails over the rest, gives the first value
 where it fails, found by halving: about log2(n) calls of `p`. When `p`
@@ -6141,6 +6149,7 @@ inspect(seen)  # => [1, 2]
 | `a.presence() -> Array \| Nil`               | `a` unchanged (same Array, not a copy) if non-empty, else `nil` — pairs with `??`/`?.` for "use it if there's anything there" (`xs.presence()?.join(",") ?? default`). |
 | `a.push(x: Any) -> Nil` *(mutating)*        | Append `x` to the end.                |
 | `a.pop() -> Any` *(mutating)*               | Remove and return the last element. `nil` if empty. |
+| `a.clear() -> Nil` *(mutating)*             | Remove every element. |
 | `a.extend(other: Array) -> Nil` *(mutating)* | Append every element of `other`. `a.extend(a)` appends the elements `a` had on entry. For `Tuple` / `Set` sources use spread (§9). |
 | `a.insert(i: Long, x: Any) -> Nil` *(mutating)* | Insert `x` at position `i`, shifting the rest right. Negative `i` counts from the end, like `a[i]`; `i == a.size()` is the append slot. Out of range raises `IndexError`. |
 | `a.remove_at(i: Long) -> Any` *(mutating)*  | Remove the element at `i` and return it, shifting the rest left. Negative `i` counts from the end. Unlike `insert`, `i == a.size()` is out of range — raises `IndexError`, as does any `i` on an empty array. |
@@ -6149,7 +6158,11 @@ inspect(seen)  # => [1, 2]
 | `a.join(sep: String) -> String`             | Concatenate elements via `to_string` (strings unquoted), separated by `sep`. |
 | `a.contains(v: Any) -> Bool`                | Whether `v == elem` for some element — by `==`'s own rule, an element's `__eq__` / `eq` included. |
 | `a.index_of(v: Any) -> Long`                | Index of first equal element, else `-1`. |
+| `a.last_index_of(v: Any) -> Long`           | Index of the last equal element, else `-1`. |
 | `a.reverse() -> Nil` *(mutating)*           | Reverse in place.                     |
+| `a.reversed() -> Array`                     | A fresh Array of the elements, last first; `a` stays as it was. A Range has one too, an Iterator (§12, `for` ... `in`). |
+| `a.distinct() -> Array`                     | A fresh Array of each element's first occurrence (what other languages call `unique`); elements must be hashable. |
+| `a.flatten() -> Array`                      | A fresh Array with one level of nesting removed; each element must be iterable, as for `flat_map`. |
 | `a.map(f: Function) -> Array`               | New array of `f(x)` for each element. `f` must take one parameter. |
 | `a.filter(f: Function) -> Array`            | New array of elements for which `f(x)` is truthy. `f` must take one parameter. |
 | `a.for_each(f: Function) -> Nil`            | Call `f(x)` for each element for side effects. `f` must take one parameter. |

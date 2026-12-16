@@ -552,7 +552,9 @@ ctest.entries 48
 # that runs.
 # 1302 since desc(x) (language §19 and the Tuples section, en and ja), two
 # blocks that run.
-docs.blocks 1302
+# 1306 since Range.reversed (language §12) and Math.log2 (stdlib), en and ja,
+# one block each that runs.
+docs.blocks 1306
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

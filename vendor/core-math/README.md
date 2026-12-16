@@ -1,7 +1,7 @@
 # CORE-MATH (vendored subset)
 
 Correctly rounded binary64 functions from the CORE-MATH project. `Math.log`,
-`Math.exp`, `Math.sin`, `Math.cos`, `Math.tan`, `Math.asin`, `Math.acos`,
+`Math.log2`, `Math.exp`, `Math.sin`, `Math.cos`, `Math.tan`, `Math.asin`, `Math.acos`,
 `Math.atan`, `Math.atan2` and a Float `**` call these in every engine
 (`include/base/core_math.h`), so their results are the same bits on every
 machine rather than whatever the platform's libm returns.
@@ -12,7 +12,7 @@ machine rather than whatever the platform's libm returns.
 
 Files, at their paths in the upstream tree:
 
-- `src/binary64/{log,exp,sin,cos,tan,asin,acos,atan,atan2,pow}/<fn>.c` —
+- `src/binary64/{log,log2,exp,sin,cos,tan,asin,acos,atan,atan2,pow}/<fn>.c` —
   each defines `double cr_<fn>(double)` (`cr_atan2` and `cr_pow` take two).
 - `src/binary64/log/dint.h`, `src/binary64/atan2/tint.h`,
   `src/binary64/pow/{pow,dint,qint}.h` — the headers those files include.

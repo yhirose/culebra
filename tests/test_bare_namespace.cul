@@ -110,6 +110,7 @@ assert_eq(
     "clamp",
     "wrap",
     "log",
+    "log2",
     "exp",
     "sqrt",
     "sin",

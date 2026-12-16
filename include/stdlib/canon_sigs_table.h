@@ -89,6 +89,10 @@ inline constexpr CanonParam kCanonParams_Math_log[] = {
   {"x", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
 
+inline constexpr CanonParam kCanonParams_Math_log2[] = {
+  {"x", false, false, false, false, false, "", CanonDefault::None, 0, {}},
+};
+
 inline constexpr CanonParam kCanonParams_Math_exp[] = {
   {"x", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
@@ -151,6 +155,7 @@ inline constexpr CanonSig kCanonSigs_Math[] = {
   {"Math", "", "clamp", kCanonParams_Math_clamp, ""},
   {"Math", "", "wrap", kCanonParams_Math_wrap, "Long"},
   {"Math", "", "log", kCanonParams_Math_log, "Float"},
+  {"Math", "", "log2", kCanonParams_Math_log2, "Float"},
   {"Math", "", "exp", kCanonParams_Math_exp, "Float"},
   {"Math", "", "sqrt", kCanonParams_Math_sqrt, "Float"},
   {"Math", "", "sin", kCanonParams_Math_sin, "Float"},
@@ -2860,6 +2865,10 @@ inline constexpr CanonParam kCanonParams_ArrayMethod_index_of[] = {
   {"v", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
 
+inline constexpr CanonParam kCanonParams_ArrayMethod_last_index_of[] = {
+  {"v", false, false, false, false, false, "", CanonDefault::None, 0, {}},
+};
+
 inline constexpr CanonParam kCanonParams_ArrayMethod_insert[] = {
   {"i", false, false, false, false, false, "Long", CanonDefault::None, 0, {}},
   {"x", false, false, false, false, false, "", CanonDefault::None, 0, {}},
@@ -2928,14 +2937,17 @@ inline constexpr CanonParam kCanonParams_ArrayMethod_sorted_by[] = {
 inline constexpr CanonSig kCanonArraySigs[] = {
   {"", "", "all", kCanonParams_ArrayMethod_all, "Bool"},
   {"", "", "any", kCanonParams_ArrayMethod_any, "Bool"},
+  {"", "", "clear", {}, "Nil"},
   {"", "", "collect", {}, "Array"},
   {"", "", "contains", kCanonParams_ArrayMethod_contains, "Bool"},
+  {"", "", "distinct", {}, "Array"},
   {"", "", "empty", {}, "Bool"},
   {"", "", "enumerate", {}, ""},
   {"", "", "extend", kCanonParams_ArrayMethod_extend, "Nil"},
   {"", "", "filter", kCanonParams_ArrayMethod_filter, "Array"},
   {"", "", "find", kCanonParams_ArrayMethod_find, "Any"},
   {"", "", "flat_map", kCanonParams_ArrayMethod_flat_map, "Array"},
+  {"", "", "flatten", {}, "Array"},
   {"", "", "for_each", kCanonParams_ArrayMethod_for_each, "Nil"},
   {"", "", "get", kCanonParams_ArrayMethod_get, "Any"},
   {"", "", "group_by", kCanonParams_ArrayMethod_group_by, "Object"},
@@ -2943,6 +2955,7 @@ inline constexpr CanonSig kCanonArraySigs[] = {
   {"", "", "insert", kCanonParams_ArrayMethod_insert, "Nil"},
   {"", "", "iter", {}, ""},
   {"", "", "join", kCanonParams_ArrayMethod_join, "String"},
+  {"", "", "last_index_of", kCanonParams_ArrayMethod_last_index_of, "Long"},
   {"", "", "map", kCanonParams_ArrayMethod_map, "Array"},
   {"", "", "max", {}, "Any"},
   {"", "", "max_by", kCanonParams_ArrayMethod_max_by, "Any"},
@@ -2957,6 +2970,7 @@ inline constexpr CanonSig kCanonArraySigs[] = {
   {"", "", "reduce", kCanonParams_ArrayMethod_reduce, "Any"},
   {"", "", "remove_at", kCanonParams_ArrayMethod_remove_at, "Any"},
   {"", "", "reverse", {}, "Nil"},
+  {"", "", "reversed", {}, "Array"},
   {"", "", "size", {}, "Long"},
   {"", "", "slice", kCanonParams_ArrayMethod_slice, "Array"},
   {"", "", "sort", kCanonParams_ArrayMethod_sort, "Nil"},

@@ -3208,6 +3208,13 @@ inspect((0..10).contains('a'))       # => false
 呼ぶたびに先頭からたどります。`map`などの非終端はIteratorを返すので、
 `Array`にするには`.collect()`を付けます。
 
+**逆順** — `r.reversed()`は同じ値を最後からたどるIteratorです。
+`(1..=3).reversed()`は3、2、1、`(0..10 by 3)`なら9、6、3、0です。
+
+```culebra
+inspect((0..10 by 3).reversed().collect())  # => [9, 6, 3, 0]
+```
+
 **二分探索** — `r.partition_point(p)`は、たどる値の前の方で成り立ち残りで
 成り立たない`p`について、成り立たなくなる最初の値を半分ずつ絞って求めます。
 `p`を呼ぶのはおよそlog2(n)回です。すべてで成り立つときは最後の次に
@@ -5869,6 +5876,7 @@ inspect(seen)  # => [1, 2]
 | `a.presence() -> Array \| Nil`               | 非空なら`a`をそのまま（コピーでなく同じArray）、空なら`nil` — `??`/`?.`と組み合わせて「あれば使う」慣用句に（`xs.presence()?.join(",") ?? default`） |
 | `a.push(x: Any) -> Nil` *(破壊的)*          | 末尾に追加                            |
 | `a.pop() -> Any` *(破壊的)*                 | 末尾を取り除いて返す。空なら`nil`     |
+| `a.clear() -> Nil` *(破壊的)*               | 要素をすべて取り除く |
 | `a.extend(other: Array) -> Nil` *(破壊的)*  | `other`の全要素を末尾に追加。`a.extend(a)`は呼び出し時点の`a`の要素を追加する。`Tuple` / `Set`を対象にしたい場合はスプレッド（§9）を使う |
 | `a.insert(i: Long, x: Any) -> Nil` *(破壊的)* | 位置`i`に`x`を挿入し、以降を右へずらす。負の`i`は`a[i]`と同じく末尾から数える。`i == a.size()`は末尾追加スロット。範囲外は`IndexError` |
 | `a.remove_at(i: Long) -> Any` *(破壊的)*    | 位置`i`の要素を取り除いて返し、以降を左へずらす。負の`i`は末尾から数える。`insert`と違い`i == a.size()`は範囲外で`IndexError`。空配列ではどの`i`でも`IndexError` |
@@ -5877,7 +5885,11 @@ inspect(seen)  # => [1, 2]
 | `a.join(sep: String) -> String`             | 要素を`to_string`で変換（文字列は引用符なし）し`sep`で連結 |
 | `a.contains(v: Any) -> Bool`                | いずれかの要素が`v == elem` — `==`の規則そのままで、要素の`__eq__` / `eq`も効く |
 | `a.index_of(v: Any) -> Long`                | `v`と等しい最初の要素のインデックス。なければ`-1` |
+| `a.last_index_of(v: Any) -> Long`           | `v`と等しい最後の要素のインデックス。なければ`-1` |
 | `a.reverse() -> Nil` *(破壊的)*             | 配列をin-placeで反転                |
+| `a.reversed() -> Array`                     | 要素を逆順に持つ新しいArray。`a`は変わらない。Rangeにもあり、こちらはIteratorを返す（§12、`for` ... `in`） |
+| `a.distinct() -> Array`                     | 各要素の最初の出現だけを持つ新しいArray（ほかの言語の`unique`）。要素はハッシュ可能であること |
+| `a.flatten() -> Array`                      | 入れ子を1段外した新しいArray。各要素は`flat_map`と同じく反復可能であること |
 | `a.map(f: Function) -> Array`               | 各要素に`f(x)`を適用した新配列。`f`は1引数を受け取る |
 | `a.filter(f: Function) -> Array`            | `f(x)`が真となる要素だけの新配列。`f`は1引数を受け取る |
 | `a.for_each(f: Function) -> Nil`            | 各要素に`f(x)`を適用（副作用目的）。`f`は1引数を受け取る |

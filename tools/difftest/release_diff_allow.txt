@@ -424,3 +424,18 @@ ufcsshadow*|collect|*
 # so a bare read there gives the Function (`bareread|0..3|*` above).
 m|*|partition_point|*
 bareread|*|partition_point
+
+# `a.reversed()`, `a.clear()`, `a.last_index_of(x)`, and an Array's
+# `distinct()` / `flatten()` (an iterator's, collected) are new: the baseline
+# answers each case as an unknown member, and a bare read is now the
+# built-in-method diagnostic where the baseline read nil.
+m|*|reversed|*
+m|*|clear|*
+m|*|last_index_of|*
+m|*|distinct|*
+m|*|flatten|*
+bareread|*|reversed
+bareread|*|clear
+bareread|*|last_index_of
+bareread|*|distinct
+bareread|*|flatten

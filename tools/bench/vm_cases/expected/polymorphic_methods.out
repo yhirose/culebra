@@ -68,6 +68,8 @@ IndexError: Tensor: slice out of bounds.
 '3-1-2-1'
 Set(3, 1, 2)
 [1, 1, 2, 3]
+[3, 1, 2]
+[1, 2, 3]
 [3, 1, 2, 1]
 6.0
 3.0
@@ -88,7 +90,6 @@ Set()
 TypeError: type error: expected Function, got Nil ('sum' is not a method of Long)
 ValueError: min of empty Array
 TypeError: type error: expected Function, got Nil ('product' is not a method of Tensor)
-TypeError: type error: expected Function, got Nil ('distinct' is not a method of Array)
 ran 5
 TypeError: type error: parameter 'sep' expects String
 '3-1-2-1'

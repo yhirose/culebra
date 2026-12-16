@@ -239,6 +239,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_math_wrap(
                 [](double x) { return fn(x); }))};                      \
   }
 CUL_MATH_F2F(log,  cr_log)
+CUL_MATH_F2F(log2, cr_log2)
 CUL_MATH_F2F(f32,  culebra::scalar_bytes::round_f32)
 CUL_MATH_F2F(exp,  cr_exp)
 CUL_MATH_F2F(sqrt, std::sqrt)
@@ -328,6 +329,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_ns_call(
               culebra_runtime_math_wrap(a[0].data, a[1].data, line, col)};
     case NsFn::MathLog: return unary(culebra_runtime_math_log);
     case NsFn::MathExp: return unary(culebra_runtime_math_exp);
+    case NsFn::MathLog2: return unary(culebra_runtime_math_log2);
     case NsFn::MathSqrt: return unary(culebra_runtime_math_sqrt);
     case NsFn::MathF32: return unary(culebra_runtime_math_f32);
     case NsFn::MathSin: return unary(culebra_runtime_math_sin);
@@ -5324,6 +5326,7 @@ CUL_NS_MATH(sign, MathSign)
 CUL_NS_MATH(clamp, MathClamp)
 CUL_NS_MATH(wrap, MathWrap)
 CUL_NS_MATH(log, MathLog)
+CUL_NS_MATH(log2, MathLog2)
 CUL_NS_MATH(exp, MathExp)
 CUL_NS_MATH(sqrt, MathSqrt)
 CUL_NS_MATH(f32, MathF32)
@@ -11897,6 +11900,7 @@ inline const NsMethod kNsRows_Math[] = {
   {"Math",   "clamp",     3, &_ns_math_clamp},
   {"Math",   "wrap",      2, &_ns_math_wrap},
   {"Math",   "log",       1, &_ns_math_log},
+  {"Math",   "log2",      1, &_ns_math_log2},
   {"Math",   "exp",       1, &_ns_math_exp},
   {"Math",   "sqrt",      1, &_ns_math_sqrt},
   {"Math",   "sin",       1, &_ns_math_sin},
@@ -14002,7 +14006,7 @@ inline void JitExtension::declare_runtime(JIT& jit) {
                                jit.builder_.getInt64Ty(), jit.builder_.getInt64Ty());
   // Float-domain Math: (tag, data, line, col) -> JitValue. Register
   // the full family in one pass since they share the same signature.
-  for (auto name : {rt::math_log, rt::math_exp, rt::math_sqrt,
+  for (auto name : {rt::math_log, rt::math_log2, rt::math_exp, rt::math_sqrt,
                     rt::math_sin, rt::math_cos, rt::math_tan,
                     rt::math_asin, rt::math_acos, rt::math_atan,
                     rt::math_floor, rt::math_ceil, rt::math_round,

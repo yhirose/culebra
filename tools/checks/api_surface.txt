@@ -59,6 +59,7 @@ a.empty() -> Bool
 a.presence() -> Array | Nil
 a.push(x: Any) -> Nil (mutating)
 a.pop() -> Any (mutating)
+a.clear() -> Nil (mutating)
 a.extend(other: Array) -> Nil (mutating)
 a.insert(i: Long, x: Any) -> Nil (mutating)
 a.remove_at(i: Long) -> Any (mutating)
@@ -67,7 +68,11 @@ a.slice(start: Long, end: Long) -> Array
 a.join(sep: String) -> String
 a.contains(v: Any) -> Bool
 a.index_of(v: Any) -> Long
+a.last_index_of(v: Any) -> Long
 a.reverse() -> Nil (mutating)
+a.reversed() -> Array
+a.distinct() -> Array
+a.flatten() -> Array
 a.map(f: Function) -> Array
 a.filter(f: Function) -> Array
 a.for_each(f: Function) -> Nil
@@ -185,6 +190,7 @@ Math.abs(x: Long|Float) -> Long|Float
 Math.min(a, ...) -> Long|Float
 Math.max(a, ...) -> Long|Float
 Math.log(x: Long|Float) -> Float
+Math.log2(x: Long|Float) -> Float
 Math.exp(x: Long|Float) -> Float
 Math.sqrt(x: Long|Float) -> Float
 Math.sin(x) -> Float

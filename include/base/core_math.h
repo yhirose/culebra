@@ -15,6 +15,7 @@
 
 extern "C" {
 double cr_log(double);
+double cr_log2(double);
 double cr_exp(double);
 double cr_sin(double);
 double cr_cos(double);
@@ -37,6 +38,7 @@ struct Symbol {
 };
 inline const Symbol kSymbols[] = {
     {"cr_log", reinterpret_cast<void*>(&cr_log)},
+    {"cr_log2", reinterpret_cast<void*>(&cr_log2)},
     {"cr_exp", reinterpret_cast<void*>(&cr_exp)},
     {"cr_sin", reinterpret_cast<void*>(&cr_sin)},
     {"cr_cos", reinterpret_cast<void*>(&cr_cos)},

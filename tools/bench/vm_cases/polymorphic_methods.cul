@@ -4,7 +4,7 @@
 # Object, `to_string` on every value there is, `index_of` on Array alone, and
 # join/sum/product/min/max/to_set/sorted/distinct/flatten below (mostly
 # iterator_builtins() Terminal methods that drain; distinct/flatten are Lazy
-# and hand back a new iterator instead).
+# on an iterator and hand back a new one, and eager on an Array).
 
 # slice: each receiver keeps its own result type, and none of them mutates.
 let a = [1, 2, 3, 4]
@@ -148,10 +148,9 @@ try {
 
 # join/sum/product/min/max/to_set/sorted/distinct/flatten: an Array's own
 # value table plus an iterator-shaped Object (a Terminal drains it; distinct/
-# flatten are Lazy and hand back a new iterator instead), and — for sum/max
-# only — a Tensor reduction. product/min/join/to_set have no Tensor form;
-# sorted has no iterator arm at all; distinct/flatten have no Array arm at
-# all.
+# flatten are Lazy and hand back a new iterator instead, where an Array's
+# give an Array at once), and — for sum/max only — a Tensor reduction.
+# product/min/join/to_set have no Tensor form.
 let nums = [3, 1, 2, 1]
 inspect(nums.sum())
 inspect(nums.product())
@@ -160,6 +159,8 @@ inspect(nums.max())
 inspect(nums.join('-'))
 inspect(nums.to_set())
 inspect(nums.sorted())
+inspect(nums.distinct())
+inspect([[1], (2,), Set(3)].flatten())
 inspect(nums)  # none of these mutate the receiver
 
 let ten = Tensor.from([3.0, 1.0, 2.0])
@@ -189,9 +190,8 @@ inspect([].sorted())
 inspect([].to_set())
 
 # Errors: a scalar receiver cannot carry members at all (before the
-# arguments run); an Array lacking the name (distinct/flatten) or a Tensor
-# lacking it (product/min/join/to_set) merely lacks the method, reported
-# once the arguments have run.
+# arguments run); a Tensor lacking the name (product/min/join/to_set) merely
+# lacks the method, reported once the arguments have run.
 try {
     (5).sum()
 } catch err {
@@ -204,11 +204,6 @@ try {
 }
 try {
     Tensor.from([1.0]).product()
-} catch err {
-    println("{err.kind}: {err.message}")
-}
-try {
-    nums.distinct()
 } catch err {
     println("{err.kind}: {err.message}")
 }

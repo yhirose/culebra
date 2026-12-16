@@ -1204,10 +1204,11 @@ enum class BMeth : uint8_t {
   RSplit, SplitWhitespace, IsDigit, IsAlpha, IsAlnum, IsSpace, IsAscii,
   ByteAt,
   Push, Pop, Insert, RemoveAt, Extend, Reverse, IndexOf,  // Array
+  Reversed, Clear,                              // Array only
   Slice, Contains, ToString,                    // polymorphic, eager
   Join, Sum, Product, Min, Max, ToSet,  // Array(+Tensor)+iterator, eager
   Sorted,                                // Array + sequence, an Array
-  Distinct, Flatten,                    // iterator-shaped Object only
+  Distinct, Flatten,                    // Array (eager) + sequence (lazy)
   // Array(+iterator)-dual, callback-taking: the eager arm drains an Array in
   // place, the lazy arm (Map/Filter/FlatMap) hands back a new iterator
   // instead of draining. The callback's own type/arity check lives inside
@@ -1502,8 +1503,9 @@ inline std::span<const BMethSpec> bmeth_specs() {
        {StrLike}, {"other"}},
       {"index_of", 2, IndexOfFrom, kRecvStrLike, 2, nullptr, {StrLike, Long},
        {"sub", "start"}},
-      {"last_index_of", 1, LastIndexOf, kRecvStrLike, 1, nullptr,
-       {StrLike}, {"sub"}},
+      // An Array's searches by value equality, as `index_of` below.
+      {"last_index_of", 1, LastIndexOf, kRecvArray | kRecvStrLike, 1, nullptr,
+       {StrLike}, {"sub"}, {kRecvStrLike}},
       {"strip_prefix", 1, StripPrefix, kRecvStrLike, 1, nullptr,
        {StrLike}, {"prefix"}},
       {"strip_suffix", 1, StripSuffix, kRecvStrLike, 1, nullptr,
@@ -1529,6 +1531,10 @@ inline std::span<const BMethSpec> bmeth_specs() {
       // `index_of` likewise — an Array searches by value equality (Any), a
       // String by substring (StringLike), which is what param_when says.
       {"reverse", 0, Reverse, kRecvArray | kRecvStrLike, 0, nullptr, {}, {}},
+      // `reversed` is the copy beside the in-place `reverse` (a Range has its
+      // own, on its meta: _jit_range_fill); `clear` empties in place.
+      {"reversed", 0, Reversed, kRecvArray, 0, nullptr, {}, {}},
+      {"clear", 0, Clear, kRecvArray, 0, nullptr, {}, {}},
       {"index_of", 1, IndexOf, kRecvArray | kRecvStrLike, 2, "0",
        {StrLike, Long}, {"sub", "start"}, {kRecvStrLike, kRecvStrLike}},
       // Polymorphic: one name, several receivers, and — for `contains` — a
@@ -1563,9 +1569,9 @@ inline std::span<const BMethSpec> bmeth_specs() {
       // declared default when the call omits it.
       {"sorted", 0, Sorted, kRecvArrayIter, 1, nullptr, {Bool}, {"reverse"}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true, /*kw=*/"reverse"},
-      {"distinct", 0, Distinct, kRecvIterOnly, 0, nullptr, {}, {}, {},
+      {"distinct", 0, Distinct, kRecvArrayIter, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
-      {"flatten", 0, Flatten, kRecvIterOnly, 0, nullptr, {}, {}, {},
+      {"flatten", 0, Flatten, kRecvArrayIter, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       // Higher-order: Array(+iterator)-dual, one callback. `Any` param here
       // means no ChkParam — the callback's own type/arity error comes from
@@ -1828,7 +1834,7 @@ inline std::span<const NsFnSpec> nsfn_specs() {
       {"Math", "acos", MathAcos},   {"Math", "atan", MathAtan},
       {"Math", "atan2", MathAtan2}, {"Math", "floor", MathFloor},
       {"Math", "ceil", MathCeil},   {"Math", "round", MathRound},
-      {"Math", "f32", MathF32},
+      {"Math", "f32", MathF32},     {"Math", "log2", MathLog2},
   };
   return kSpecs;
 }
@@ -2225,6 +2231,12 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
       if (recv.tag != TAG_ARRAY) return str(culebra_runtime_str_reverse(cstr(recv)));
       culebra_runtime_array_reverse(arr(recv));
       return JitValue{TAG_NIL, 0};
+    case BMeth::Reversed:
+      return JitValue{TAG_ARRAY, reinterpret_cast<int64_t>(
+                                     culebra_runtime_array_reversed(arr(recv)))};
+    case BMeth::Clear:
+      culebra_runtime_array_clear(arr(recv));
+      return JitValue{TAG_NIL, 0};
     case BMeth::IndexOfFrom:
     case BMeth::IndexOf:
       if (recv.tag != TAG_ARRAY) {
@@ -2246,6 +2258,13 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
       return JitValue{TAG_BOOL, culebra_runtime_str_eq_ignore_case(
                                     cstr(recv), cstr(args[0])) ? 1 : 0};
     case BMeth::LastIndexOf:
+      if (recv.tag == TAG_ARRAY) {
+        culebra_runtime_set_op_pos(line, col);  // as index_of's
+        return JitValue{TAG_LONG, culebra_runtime_array_last_index_of(
+                                      arr(recv),
+                                      static_cast<int8_t>(args[0].tag),
+                                      args[0].data)};
+      }
       return JitValue{TAG_LONG, culebra_runtime_str_last_index_of(
                                     cstr(recv), cstr(args[0]))};
     case BMeth::StripPrefix:
@@ -2389,17 +2408,11 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
                           static_cast<int8_t>(recv.tag), recv.data,
                           kw_flag(args[0]), line, col))};
     case BMeth::Distinct:
-      // The gate proved TAG_OBJECT (iterator-shaped) — no other tag reaches
-      // here.
-      return JitValue{
-          TAG_OBJECT,
-          reinterpret_cast<int64_t>(culebra_runtime_iter_distinct(
-              static_cast<int8_t>(recv.tag), recv.data, line, col))};
+      return culebra_runtime_seq_distinct(static_cast<int8_t>(recv.tag),
+                                          recv.data, line, col);
     case BMeth::Flatten:
-      return JitValue{
-          TAG_OBJECT,
-          reinterpret_cast<int64_t>(culebra_runtime_iter_flatten(
-              static_cast<int8_t>(recv.tag), recv.data, line, col))};
+      return culebra_runtime_seq_flatten(static_cast<int8_t>(recv.tag),
+                                         recv.data, line, col);
     // Higher-order group: the gate already let through only Array or an
     // iterator-shaped Object, so each arm dispatches on the tag the gate
     // proved — the callback itself stays borrowed to the runtime helper,

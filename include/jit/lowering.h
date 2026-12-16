@@ -2865,14 +2865,28 @@ struct Lowering {
                    b.getInt64(line), b.getInt64(col)});
               res = j.make_nil();
               break;
+            case BMeth::Reversed:
+              res = j.make_array(j.emit_call(
+                  j.module_->getOrInsertFunction(rt::array_reversed, ptrTy,
+                                                 ptrTy),
+                  {arr()}, "vbm.rvd"));
+              break;
+            case BMeth::Clear:
+              j.emit_call(j.module_->getOrInsertFunction(
+                              rt::array_clear, b.getVoidTy(), ptrTy),
+                          {arr()});
+              res = j.make_nil();
+              break;
             case BMeth::Reverse:
             case BMeth::IndexOfFrom:
-            case BMeth::IndexOf: {
+            case BMeth::IndexOf:
+            case BMeth::LastIndexOf: {
               // Two receivers under one name: the Array arm and the String
               // arm, joined through an entry-block alloca like the other
               // polymorphic ones. String/StringView is the default, which is
               // how the executor reads it too.
               bool is_rev = spec.id == BMeth::Reverse;
+              bool is_last = spec.id == BMeth::LastIndexOf;
               IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
               auto out = eb.CreateAlloca(j.valueType_, nullptr, "vbm.rio");
               auto arrBB = BasicBlock::Create(j.ctx_, "vbm.rio.arr", fn);
@@ -2893,8 +2907,9 @@ struct Lowering {
                 b.CreateStore(
                     j.make_long(j.emit_call(
                         j.module_->getOrInsertFunction(
-                            rt::array_index_of, i64Ty, ptrTy, b.getInt8Ty(),
-                            i64Ty),
+                            is_last ? rt::array_last_index_of
+                                    : rt::array_index_of,
+                            i64Ty, ptrTy, b.getInt8Ty(), i64Ty),
                         {arr(), j.extract_tag(arg(0)),
                          j.extract_data(arg(0))},
                         "vbm.iof")),
@@ -2907,6 +2922,12 @@ struct Lowering {
                     j.make_string(j.emit_call(
                         j.module_->getFunction(rt::str_reverse), {cstr(recv)},
                         "vbm.srev")),
+                    out);
+              } else if (is_last) {
+                b.CreateStore(
+                    j.make_long(j.emit_call(
+                        j.module_->getFunction(rt::str_last_index_of),
+                        {cstr(recv), cstr(arg(0))}, "vbm.liof")),
                     out);
               } else {
                 b.CreateStore(
@@ -2941,11 +2962,6 @@ struct Lowering {
               res = j.make_bool(j.emit_call(
                   j.module_->getFunction(rt::str_eq_ignore_case),
                   {cstr(recv), cstr(arg(0))}, "vbm.eqic"));
-              break;
-            case BMeth::LastIndexOf:
-              res = j.make_long(j.emit_call(
-                  j.module_->getFunction(rt::str_last_index_of),
-                  {cstr(recv), cstr(arg(0))}, "vbm.liof"));
               break;
             case BMeth::RSplit:
               res = j.make_array(j.emit_call(
@@ -3262,20 +3278,13 @@ struct Lowering {
                   "vbm.srt"));
               break;
             case BMeth::Distinct:
-              // The gate proved TAG_OBJECT (iterator-shaped) — no other tag
-              // reaches here, so this is a straight call, no branch.
-              res = j.make_object(
-                  j.emit_call(j.module_->getFunction(rt::iter_distinct),
-                             {j.extract_tag(recv), j.extract_data(recv),
-                              b.getInt64(line), b.getInt64(col)},
-                             "vbm.dis"));
-              break;
             case BMeth::Flatten:
-              res = j.make_object(
-                  j.emit_call(j.module_->getFunction(rt::iter_flatten),
-                             {j.extract_tag(recv), j.extract_data(recv),
-                              b.getInt64(line), b.getInt64(col)},
-                             "vbm.fl"));
+              // An Array's at once, anything else's lazily: the runtime
+              // splits on the tag (culebra_runtime_seq_distinct).
+              res = val_fn(spec.id == BMeth::Distinct ? rt::seq_distinct
+                                                       : rt::seq_flatten,
+                           {j.extract_tag(recv), j.extract_data(recv),
+                            b.getInt64(line), b.getInt64(col)});
               break;
             // Higher-order group: one block per receiver arm, merged through
             // an entry-block alloca like Sum/Max/ToSet above — the gate

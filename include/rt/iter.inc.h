@@ -2650,6 +2650,14 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_scan(
 // distinct: a Set cell records what has been yielded. set_add absorbs the
 // value's +1 on insert and releases it on a duplicate, so a hit needs its
 // own retain for the yield.
+// Whether `v` is new to `seen`, which then keeps it (a +1 of its own): the
+// one rule distinct() keeps an element by, lazy or eager.
+inline bool _distinct_admit(JitSet* seen, JitValue v, int64_t line,
+                            int64_t col) {
+  culebra_runtime_value_retain(v.tag, v.data);  // one for the set
+  return culebra_runtime_set_add_method(seen, v.tag, v.data, line, col);
+}
+
 inline void _iter_distinct_fast_fn(JitClosure* cls, bool* done,
                                    int8_t* out_tag, int64_t* out_data) {
   auto upstream = cls->captures[0]->value;
@@ -2667,8 +2675,7 @@ inline void _iter_distinct_fast_fn(JitClosure* cls, bool* done,
     }
     JitValue v = {tag, data};
     JitOwnedVal vg(v);
-    culebra_runtime_value_retain(v.tag, v.data);  // one for the set
-    if (!culebra_runtime_set_add_method(seen, v.tag, v.data, line, col))
+    if (!_distinct_admit(seen, v, line, col))
       continue;  // vg releases the duplicate
     *done = false;
     auto kept = vg.consume();  // the original +1 goes to the caller
@@ -2689,6 +2696,81 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_distinct(
   return _iter_wrap_fast<&_iter_distinct_fast_fn>(
       {up, seen, up_cells.has_next, up_cells.next, _iter_pos_cell(line, col)},
       /*n_upstreams=*/1);
+}
+
+// An Array's `distinct()`: each element's first occurrence, as a fresh Array
+// at once (an Array's adapters are eager, docs/language.md §18.5), kept by
+// the lazy one's rule (_distinct_admit).
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_distinct(
+    JitArray* arr, int64_t line, int64_t col) {
+  auto* seen = culebra_runtime_set_new();
+  JitOwnedVal seen_guard{TAG_SET, reinterpret_cast<int64_t>(seen)};
+  auto* out = culebra_runtime_array_new();
+  JitOwnedVal out_guard{TAG_ARRAY, reinterpret_cast<int64_t>(out)};
+  for (size_t i = 0; i < arr->size; i++) {
+    // The set's +1 keeps `v` alive past a `__hash__` / `__eq__` that changes
+    // the Array, and when it is kept, the set still holds it.
+    const JitValue v = arr->items[i];
+    if (!_distinct_admit(seen, v, line, col)) continue;
+    culebra_runtime_value_retain(v.tag, v.data);
+    culebra_runtime_array_push(out, v.tag, v.data);  // absorbs the +1
+  }
+  out_guard.consume();
+  return out;
+}
+
+// An Array's `flatten()`: the elements of each element, in order, as a fresh
+// Array at once. An Array or Tuple element is read in place; any other goes
+// through the coercion the lazy flatten opens its inner walks with
+// (_iter_coerce_iterable), so both take the same elements and refuse the
+// same ones.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_flatten(
+    JitArray* arr, int64_t line, int64_t col) {
+  auto* out = culebra_runtime_array_new();
+  JitOwnedVal out_guard{TAG_ARRAY, reinterpret_cast<int64_t>(out)};
+  for (size_t i = 0; i < arr->size; i++) {
+    // Read before any user code runs: the copy below runs none, and the
+    // walk owns what it opens.
+    const JitValue v = arr->items[i];
+    if (v.tag == TAG_ARRAY || v.tag == TAG_TUPLE) {
+      auto* in = reinterpret_cast<JitArray*>(v.data);
+      for (size_t j = 0; j < in->size; j++) {
+        auto x = in->items[j];
+        culebra_runtime_value_retain(x.tag, x.data);
+        culebra_runtime_array_push(out, x.tag, x.data);  // absorbs the +1
+      }
+      continue;
+    }
+    JitOwnedVal inner{_iter_coerce_iterable(v.tag, v.data, line, col)};
+    JitIterDrive drive{static_cast<int8_t>(inner.borrow().tag),
+                       inner.borrow().data, line, col};
+    while (auto x = drive.next()) {
+      auto o = x->consume();
+      culebra_runtime_array_push(out, o.tag, o.data);  // absorbs the +1
+    }
+    drive.finish();
+  }
+  out_guard.consume();
+  return out;
+}
+
+// `x.distinct()` / `x.flatten()` on any receiver the gate lets through: an
+// Array's at once, anything else's as a lazy Iterator.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_seq_distinct(
+    int8_t t, int64_t d, int64_t line, int64_t col) {
+  if (t == TAG_ARRAY)
+    return {TAG_ARRAY, reinterpret_cast<int64_t>(culebra_runtime_array_distinct(
+                           reinterpret_cast<JitArray*>(d), line, col))};
+  return {TAG_OBJECT, reinterpret_cast<int64_t>(
+                          culebra_runtime_iter_distinct(t, d, line, col))};
+}
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_seq_flatten(
+    int8_t t, int64_t d, int64_t line, int64_t col) {
+  if (t == TAG_ARRAY)
+    return {TAG_ARRAY, reinterpret_cast<int64_t>(culebra_runtime_array_flatten(
+                           reinterpret_cast<JitArray*>(d), line, col))};
+  return {TAG_OBJECT, reinterpret_cast<int64_t>(
+                          culebra_runtime_iter_flatten(t, d, line, col))};
 }
 
 // tap: run the callback for its side effect, pass the element through.
@@ -3346,6 +3428,18 @@ inline uint64_t _range_count(const culebra::RangeBounds& b) {
   return q == UINT64_MAX ? q : q + 1;
 }
 
+// A Range method's own arity check: the closure ABI hands a native body
+// whatever the call passed, and a built-in's count message is the one to give.
+inline void _jit_range_method_arity(const char* name, int64_t want,
+                                    int64_t got, int64_t line, int64_t col) {
+  if (got != want) {
+    throw culebra::CulebraError(
+        "ArityError",
+        culebra::builtin_arity_error_message(name, want, want, got), line,
+        col);
+  }
+}
+
 // `r.partition_point(p)` (a method of the Range meta, see _jit_range_fill):
 // the search over the values the range walks, giving the first value for
 // which `p` is false, or the one the walk would reach after its last when
@@ -3356,12 +3450,7 @@ inline void _jit_range_partition_point_fn(JitValue* ret, JitClosure*, int8_t,
                                           int64_t n_args, JitValue* args) {
   _jit_at_call_site([&] {
     const int64_t line = _jit_thread.call_line, col = _jit_thread.call_col;
-    if (n_args != 1) {  // the closure ABI hands over whatever was passed
-      throw culebra::CulebraError(
-          "ArityError",
-          culebra::builtin_arity_error_message("partition_point", 1, 1, n_args),
-          line, col);
-    }
+    _jit_range_method_arity("partition_point", 1, n_args, line, col);
     culebra_runtime_value_retain(args[0].tag, args[0].data);  // fn adopts it
     JitHofCallback fn(static_cast<int8_t>(args[0].tag), args[0].data, 1,
                       "partition_point", "p", line, col);
@@ -3387,11 +3476,43 @@ inline void _jit_range_partition_point_fn(JitValue* ret, JitClosure*, int8_t,
   });
 }
 
+// `r.reversed()`: an iterator over the values the range walks, last first
+// (Rust's `rev`), as lazy as the walk of the range itself.
+inline void _jit_range_reversed_fn(JitValue* ret, JitClosure*, int8_t,
+                                   int64_t self_data, int64_t n_args,
+                                   JitValue*) {
+  _jit_at_call_site([&] {
+    const int64_t line = _jit_thread.call_line, col = _jit_thread.call_col;
+    _jit_range_method_arity("reversed", 0, n_args, line, col);
+    auto b = _range_bounds_from_object(reinterpret_cast<JitObject*>(self_data),
+                                       line, col);
+    culebra_runtime_range_step_check(b.step, line, col);
+    const uint64_t n = _range_count(b);
+    JitObject* it;
+    if (n == 0) {
+      it = _range_iter_new(b.cur, b.cur, 1, false, line, col);
+    } else {
+      // One value walks the same either way; past one, the step turns round,
+      // and the one Long step that has no negation spans at most two.
+      if (n > 1 && b.step == INT64_MIN) {
+        throw culebra::CulebraError(
+            "ValueError", "reversed: the range's step has no negation in a Long",
+            line, col);
+      }
+      it = _range_iter_new(_range_value_at(b, n - 1), b.cur,
+                           n == 1 ? 1 : -b.step, /*inclusive=*/true, line, col);
+    }
+    *ret = {TAG_OBJECT, reinterpret_cast<int64_t>(it)};
+  });
+}
+
 // The methods a Range has beyond the built-in table's (docs/language.md, the
 // Range section): bound once, on the meta every Range shares.
 inline void _jit_range_fill(JitObject* meta) {
   _jit_handle_bind_method(meta, "partition_point",
                           _jit_native<_jit_range_partition_point_fn>, 1);
+  _jit_handle_bind_method(meta, "reversed",
+                          _jit_native<_jit_range_reversed_fn>, 0);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_any(
@@ -4042,6 +4163,16 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_index_of(
   return -1;
 }
 
+// `a.last_index_of(x)`: the last index whose element is `== x`, else -1.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_last_index_of(
+    JitArray* arr, int8_t tag, int64_t data) {
+  for (size_t i = arr->size; i-- > 0;) {
+    if (_culebra_value_equal(arr->items[i].tag, arr->items[i].data, tag, data))
+      return static_cast<int64_t>(i);
+  }
+  return -1;
+}
+
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_array_contains(
     JitArray* arr, int8_t tag, int64_t data) {
   return culebra_runtime_array_index_of(arr, tag, data) >= 0;
@@ -4054,6 +4185,30 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_reverse(JitArray* a
     arr->items[i] = arr->items[j];
     arr->items[j] = tmp;
   }
+}
+
+// `a.reversed()`: a fresh Array of the elements, last first; the receiver
+// stays as it was (`reverse()` is the in-place one).
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_reversed(
+    JitArray* arr) {
+  auto* out = culebra_runtime_array_new_reserved(static_cast<int64_t>(arr->size));
+  for (size_t i = arr->size; i-- > 0;) {
+    auto e = arr->items[i];
+    culebra_runtime_value_retain(e.tag, e.data);
+    culebra_runtime_array_push(out, e.tag, e.data);  // absorbs the +1
+  }
+  return out;
+}
+
+// `a.clear()`: the Array emptied in place. It is empty before any element
+// goes, as a slot is replaced before its old value is released
+// (_jit_replace_value): a `drop` the release runs may reach the Array, and
+// what it pushes stays.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_clear(
+    JitArray* arr) {
+  std::vector<JitValue> gone(arr->items, arr->items + arr->size);
+  arr->size = 0;
+  for (auto v : gone) _culebra_value_release_impl(v.tag, v.data);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_object_keys(

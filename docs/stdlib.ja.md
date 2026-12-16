@@ -242,6 +242,15 @@ inspect(Math.max(7))              # => 7
 自然対数。`Math.log(0)`は`-inf`、負の値は`nan`を返します。
 整数値を返す場合でも戻り値は常に`Float`。
 
+### `Math.log2(x: Long|Float) -> Float`
+
+2を底とする対数。ほかの`Math`と同じく正しく丸めるので、2のべき乗はその指数をちょうど返す（`Math.log(x) / Math.log(2)`は1ビットずれることがある）。`0`は`-inf`、負の値は`nan`。
+
+```culebra
+inspect(Math.log2(536870912))  # => 29.0
+inspect(Math.log2(0.125))      # => -3.0
+```
+
 ### `Math.exp(x: Long|Float) -> Float`
 
 `e`の`x`乗。

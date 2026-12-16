@@ -3693,6 +3693,8 @@ struct JIT {
     // flatten/distinct carry line+col for the not-iterable / unhashable errors.
     module_->getOrInsertFunction(rt::iter_flatten, ptrTy, i8, i64, i64, i64);
     module_->getOrInsertFunction(rt::iter_distinct, ptrTy, i8, i64, i64, i64);
+    module_->getOrInsertFunction(rt::seq_flatten, valueType_, i8, i64, i64, i64);
+    module_->getOrInsertFunction(rt::seq_distinct, valueType_, i8, i64, i64, i64);
     // scan takes the seed as a value pair before the callback.
     module_->getOrInsertFunction(rt::iter_scan, ptrTy, i8, i64, i8, i64, i8,
                                  i64, i64, i64);
@@ -4245,6 +4247,7 @@ struct JIT {
 
     switch (id) {
       case NsFn::MathLog:
+      case NsFn::MathLog2:
       case NsFn::MathExp:
       case NsFn::MathSqrt:
       case NsFn::MathSin:
@@ -4265,6 +4268,7 @@ struct JIT {
             r = builder_.CreateUnaryIntrinsic(llvm::Intrinsic::sqrt, d);
             break;
           case NsFn::MathLog: r = call_core_math("cr_log", {d}); break;
+          case NsFn::MathLog2: r = call_core_math("cr_log2", {d}); break;
           case NsFn::MathExp: r = call_core_math("cr_exp", {d}); break;
           case NsFn::MathSin: r = call_core_math("cr_sin", {d}); break;
           case NsFn::MathCos: r = call_core_math("cr_cos", {d}); break;
