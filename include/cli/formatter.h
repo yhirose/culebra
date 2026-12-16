@@ -1704,7 +1704,9 @@ class Printer {
   // `defer`, `yield` or a declaration would not parse as the body at all.
   DocP print_lambda_body(const peg::Ast& body, size_t after_pos) {
     DocP d = print(body);
-    if (!is_block_body(body) || body.name == "STATEMENTS" ||
+    if (!is_block_body(body) || body.name == "STATEMENTS") return d;
+    // A comment between the braces has nowhere to go once they are gone.
+    if (!owns_a_comment(block_interior(after_pos).lo) &&
         reads_whole_as("EXPRESSION", doc_render(d, /*width=*/1 << 20)))
       return d;
     return print_block(body, after_pos, /*empty_ok=*/true);

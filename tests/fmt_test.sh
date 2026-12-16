@@ -1017,9 +1017,9 @@ fi
 # A block of one statement folds onto it, and the lambda prints it bare when it
 # reads as an expression. A statement that does not keeps its braces: bare,
 # `|| x = 1 if d` hands the `if` to the `let` around the lambda, and `defer`,
-# `yield`, a declaration or a nested block is no lambda body at all. Each one
-# was refused by the safety net — see include/cli/formatter.h
-# print_lambda_body.
+# `yield`, a declaration or a nested block is no lambda body at all, and a
+# comment between the braces would have nowhere to go. Each one was refused by
+# the safety net — see include/cli/formatter.h print_lambda_body.
 cat > "$TMP/lamblk_in.cul" <<'EOF'
 let px=[0,0]
 let d=-1.0
@@ -1049,6 +1049,13 @@ let k=|| {
 }
 let m=|| {
   px[0]+1
+}
+let n=|x| {
+  # why
+  x>1
+}
+let o=|x| {
+  x>1  # trailing
 }
 a(0)
 inspect(px)
@@ -1087,6 +1094,13 @@ let k = || {
   }
 }
 let m = || px[0] + 1
+let n = |x| {
+  # why
+  x > 1
+}
+let o = |x| {
+  x > 1  # trailing
+}
 a(0)
 inspect(px)
 EOF

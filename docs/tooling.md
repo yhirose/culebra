@@ -539,6 +539,10 @@ broken. An array that holds anything else (a name, a string, a nested
 array) goes one element per line, and one that holds a comment keeps the
 rows it was written with.
 
+A lambda whose braces hold a single expression is written without them
+(`|x| { x > 1 }` becomes `|x| x > 1`), unless a comment sits between the
+braces, which then stay.
+
 How it works: the source is parsed, re-printed from the syntax tree, and
 then **re-parsed and compared** against the original — if formatting would
 change the program's meaning, or would drop or duplicate a comment, `fmt`
