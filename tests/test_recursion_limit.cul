@@ -181,4 +181,31 @@ fn one_default(a = bump()) {
 assert_eq(one_default(), 1)
 assert_eq(one_default(), 2)
 
+// --- Sys.set_recursion_limit: a program sets its own limit ---------------
+assert_eq(Sys.recursion_limit(), 1000)
+Sys.set_recursion_limit(1500)
+assert_eq(Sys.recursion_limit(), 1500)
+assert_eq(depth_to(1200), 0)
+let raised = try { depth_to(1600) } catch e { e.message }
+assert_eq(raised, "maximum recursion depth exceeded (1500)")
+Sys.set_recursion_limit(50)
+assert_eq(depth_to(40), 0)
+let lowered = try { depth_to(60) } catch e { e.message }
+assert_eq(lowered, "maximum recursion depth exceeded (50)")
+assert_eq(try { Sys.set_recursion_limit(0) } catch e { e.kind }, "ValueError")
+// The limit is the setting Runtime's: an isolate starts at the default.
+Sys.set_recursion_limit(5000)
+let iso_limit = Isolate.spawn(fn () { Sys.recursion_limit() })
+assert_eq(iso_limit.join(), 1000)
+// Past the default a frame also needs native stack: a runaway recursion
+// under a limit the stack may not hold ends in a RecursionError, not a crash
+// (the JIT's 16MB stack is full near 65,000 of these frames, the VM keeps
+// its frames on the heap and reaches the limit).
+Sys.set_recursion_limit(100_000)
+fn runaway(d) {
+  runaway(d + 1) + 1
+}
+assert_eq(try { runaway(0) } catch e { e.kind }, "RecursionError")
+Sys.set_recursion_limit(1000)
+
 IO.inspect("test_recursion_limit OK")

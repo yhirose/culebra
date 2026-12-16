@@ -541,7 +541,9 @@ ctest.entries 48
 # 1290 since a lambda keeps its method's `self` (language §10, en and ja), a
 # block that runs.
 # 1292 since `same(a, b)` (language §19, en and ja), a block that runs.
-docs.blocks 1292
+# 1294 since Sys.set_recursion_limit (stdlib §7, en and ja), a block that
+# runs.
+docs.blocks 1294
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

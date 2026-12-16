@@ -1502,6 +1502,38 @@ Windowsではワーキングセットです。分からない環境（WASM）で
 inspect(Sys.memory_footprint() / 1_048_576)  # メガバイト。例: 12
 ```
 
+### `Sys.recursion_limit() -> Long`
+
+同時に開いていられる関数呼出しの数の上限です。これを超える次の呼出しは
+`RecursionError`（言語仕様§15）になり、下の`Sys.set_recursion_limit`で
+変えられます。上限は
+Pythonと同じ1000です。わざと深く再帰するプログラム（入れ子の入力を読む
+パーサなど）は上げ、暴走した再帰を早く失敗させたいテストは下げます。1未満は
+`ValueError`です。設定したプログラム（またはisolate）にだけ効き、isolateや
+ワーカーは1000から始まります。
+
+1000フレームまでは数だけで確かめます。それを超えると呼出しのたびに
+ネイティブスタックの残りも確かめるので、スタックに収まらない上限は、
+クラッシュではなく、そう告げる`RecursionError`（`the stack is full at
+depth N`）で終わります。どこまで深く行けるかはエンジンによります。
+`--jit`では単純な再帰関数が、プログラムが走る16MBのスタックでおよそ
+65,000フレームまで行けます。VMはフレームをヒープに置くので上限まで
+行けますが、フレームごとにメモリ（約300バイト）を使います。
+
+```culebra
+let depth = fn (n) { n == 0 ? 0 : 1 + depth(n - 1) }
+inspect(Sys.recursion_limit())                       # => 1000
+inspect(try { depth(1500) } catch e { e.message })   # => 'maximum recursion depth exceeded (1000)'
+Sys.set_recursion_limit(2000)
+inspect(depth(1500))                                 # => 1500
+Sys.set_recursion_limit(1000)
+```
+
+### `Sys.set_recursion_limit(limit: Long) -> Nil`
+
+`Sys.recursion_limit()`が答える上限を、この後の呼出しに対して設定します
+（上を参照）。
+
 ### `GC` — ヒープ情報の取得
 
 `GC.stat()`はフルコレクションを実行し、その直後の生きたヒープを表す

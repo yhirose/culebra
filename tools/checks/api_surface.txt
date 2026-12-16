@@ -296,6 +296,8 @@ Sys.chdir(path: String) -> Nil
 Sys.data_dir(app: String) -> String
 Sys.time() -> Float
 Sys.memory_footprint() -> Long?
+Sys.recursion_limit() -> Long
+Sys.set_recursion_limit(limit: Long) -> Nil
 Tensor.zeros(...) -> Tensor
 Tensor.ones(...)
 Tensor.randn(...)

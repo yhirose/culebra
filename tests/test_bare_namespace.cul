@@ -143,6 +143,8 @@ assert_eq(
     "data_dir",
     "time",
     "memory_footprint",
+    "recursion_limit",
+    "set_recursion_limit",
   ],
 )
 assert_eq(

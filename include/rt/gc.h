@@ -27,7 +27,7 @@
 #include <pthread.h>  // pthread_get_stackaddr_np / getattr_np (stack_base, POSIX)
 #endif
 #ifdef __EMSCRIPTEN__
-#include <emscripten/stack.h>  // emscripten_stack_get_{current,base}
+#include <emscripten/stack.h>  // emscripten_stack_get_{current,base,end}
 #endif
 // backtrace() for GAP5 birth-site capture. mingw and emscripten have no
 // <execinfo.h>; capture degrades to "(no birth site)", which the report site
@@ -57,6 +57,93 @@ static inline char** backtrace_symbols(void* const*, int) { return nullptr; }
 #include <vector>
 
 namespace culebra::gc {
+
+// The current thread's native stack: where it is now, where it starts, and
+// how far it may grow. The conservative scanner walks [stack_pointer,
+// stack_base); the recursion guard (rt_runtime.inc.h) asks how much of it is
+// left. Each query is the one OS-specific point for its answer.
+
+// Current stack pointer (low end of the live region). The frame
+// pointer is too high — it excludes this frame's locals/spills.
+inline void* stack_pointer() {
+#if defined(__aarch64__) || defined(__arm64__)
+  void* sp;
+  __asm__ volatile("mov %0, sp" : "=r"(sp));
+  return sp;
+#elif defined(__x86_64__)
+  void* sp;
+  __asm__ volatile("mov %%rsp, %0" : "=r"(sp));
+  return sp;
+#elif defined(__EMSCRIPTEN__)
+  // wasm keeps its stack pointer in a global, not a register: ask the
+  // runtime for it. Taking a local's address instead returns a pointer
+  // into this frame, which is dead by the time the caller reads it.
+  return reinterpret_cast<void*>(emscripten_stack_get_current());
+#else
+#error "stack_pointer: unsupported platform"
+#endif
+}
+
+// Highest address of the current thread's stack (it grows down toward
+// lower addresses, so the live region is [stack_pointer, base)).
+inline void* stack_base() {
+#if defined(__APPLE__)
+  return pthread_get_stackaddr_np(pthread_self());
+#elif defined(__linux__)
+  // glibc: pthread_attr_getstack returns the LOW address + size; the base
+  // (highest address, where the stack starts) is addr + size.
+  pthread_attr_t attr;
+  if (pthread_getattr_np(pthread_self(), &attr) != 0) std::abort();
+  void* addr = nullptr;
+  size_t size = 0;
+  pthread_attr_getstack(&attr, &addr, &size);
+  pthread_attr_destroy(&attr);
+  return static_cast<char*>(addr) + size;
+#elif defined(_WIN32)
+  // The TIB records the current thread's stack bounds; the high limit is the
+  // base (the stack grows down toward the low limit). GetCurrentThreadStackLimits
+  // is available on Windows 8 / Server 2012+.
+  ULONG_PTR low = 0, high = 0;
+  GetCurrentThreadStackLimits(&low, &high);
+  return reinterpret_cast<void*>(high);
+#elif defined(__EMSCRIPTEN__)
+  // wasm's value stack lives outside linear memory, where nothing can scan
+  // it; the user stack emscripten reserves inside it is where an
+  // address-taken local goes — the only locals a conservative scan finds.
+  return reinterpret_cast<void*>(emscripten_stack_get_base());
+#else
+#error "stack_base: unsupported platform"
+#endif
+}
+
+// Lowest address of the current thread's stack: the end it grows toward, so
+// the room left is stack_pointer() minus this. Asked once per thread, as
+// Linux reads it from /proc for the main thread.
+inline uintptr_t stack_limit() {
+  static thread_local uintptr_t limit = 0;  // a thread's stack never moves
+  if (limit) return limit;
+#if defined(__APPLE__)
+  limit = reinterpret_cast<uintptr_t>(stack_base()) -
+          pthread_get_stacksize_np(pthread_self());
+#elif defined(__linux__)
+  pthread_attr_t attr;
+  if (pthread_getattr_np(pthread_self(), &attr) != 0) std::abort();
+  void* addr = nullptr;
+  size_t size = 0;
+  pthread_attr_getstack(&attr, &addr, &size);
+  pthread_attr_destroy(&attr);
+  limit = reinterpret_cast<uintptr_t>(addr);
+#elif defined(_WIN32)
+  ULONG_PTR low = 0, high = 0;
+  GetCurrentThreadStackLimits(&low, &high);
+  limit = static_cast<uintptr_t>(low);
+#elif defined(__EMSCRIPTEN__)
+  limit = static_cast<uintptr_t>(emscripten_stack_get_end());
+#else
+#error "stack_limit: unsupported platform"
+#endif
+  return limit;
+}
 
 // 8-byte per-object collector metadata. Under plan A this lives OUTSIDE the
 // object, in the heap's address→metadata registry — offset 0 of a GC struct
@@ -349,7 +436,7 @@ class Heap {
     static thread_local uintptr_t base = 0;  // a thread's base never moves
     if (!base) base = reinterpret_cast<uintptr_t>(stack_base());
     auto a = reinterpret_cast<uintptr_t>(p);
-    return a >= reinterpret_cast<uintptr_t>(current_sp()) && a < base;
+    return a >= reinterpret_cast<uintptr_t>(stack_pointer()) && a < base;
   }
 
   // Mark an object whose refcount just reached zero as mid-teardown. Its
@@ -1233,7 +1320,7 @@ class Heap {
     // __builtin_frame_address(0): that returns the frame *pointer*, but
     // locals and register spills sit BELOW it, so scanning from FP misses
     // the current frame (this bit at -O2 in Phase 0). Read SP directly.
-    void* sp = current_sp();
+    void* sp = stack_pointer();
     void* base = stack_base();
     scan_range(sp, base, cb);
     // Conservative = the machine-stack walk above PLUS the non-stack roots.
@@ -1263,59 +1350,6 @@ class Heap {
     }
   }
 
-  // Current stack pointer (low end of the live region). The frame
-  // pointer is too high — it excludes this frame's locals/spills.
-  static void* current_sp() {
-#if defined(__aarch64__) || defined(__arm64__)
-    void* sp;
-    __asm__ volatile("mov %0, sp" : "=r"(sp));
-    return sp;
-#elif defined(__x86_64__)
-    void* sp;
-    __asm__ volatile("mov %%rsp, %0" : "=r"(sp));
-    return sp;
-#elif defined(__EMSCRIPTEN__)
-    // wasm keeps its stack pointer in a global, not a register: ask the
-    // runtime for it. Taking a local's address instead returns a pointer
-    // into this frame, which is dead by the time the caller reads it.
-    return reinterpret_cast<void*>(emscripten_stack_get_current());
-#else
-#error "conservative GC current_sp: unsupported platform"
-#endif
-  }
-
-  // Highest address of the current thread's stack (it grows down toward
-  // lower addresses, so the live region is [current_sp, base)). The query
-  // is the conservative scanner's one OS-specific point.
-  static void* stack_base() {
-#if defined(__APPLE__)
-    return pthread_get_stackaddr_np(pthread_self());
-#elif defined(__linux__)
-    // glibc: pthread_attr_getstack returns the LOW address + size; the base
-    // (highest address, where the stack starts) is addr + size.
-    pthread_attr_t attr;
-    if (pthread_getattr_np(pthread_self(), &attr) != 0) std::abort();
-    void* addr = nullptr;
-    size_t size = 0;
-    pthread_attr_getstack(&attr, &addr, &size);
-    pthread_attr_destroy(&attr);
-    return static_cast<char*>(addr) + size;
-#elif defined(_WIN32)
-    // The TIB records the current thread's stack bounds; the high limit is the
-    // base (the stack grows down toward the low limit). GetCurrentThreadStackLimits
-    // is available on Windows 8 / Server 2012+.
-    ULONG_PTR low = 0, high = 0;
-    GetCurrentThreadStackLimits(&low, &high);
-    return reinterpret_cast<void*>(high);
-#elif defined(__EMSCRIPTEN__)
-    // wasm's value stack lives outside linear memory, where nothing can scan
-    // it; the user stack emscripten reserves inside it is where an
-    // address-taken local goes — the only locals a conservative scan finds.
-    return reinterpret_cast<void*>(emscripten_stack_get_base());
-#else
-#error "conservative GC stack_base: unsupported platform"
-#endif
-  }
 
   // GAP5 birth-site side table (populated only under birth_tracking): the
   // captured allocation backtrace per live object, symbolized on a leak abort.

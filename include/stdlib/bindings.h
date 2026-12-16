@@ -7102,6 +7102,23 @@ inline JitValue _ns_sys_memory_footprint(JitValue*, int64_t) {
   if (bytes < 0) return _ns_adapt::v_nil();
   return _ns_adapt::v_long(bytes);
 }
+// The current Runtime's bound on the culebra frames open at once
+// (shared.h's kCulebraRecursionLimit says how a raised one stays safe).
+inline JitValue _ns_sys_recursion_limit(JitValue*, int64_t) {
+  return _ns_adapt::v_long(culebra::current_runtime().recursion_limit);
+}
+inline JitValue _ns_sys_set_recursion_limit(JitValue* a, int64_t) {
+  const int64_t n = _ns_adapt::take_long(a[0]);
+  if (n < 1)
+    throw culebra::CulebraError(
+        "ValueError",
+        culebra::format("Sys.set_recursion_limit: the limit must be at least "
+                        "1, got {}",
+                        n));
+  culebra::current_runtime().recursion_limit = n;
+  _jit_thread.depth_gate = 0;  // the next frame's entry reads the new limit
+  return _ns_adapt::v_nil();
+}
 inline JitValue _ns_sys_getcwd(JitValue*, int64_t) {
   return _ns_adapt::v_string(culebra_runtime_sys_getcwd(0, 0));
 }
@@ -11968,6 +11985,8 @@ inline const NsMethod kNsRows_Sys[] = {
   {"Sys",    "data_dir", 1, &_ns_sys_data_dir, nullptr, "String", "app"},
   {"Sys",    "time",    0, &_ns_sys_time},
   {"Sys",    "memory_footprint", 0, &_ns_sys_memory_footprint},
+  {"Sys",    "recursion_limit", 0, &_ns_sys_recursion_limit},
+  {"Sys",    "set_recursion_limit", 1, &_ns_sys_set_recursion_limit, nullptr, "Long", "limit"},
 };
 inline const NsMethod kNsRows_GC[] = {
   {"GC",     "stat", 0, &_ns_gc_stat},

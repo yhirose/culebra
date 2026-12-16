@@ -1544,6 +1544,38 @@ to ask while drawing frames.
 inspect(Sys.memory_footprint() / 1_048_576)  # megabytes, e.g. 12
 ```
 
+### `Sys.recursion_limit() -> Long`
+
+The most function calls that may be open at once before the next one raises
+`RecursionError` (language §15); `Sys.set_recursion_limit` below changes
+it. The limit is 1000,
+as in Python; a program that recurses deeper on purpose (a parser of nested
+input) raises it, and a test that wants a runaway recursion to fail early
+lowers it. A limit below 1 is a `ValueError`. It holds for the program, or
+the isolate, that sets it: an isolate or a worker starts at 1000.
+
+Up to 1000 frames the count alone is the check. Past it, each call also
+asks for room on the native stack, so a limit the stack cannot hold ends in
+a `RecursionError` that says so (`the stack is full at depth N`), never in
+a crash. How deep that is depends on the engine: under `--jit` a simple
+recursive function reaches about 65,000 frames on the 16 MB stack a program
+runs on, while the VM keeps its frames on the heap and reaches the limit,
+spending memory on each frame (about 300 bytes).
+
+```culebra
+let depth = fn (n) { n == 0 ? 0 : 1 + depth(n - 1) }
+inspect(Sys.recursion_limit())                       # => 1000
+inspect(try { depth(1500) } catch e { e.message })   # => 'maximum recursion depth exceeded (1000)'
+Sys.set_recursion_limit(2000)
+inspect(depth(1500))                                 # => 1500
+Sys.set_recursion_limit(1000)
+```
+
+### `Sys.set_recursion_limit(limit: Long) -> Nil`
+
+Set the limit `Sys.recursion_limit()` answers, for the calls made after it
+(see above).
+
 ### `GC` — heap introspection
 
 `GC.stat()` runs a full collection and returns an `Object` describing the

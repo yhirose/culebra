@@ -2193,30 +2193,42 @@ struct JIT {
   }
 
   // The recursion guard's two halves as loads and stores on the thread state:
-  // enter tests the counter against the limit — the helper is kept for the
-  // throw, so the RecursionError is the executor's to the byte — and bumps
-  // it; leave decrements. Enter returns the new depth for the cleanup pads.
+  // enter tests the counter against the thread's gate and bumps it; at or
+  // past the gate the helper does both, with the checks that may throw (the
+  // limit, the native stack), so the RecursionError is the executor's to the
+  // byte. Leave decrements. Enter returns the new depth for the cleanup pads.
   llvm::Value* emit_recursion_enter() {
     auto i64Ty = builder_.getInt64Ty();
     auto ts = thread_state_ptr();
     auto depthP = builder_.CreateConstInBoundsGEP1_64(
         builder_.getInt8Ty(), ts, offsetof(JitThreadState, depth), "rec.p");
+    auto gateP = builder_.CreateConstInBoundsGEP1_64(
+        builder_.getInt8Ty(), ts, offsetof(JitThreadState, depth_gate),
+        "rec.gate.p");
     auto depth = builder_.CreateLoad(i64Ty, depthP, "rec.cur");
-    auto over = builder_.CreateICmpSGE(
-        depth, builder_.getInt64(culebra::kCulebraRecursionLimit), "rec.over");
+    auto gate = builder_.CreateLoad(i64Ty, gateP, "rec.gate");
+    auto over = builder_.CreateICmpSGE(depth, gate, "rec.over");
     auto* fn = builder_.GetInsertBlock()->getParent();
-    auto overBB = llvm::BasicBlock::Create(ctx_, "rec.limit", fn);
+    auto overBB = llvm::BasicBlock::Create(ctx_, "rec.check", fn);
     auto okBB = llvm::BasicBlock::Create(ctx_, "rec.ok", fn);
+    auto doneBB = llvm::BasicBlock::Create(ctx_, "rec.done", fn);
     llvm::MDBuilder mdb(ctx_);
     builder_.CreateCondBr(over, overBB, okBB,
                           mdb.createBranchWeights(1, 1u << 20));
     builder_.SetInsertPoint(overBB);
-    emit_call(module_->getOrInsertFunction(rt::recursion_enter, i64Ty), {});
-    close_block_unreachable();
+    auto checked = emit_call(
+        module_->getOrInsertFunction(rt::recursion_enter, i64Ty), {});
+    auto checkedBB = builder_.GetInsertBlock();
+    builder_.CreateBr(doneBB);
     builder_.SetInsertPoint(okBB);
     auto next = builder_.CreateAdd(depth, builder_.getInt64(1), "rec.depth");
     builder_.CreateStore(next, depthP);
-    return next;
+    builder_.CreateBr(doneBB);
+    builder_.SetInsertPoint(doneBB);
+    auto phi = builder_.CreatePHI(i64Ty, 2, "rec.entered");
+    phi->addIncoming(checked, checkedBB);
+    phi->addIncoming(next, okBB);
+    return phi;
   }
   void emit_recursion_leave() {
     auto i64Ty = builder_.getInt64Ty();

@@ -548,16 +548,32 @@ inline void throw_if_too_many_positionals(int64_t cap, int64_t n_pos,
 // sizes the ones it spawns, and CMakeLists reserves it at link time for the
 // main thread, which neither can size (macOS -stack_size, Windows PE
 // reserve).
+//
+// A program may set its own limit (Sys.set_recursion_limit, Runtime::
+// recursion_limit). Up to this default the depth alone is the check, as an
+// 8MB stack holds that many frames; past it, each frame also asks for
+// kCulebraStackReserve of native stack left, so a raised limit ends in a
+// RecursionError where the stack runs out rather than in a SIGSEGV. The
+// reserve is what a frame may still need below the last check: the native
+// walks bounded at this same depth (a parse, a value walk) included.
 inline constexpr int64_t kCulebraRecursionLimit = 1000;
+inline constexpr uintptr_t kCulebraStackReserve = uintptr_t{4} << 20;
 
-inline void check_recursion_depth(int64_t depth, int64_t line, int64_t col) {
-  if (depth >= kCulebraRecursionLimit) {
-    throw CulebraError(
-        "RecursionError",
-        culebra::format("maximum recursion depth exceeded ({})",
-                        kCulebraRecursionLimit),
-        line, col);
-  }
+[[noreturn]] inline void throw_recursion_limit(int64_t limit, int64_t line,
+                                               int64_t col) {
+  throw CulebraError(
+      "RecursionError",
+      culebra::format("maximum recursion depth exceeded ({})", limit), line,
+      col);
+}
+[[noreturn]] inline void throw_recursion_stack_full(int64_t depth,
+                                                    int64_t line, int64_t col) {
+  throw CulebraError(
+      "RecursionError",
+      culebra::format(
+          "maximum recursion depth exceeded (the stack is full at depth {})",
+          depth),
+      line, col);
 }
 
 // Wording shared by every nesting bound (PEG rule depth, JSON data depth);
@@ -2703,6 +2719,10 @@ struct Runtime {
   // setting the seed and dropping the engine.
   std::optional<std::mt19937_64> random;
   std::optional<uint64_t> random_seed;
+
+  // The most culebra frames open at once (Sys.set_recursion_limit); see
+  // kCulebraRecursionLimit for how a limit past the default is kept safe.
+  int64_t recursion_limit = kCulebraRecursionLimit;
 
   // JIT exception carriers. Set by `culebra_runtime_throw`, read by
   // the try/catch landing pad. See jit.h for the protocol.

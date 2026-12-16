@@ -4790,7 +4790,7 @@ unionとしての順位で、`Object`より下です。
 | `ChannelError` | 全endpointが消えた（closed）channelへの`tx.send` | はい |
 | `ParallelError` | `Parallel.map` / `Parallel.each`の要素が例外を投げた。失敗要素のindexと原因を保持（fail-fast） | はい |
 | `DropContractError` | `__drop__` / `iter` / `has_next` / `next`プロパティに引数を取るFunctionを束縛した、または`__drop__`という名前のtraitのデフォルト | はい |
-| `RecursionError` | 関数呼び出しの深さが固定上限1000フレームを超えた。ユーザ関数の入口（fn・lambda・メソッド・コンストラクタ — フィールド初期化子はコンストラクタのフレーム内で走る）が1フレームで、組み込みヘルパーやマルチメソッドのディスパッチは数えない。上限と報告される深さは全backendで同一、位置はcall site。カウントは`throw`とともに巻き戻るので、`catch`後は全予算を使い直せる | はい |
+| `RecursionError` | 関数呼び出しの深さが上限を超えた。上限は1000フレームで、`Sys.set_recursion_limit`（stdlib §Sys）で変えられる。ユーザ関数の入口（fn・lambda・メソッド・コンストラクタ — フィールド初期化子はコンストラクタのフレーム内で走る）が1フレームで、組み込みヘルパーやマルチメソッドのディスパッチは数えない。上限と報告される深さは全backendで同一、位置はcall site。1000フレームを超えると呼出しはネイティブスタックの残りも要り、先にそれが尽きたときはそう報告する（`the stack is full at depth N`）。カウントは`throw`とともに巻き戻るので、`catch`後は全予算を使い直せる | はい |
 | `RuntimeError` | 未変換throw siteから伝播した`std::runtime_error`をエンジンが拾うフォールバック。この場合のみ`e.line == 0` / `e.col == 0`がありうる | はい |
 
 構文解析できないソースは、1行も実行される前に拒否されます。メッセージは

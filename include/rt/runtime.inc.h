@@ -348,9 +348,9 @@ inline constexpr int _JIT_ARGPOS_MAX = 64;
 struct JitOwnedStack;
 struct JitThreadState {
   // Culebra frames open on this thread — the recursion guard's counter
-  // (shared.h's kCulebraRecursionLimit is the bound). Here rather than beside
-  // the limit because the prologue that increments it has just published the
-  // call site above, and one object is one lookup.
+  // (the current Runtime's recursion_limit is the bound). Here rather than
+  // beside the limit because the prologue that increments it has just
+  // published the call site above, and one object is one lookup.
   int64_t depth = 0;
   // The current Runtime's owned-resource stack (rt_owned.inc.h), cached so a
   // frame's scope entry and exit read it through this object rather than
@@ -358,6 +358,11 @@ struct JitThreadState {
   // this thread asks, and again after every Runtime switch
   // (culebra_runtime_thread_state below re-resolves it).
   JitOwnedStack* owned = nullptr;
+  // The depth below which a frame's entry needs no other check: the current
+  // Runtime's limit, capped at the default, past which a frame also asks the
+  // native stack (_jit_recursion_check). Zero until the first frame on this
+  // thread, and again after every Runtime switch, so that frame computes it.
+  int64_t depth_gate = 0;
 
   // The operation currently executing, published by the JIT right before a
   // fallible runtime call whose helper raises a *positionless* CulebraError
@@ -433,8 +438,9 @@ inline constinit thread_local JitThreadState _jit_thread;
 
 inline bool _jit_keys_distinct() { return _jit_thread.keys_distinct > 0; }
 static_assert(offsetof(JitThreadState, depth) == 0 &&
-                  offsetof(JitThreadState, owned) == 8,
-              "compiled code GEPs these two fields directly");
+                  offsetof(JitThreadState, owned) == 8 &&
+                  offsetof(JitThreadState, depth_gate) == 16,
+              "compiled code GEPs these three fields directly");
 
 extern "C" {
 // The frame's one thread-local lookup. A compiled function fetches this
@@ -446,6 +452,7 @@ extern "C" {
 inline void _jit_thread_forget_runtime() {
   _jit_thread.owned = nullptr;
   _jit_thread.mf_body = nullptr;
+  _jit_thread.depth_gate = 0;
 }
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitThreadState* culebra_runtime_thread_state() {
   auto& ts = _jit_thread;
@@ -934,11 +941,27 @@ struct JitBorrowedCallSite {
   }
 };
 
+// A frame's entry at or past the gate: refresh the gate from the current
+// Runtime, then check the limit and, past the default, the native stack
+// (shared.h's kCulebraRecursionLimit says why). Reports at the call site the
+// caller published.
+[[gnu::cold]] inline void _jit_recursion_check(JitThreadState& t) {
+  culebra::_culebra_rt.on_switch = &_jit_thread_forget_runtime;
+  const int64_t limit = culebra::current_runtime().recursion_limit;
+  t.depth_gate = std::min(limit, culebra::kCulebraRecursionLimit);
+  if (t.depth < t.depth_gate) return;
+  if (t.depth >= limit)
+    culebra::throw_recursion_limit(limit, t.call_line, t.call_col);
+  auto sp = reinterpret_cast<uintptr_t>(culebra::gc::stack_pointer());
+  if (sp - culebra::gc::stack_limit() < culebra::kCulebraStackReserve)
+    culebra::throw_recursion_stack_full(t.depth, t.call_line, t.call_col);
+}
+
 // The recursion guard on a thread state already in hand, for a runtime entry
 // that makes several of these steps (a generator's resume). The extern "C"
 // pair below is these on `_jit_thread`.
 inline int64_t _jit_recursion_enter(JitThreadState& t) {
-  culebra::check_recursion_depth(t.depth, t.call_line, t.call_col);
+  if (t.depth >= t.depth_gate) _jit_recursion_check(t);
   return ++t.depth;
 }
 

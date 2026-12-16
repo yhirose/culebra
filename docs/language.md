@@ -5015,7 +5015,7 @@ builds (unless noted).
 | `ChannelError` | `tx.send` on a channel whose receivers/senders have all gone (closed). | yes |
 | `ParallelError` | A `Parallel.map` / `Parallel.each` element threw; carries the failing element's index and cause (fail-fast). | yes |
 | `DropContractError` | `__drop__` / `iter` / `has_next` / `next` property bound to a function that takes arguments, or a trait default named `__drop__`. | yes |
-| `RecursionError` | Function-call depth exceeded the fixed limit of 1000 frames. Every user-function entry counts one frame (fn, lambda, method, constructor — field initializers run inside the constructor's frame); built-in helpers and multimethod dispatch do not. The limit and the reported depth are identical on every backend, and reported at the call site. The count unwinds with `throw`, so a `catch` regains the full budget. | yes |
+| `RecursionError` | Function-call depth exceeded the limit: 1000 frames, unless `Sys.set_recursion_limit` (stdlib §Sys) changed it. Every user-function entry counts one frame (fn, lambda, method, constructor — field initializers run inside the constructor's frame); built-in helpers and multimethod dispatch do not. The limit and the reported depth are identical on every backend, and reported at the call site. Past 1000 frames a call also needs room on the native stack, and where that runs out first the error says so (`the stack is full at depth N`). The count unwinds with `throw`, so a `catch` regains the full budget. | yes |
 | `RuntimeError` | Fallback when the engine catches an unconverted `std::runtime_error` from a not-yet-migrated throw site. `e.line == 0` and `e.col == 0` are possible in this case only. | yes |
 
 A source that does not parse is refused before any of it runs, with the
