@@ -2501,8 +2501,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_object_size(
 // owning them, on the throw edge too. The result is a fresh +1. A Range key
 // slices, ahead of the receiver arms (an Object receiver slices too, into
 // culebra_runtime_slice's "expected Array"). A write-context read (`write`:
-// the read under `a[i] op= v`) takes array_set's bounds rule and neither a
-// Range nor a Tuple.
+// the read under `a[i] op= v`) takes neither a Range nor a Tuple.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_index_get(
     int8_t recv_tag, int64_t recv_data, int8_t key_tag, int64_t key_data,
     bool write, int64_t line, int64_t col) {
@@ -2515,9 +2514,6 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_index_get(
   if (recv_tag == TAG_ARRAY || (!write && recv_tag == TAG_TUPLE)) {
     if (key_tag != TAG_LONG)
       culebra_runtime_type_error_typed(line, col, "Long", key_tag);
-    if (write && key_data < 0)
-      culebra_runtime_throw_error("IndexError", "index out of range", line,
-                                  col);
     culebra_runtime_array_get(reinterpret_cast<JitArray*>(recv_data), key_data,
                               &t, &d, line, col);
     culebra_runtime_value_retain(t, d);  // array_get borrows the slot

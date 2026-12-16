@@ -2098,7 +2098,7 @@ struct Lowering {
           // mint the slot's own reference.
           auto arr = b.CreateIntToPtr(j.extract_data(load_slot(in.b)), ptrTy);
           auto v = j.emit_load_elem(
-              j.emit_array_elem_ptr(arr, b.getInt64(in.c), true));
+              j.emit_array_elem_ptr(arr, b.getInt64(in.c)));
           j.emit_value_retain(v);
           b.CreateStore(v, slots[in.a]);
           break;
@@ -2228,7 +2228,7 @@ struct Lowering {
         case Op::Index:
         case Op::IndexWr: {
           // The result is +1 on both arms. IndexWr, the read under
-          // `a[i] op= v`, takes an Array only, by array_set's bounds rule.
+          // `a[i] op= v`, takes an Array only.
           const bool wr = in.op == Op::IndexWr;
           auto recv = load_slot(in.b);
           auto key = load_slot(in.c);
@@ -2247,7 +2247,7 @@ struct Lowering {
           b.SetInsertPoint(seqBB);
           auto arrPtr = b.CreateIntToPtr(j.extract_data(recv), ptrTy);
           auto v = j.emit_load_elem(
-              j.emit_array_elem_ptr(arrPtr, j.extract_data(key), !wr));
+              j.emit_array_elem_ptr(arrPtr, j.extract_data(key)));
           j.emit_value_retain(v);
           b.CreateStore(v, slots[in.a]);
           b.CreateBr(mergeBB);
@@ -4294,14 +4294,13 @@ struct Lowering {
           j.emit_type_error_typed("Array", tag);
           b.CreateUnreachable();
 
-          // Array arm: array_set's bounds rule (a negative index is
-          // IndexError); the borrowed element is retained for the register.
+          // Array arm: the borrowed element is retained for the register.
           b.SetInsertPoint(arrBB);
           {
             auto idx = j.value_to_long(key);
             auto arrPtr = b.CreateIntToPtr(j.extract_data(recv), ptrTy);
             auto v =
-                j.emit_load_elem(j.emit_array_elem_ptr(arrPtr, idx, false));
+                j.emit_load_elem(j.emit_array_elem_ptr(arrPtr, idx));
             j.emit_value_retain(v);
             b.CreateStore(j.extract_tag(v), outTag);
             b.CreateStore(j.extract_data(v), outData);
@@ -4391,7 +4390,7 @@ struct Lowering {
           {
             auto idx = j.value_to_long(key);
             auto arrPtr = b.CreateIntToPtr(j.extract_data(recv), ptrTy);
-            auto elemPtr = j.emit_array_elem_ptr(arrPtr, idx, false);
+            auto elemPtr = j.emit_array_elem_ptr(arrPtr, idx);
             j.emit_value_retain(val);
             j.emit_replace_value(elemPtr, val);
             b.CreateBr(mergeBB);

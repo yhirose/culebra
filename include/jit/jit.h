@@ -5808,21 +5808,16 @@ struct JIT {
         builder_.CreateICmpEQ(tag, builder_.getInt8(TAG_TUPLE)), "is_seq");
   }
 
-  // `&arr->items[idx]` with array_get's bounds rule inlined, so an in-range
-  // subscript is a load and a compare rather than a runtime call. A negative
-  // `idx` counts from the end when `from_end`; a write context passes false
-  // and a negative index is out of range, as array_set has it. A miss raises
-  // the IndexError the runtime helpers raise, at the same position.
-  llvm::Value* emit_array_elem_ptr(llvm::Value* arrPtr, llvm::Value* idx,
-                                   bool from_end) {
+  // `&arr->items[idx]` with the runtime's bounds rule inlined, so an
+  // in-range subscript is a load and a compare rather than a runtime call. A
+  // negative `idx` counts from the end, for a read and a store alike. A miss
+  // raises the IndexError the runtime helpers raise, at the same position.
+  llvm::Value* emit_array_elem_ptr(llvm::Value* arrPtr, llvm::Value* idx) {
     auto fn = builder_.GetInsertBlock()->getParent();
     auto size = emit_array_size(arrPtr);
-    auto at = idx;
-    if (from_end) {
-      at = builder_.CreateSelect(
-          builder_.CreateICmpSLT(idx, builder_.getInt64(0)),
-          builder_.CreateAdd(size, idx), idx, "arr.at");
-    }
+    auto at = builder_.CreateSelect(
+        builder_.CreateICmpSLT(idx, builder_.getInt64(0)),
+        builder_.CreateAdd(size, idx), idx, "arr.at");
     // Unsigned, so an index still negative wraps above every size.
     auto hitBB = llvm::BasicBlock::Create(ctx_, "arr.hit", fn);
     auto missBB = llvm::BasicBlock::Create(ctx_, "arr.miss", fn);

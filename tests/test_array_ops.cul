@@ -166,23 +166,32 @@ assert_throws("TypeError", fn () {
   g.get("x", -1)
 })
 
-// --- Subscripts: `a[i]` reads count from the end, writes do not ---
+// --- Subscripts: `a[i]` counts from the end, for a read and a store ---
 mut sub = [10, 20, 30]
 assert_eq([sub[0], sub[2], sub[-1], sub[-3]], [10, 30, 30, 10])
 assert_eq((1, 'x', 3.5)[-2], 'x')
 sub[2] += 5
 assert_eq(sub, [10, 20, 35])
+sub[-1] = 7
+assert_eq(sub, [10, 20, 7])
+sub[-3] += 1
+assert_eq(sub, [11, 20, 7])
+mut holes = [nil, 1]
+holes[-2] ??= 5
+holes[-1] ??= 9
+assert_eq(holes, [5, 1])
 for i in [3, -4] {
   assert_throws("IndexError", fn () {
     sub[i]
   })
-}
-for i in [3, -1] {
   assert_throws("IndexError", fn () {
     sub[i] = 0
   })
   assert_throws("IndexError", fn () {
     sub[i] += 1
+  })
+  assert_throws("IndexError", fn () {
+    holes[i - 1] ??= 1
   })
 }
 assert_throws("IndexError", fn () {

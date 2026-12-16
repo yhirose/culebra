@@ -1189,6 +1189,7 @@ The copy is shallow: elements are shared with the operands, as with
     arr[i]            # index access, negative indices count from end
     arr[-1]           # last element
     arr[i] = v        # set; element must already exist (no auto-extend)
+    arr[-1] = v       # set the last element: a store counts from the end too
     arr.size()        # element count (Long)
     arr.push(x)       # append to end, returns nil
 

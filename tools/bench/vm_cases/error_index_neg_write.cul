@@ -1,5 +1,5 @@
-# The write-context read of a compound index assignment rejects a
-# negative index (array_set's bounds rule) — IndexError, never the
-# step's TypeError on the from-the-end element.
+# The write-context read of a compound index assignment counts a negative
+# index from the end, as array_set does; one past the front is an
+# IndexError, never the step's TypeError on some other element.
 let a = [1, 'x']
-a[-1] += 1
+a[-3] += 1

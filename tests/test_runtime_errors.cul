@@ -818,21 +818,27 @@ assert_eq(
   "type error: expected Function, got Nil ('iter' is not a method of Bool)",
 )
 
-# A negative index never writes: `a[-1] = v` is rejected by the store, and
-# the write-context *reads* of `a[i] += v` / `a[i] ??= v` reject it the same
-# way. The JIT used to normalize that read like a plain `a[-1]` — `??=` on a
-# non-nil last element silently kept it, and a compound step surfaced the
-# step's error (TypeError below) instead of IndexError.
+# A negative index stores where it reads, and so do the write-context reads
+# of `a[i] += v` / `a[i] ??= v`: the element the step runs on is the one the
+# store replaces, so its error is the step's, and past the front of the
+# Array all three are an IndexError.
 let r_negc = try {
   let a = [1, 'x']
   a[-1] += 1
 } catch e {
   e
 }
-assert_eq(r_negc.kind, 'IndexError')
+assert_eq(r_negc.kind, 'TypeError')
+let r_negoob = try {
+  let a = [1, 'x']
+  a[-3] += 1
+} catch e {
+  e
+}
+assert_eq(r_negoob.kind, 'IndexError')
 let r_negnc = try {
   let a = [nil, 1]
-  a[-1] ??= 5
+  a[-3] ??= 5
 } catch e {
   e
 }
@@ -960,7 +966,7 @@ let r_topfn = try {
 } catch e {
   [e.kind, e.message, e.line, e.col]
 }
-assert_eq(r_topfn, ['NameError', "undefined variable 'fn'", 958, 5])
+assert_eq(r_topfn, ['NameError', "undefined variable 'fn'", 964, 5])
 
 # A member on a receiver that cannot carry members is named, read or written.
 let miss_round = "type error: expected Function, got Nil ('round' is not a method of Float)"

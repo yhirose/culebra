@@ -3179,8 +3179,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_resize(
 }
 
 // Negative `idx` counts from the end, like `a[i]`. Returns false (leaving
-// `idx` unnormalized) when out of range, shared by array_get's throw and
-// array_get_default's fallback.
+// `idx` unnormalized) when out of range, shared by array_get's throw,
+// array_get_default's fallback and array_set's throw: a store reaches the
+// element the same index reads.
 inline bool _culebra_normalize_array_index(JitArray* arr, int64_t& idx) {
   if (idx < 0) idx = static_cast<int64_t>(arr->size) + idx;
   return idx >= 0 && static_cast<size_t>(idx) < arr->size;
@@ -3220,7 +3221,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_set(JitArray* arr,
                                                             int64_t data,
                                                             int64_t line,
                                                             int64_t col) {
-  if (idx < 0 || static_cast<size_t>(idx) >= arr->size) {
+  if (!_culebra_normalize_array_index(arr, idx)) {
     throw culebra::CulebraError("IndexError", "index out of range", line, col);
   }
   _jit_replace_value(arr->items[idx], tag, data);
