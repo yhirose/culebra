@@ -84,6 +84,22 @@ assert_throws('RegexError', fn () {
   Regex.compile('(')
 })
 
+// \p{Alphabetic} is the set is_alpha() tests: more than the letters (a
+// vowel sign, a circled letter, a Roman numeral), never a digit.
+let alphabetic = Regex.compile('^\p{Alphabetic}$')
+let alpha_cps = [0x093F, 0x24B6, 0x216B, 0x0345, 0x61, 0x6F22]
+assert_eq(alpha_cps.filter(|cp| !alphabetic.test(String.from_code_point(cp))), [])
+assert_eq(Regex.compile('^\p{L}$').test(String.from_code_point(0x093F)), false)
+assert_eq(alphabetic.test('1'), false)
+// The same answer as is_alpha() for every code point below U+3000.
+let alpha_disagree = range(0x3000)
+  .map(String.from_code_point).filter(|s| alphabetic.test(s) != s.is_alpha()).take(3).collect()
+assert_eq(alpha_disagree, [])
+// Each General_Category value has a name; any other name is refused.
+assert_eq(Regex.compile('^\p{Mn}$').test(String.from_code_point(0x0301)), true)
+assert_eq(Regex.compile('\p{Sc}+').find("costs $5").value, "$")
+assert_throws('RegexError', || Regex.compile('\p{Other_Alphabetic}'))
+
 // --- nil composes with ?. and ?? ---
 assert_eq(d.find("xyz")?.value ?? "none", "none")
 assert_eq(d.find("12")?.value ?? "none", "12")

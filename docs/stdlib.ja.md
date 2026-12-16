@@ -4118,7 +4118,10 @@ inspect(Regex.escape("a.b(c)"))                         # => 'a\.b\(c\)'
 対応構文（literal / `.` / 文字クラス / `* + ? {n,m}` greedy・lazy / `|` /
 キャプチャ・名前付きグループ / `\d \w \s \b` / lookahead / 可変長lookbehind /
 `\p{…}` Unicodeプロパティ）とマッチモデル・資源上限は、vendor化したエンジン
-[cpp-regexlib](https://github.com/yhirose/cpp-regexlib)に記載しています。
+[cpp-regexlib](https://github.com/yhirose/cpp-regexlib)に記載しています。`\p{…}`に
+書けるのはGeneral_Categoryのすべての値とグループ（`\p{L}`、`\p{Mn}`、`\p{Sc}`…、
+長い名前の`\p{Letter}`も）、`\p{White_Space}`、そして`is_alpha()`と同じ集合の
+`\p{Alphabetic}`です。それ以外の名前はパターンのコンパイル時にエラーになります。
 
 ---
 

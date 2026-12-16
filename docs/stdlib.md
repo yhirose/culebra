@@ -4246,7 +4246,10 @@ The supported syntax (literal / `.` / character classes / `* + ? {n,m}` greedy
 and lazy / `|` / capturing and named groups / `\d \w \s \b` / lookahead /
 variable-length lookbehind / `\p{…}` Unicode properties) and the full matching
 model and resource limits are documented in the vendored engine,
-[cpp-regexlib](https://github.com/yhirose/cpp-regexlib).
+[cpp-regexlib](https://github.com/yhirose/cpp-regexlib). `\p{…}` takes every
+General_Category value and group (`\p{L}`, `\p{Mn}`, `\p{Sc}`, ... or their long
+names, `\p{Letter}`), `\p{White_Space}` and `\p{Alphabetic}`, the set
+`is_alpha()` tests; any other name is an error when the pattern compiles.
 
 ---
 
