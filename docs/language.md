@@ -182,8 +182,9 @@ The parser also recognizes `let` as an optional prefix in assignments.
 **Trailing comma.** A single trailing comma is allowed after the last
 element of an array `[1, 2,]`, object `{a: 1,}` (shorthand too: `{x,}` is
 `{x}`), tuple `(1, 2,)`, argument list `f(1, 2,)`, parameter list
-`fn g(a, b,)`, lambda params `|a, b,|`, and destructuring pattern
-`let [a, b,] = …` (cleaner diffs, and reordering without touching the
+`fn g(a, b,)`, lambda params `|a, b,|`, destructuring pattern
+`let [a, b,] = …`, constructor pattern `Rect(w, h,) => …` and export list
+`export {a, b,}` (cleaner diffs, and reordering without touching the
 neighbours). A leading or doubled comma is still a syntax error. The comma
 means something only in `(x,)`, where it makes a one-element tuple.
 

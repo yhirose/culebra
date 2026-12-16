@@ -21,7 +21,7 @@ const auto grammar_ = R"(
   # Module system (§25). `import name from "./path"` binds the file's
   # `export { ... }` value to `name`. String-literal paths only.
   IMPORT_STMT              <-  import _ IDENTIFIER _ from _ STRING
-  EXPORT_STMT              <-  export _ '{' _ (IDENTIFIER (_ ',' _ IDENTIFIER)*)? _ '}'
+  EXPORT_STMT              <-  export _ '{' _ (IDENTIFIER (_ ',' _ IDENTIFIER)* _ ','?)? _ '}'
 
   # Top-level named function declaration. Multiple declarations with
   # the same name and different parameter type signatures form a
@@ -390,7 +390,7 @@ const auto grammar_ = R"(
   # captured token; the children are the positional payload sub-patterns
   # matched against the instance's `_0.._n` fields. Nullary variants are
   # matched with the plain type pattern (`_: None`), so no parens form.
-  CTOR_PATTERN             <-  CTOR_PATH _ '(' _ (PATTERN (_ ',' _ PATTERN)*)? _ ')'
+  CTOR_PATTERN             <-  CTOR_PATH _ '(' _ (PATTERN (_ ',' _ PATTERN)* _ ','?)? _ ')'
   CTOR_PATH                <-  < IdentInitChar IdentChar* ( '.' IdentInitChar IdentChar* )? >
   TYPED_IDENT              <-  IDENTIFIER _ TYPE_ANNOTATION
 
@@ -431,7 +431,7 @@ const auto grammar_ = R"(
   ARM_PRIMARY_PATTERN      <-  WILDCARD / ARM_CTOR_PATTERN / TYPED_IDENT / NIL / BOOLEAN / RANGE_PATTERN / NUMBER_PATTERN / STRING / RAW_STRING / INTERPOLATED_STRING /
                                ARM_ARRAY_PATTERN / ARM_OBJECT_PATTERN / ARM_TUPLE_PATTERN / TYPE_PATTERN / IDENTIFIER  { ast_name: PRIMARY_PATTERN }
   TYPE_PATTERN             <-  < TYPE_NAME >
-  ARM_CTOR_PATTERN         <-  CTOR_PATH _ '(' _ (ARM_PATTERN (_ ',' _ ARM_PATTERN)*)? _ ')'  { ast_name: CTOR_PATTERN }
+  ARM_CTOR_PATTERN         <-  CTOR_PATH _ '(' _ (ARM_PATTERN (_ ',' _ ARM_PATTERN)* _ ','?)? _ ')'  { ast_name: CTOR_PATTERN }
   ARM_ARRAY_PATTERN        <-  '[' _ (ARM_ARRAY_PAT_ELEM (_ ',' _ ARM_ARRAY_PAT_ELEM)* _ ','?)? _ ']'  { ast_name: ARRAY_PATTERN }
   ARM_ARRAY_PAT_ELEM       <-  REST_PATTERN / ARM_PATTERN  { ast_name: ARRAY_PAT_ELEM }
   ARM_OBJECT_PATTERN       <-  '{' _ (((ARM_OBJECT_PAT_ENTRY _ ',' _)* REST_PATTERN / ARM_OBJECT_PAT_ENTRY (_ ',' _ ARM_OBJECT_PAT_ENTRY)*) _ ','?)? _ '}'  { ast_name: OBJECT_PATTERN }

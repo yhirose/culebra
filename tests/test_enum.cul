@@ -50,6 +50,19 @@ assert_eq(describe(Shape.Circle(2.0)), "circle:2.0")
 assert_eq(describe(Shape.Rect(3, 4)), "rect:3x4")
 assert_eq(describe(Shape.Origin), "origin")
 
+// --- A trailing comma after a ctor pattern's last part, as in any list ---
+let sum_parts = fn (s) {
+  match s {
+    Rect(w, h,) => w + h,
+    Shape.Circle(rad,) => rad,
+    _ => 0,
+  }
+}
+assert_eq(sum_parts(Shape.Rect(3, 4)), 7)
+assert_eq(sum_parts(Shape.Circle(2)), 2)
+let [Rect(tw, th,)] = [Shape.Rect(5, 6)]
+assert_eq(tw + th, 11)
+
 // --- Type matching: variant name and enum parent name ---
 let kind = fn (v) {
   match v {

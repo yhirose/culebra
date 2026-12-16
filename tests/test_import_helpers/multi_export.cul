@@ -5,4 +5,8 @@ export {one}
 
 let two = 2
 let three = 3
-export {two, three}
+# A trailing comma closes the list, as in any other.
+export {
+  two,
+  three,
+}

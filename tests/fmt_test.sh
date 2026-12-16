@@ -1098,6 +1098,27 @@ if ! diff -u "$TMP/lamblk_want.cul" "$TMP/lamblk_got.cul" > "$TMP/lamblk_diff" 2
   fail=1
 fi
 
+# --- 1p1b. Golden fixture: a constructor pattern broken over lines ---------
+# An arm too long for its line breaks its pattern one part per line, with a
+# trailing comma after the last, as a Tuple's breaks. The grammar once refused
+# that comma in a constructor pattern alone, so the safety net refused the file.
+cat > "$TMP/ctor_in.cul" <<'EOF'
+fn f(e) {
+  match e {
+    Column(table, name) => look_up_the_column(in_the_table(table), with_the_name(name), or_fail),
+  }
+}
+EOF
+"$CULEBRA" fmt "$TMP/ctor_in.cul" > "$TMP/ctor_got.cul" 2>"$TMP/ctor_err"
+if [[ $? -ne 0 ]] || ! grep -q 'name,$' "$TMP/ctor_got.cul"; then
+  echo "FAIL golden (broken constructor pattern): not formatted"
+  cat "$TMP/ctor_got.cul" "$TMP/ctor_err"
+  fail=1
+elif ! "$CULEBRA" fmt --check "$TMP/ctor_got.cul" > /dev/null 2>&1; then
+  echo "FAIL golden (broken constructor pattern): output is not a fixed point"
+  fail=1
+fi
+
 # --- 1p2. Golden fixture: a brace literal that opens a statement -----------
 # A statement tries a bare block first, so `({}).keys()` reprinted as
 # `{}.keys()` is an empty block and a stray `.`. Only a literal that also reads
