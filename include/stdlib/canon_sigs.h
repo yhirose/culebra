@@ -112,6 +112,14 @@ inline CanonSigTable build(std::span<const CanonSig> sigs) {
   for (const auto& s : sigs) m.emplace(s.name, &s);
   return m;
 }
+
+// A Set's or a Tuple's table: its own rows, then every iterator method it has
+// no row of its own for — it is walked by them (docs/language.md §18.5).
+inline CanonSigTable build_walked(std::span<const CanonSig> own) {
+  CanonSigTable m = build(own);
+  for (const auto& s : kCanonIteratorSigs) m.emplace(s.name, &s);
+  return m;
+}
 }  // namespace _canon_detail
 
 // The one spelling of the (ns, sub, name) map key — every builder and every
@@ -145,11 +153,11 @@ inline const CanonSigTable& canon_string_sigs() {
   return t;
 }
 inline const CanonSigTable& canon_set_sigs() {
-  static const CanonSigTable t = _canon_detail::build(kCanonSetSigs);
+  static const CanonSigTable t = _canon_detail::build_walked(kCanonSetSigs);
   return t;
 }
 inline const CanonSigTable& canon_tuple_sigs() {
-  static const CanonSigTable t = _canon_detail::build(kCanonTupleSigs);
+  static const CanonSigTable t = _canon_detail::build_walked(kCanonTupleSigs);
   return t;
 }
 inline const CanonSigTable& canon_tensor_sigs() {

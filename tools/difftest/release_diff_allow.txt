@@ -398,3 +398,22 @@ bareread|*|code_point_indices
 # the built-in-method diagnostic where the baseline read nil.
 m|*|to_tuple|*
 bareread|*|to_tuple
+
+# A Range, a Set and a Tuple have every iterator method (docs/language.md
+# §18.5), each call walking them afresh; an Array and an iterator have
+# `collect()` and `to_array()` both, and an iterator `sorted` / `sorted_by`.
+# The baseline answered these as unknown members and a bare read of the name
+# as nil, and a same-named free function took the call by UFCS, which the
+# built-in method now answers, as a method always does. (The Set cases are
+# `*Set(*`'s above.)
+m|(1, 2, 3)|*
+m|[1, 2, 3]|collect|*
+m|[1, 2, 3]|to_array|*
+bareread|(1, 2)|*
+bareread|0..3|*
+bareread|*|collect
+bareread|*|to_array
+bareread|*|sorted
+bareread|*|sorted_by
+ufcsshadow*|map|*|(1, 2)
+ufcsshadow*|collect|*

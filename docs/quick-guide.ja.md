@@ -8,11 +8,6 @@ Culebraクイックガイド
 [`stdlib.ja.md`](stdlib.ja.md)) は合計15万トークン規模で、これは
 そのうちプロンプトに載る部分です。
 
-ここに載せていないもの (3D、2D、音声、ソケット、パーサ、全文検索、
-テンソルなど) は§4で名前だけを挙げ、その章をまるごと出すコマンドを
-添えてあります。署名の一覧だけでは動かし方が分からず、章を読めば
-分かるからです。
-
 以下の` ```culebra `ブロックはすべて`culebra test --doc docs`が
 実行するので、実装から乖離することはありません。行末の
 `# => <値>`は検証済みのstdout、`# !! <パターン>`は検証済みのthrow
@@ -299,8 +294,10 @@ inspect(sql.lines())  # => ['SELECT *', 'FROM t']
 
 ### 2.6 イテレータ
 
-`range`は遅延、`iota`は確保します。`.iter()`はArrayを遅延化し、
-チェーンは最初のconsumerで止まって中間Arrayを作りません。
+`range`は遅延、`iota`は確保します。eagerなのはArrayの`map` / `filter`
+だけで、Range、Set、Tuple、イテレータではIteratorを返します。どれも
+`collect()`（または`to_array()`）でArrayになります。`.iter()`はArrayを
+遅延化し、チェーンは最初のconsumerで止まって中間Arrayを作りません。
 
 ```culebra
 inspect(iota(3))  # => [0, 1, 2]
@@ -704,15 +701,11 @@ inspect(show('hi'))  # => 'hi'
 | `async` / `await` | 設計上存在しない — I/Oはblocking。`Isolate` / `Parallel`を使う |
 | パッケージマネージャ | 標準ライブラリは全部`import`なしでスコープにある |
 
-エラーにならず値が返るぶん見落としやすいものが3つ:
+エラーにならず値が返るぶん見落としやすいものが2つ:
 
 ```culebra
 # split が返す StringView は is にも String 引数にも String だが type_of は異なる
 inspect(type_of('a,b'.split(',')[0]))  # => 'StringView'
-
-# 存在しないプロパティは黙って nil
-inspect([1, 2].length)  # => nil
-inspect([1, 2].size())  # => 2
 
 # どの arm にも当たらない match はエラーではなく nil。lint が指摘するのは
 # 対象が enum のときだけなので、それ以外の match には `_` の arm を置く
@@ -766,9 +759,8 @@ inspect(match 9 {
 `cond { a > 1 => …, b < 2 => …, _ => … }`になります。完走したかどうかを
 知りたいループは、フラグでなく`nobreak`ブロックを使います。
 
-載せているコンストラクタすべてに当てはまります。`Scene.Image(4, 4)`は
-`Scene.Image.new(4, 4)`と、`Channel()`は`Channel.new()`と同じ呼び出しに
-なります。§4の索引はそれぞれを`.new(...)`と表記しています。
+載せているコンストラクタすべてに当てはまります。`Channel()`は
+`Channel.new()`で、§4の索引はこちらの表記です。
 
 ## 4. シグネチャ索引
 
@@ -791,13 +783,13 @@ inspect(match 9 {
 
 **文字列メソッド** — s.size() -> Long; s.empty() -> Bool; s.presence() -> String | StringView | Nil; s.upper() -> String; s.lower() -> String; s.capitalize() -> String; s.title() -> String; s.normalize(form: StringLike = "NFC") -> String; s.eq_ignore_case(other: StringLike) -> Bool; s.reverse() -> String; s.repeat(n: Long) -> String; s.truncate(max: Long, ellipsis: StringLike = "...") -> String; s.trim() -> String; s.trim_start(chars: StringLike = "") -> String; s.trim_end(chars: StringLike = "") -> String; s.tr(from: StringLike, to: StringLike) -> String; s.split(sep: StringLike, limit: Long = 0) -> Array<StringView>; s.rsplit(sep: StringLike, limit: Long = 0) -> Array<StringView>; s.split_whitespace() -> Array<StringView>; s.split_once(sep: StringLike) -> Tuple | Nil; s.rsplit_once(sep: StringLike) -> Tuple | Nil; s.split_iter(sep: StringLike) -> Iterator<StringView>; s.lines() -> Array<StringView>; s.replace(pat: String | Regex, repl: String | Function) -> String; s.contains(sub: StringLike) -> Bool; s.count(sub: StringLike) -> Long; s.starts_with(prefix: StringLike) -> Bool; s.ends_with(suffix: StringLike) -> Bool; s.index_of(sub: StringLike, start: Long = 0) -> Long; s.last_index_of(sub: StringLike) -> Long; s.strip_prefix(prefix: StringLike) -> String; s.strip_suffix(suffix: StringLike) -> String; s.replace_first(pat: String | Regex, repl: String | Function) -> String; s.is_digit() -> Bool; s.is_alpha() -> Bool; s.is_alnum() -> Bool; s.is_space() -> Bool; s.is_ascii() -> Bool; s.slice(start: Long, end: Long) -> StringView; s.view() -> StringView; s.to_string() -> String; s.iter() -> Iterator<StringView>; s.code_points() -> Iterator<Long>; s.code_point_indices() -> Iterator<Tuple>; s.graphemes() -> Iterator<StringView>; s.words() -> Iterator<Tuple>; s.sentences() -> Iterator<StringView>; s.bytes() -> Iterator<Long>; s.byte_at(i: Long) -> Long; String.from_code_point(cp: Long) -> String; String.from_code_points(cps: Array) -> String; String.from_bytes(bytes: Array) -> String; String.pack(type: String | Class, values: Array, endian: String = "little") -> String; String.unpack(type: String | Class, data: StringLike, at: Long = 0, count: Long? = nil, into: Array? = nil, endian: String = "little") -> Array; String.pack_size(type: String | Class) -> Long
 
-**配列メソッド** — a.size() -> Long; a.empty() -> Bool; a.presence() -> Array | Nil; a.push(x: Any) -> Nil (破壊的); a.pop() -> Any (破壊的); a.extend(other: Array) -> Nil (破壊的); a.insert(i: Long, x: Any) -> Nil (破壊的); a.remove_at(i: Long) -> Any (破壊的); a.get(i: Long, fallback: Any) -> Any; a.slice(start: Long, end: Long) -> Array; a.join(sep: String) -> String; a.contains(v: Any) -> Bool; a.index_of(v: Any) -> Long; a.reverse() -> Nil (破壊的); a.map(f: Function) -> Array; a.filter(f: Function) -> Array; a.for_each(f: Function) -> Nil; a.reduce(init: Any, f: Function) -> Any; a.find(f: Function) -> Any; a.any(f: Function) -> Bool; a.all(f: Function) -> Bool; a.flat_map(f: Function) -> Array; a.sum() -> Long | Float; a.product() -> Long | Float; a.min() -> Any; a.max() -> Any; a.min_by(f: Function) -> Any; a.max_by(f: Function) -> Any; a.to_set() -> Set; a.to_tuple() -> Tuple; a.to_object() -> Object; a.group_by(f: Function) -> Object; a.partition(p: Function) -> Tuple; a.unzip() -> Tuple; a.sort(reverse: Bool = false) -> Nil (破壊的); a.sorted(reverse: Bool = false) -> Array; a.sort_by(key: Function, reverse: Bool = false) -> Nil (破壊的); a.sorted_by(key: Function, reverse: Bool = false) -> Array
+**配列メソッド** — a.size() -> Long; a.empty() -> Bool; a.presence() -> Array | Nil; a.push(x: Any) -> Nil (破壊的); a.pop() -> Any (破壊的); a.extend(other: Array) -> Nil (破壊的); a.insert(i: Long, x: Any) -> Nil (破壊的); a.remove_at(i: Long) -> Any (破壊的); a.get(i: Long, fallback: Any) -> Any; a.slice(start: Long, end: Long) -> Array; a.join(sep: String) -> String; a.contains(v: Any) -> Bool; a.index_of(v: Any) -> Long; a.reverse() -> Nil (破壊的); a.map(f: Function) -> Array; a.filter(f: Function) -> Array; a.for_each(f: Function) -> Nil; a.reduce(init: Any, f: Function) -> Any; a.find(f: Function) -> Any; a.any(f: Function) -> Bool; a.all(f: Function) -> Bool; a.flat_map(f: Function) -> Array; a.sum() -> Long | Float; a.product() -> Long | Float; a.min() -> Any; a.max() -> Any; a.min_by(f: Function) -> Any; a.max_by(f: Function) -> Any; a.collect() -> Array; a.to_array() -> Array; a.to_set() -> Set; a.to_tuple() -> Tuple; a.to_object() -> Object; a.group_by(f: Function) -> Object; a.partition(p: Function) -> Tuple; a.unzip() -> Tuple; a.sort(reverse: Bool = false) -> Nil (破壊的); a.sorted(reverse: Bool = false) -> Array; a.sort_by(key: Function, reverse: Bool = false) -> Nil (破壊的); a.sorted_by(key: Function, reverse: Bool = false) -> Array
 
 **オブジェクトメソッド** — o.size() -> Long; o.empty() -> Bool; o.presence() -> Object | Nil; o.keys() -> Array; o.values() -> Iterator; o.has(key: String) -> Bool; o.get(key, fallback) -> Any; o.get_or_put(key, init) -> Any (破壊的); o.remove(key: String) -> Nil (破壊的)
 
 **セットのメソッド** — size(); empty() -> Bool; presence(); contains(x) -> Bool; union(b); intersect(b); diff(b); sym_diff(b); subset(b) -> Bool; superset(b) -> Bool; to_array(); iter(); add(x); remove(x)
 
-**イテレータメソッド** — iter(); it.map(f); it.filter(p); it.take(n); it.skip(n); it.take_while(p); it.skip_while(p); it.step_by(n); it.distinct(); it.tap(f); it.scan(init, f); it.flatten(); it.chunk_by(f); it.chunks(n); it.windows(n); it.flat_map(f); it.chain(other); it.zip(other); it.enumerate(); it.collect(); it.join(sep); it.for_each(f); it.reduce(init, f); it.find(p); it.any(p); it.all(p); it.count(); it.first(); it.last(); it.nth(n); it.position(p); it.contains(v); it.sum(); it.product(); it.min(); it.max(); it.min_by(f); it.max_by(f); it.to_set(); it.to_object(); it.group_by(f); it.partition(p); it.unzip()
+**イテレータメソッド** — iter(); it.map(f); it.filter(p); it.take(n); it.skip(n); it.take_while(p); it.skip_while(p); it.step_by(n); it.distinct(); it.tap(f); it.scan(init, f); it.flatten(); it.chunk_by(f); it.chunks(n); it.windows(n); it.flat_map(f); it.chain(other); it.zip(other); it.enumerate(); it.collect(); it.to_array(); it.sorted(reverse: false); it.sorted_by(f, reverse: false); it.join(sep); it.for_each(f); it.reduce(init, f); it.find(p); it.any(p); it.all(p); it.count(); it.first(); it.last(); it.nth(n); it.position(p); it.contains(v); it.sum(); it.product(); it.min(); it.max(); it.min_by(f); it.max_by(f); it.to_set(); it.to_object(); it.group_by(f); it.partition(p); it.unzip()
 
 **コア組み込み関数** — to_long(v: Any, *, base: Long = 10) -> Long; to_float(v: Any) -> Float; to_string(v: Any) -> String; class_of(v: Any) -> Object?; same(a: Any, b: Any) -> Bool; type_of(v: Any) -> String; range(n: Long, *, step: Long = 1) -> Iterator; range(start: Long, end: Long, *, step: Long = 1) -> Iterator; iota(n: Long) -> Array; iota(start: Long, end: Long) -> Array; repeat(n: Long, value: Any) -> Array; grid(x_range: Range, y_range: Range) -> Iterator
 

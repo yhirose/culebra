@@ -546,7 +546,9 @@ ctest.entries 48
 # 1292 since `same(a, b)` (language §19, en and ja), a block that runs.
 # 1294 since Sys.set_recursion_limit (stdlib §7, en and ja), a block that
 # runs.
-docs.blocks 1294
+# 1296 since the iterator methods on a Range, Set and Tuple (language §18.5
+# "Eager vs lazy", en and ja), a block that runs.
+docs.blocks 1296
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

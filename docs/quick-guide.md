@@ -8,11 +8,6 @@ it condenses ([`handbook.md`](handbook.md),
 [`language.md`](language.md), [`stdlib.md`](stdlib.md)) is around 150k
 tokens; this is the part that fits in a prompt.
 
-The subsystems and less common namespaces it leaves out (3D, 2D, audio,
-sockets, parsers, full-text search, tensors) are named in section 4 with
-the one command that prints each whole: a signature list is not enough
-to drive them, and the chapter is.
-
 Every ` ```culebra ` block below is executed by `culebra test --doc
 docs`, so it cannot drift from the implementation. A line ending in
 `# => <value>` is verified stdout; `# !! <pattern>` is a verified
@@ -305,8 +300,11 @@ inspect(sql.lines())  # => ['SELECT *', 'FROM t']
 
 ### 2.6 Iterators
 
-`range` is lazy, `iota` allocates. `.iter()` makes an Array lazy;
-chains stop at the first consumer and build no intermediates.
+`range` is lazy, `iota` allocates. Only an Array's `map` / `filter`
+are eager: on a Range, Set, Tuple or iterator they give an Iterator,
+and `collect()` (or `to_array()`) makes an Array of any of these.
+`.iter()` makes an Array lazy; chains stop at the first consumer and
+build no intermediates.
 
 ```culebra
 inspect(iota(3))  # => [0, 1, 2]
@@ -715,16 +713,12 @@ produces something else, in Culebra.
 | `async` / `await` | absent by design — I/O blocks; use `Isolate` / `Parallel` |
 | a package manager | the whole standard library is in scope with no `import` |
 
-Three that yield a value rather than an error, and so are easy to miss:
+Two that yield a value rather than an error, and so are easy to miss:
 
 ```culebra
 # split returns a StringView: a String to `is` and to String parameters,
 # but type_of differs
 inspect(type_of('a,b'.split(',')[0]))  # => 'StringView'
-
-# a missing property is nil, silently
-inspect([1, 2].length)  # => nil
-inspect([1, 2].size())  # => 2
 
 # a match no arm covers is nil, not an error — and `lint` only says so
 # when the subject is an enum, so give every other match a `_` arm
@@ -780,9 +774,8 @@ single most common transfer mistake.
 `cond { a > 1 => …, b < 2 => …, _ => … }`. A loop that must report
 whether it finished takes a `nobreak` block instead of a flag.
 
-This holds for every documented constructor: `Scene.Image(4, 4)` and
-`Channel()` are the same calls as `Scene.Image.new(4, 4)` and
-`Channel.new()`. The index in section 4 spells each one `.new(...)`.
+This holds for every documented constructor: `Channel()` is
+`Channel.new()`, which is how the index in section 4 spells it.
 
 ## 4. Signature index
 
@@ -805,13 +798,13 @@ from a signature produces code that lints and does not run.
 
 **String methods** — s.size() -> Long; s.empty() -> Bool; s.presence() -> String | StringView | Nil; s.upper() -> String; s.lower() -> String; s.capitalize() -> String; s.title() -> String; s.normalize(form: StringLike = "NFC") -> String; s.eq_ignore_case(other: StringLike) -> Bool; s.reverse() -> String; s.repeat(n: Long) -> String; s.truncate(max: Long, ellipsis: StringLike = "...") -> String; s.trim() -> String; s.trim_start(chars: StringLike = "") -> String; s.trim_end(chars: StringLike = "") -> String; s.tr(from: StringLike, to: StringLike) -> String; s.split(sep: StringLike, limit: Long = 0) -> Array<StringView>; s.rsplit(sep: StringLike, limit: Long = 0) -> Array<StringView>; s.split_whitespace() -> Array<StringView>; s.split_once(sep: StringLike) -> Tuple | Nil; s.rsplit_once(sep: StringLike) -> Tuple | Nil; s.split_iter(sep: StringLike) -> Iterator<StringView>; s.lines() -> Array<StringView>; s.replace(pat: String | Regex, repl: String | Function) -> String; s.contains(sub: StringLike) -> Bool; s.count(sub: StringLike) -> Long; s.starts_with(prefix: StringLike) -> Bool; s.ends_with(suffix: StringLike) -> Bool; s.index_of(sub: StringLike, start: Long = 0) -> Long; s.last_index_of(sub: StringLike) -> Long; s.strip_prefix(prefix: StringLike) -> String; s.strip_suffix(suffix: StringLike) -> String; s.replace_first(pat: String | Regex, repl: String | Function) -> String; s.is_digit() -> Bool; s.is_alpha() -> Bool; s.is_alnum() -> Bool; s.is_space() -> Bool; s.is_ascii() -> Bool; s.slice(start: Long, end: Long) -> StringView; s.view() -> StringView; s.to_string() -> String; s.iter() -> Iterator<StringView>; s.code_points() -> Iterator<Long>; s.code_point_indices() -> Iterator<Tuple>; s.graphemes() -> Iterator<StringView>; s.words() -> Iterator<Tuple>; s.sentences() -> Iterator<StringView>; s.bytes() -> Iterator<Long>; s.byte_at(i: Long) -> Long; String.from_code_point(cp: Long) -> String; String.from_code_points(cps: Array) -> String; String.from_bytes(bytes: Array) -> String; String.pack(type: String | Class, values: Array, endian: String = "little") -> String; String.unpack(type: String | Class, data: StringLike, at: Long = 0, count: Long? = nil, into: Array? = nil, endian: String = "little") -> Array; String.pack_size(type: String | Class) -> Long
 
-**Array methods** — a.size() -> Long; a.empty() -> Bool; a.presence() -> Array | Nil; a.push(x: Any) -> Nil (mutating); a.pop() -> Any (mutating); a.extend(other: Array) -> Nil (mutating); a.insert(i: Long, x: Any) -> Nil (mutating); a.remove_at(i: Long) -> Any (mutating); a.get(i: Long, fallback: Any) -> Any; a.slice(start: Long, end: Long) -> Array; a.join(sep: String) -> String; a.contains(v: Any) -> Bool; a.index_of(v: Any) -> Long; a.reverse() -> Nil (mutating); a.map(f: Function) -> Array; a.filter(f: Function) -> Array; a.for_each(f: Function) -> Nil; a.reduce(init: Any, f: Function) -> Any; a.find(f: Function) -> Any; a.any(f: Function) -> Bool; a.all(f: Function) -> Bool; a.flat_map(f: Function) -> Array; a.sum() -> Long | Float; a.product() -> Long | Float; a.min() -> Any; a.max() -> Any; a.min_by(f: Function) -> Any; a.max_by(f: Function) -> Any; a.to_set() -> Set; a.to_tuple() -> Tuple; a.to_object() -> Object; a.group_by(f: Function) -> Object; a.partition(p: Function) -> Tuple; a.unzip() -> Tuple; a.sort(reverse: Bool = false) -> Nil (mutating); a.sorted(reverse: Bool = false) -> Array; a.sort_by(key: Function, reverse: Bool = false) -> Nil (mutating); a.sorted_by(key: Function, reverse: Bool = false) -> Array
+**Array methods** — a.size() -> Long; a.empty() -> Bool; a.presence() -> Array | Nil; a.push(x: Any) -> Nil (mutating); a.pop() -> Any (mutating); a.extend(other: Array) -> Nil (mutating); a.insert(i: Long, x: Any) -> Nil (mutating); a.remove_at(i: Long) -> Any (mutating); a.get(i: Long, fallback: Any) -> Any; a.slice(start: Long, end: Long) -> Array; a.join(sep: String) -> String; a.contains(v: Any) -> Bool; a.index_of(v: Any) -> Long; a.reverse() -> Nil (mutating); a.map(f: Function) -> Array; a.filter(f: Function) -> Array; a.for_each(f: Function) -> Nil; a.reduce(init: Any, f: Function) -> Any; a.find(f: Function) -> Any; a.any(f: Function) -> Bool; a.all(f: Function) -> Bool; a.flat_map(f: Function) -> Array; a.sum() -> Long | Float; a.product() -> Long | Float; a.min() -> Any; a.max() -> Any; a.min_by(f: Function) -> Any; a.max_by(f: Function) -> Any; a.collect() -> Array; a.to_array() -> Array; a.to_set() -> Set; a.to_tuple() -> Tuple; a.to_object() -> Object; a.group_by(f: Function) -> Object; a.partition(p: Function) -> Tuple; a.unzip() -> Tuple; a.sort(reverse: Bool = false) -> Nil (mutating); a.sorted(reverse: Bool = false) -> Array; a.sort_by(key: Function, reverse: Bool = false) -> Nil (mutating); a.sorted_by(key: Function, reverse: Bool = false) -> Array
 
 **Object methods** — o.size() -> Long; o.empty() -> Bool; o.presence() -> Object | Nil; o.keys() -> Array; o.values() -> Iterator; o.has(key: String) -> Bool; o.get(key, fallback) -> Any; o.get_or_put(key, init) -> Any (mutating); o.remove(key: String) -> Nil (mutating)
 
 **Set methods** — size(); empty() -> Bool; presence(); contains(x) -> Bool; union(b); intersect(b); diff(b); sym_diff(b); subset(b) -> Bool; superset(b) -> Bool; to_array(); iter(); add(x); remove(x)
 
-**Iterator methods** — iter(); it.map(f); it.filter(p); it.take(n); it.skip(n); it.take_while(p); it.skip_while(p); it.step_by(n); it.distinct(); it.tap(f); it.scan(init, f); it.flatten(); it.chunk_by(f); it.chunks(n); it.windows(n); it.flat_map(f); it.chain(other); it.zip(other); it.enumerate(); it.collect(); it.join(sep); it.for_each(f); it.reduce(init, f); it.find(p); it.any(p); it.all(p); it.count(); it.first(); it.last(); it.nth(n); it.position(p); it.contains(v); it.sum(); it.product(); it.min(); it.max(); it.min_by(f); it.max_by(f); it.to_set(); it.to_object(); it.group_by(f); it.partition(p); it.unzip()
+**Iterator methods** — iter(); it.map(f); it.filter(p); it.take(n); it.skip(n); it.take_while(p); it.skip_while(p); it.step_by(n); it.distinct(); it.tap(f); it.scan(init, f); it.flatten(); it.chunk_by(f); it.chunks(n); it.windows(n); it.flat_map(f); it.chain(other); it.zip(other); it.enumerate(); it.collect(); it.to_array(); it.sorted(reverse: false); it.sorted_by(f, reverse: false); it.join(sep); it.for_each(f); it.reduce(init, f); it.find(p); it.any(p); it.all(p); it.count(); it.first(); it.last(); it.nth(n); it.position(p); it.contains(v); it.sum(); it.product(); it.min(); it.max(); it.min_by(f); it.max_by(f); it.to_set(); it.to_object(); it.group_by(f); it.partition(p); it.unzip()
 
 **Core built-ins** — to_long(v: Any, *, base: Long = 10) -> Long; to_float(v: Any) -> Float; to_string(v: Any) -> String; class_of(v: Any) -> Object?; same(a: Any, b: Any) -> Bool; type_of(v: Any) -> String; range(n: Long, *, step: Long = 1) -> Iterator; range(start: Long, end: Long, *, step: Long = 1) -> Iterator; iota(n: Long) -> Array; iota(start: Long, end: Long) -> Array; repeat(n: Long, value: Any) -> Array; grid(x_range: Range, y_range: Range) -> Iterator
 

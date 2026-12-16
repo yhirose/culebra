@@ -337,8 +337,12 @@ inline const std::vector<Member>& value_members(Kind k) {
     fill(Kind::String, kCanonStringSigs);
     fill(Kind::Array, kCanonArraySigs);
     fill(Kind::Object, kCanonObjectSigs);
+    // A Set and a Tuple are walked by every iterator method they lack
+    // (canon_set_sigs / canon_tuple_sigs); fill skips the names they own.
     fill(Kind::Set, kCanonSetSigs);
+    fill(Kind::Set, kCanonIteratorSigs);
     fill(Kind::Tuple, kCanonTupleSigs);
+    fill(Kind::Tuple, kCanonIteratorSigs);
     fill(Kind::Tensor, kCanonTensorSigs);
     fill(Kind::Iterator, kCanonIteratorSigs);
     return m;
@@ -357,7 +361,8 @@ inline const std::vector<Member>& value_members(Kind k) {
 // inference only.
 
 enum class CallbackResult : uint8_t {
-  Same,        // the receiver: filter, sorted_by, take_while, tap
+  Same,        // the receiver's elements, lazily off an Array: filter, take_while, tap
+  Sorted,      // an Array of the receiver's elements: sorted_by
   Map,         // the receiver's kind, of what the function returns
   FlatMap,     // the receiver's kind, of the elements of what it returns
   Element,     // one element or nil: find, min_by, max_by
@@ -396,7 +401,7 @@ inline const CallbackRule* callback_rule(std::string_view method) {
       {"scan", 1, 1, CallbackResult::Iterator},
       {"skip_while", 0, 0, CallbackResult::Same},
       {"sort_by", 0, 0, CallbackResult::Nil},
-      {"sorted_by", 0, 0, CallbackResult::Same},
+      {"sorted_by", 0, 0, CallbackResult::Sorted},
       {"take_while", 0, 0, CallbackResult::Same},
       {"tap", 0, 0, CallbackResult::Same},
   };
@@ -1301,14 +1306,20 @@ class Inference {
     };
     Type out;
     for (const auto& a : receiver.alts) {
-      bool container =
-          a.kind == Kind::Array || a.kind == Kind::Iterator || a.kind == Kind::Set;
+      bool container = a.kind == Kind::Array || a.kind == Kind::Iterator ||
+                       a.kind == Kind::Set || a.kind == Kind::Tuple;
       if (!container) continue;
-      Kind kind = a.kind == Kind::Set ? Kind::Array : a.kind;
+      // An Array's adapters are eager; everything else is walked, lazily
+      // (docs/language.md §18.5).
+      Kind kind = a.kind == Kind::Array ? Kind::Array : Kind::Iterator;
       switch (rule.result) {
         case CallbackResult::Same:
-          add_alt(out, a);
+        case CallbackResult::Sorted: {  // the elements, kept: an Array if sorted
+          Alt m{rule.result == CallbackResult::Sorted ? Kind::Array : kind};
+          m.element = a.element;
+          add_alt(out, std::move(m));
           break;
+        }
         case CallbackResult::Map: {
           Alt m{kind};
           m.element = ref(fn_result());

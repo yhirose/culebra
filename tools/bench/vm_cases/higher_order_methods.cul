@@ -106,7 +106,7 @@ try {
     println("{err.kind}: {err.message}")
 }
 try {
-    (1, 2).reduce(seen_arg(3), seen_arg(4))
+    {a: 1}.reduce(seen_arg(3), seen_arg(4))
 } catch err {
     println("{err.kind}: {err.message}")
 }

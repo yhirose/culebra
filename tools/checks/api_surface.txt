@@ -82,6 +82,8 @@ a.min() -> Any
 a.max() -> Any
 a.min_by(f: Function) -> Any
 a.max_by(f: Function) -> Any
+a.collect() -> Array
+a.to_array() -> Array
 a.to_set() -> Set
 a.to_tuple() -> Tuple
 a.to_object() -> Object
@@ -135,6 +137,9 @@ it.chain(other)
 it.zip(other)
 it.enumerate()
 it.collect()
+it.to_array()
+it.sorted(reverse: false)
+it.sorted_by(f, reverse: false)
 it.join(sep)
 it.for_each(f)
 it.reduce(init, f)

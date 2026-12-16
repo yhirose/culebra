@@ -51,12 +51,18 @@ population = [
     ('_protocol_member defined once',
      sum(t.count('inline JitHeldMethod _protocol_member(')
          for t in text.values()) == 1),
-    ('the executor asks is_iterator_shaped',
-     use('include/vm/vm.h', 'culebra_runtime_is_iterator_shaped(') >= 1),
+    # A method gate asks "is this a sequence" (an iterator or a Range), the
+    # named question built on is_iterator_shaped.
+    ('is_sequence_object asks is_iterator_shaped',
+     re.search(r'culebra_runtime_is_sequence_object\([^{]*\{\s*return '
+               r'culebra_runtime_is_iterator_shaped\(',
+               text['include/rt/fixed.inc.h']) is not None),
+    ('the executor asks is_sequence_object',
+     use('include/vm/vm.h', 'culebra_runtime_is_sequence_object(') >= 1),
     ('the executor asks has_iter_method',
      use('include/vm/vm.h', 'culebra_runtime_has_iter_method(') >= 1),
-    ('the lowering asks is_iterator_shaped',
-     use('include/jit/lowering.h', 'emit_is_iterator_shaped(') >= 1),
+    ('the lowering asks is_sequence_object',
+     use('include/jit/lowering.h', 'emit_is_sequence_object(') >= 1),
     ('the JIT for-in head asks has_iter_method',
      use('include/jit/jit.h', 'emit_has_iter_method(') >= 2),  # def + use
     ('the release hook is named once (kDropHook)',

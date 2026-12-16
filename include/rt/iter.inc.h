@@ -590,6 +590,38 @@ inline void _culebra_callback_type_precheck(int8_t fn_tag, int64_t fn_data,
       _jit_thread.callback_line, _jit_thread.callback_col);
 }
 
+// Defined below, next to the coercions chain/zip/flat_map use.
+extern "C" inline JitValue _iter_coerce_iterable(int8_t t, int64_t d,
+                                                 int64_t line, int64_t col);
+
+// What an iterator method walks: the receiver itself when it is an iterator,
+// else a fresh walk of anything else it is handed (_iter_coerce_iterable),
+// which this owns for the length of the call: a Range, Set or Tuple, which
+// resolve the whole iterator method set too (docs/language.md §18.5), or an
+// Array, which `enumerate`, `distinct` and `flatten` walk. Each call walks
+// them from the start, as `x.iter().m()` would. A Range that has no sequence
+// to walk (a Float or an open end) raises here, at the call, as iterating it
+// does. `v` is borrowed, as the receiver is; a lazy adapter takes its own
+// reference. The one door every iterator method's receiver goes through, so
+// no method can take a Range for an iterator.
+//
+// `held` is a +1 the caller owns from entry (a callback the method goes on
+// to capture or check): released if the open raises, left to the caller
+// otherwise.
+struct JitIterWalk {
+  std::optional<JitOwnedVal> fresh;
+  JitValue v;
+  JitIterWalk(int8_t t, int64_t d, int64_t line, int64_t col,
+              JitValue held = JitValue{TAG_NIL, 0})
+      : v{t, d} {
+    if (t == TAG_OBJECT && !culebra_runtime_is_range(t, d)) return;
+    JitOwnedVal guard{held};
+    fresh.emplace(_iter_coerce_iterable(t, d, line, col));
+    v = fresh->borrow();
+    (void)guard.consume();
+  }
+};
+
 // Owns one terminal drain over an iterator (docs §18.5): resolves the
 // protocol closures once, pulls via `next()`, and guarantees the iterator's
 // dispose() runs exactly once on every exit — drain, early exit, or unwind.
@@ -608,11 +640,18 @@ inline void _culebra_callback_type_precheck(int8_t fn_tag, int64_t fn_data,
 // there so the in-flight error survives, the same line the for-in pads draw.
 class JitIterDrive {
  public:
-  JitIterDrive(int8_t it, int64_t id)
-      : iter_{it, id},
+  // `held`, as JitIterWalk's: a caller's +1 released if the open or the
+  // protocol lookups raise.
+  JitIterDrive(int8_t it, int64_t id, int64_t line, int64_t col,
+               JitValue held = JitValue{TAG_NIL, 0})
+      : held_(held),
+        walk_(it, id, line, col),
+        iter_(walk_.v),
         has_next_cls_(_iter_has_next_closure(iter_)),
         next_cls_(_iter_next_closure(iter_)),
-        uncaught_(std::uncaught_exceptions()) {}
+        uncaught_(std::uncaught_exceptions()) {
+    (void)held_.consume();
+  }
   JitIterDrive(const JitIterDrive&) = delete;
   JitIterDrive& operator=(const JitIterDrive&) = delete;
 
@@ -671,6 +710,8 @@ class JitIterDrive {
     _culebra_value_release_impl(r.tag, r.data);
   }
 
+  JitOwnedVal held_;  // first: it covers everything the ctor opens
+  JitIterWalk walk_;  // it outlives the dispose the dtor runs
   JitValue iter_;
   JitHeldMethod has_next_cls_;
   JitHeldMethod next_cls_;
@@ -684,7 +725,7 @@ extern "C" {
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_iter_collect(
     int8_t it, int64_t id) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, 0, 0};
   auto* out = culebra_runtime_array_new();
   // Helper-owned accumulator: if a lazy map/filter callback in the chain throws
   // while pulling, this frees `out` (and the elements collected so far) on the
@@ -699,12 +740,30 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_iter_collect(
   return out;
 }
 
+// `x.to_array()` / `x.collect()`: the receiver's elements as a fresh Array,
+// on every receiver either name resolves on. An Array copies, a Set, Tuple
+// or Tensor converts directly, and an iterator or a Range is walked.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_seq_to_array(
+    int8_t t, int64_t d) {
+  switch (t) {
+    case TAG_ARRAY:  // a Tuple is an Array's storage: the same copy
+    case TAG_TUPLE:
+      return culebra_runtime_tuple_to_array(reinterpret_cast<JitArray*>(d));
+    case TAG_SET:
+      return culebra_runtime_set_to_array(reinterpret_cast<JitSet*>(d));
+    case TAG_TENSOR:  // above rank 2 it raises positionless
+      return culebra_runtime_tensor_to_array(reinterpret_cast<JitTensor*>(d));
+    default:
+      return culebra_runtime_iter_collect(t, d);
+  }
+}
+
 // Terminal join: drain the iterator, concatenating elements with `sep`,
 // mirroring culebra_runtime_array_join so an iterator `.join(sep)` needs no
 // intermediate `.collect()`.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE const char* culebra_runtime_iter_join(
     int8_t it, int64_t id, const char* sep) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, 0, 0};
   std::string out;
   bool first = true;
   while (auto v = drive.next()) {
@@ -723,7 +782,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE const char* culebra_runtime_iter_join(
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_iter_count(
     int8_t it, int64_t id) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, 0, 0};
   int64_t n = 0;
   while (drive.next()) n++;
   drive.finish();
@@ -737,7 +796,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_for_each(
   // dispose), while JitHofCallback's ARITY check mirrors the in-body
   // callback arity check (dispose runs, via the drive's dtor).
   _culebra_callback_type_precheck(ft, fd, "f");
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col, /*held=*/{ft, fd}};
   JitHofCallback fn(ft, fd, 1, "for_each", "f", line, col);
   while (auto v = drive.next()) {
     auto r = _culebra_invoke1_at(fn, v->consume(), line, col);
@@ -756,7 +815,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_reduce(
   // leaked the accumulator when the producer threw between callback calls).
   JitOwnedVal acc{init_tag, init_data};
   _culebra_callback_type_precheck(ft, fd, "f");
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col, /*held=*/{ft, fd}};
   JitHofCallback fn(ft, fd, 2, "reduce", "f", line, col);
   while (auto v = drive.next()) {
     acc = JitOwnedVal(
@@ -772,7 +831,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_find(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col,
     int8_t* out_tag, int64_t* out_data) {
   _culebra_callback_type_precheck(ft, fd, "p");
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col, /*held=*/{ft, fd}};
   JitHofCallback fn(ft, fd, 1, "find", "p", line, col);
   // Holds the match across finish(): the dispose runs before the +1 handoff
   // to the out-params, and a throwing dispose releases the match via this
@@ -800,7 +859,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_position(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col,
     int8_t* out_tag, int64_t* out_data) {
   _culebra_callback_type_precheck(ft, fd, "p");
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col, /*held=*/{ft, fd}};
   JitHofCallback fn(ft, fd, 1, "position", "p", line, col);
   int64_t i = 0;
   bool hit = false;
@@ -820,7 +879,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_position(
 // culebra_runtime_array_contains. The needle is borrowed (never stored).
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_iter_contains(
     int8_t it, int64_t id, int8_t nt, int64_t nd) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, 0, 0};
   bool hit = false;
   while (auto v = drive.next()) {
     JitValue e = v->borrow();
@@ -835,7 +894,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_iter_contains(
 // exhausted iterator answers nil (out_tag 0), matching `find`.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_first(
     int8_t it, int64_t id, int8_t* out_tag, int64_t* out_data) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, 0, 0};
   // Guard the result across finish() — dispose runs before the +1 handoff.
   JitOwnedVal found(TAG_NIL, 0);
   if (auto v = drive.next()) found = std::move(*v);
@@ -847,7 +906,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_first(
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_last(
     int8_t it, int64_t id, int8_t* out_tag, int64_t* out_data) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, 0, 0};
   // Holds the newest pulled value; each replacement releases the previous one,
   // and an unwind out of the pull frees whatever is held.
   JitOwnedVal best(TAG_NIL, 0);
@@ -861,7 +920,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_last(
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_nth(
     int8_t it, int64_t id, int64_t n, int64_t line, int64_t col,
     int8_t* out_tag, int64_t* out_data) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col};
   if (n < 0) {
     // The dtor disposes on this unwind too — the interp wrapper does the
     // same (the ValueError is raised inside the wrapped terminal body).
@@ -884,7 +943,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_nth(
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_iter_any(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
   _culebra_callback_type_precheck(ft, fd, "p");
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col, /*held=*/{ft, fd}};
   JitHofCallback fn(ft, fd, 1, "any", "p", line, col);
   bool hit = false;
   while (auto v = drive.next()) {
@@ -900,7 +959,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_iter_any(
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_iter_all(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
   _culebra_callback_type_precheck(ft, fd, "p");
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col, /*held=*/{ft, fd}};
   JitHofCallback fn(ft, fd, 1, "all", "p", line, col);
   bool miss = false;
   while (auto v = drive.next()) {
@@ -973,7 +1032,7 @@ inline void _agg_step(_JitNumAcc& acc, JitValue v, bool mul, int64_t line,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_iter_sum(
     int8_t it, int64_t id, int64_t line, int64_t col) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col};
   _JitNumAcc acc(0);
   while (auto v = drive.next()) _agg_step(acc, v->borrow(), false, line, col);
   drive.finish();
@@ -982,7 +1041,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_iter_sum(
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_iter_product(
     int8_t it, int64_t id, int64_t line, int64_t col) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col};
   _JitNumAcc acc(1);
   while (auto v = drive.next()) _agg_step(acc, v->borrow(), true, line, col);
   drive.finish();
@@ -995,7 +1054,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_iter_product(
 // is released.
 inline JitValue _iter_minmax(int8_t it, int64_t id, bool want_max,
                              const char* what, int64_t line, int64_t col) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col};
   auto first = drive.next();
   if (!first) {
     // The dtor disposes on this unwind (interp raises inside the wrapper).
@@ -1037,7 +1096,7 @@ inline JitValue _iter_minmax_by(int8_t it, int64_t id, int8_t ft, int64_t fd,
                                 bool want_max, const char* what,
                                 int64_t line, int64_t col) {
   _culebra_callback_type_precheck(ft, fd, "f");
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col, /*held=*/{ft, fd}};
   JitHofCallback fn(ft, fd, 1, what, "f", line, col);
   auto first = drive.next();
   if (!first) {
@@ -1120,11 +1179,12 @@ inline void _iter_map_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_map(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
+  JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto* fn = _culebra_capture_callback(ft, fd, 1, "map", "f", line, col);
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* f = culebra_runtime_cell_new(TAG_FUNC, reinterpret_cast<int64_t>(fn));
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* up_has_next_cell = up_cells.has_next;
   auto* up_next_cell = up_cells.next;
   return _iter_wrap_fast<&_iter_map_fast_fn>(
@@ -1166,11 +1226,12 @@ inline void _iter_filter_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_filter(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
+  JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto* fn = _culebra_capture_callback(ft, fd, 1, "filter", "p", line, col);
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* f = culebra_runtime_cell_new(TAG_FUNC, reinterpret_cast<int64_t>(fn));
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* up_has_next_cell = up_cells.has_next;
   auto* up_next_cell = up_cells.next;
   return _iter_wrap_fast<&_iter_filter_fast_fn>(
@@ -1203,10 +1264,11 @@ inline void _iter_take_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_take(
     int8_t it, int64_t id, int64_t n) {
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  JitIterWalk walk(it, id, 0, 0);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* rem = culebra_runtime_cell_new(TAG_LONG, n);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* up_has_next_cell = up_cells.has_next;
   auto* up_next_cell = up_cells.next;
   return _iter_wrap_fast<&_iter_take_fast_fn>(
@@ -1239,10 +1301,11 @@ inline void _iter_skip_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_skip(
     int8_t it, int64_t id, int64_t n) {
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  JitIterWalk walk(it, id, 0, 0);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* rem = culebra_runtime_cell_new(TAG_LONG, n);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* up_has_next_cell = up_cells.has_next;
   auto* up_next_cell = up_cells.next;
   return _iter_wrap_fast<&_iter_skip_fast_fn>(
@@ -1289,12 +1352,13 @@ inline void _iter_take_while_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_take_while(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
+  JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto* fn = _culebra_capture_callback(ft, fd, 1, "take_while", "p", line, col);
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* p = culebra_runtime_cell_new(TAG_FUNC, reinterpret_cast<int64_t>(fn));
   auto* stopped = culebra_runtime_cell_new(TAG_BOOL, 0);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* up_has_next_cell = up_cells.has_next;
   auto* up_next_cell = up_cells.next;
   return _iter_wrap_fast<&_iter_take_while_fast_fn>(
@@ -1347,12 +1411,13 @@ inline void _iter_skip_while_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_skip_while(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
+  JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto* fn = _culebra_capture_callback(ft, fd, 1, "skip_while", "p", line, col);
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* p = culebra_runtime_cell_new(TAG_FUNC, reinterpret_cast<int64_t>(fn));
   auto* skipping = culebra_runtime_cell_new(TAG_BOOL, 1);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* up_has_next_cell = up_cells.has_next;
   auto* up_next_cell = up_cells.next;
   return _iter_wrap_fast<&_iter_skip_while_fast_fn>(
@@ -1392,10 +1457,11 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_chunks(
     throw culebra::CulebraError("ValueError",
                                 "chunks() n must be at least 1", line, col);
   }
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  JitIterWalk walk(it, id, line, col);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* size = culebra_runtime_cell_new(TAG_LONG, n);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* up_has_next_cell = up_cells.has_next;
   auto* up_next_cell = up_cells.next;
   return _iter_wrap_fast<&_iter_chunks_fast_fn>(
@@ -1442,12 +1508,13 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_windows(
     throw culebra::CulebraError("ValueError",
                                 "windows() n must be at least 1", line, col);
   }
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  JitIterWalk walk(it, id, line, col);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* size = culebra_runtime_cell_new(TAG_LONG, n);
   auto* buf_cell = culebra_runtime_cell_new(
       TAG_ARRAY, reinterpret_cast<int64_t>(culebra_runtime_array_new()));
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* up_has_next_cell = up_cells.has_next;
   auto* up_next_cell = up_cells.next;
   return _iter_wrap_fast<&_iter_windows_fast_fn>(
@@ -1478,12 +1545,16 @@ inline void _iter_enumerate_fast_fn(JitClosure* cls, bool* done,
   *out_data = reinterpret_cast<int64_t>(pair);
 }
 
+// `recv.enumerate()`: lazy `(index, value)` iterator over any iterable. An
+// Array is walked too (`arr.enumerate()` streams; it has no eager arm), through
+// the receiver door every iterator method shares (JitIterWalk).
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_enumerate(
     int8_t it, int64_t id) {
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  JitIterWalk walk(it, id, 0, 0);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* idx = culebra_runtime_cell_new(TAG_LONG, 0);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* up_has_next_cell = up_cells.has_next;
   auto* up_next_cell = up_cells.next;
   return _iter_wrap_fast<&_iter_enumerate_fast_fn>(
@@ -1678,23 +1749,22 @@ inline JitValue _iter_coerce_iterable(int8_t t, int64_t d, int64_t line,
                                _culebra_tag_name(t), line, col);
 }
 
-// A chain/zip receiver, at `+1` for the capture cell: the iterator itself.
-// Its shape was proved by the method's receiver gate, so there is nothing to
-// coerce — see the call site for why re-resolving `iter` would be wrong.
-inline JitValue _iter_receiver_iterator(int8_t t, int64_t d) {
-  culebra_runtime_value_retain(t, d);
-  return {t, d};
+// A chain/zip receiver's walk, at `+1` for the capture cell.
+inline JitValue _iter_receiver_iterator(JitValue walk) {
+  culebra_runtime_value_retain(walk.tag, walk.data);
+  return walk;
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_chain(
     int8_t it1, int64_t id1, int8_t it2, int64_t id2, int64_t line,
     int64_t col) {
   // The ARGUMENT is coerced, which is what lets `chain([1, 2])` take a raw
-  // Array. The RECEIVER is not: the name only resolves on an iterator-shaped
-  // Object, so it is driven through the protocol like take/map/collect drive
-  // theirs — asking it for an `iter()` instead would walk something else
-  // entirely when it defines both. Each upstream reaches the cell at +1.
-  auto iv1 = _iter_receiver_iterator(it1, id1);
+  // Array. The RECEIVER goes through JitIterWalk like every iterator
+  // method's: an iterator Object is driven through the protocol itself —
+  // asking it for an `iter()` instead would walk something else entirely when
+  // it defines both. Each upstream reaches the cell at +1.
+  JitIterWalk w1(it1, id1, line, col);
+  auto iv1 = _iter_receiver_iterator(w1.v);
   auto iv2 = _iter_coerce_iterable(it2, id2, line, col);
   auto* u1 = culebra_runtime_cell_new(iv1.tag, iv1.data);
   auto* u2 = culebra_runtime_cell_new(iv2.tag, iv2.data);
@@ -1736,7 +1806,8 @@ inline void _iter_zip_fast_fn(JitClosure* cls, bool* done,
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_zip(
     int8_t it1, int64_t id1, int8_t it2, int64_t id2, int64_t line,
     int64_t col) {
-  auto iv1 = _iter_receiver_iterator(it1, id1);  // see iter_chain
+  JitIterWalk w1(it1, id1, line, col);  // see iter_chain
+  auto iv1 = _iter_receiver_iterator(w1.v);
   auto iv2 = _iter_coerce_iterable(it2, id2, line, col);
   auto* u1 = culebra_runtime_cell_new(iv1.tag, iv1.data);
   auto* u2 = culebra_runtime_cell_new(iv2.tag, iv2.data);
@@ -2234,27 +2305,6 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_set_iter(
   return it;
 }
 
-// `recv.enumerate()`: lazy `(index, value)` iterator over any iterable.
-// An Array is turned into an iterator first (so `arr.enumerate()` streams
-// without the eager map/filter Array path); an existing iterator object is
-// enumerated as-is. Mirrors interp (Array method + iterator combinator).
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_enumerate_any(
-    int8_t tag, int64_t data) {
-  if (tag == TAG_ARRAY || tag == TAG_TUPLE) {
-    auto* it = culebra_runtime_array_iter(reinterpret_cast<JitArray*>(data));
-    auto* r = culebra_runtime_iter_enumerate(
-        TAG_OBJECT, reinterpret_cast<int64_t>(it));
-    // iter_enumerate took its own +1; drop the temporary iterator's.
-    culebra_runtime_value_release(TAG_OBJECT, reinterpret_cast<int64_t>(it));
-    return r;
-  }
-  if (tag != TAG_OBJECT) {
-    culebra_runtime_throw_error(
-        "TypeError", "type error: expected Object", 0, 0);
-    return nullptr;
-  }
-  return culebra_runtime_iter_enumerate(tag, data);
-}
 
 
 // `obj.iter()` dispatcher used by JIT — prefers a user-defined `iter`
@@ -2506,12 +2556,13 @@ inline void _iter_flat_map_fast_fn(JitClosure* cls, bool* done,
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_flat_map(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line,
     int64_t col) {
+  JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto* fn = _culebra_capture_callback(ft, fd, 1, "flat_map", "f", line, col);
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* f = culebra_runtime_cell_new(TAG_FUNC, reinterpret_cast<int64_t>(fn));
   auto* inner = culebra_runtime_cell_new(TAG_NIL, 0);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* inner_has_next = culebra_runtime_cell_new(TAG_NIL, 0);
   auto* inner_next = culebra_runtime_cell_new(TAG_NIL, 0);
   return _iter_wrap_fast<&_iter_flat_map_fast_fn>(
@@ -2534,10 +2585,11 @@ inline void _iter_flatten_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_flatten(
     int8_t it, int64_t id, int64_t line, int64_t col) {
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  JitIterWalk walk(it, id, line, col);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* inner = culebra_runtime_cell_new(TAG_NIL, 0);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   auto* inner_has_next = culebra_runtime_cell_new(TAG_NIL, 0);
   auto* inner_next = culebra_runtime_cell_new(TAG_NIL, 0);
   return _iter_wrap_fast<&_iter_flatten_fast_fn>(
@@ -2578,16 +2630,18 @@ inline void _iter_scan_fast_fn(JitClosure* cls, bool* done,
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_scan(
     int8_t it, int64_t id, int8_t init_tag, int64_t init_data, int8_t ft,
     int64_t fd, int64_t line, int64_t col) {
-  // Own the codegen-consumed seed across the callback validation so an
-  // invalid callback releases it instead of stranding (see iter_reduce).
+  // Own the codegen-consumed seed across the walk and the callback
+  // validation so either throw releases it instead of stranding (see
+  // iter_reduce).
   JitOwnedVal init_guard{init_tag, init_data};
+  JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto* fn = _culebra_capture_callback(ft, fd, 2, "scan", "f", line, col);
   init_guard.consume();
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* f = culebra_runtime_cell_new(TAG_FUNC, reinterpret_cast<int64_t>(fn));
   auto* acc = culebra_runtime_cell_new(init_tag, init_data);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   return _iter_wrap_fast<&_iter_scan_fast_fn>(
       {up, f, acc, up_cells.has_next, up_cells.next,
        _iter_pos_cell(line, col)}, /*n_upstreams=*/1);
@@ -2626,11 +2680,12 @@ inline void _iter_distinct_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_distinct(
     int8_t it, int64_t id, int64_t line, int64_t col) {
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  JitIterWalk walk(it, id, line, col);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* seen = culebra_runtime_cell_new(
       TAG_SET, reinterpret_cast<int64_t>(culebra_runtime_set_new()));
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   return _iter_wrap_fast<&_iter_distinct_fast_fn>(
       {up, seen, up_cells.has_next, up_cells.next, _iter_pos_cell(line, col)},
       /*n_upstreams=*/1);
@@ -2665,11 +2720,12 @@ inline void _iter_tap_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_tap(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
+  JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto* fn = _culebra_capture_callback(ft, fd, 1, "tap", "f", line, col);
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* f = culebra_runtime_cell_new(TAG_FUNC, reinterpret_cast<int64_t>(fn));
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   return _iter_wrap_fast<&_iter_tap_fast_fn>(
       {up, f, up_cells.has_next, up_cells.next, _iter_pos_cell(line, col)}, /*n_upstreams=*/1);
 }
@@ -2711,11 +2767,12 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_step_by(
     throw culebra::CulebraError("ValueError",
                                 "step_by() n must be at least 1", line, col);
   }
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  JitIterWalk walk(it, id, line, col);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* step = culebra_runtime_cell_new(TAG_LONG, n);
   auto* started = culebra_runtime_cell_new(TAG_BOOL, 0);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   return _iter_wrap_fast<&_iter_step_by_fast_fn>(
       {up, step, started, up_cells.has_next, up_cells.next}, /*n_upstreams=*/1);
 }
@@ -2784,13 +2841,14 @@ inline void _iter_chunk_by_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_chunk_by(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
+  JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto* fn = _culebra_capture_callback(ft, fd, 1, "chunk_by", "f", line, col);
-  culebra_runtime_value_retain(it, id);
-  auto* up = culebra_runtime_cell_new(it, id);
+  culebra_runtime_value_retain(walk.v.tag, walk.v.data);
+  auto* up = culebra_runtime_cell_new(walk.v.tag, walk.v.data);
   auto* f = culebra_runtime_cell_new(TAG_FUNC, reinterpret_cast<int64_t>(fn));
   auto* held = culebra_runtime_cell_new(0, 0);
   auto* done = culebra_runtime_cell_new(TAG_BOOL, 0);
-  auto up_cells = _iter_cache_closure_cells({it, id});
+  auto up_cells = _iter_cache_closure_cells(up->value);
   return _iter_wrap_fast<&_iter_chunk_by_fast_fn>(
       {up, f, held, done, up_cells.has_next, up_cells.next,
        _iter_pos_cell(line, col)}, /*n_upstreams=*/1);
@@ -3325,6 +3383,10 @@ struct _ArraySnapshot {
       culebra_runtime_array_push(arr, e.tag, e.data);  // absorbs the +1
     }
   }
+  // A fresh Array (a walk's collect) taken over as the copy, its +1 and all.
+  struct Adopt {};
+  _ArraySnapshot(JitArray* fresh, Adopt)
+      : arr(fresh), guard(JitValue{TAG_ARRAY, reinterpret_cast<int64_t>(arr)}) {}
   size_t size() const { return arr->size; }
   JitValue operator[](size_t i) const { return arr->items[i]; }
   JitArray* release() {  // the copy's +1, to a caller that returns it
@@ -3389,14 +3451,16 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_sort_by(
   _apply_sort_permutation(arr, perm);
 }
 
-// Non-mutating sort_by: returns a fresh array with the elements in sorted
-// order; the receiver is untouched, so it chains. The new array owns its own
-// refs to the (shared) elements.
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_sorted_by(
-    JitArray* arr, int8_t fn_tag, int64_t fn_data, bool reverse, int64_t line,
-    int64_t col) {
+// `x.sorted_by(f)` on any receiver that has it: the elements as a fresh
+// Array (culebra_runtime_seq_to_array), ordered by `f`; the receiver is
+// untouched, so it chains. The callback is checked before the walk starts,
+// so a bad one leaves an iterator undrained.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_seq_sorted_by(
+    int8_t t, int64_t d, int8_t fn_tag, int64_t fn_data, bool reverse,
+    int64_t line, int64_t col) {
   JitHofCallback fn(fn_tag, fn_data, 1, "sorted_by", "f", line, col);
-  _ArraySnapshot elems(arr);
+  _ArraySnapshot elems(culebra_runtime_seq_to_array(t, d),
+                       _ArraySnapshot::Adopt{});
   auto perm = _keyed_sort(elems, fn, reverse, line, col);
   _apply_sort_permutation(elems.arr, perm);  // the copy is the result
   return elems.release();
@@ -3429,18 +3493,12 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_sort(
   _apply_sort_permutation(arr, perm);
 }
 
-// Non-mutating twin of `sort`: returns a fresh array (owning its own refs to
-// the shared elements) sorted in natural order; the receiver is untouched, so
-// it chains.
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_sorted(
-    JitArray* arr, bool reverse, int64_t line, int64_t col) {
-  auto* out = culebra_runtime_array_new();
+// `x.sorted()` on any receiver that has it: the elements as a fresh Array
+// (culebra_runtime_seq_to_array), sorted in place.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_seq_sorted(
+    int8_t t, int64_t d, bool reverse, int64_t line, int64_t col) {
+  auto* out = culebra_runtime_seq_to_array(t, d);
   JitOwnedVal out_guard{TAG_ARRAY, reinterpret_cast<int64_t>(out)};
-  for (size_t i = 0; i < arr->size; i++) {
-    auto e = arr->items[i];
-    culebra_runtime_value_retain(e.tag, e.data);
-    culebra_runtime_array_push(out, e.tag, e.data);
-  }
   culebra_runtime_array_sort(out, reverse, line, col);
   out_guard.consume();
   return out;
@@ -4399,7 +4457,7 @@ extern "C" {
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitSet* culebra_runtime_iter_to_set(
     int8_t it, int64_t id, int64_t line, int64_t col) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col};
   return _collect_set_jit(
       [&](auto emit) { _each_of_jit_iter(drive, emit); }, line, col);
 }
@@ -4412,7 +4470,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitSet* culebra_runtime_array_to_set(
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_to_object(
     int8_t it, int64_t id, int64_t line, int64_t col) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col};
   return _collect_to_object_jit(
       [&](auto emit) { _each_of_jit_iter(drive, emit); }, line, col);
 }
@@ -4426,7 +4484,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_array_to_object(
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_group_by(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
   _culebra_callback_type_precheck(ft, fd, "f");
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col, /*held=*/{ft, fd}};
   return _collect_group_by_jit(
       [&](auto emit) { _each_of_jit_iter(drive, emit); }, ft, fd, line, col);
 }
@@ -4440,7 +4498,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_array_group_by(
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_iter_partition(
     int8_t it, int64_t id, int8_t pt, int64_t pd, int64_t line, int64_t col) {
   _culebra_callback_type_precheck(pt, pd, "p");
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col, /*held=*/{pt, pd}};
   return _collect_partition_jit(
       [&](auto emit) { _each_of_jit_iter(drive, emit); }, pt, pd, line, col);
 }
@@ -4453,7 +4511,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_partition(
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_iter_unzip(
     int8_t it, int64_t id, int64_t line, int64_t col) {
-  JitIterDrive drive{it, id};
+  JitIterDrive drive{it, id, line, col};
   return _collect_unzip_jit(
       [&](auto emit) { _each_of_jit_iter(drive, emit); }, line, col);
 }

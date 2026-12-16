@@ -2919,6 +2919,7 @@ inline constexpr CanonParam kCanonParams_ArrayMethod_sorted_by[] = {
 inline constexpr CanonSig kCanonArraySigs[] = {
   {"", "", "all", kCanonParams_ArrayMethod_all, "Bool"},
   {"", "", "any", kCanonParams_ArrayMethod_any, "Bool"},
+  {"", "", "collect", {}, "Array"},
   {"", "", "contains", kCanonParams_ArrayMethod_contains, "Bool"},
   {"", "", "empty", {}, "Bool"},
   {"", "", "enumerate", {}, ""},
@@ -2953,6 +2954,7 @@ inline constexpr CanonSig kCanonArraySigs[] = {
   {"", "", "sorted", kCanonParams_ArrayMethod_sorted, "Array"},
   {"", "", "sorted_by", kCanonParams_ArrayMethod_sorted_by, "Array"},
   {"", "", "sum", {}, "Long | Float"},
+  {"", "", "to_array", {}, "Array"},
   {"", "", "to_object", {}, "Object"},
   {"", "", "to_set", {}, "Set"},
   {"", "", "to_tuple", {}, "Tuple"},
@@ -3433,6 +3435,15 @@ inline constexpr CanonParam kCanonParams_IteratorMethod_zip[] = {
   {"other", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
 
+inline constexpr CanonParam kCanonParams_IteratorMethod_sorted[] = {
+  {"reverse", true, true, false, false, false, "Bool", CanonDefault::Bool, 0, {}},
+};
+
+inline constexpr CanonParam kCanonParams_IteratorMethod_sorted_by[] = {
+  {"f", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
+  {"reverse", true, true, false, false, false, "Bool", CanonDefault::Bool, 0, {}},
+};
+
 inline constexpr CanonSig kCanonIteratorSigs[] = {
   {"", "", "all", kCanonParams_IteratorMethod_all, ""},
   {"", "", "any", kCanonParams_IteratorMethod_any, ""},
@@ -3466,11 +3477,14 @@ inline constexpr CanonSig kCanonIteratorSigs[] = {
   {"", "", "scan", kCanonParams_IteratorMethod_scan, ""},
   {"", "", "skip", kCanonParams_IteratorMethod_skip, ""},
   {"", "", "skip_while", kCanonParams_IteratorMethod_skip_while, ""},
+  {"", "", "sorted", kCanonParams_IteratorMethod_sorted, "Array"},
+  {"", "", "sorted_by", kCanonParams_IteratorMethod_sorted_by, "Array"},
   {"", "", "step_by", kCanonParams_IteratorMethod_step_by, ""},
   {"", "", "sum", {}, ""},
   {"", "", "take", kCanonParams_IteratorMethod_take, ""},
   {"", "", "take_while", kCanonParams_IteratorMethod_take_while, ""},
   {"", "", "tap", kCanonParams_IteratorMethod_tap, ""},
+  {"", "", "to_array", {}, "Array"},
   {"", "", "to_object", {}, ""},
   {"", "", "to_set", {}, ""},
   {"", "", "unzip", {}, ""},

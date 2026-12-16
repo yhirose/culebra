@@ -2330,7 +2330,7 @@ struct Lowering {
           llvm::Value* objHit = j.emit_receiver_resolves_method(recv, key);
           auto* objPtr = b.CreateIntToPtr(j.extract_data(recv), ptrTy);
           if (in.d & kHasPropIterBit)
-            objHit = b.CreateOr(objHit, j.emit_is_iterator_shaped(objPtr));
+            objHit = b.CreateOr(objHit, j.emit_is_sequence_object(objPtr));
           // A name only a non-sequence Object resolves (`size`).
           if (in.d & kHasPropPlainObjBit)
             objHit =
@@ -2498,10 +2498,7 @@ struct Lowering {
                 // The inverse: a sequence (iterator or Range) lacks the name.
                 b.CreateCondBr(j.emit_is_sequence_object(objPtr), badBB, okBB);
               else
-                b.CreateCondBr(gate.range_recv
-                                   ? j.emit_is_sequence_object(objPtr)
-                                   : j.emit_is_iterator_shaped(objPtr),
-                               okBB, badBB);
+                b.CreateCondBr(j.emit_is_sequence_object(objPtr), okBB, badBB);
             }
             // A scalar receiver fails here and now; anything else only lacks
             // the method, which BMeth reports once the arguments have run.
@@ -2603,7 +2600,7 @@ struct Lowering {
             }
             auto shapedBB = BasicBlock::Create(j.ctx_, "vbm.ar.shaped", fn);
             auto plainBB = BasicBlock::Create(j.ctx_, "vbm.ar.plain", fn);
-            b.CreateCondBr(j.emit_is_iterator_shaped(b.CreateIntToPtr(
+            b.CreateCondBr(j.emit_is_sequence_object(b.CreateIntToPtr(
                                j.extract_data(recv), ptrTy)),
                            shapedBB, plainBB);
             b.SetInsertPoint(shapedBB);
@@ -3253,11 +3250,15 @@ struct Lowering {
               break;
             }
             case BMeth::Sorted:
-              // The gate already proved Array; `reverse:` rides the trailing
-              // keyword-only slot, type-checked before the call.
+              // One entry for every receiver the gate let through; `reverse:`
+              // rides the trailing keyword-only slot, type-checked before the
+              // call.
               res = j.make_array(j.emit_call(
-                  j.module_->getFunction(rt::array_sorted),
-                  {arr(), kw_flag(0), b.getInt64(line), b.getInt64(col)},
+                  j.module_->getOrInsertFunction(rt::seq_sorted, ptrTy,
+                                                 b.getInt8Ty(), i64Ty,
+                                                 b.getInt1Ty(), i64Ty, i64Ty),
+                  {j.extract_tag(recv), j.extract_data(recv), kw_flag(0),
+                   b.getInt64(line), b.getInt64(col)},
                   "vbm.srt"));
               break;
             case BMeth::Distinct:
@@ -3526,9 +3527,12 @@ struct Lowering {
               break;
             case BMeth::SortedBy:
               res = j.make_array(j.emit_call(
-                  j.module_->getFunction(rt::array_sorted_by),
-                  {arr(), j.extract_tag(arg(0)), j.extract_data(arg(0)),
-                   kw_flag(1), b.getInt64(line), b.getInt64(col)},
+                  j.module_->getOrInsertFunction(
+                      rt::seq_sorted_by, ptrTy, b.getInt8Ty(), i64Ty,
+                      b.getInt8Ty(), i64Ty, b.getInt1Ty(), i64Ty, i64Ty),
+                  {j.extract_tag(recv), j.extract_data(recv),
+                   j.extract_tag(arg(0)), j.extract_data(arg(0)), kw_flag(1),
+                   b.getInt64(line), b.getInt64(col)},
                   "vbm.sb"));
               break;
             case BMeth::Pop:
@@ -3635,49 +3639,14 @@ struct Lowering {
               res = b.CreateLoad(j.valueType_, out);
               break;
             }
-            // Three unrelated value tables bind this name — Set, Tuple,
-            // Tensor. One block per receiver, merged like Slice/Contains
-            // (the gate already proved the tag is one of the three).
-            case BMeth::ToArray: {
-              auto tagv = j.extract_tag(recv);
-              IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-              auto out = eb.CreateAlloca(j.valueType_, nullptr, "vbm.ta");
-              auto tupBB = BasicBlock::Create(j.ctx_, "vbm.ta.tup", fn);
-              auto tenBB = BasicBlock::Create(j.ctx_, "vbm.ta.ten", fn);
-              auto setBB = BasicBlock::Create(j.ctx_, "vbm.ta.set", fn);
-              auto joinBB = BasicBlock::Create(j.ctx_, "vbm.ta.join", fn);
-              auto sw = b.CreateSwitch(tagv, setBB, 2);
-              sw->addCase(b.getInt8(TAG_TUPLE), tupBB);
-              sw->addCase(b.getInt8(TAG_TENSOR), tenBB);
-              b.SetInsertPoint(tupBB);
-              b.CreateStore(
-                  j.make_array(j.emit_call(
-                      j.module_->getOrInsertFunction(rt::tuple_to_array,
-                                                     ptrTy, ptrTy),
-                      {arr()}, "vbm.ta.t")),
-                  out);
-              b.CreateBr(joinBB);
-              b.SetInsertPoint(tenBB);
-              j.emit_set_op_pos();  // positionless above rank 2
-              b.CreateStore(
-                  j.make_array(j.emit_call(
-                      j.module_->getFunction(rt::tensor_to_array),
-                      {b.CreateIntToPtr(j.extract_data(recv), ptrTy)},
-                      "vbm.ta.n")),
-                  out);
-              b.CreateBr(joinBB);
-              b.SetInsertPoint(setBB);
-              b.CreateStore(
-                  j.make_array(j.emit_call(
-                      j.module_->getOrInsertFunction(rt::set_to_array, ptrTy,
-                                                     ptrTy),
-                      {arr()}, "vbm.ta.s")),
-                  out);
-              b.CreateBr(joinBB);
-              b.SetInsertPoint(joinBB);
-              res = b.CreateLoad(j.valueType_, out);
+            // One conversion behind both names, whatever the receiver.
+            case BMeth::ToArray:
+            case BMeth::Collect:
+              res = j.make_array(j.emit_call(
+                  j.module_->getOrInsertFunction(rt::seq_to_array, ptrTy,
+                                                 b.getInt8Ty(), i64Ty),
+                  {j.extract_tag(recv), j.extract_data(recv)}, "vbm.ta"));
               break;
-            }
             case BMeth::ToTuple:
               res = j.make_tuple(j.emit_call(
                   j.module_->getOrInsertFunction(rt::array_to_tuple, ptrTy,
@@ -3862,10 +3831,10 @@ struct Lowering {
                   {cstr(recv), cstr(arg(0))}, "vbm.cnt"));
               break;
             case BMeth::Enumerate:
-              // One runtime entry for both receivers — it normalises an Array
-              // into a walker itself.
+              // One runtime entry for every receiver — it walks an Array,
+              // Range, Set or Tuple itself.
               res = j.make_object(j.emit_call(
-                  j.module_->getOrInsertFunction(rt::enumerate_any, ptrTy,
+                  j.module_->getOrInsertFunction(rt::iter_enumerate, ptrTy,
                                                  b.getInt8Ty(), i64Ty),
                   {j.extract_tag(recv), j.extract_data(recv)}, "vbm.enum"));
               break;
@@ -3986,12 +3955,6 @@ struct Lowering {
                    j.extract_tag(arg(0)), j.extract_data(arg(0)),
                    b.getInt64(line), b.getInt64(col)},
                   "vbm.itpair"));
-              break;
-            case BMeth::Collect:
-              res = j.make_array(j.emit_call(
-                  j.module_->getOrInsertFunction(rt::iter_collect, ptrTy,
-                                                 b.getInt8Ty(), i64Ty),
-                  {j.extract_tag(recv), j.extract_data(recv)}, "vbm.coll"));
               break;
             case BMeth::IterCount:
               res = j.make_long(j.emit_call(
@@ -5755,7 +5718,7 @@ struct Lowering {
                   b.getInt8(0));
               hit = b.CreateAnd(plain, b.CreateNot(own));
               if (arm.tag == Chunk::kArityIter)
-                hit = b.CreateAnd(hit, j.emit_is_iterator_shaped(objPtr));
+                hit = b.CreateAnd(hit, j.emit_is_sequence_object(objPtr));
             }
             b.CreateCondBr(hit, badBB, okBB);
             b.SetInsertPoint(badBB);

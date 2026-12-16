@@ -3136,10 +3136,11 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_set_to_array(
   return arr;
 }
 
-// Materialize a Tuple as a fresh Array, retaining each element.
+// Materialize a Tuple (or copy an Array) as a fresh Array, retaining each
+// element.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_tuple_to_array(
     JitArray* tup) {
-  auto* arr = culebra_runtime_array_new();
+  auto* arr = culebra_runtime_array_new_reserved(static_cast<int64_t>(tup->size));
   for (size_t i = 0; i < tup->size; i++) {
     auto& e = tup->items[i];
     culebra_runtime_value_retain(e.tag, e.data);

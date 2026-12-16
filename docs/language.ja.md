@@ -2249,6 +2249,10 @@ Arrayは`to_tuple()`でTupleになります。個数が実行時まで分から�
 | `to_array()`| 同じ要素を持つ新しい`Array`                        |
 | `iter()`    | 要素を添字順に返すイテレータ                          |
 
+タプルはイテレータメソッド（§18.5）もすべて持ちます。`map`、`filter`、
+`any`、`all`、`sorted`、`collect`、`min`、`sum`などが要素を添字順に
+たどります。`map`と`filter`が返すのはIteratorで、タプルではありません。
+
 ### Destructuring
 
 `let (a, b) = t`でTupleを名前付きスロットに分解できます。要素数
@@ -2379,6 +2383,10 @@ RHSは1度だけ評価され、`Array`または`Tuple`で、対象と同数の�
 | `iter()`     | 挿入順にメンバーを返すイテレータ                       |
 | `add(x)`     | `x`を挿入。新規追加なら`true`                       |
 | `remove(x)`  | `x`を削除。存在していれば`true`                      |
+
+集合はイテレータメソッド（§18.5）もすべて持ちます。`map`、`filter`、
+`any`、`all`、`sorted`、`collect`、`min`、`sum`などがメンバーを挿入順に
+たどります。`map`と`filter`が返すのはIteratorで、集合ではありません。
 
 集合演算のメソッドは左オペランドの挿入順を残存要素に対して保ちます。
 `.add(x)` / `.remove(x)`はユーザ定義のObjectメソッド (例:
@@ -3187,6 +3195,11 @@ inspect((0.0..0.86).contains(0.86))  # => false
 inspect((..=0.5).contains(0.5))      # => true
 inspect((0..10).contains('a'))       # => false
 ```
+
+**イテレータメソッド** — 反復できるrangeは§18.5のメソッドをすべて持ちます
+（`(1..n).map(f)`、`(0..n by 2).filter(p).count()`、`(1..=3).sum()`）。
+呼ぶたびに先頭からたどります。`map`などの非終端はIteratorを返すので、
+`Array`にするには`.collect()`を付けます。
 
 **ループ変数の分解。** `var`はパターンにでき、各要素の形にマッチさせます
 （不一致は`ValueError`）。括弧なしのカンマ区切りはタプルパターンの糖衣で、
@@ -5859,6 +5872,7 @@ inspect(seen)  # => [1, 2]
 | `a.max() -> Any`                            | 最大の要素。規則は`min`と同じ |
 | `a.min_by(f: Function) -> Any`              | キー`f(x)`が最小の要素。`f`は1引数を受け取り、キーは`<`と同じ規則で比較する（Tupleのキーなら複数の項目で一度に比べられる）。キーは各要素につき1回だけ計算し、同値なら先に現れた方を返す。空配列では例外 |
 | `a.max_by(f: Function) -> Any`              | キー`f(x)`が最大の要素。規則は`min_by`と同じ |
+| `a.collect() -> Array`、`a.to_array() -> Array` | Arrayの新しいコピー。たどれる値はどれも「Arrayにする」をこの2つの名前で持つ（§18.5）ので、何から始めたチェーンもどちらでも終えられる |
 | `a.to_set() -> Set`                         | 要素を初出順に持つ新しい`Set`（重複は除去）。コレクションから`Set`を作る手段で、値から作るのは`Set(a, b)`。ハッシュ不可の要素は例外 |
 | `a.to_tuple() -> Tuple`                     | 要素を順に持つ新しい`Tuple`。要素がハッシュ可能ならTupleもハッシュ可能なので、個数が実行時にしか分からない値の並びを1つのSetのメンバーやObjectのキーにする手段: `seen.add(row.to_tuple())` |
 | `a.to_object() -> Object`                   | `(key, value)`タプル列から新しい`Object`を作る。`Object.iter()`の逆なので、テーブルを`mut` + ループでなく式として組める。キーは初出順を保ち、重複したキーはその位置のまま値だけ上書き（後勝ち）。エントリは`group_by`と同じく **mutable**（実行時に挿入したキーの既定）。要素が2要素タプルでなければ`TypeError`、ハッシュ不可のキーは通常どおり例外 |
@@ -6128,6 +6142,9 @@ Iterableラッパなしで動作します。
 | `Array` | 要素 | インデックス順 (0..size-1) |
 | `Object` | `(key, value)`タプル | 挿入順（`o.keys()`と一致） |
 | `String` | UTF-8スカラ1つ分の`StringView` | バイト順 |
+| `Set` | メンバー | 挿入順 |
+| `Tuple` | 要素 | 添字順 |
+| `Range`（有界、`Long`） | その値 | `start`から`step`ずつ |
 
 `String`の反復はUTF-8バッファを遅延walkするため、100 MBの文字列
 を数ステップで`break`しても、残りは実体化されません。yieldされる
@@ -6182,9 +6199,10 @@ inspect(books.has('alpha'))  # => true
 メソッド群を獲得します。これらは受け手を`has_next()` / `next()`で
 駆動するため、ユーザの`iter()`結果（素の`{has_next, next}`オブ
 ジェクト）やジェネレータ（§11「ジェネレータ」）も、組み込みイテレータと
-同じくcombinatorを連結できます（`range`・配列イテレータに限りません）。非終端メソッド
-は新しいIteratorを返し、終端メソッドはイテレータを消費して具体値を
-返します。
+同じくcombinatorを連結できます（`range`・配列イテレータに限りません）。
+`Range`、`Set`、`Tuple`もこのメソッド群をすべて持ちます（下の
+**eager vs lazy**を参照）。非終端メソッドは新しいIteratorを返し、
+終端メソッドはイテレータを消費して具体値を返します。
 
 ```culebra
 fn nums() {
@@ -6220,6 +6238,9 @@ inspect(nums().filter(|x| x % 2 == 0).map(|x| x * 10).collect())  # => [20, 40]
 | 終端 | 戻り値 | 説明 |
 |---|---|---|
 | `it.collect()` | `Array` | Arrayに実体化 |
+| `it.to_array()` | `Array` | `collect()`と同じ。ほかの型が使う名前で呼べる同じ変換 |
+| `it.sorted(reverse: false)` | `Array` | 要素を昇順に並べたもの。比較は`<`と同じ規則。安定ソート |
+| `it.sorted_by(f, reverse: false)` | `Array` | キー`f(x)`の順。比較は`<`と同じ規則。安定なので、キーが等しい要素は元の順を保つ |
 | `it.join(sep)` | `String` | 要素を`sep`で連結（各要素は`to_string`相当で描画）。`Array.join`と同じなので`xs.map(...).join(",")`に中間`.collect()`は不要 |
 | `it.for_each(f)` | `Nil` | 副作用目的で`f(x)`を呼ぶ |
 | `it.reduce(init, f)` | Any | 左畳み込み: `acc = f(acc, x)`を`init`から |
@@ -6263,13 +6284,27 @@ inspect(it.collect())         # => []
 この`find`の時点で`g()`のdeferが走っています。2つ目が空なのは、
 dispose済みのソースがdoneを返しているためです。
 
-**eager vs lazy**: `Array`には独自のeager版`map` / `filter` /
-`for_each` / `reduce` / `find` / `any` / `all` / `flat_map`（§18.2）
-があり、すべて新しい`Array`を返します。`Array`に対してこれらを
-呼ぶとeager版にディスパッチされます。遅延チェーンに切り替えるには
-先に`.iter()`を呼びます。既定をeagerにしているのは、各段で実体化
-される連鎖のほうが追いやすいからです。遅延は、列が大きいときや無限のときに
+**eager vs lazy**: 受け手で決まり、eagerなのは`Array`だけです。
+`Array`は独自の`map` / `filter` / `flat_map` / `for_each` / `reduce` /
+`find` / `any` / `all`など（§18.2）を持ち、列を返すものは新しい`Array`を
+返します。遅延チェーンに切り替えるには先に`.iter()`を呼びます。
+それ以外のたどれる値、つまりイテレータ、`Range`、`Set`、`Tuple`は
+この節のメソッドを持つので、`map` / `filter` / `take`などはIteratorを返し、
+終端はその場で答えます。`Range`、`Set`、`Tuple`は呼ぶたびに
+`x.iter().m()`と同じく先頭からたどるので、使い切られることはありません。
+`Range`は`for`と同じく、`Long`の両端を持つ有界なものに限ります。
+`collect()`と`to_array()`は同じ変換の2つの名前で、これらすべてと
+`Array`（コピーになる）にあります。`sorted()` / `sorted_by(f)`はどこでも
+`Array`を返します。`Array`をeagerにしているのは、各段で実体化される
+連鎖のほうが追いやすいからです。遅延は、列が大きいときや無限のときに
 選ぶものです。
+
+```culebra
+inspect((1..5).map(|x| x * x).collect())         # => [1, 4, 9, 16]
+inspect(Set(3, 1, 2).filter(|x| x > 1).to_array())  # => [3, 2]
+inspect((3, 1, 2).sorted())                      # => [1, 2, 3]
+inspect((0..10 by 3).any(|x| x == 9))            # => true
+```
 
 ```culebra
 # doctest: skip

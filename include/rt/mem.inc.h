@@ -765,9 +765,7 @@ inline constexpr auto range_contains      = "culebra_runtime_range_contains";
 inline constexpr auto array_slice2        = "culebra_runtime_array_slice2";
 inline constexpr auto check_callback_type = "culebra_runtime_check_callback_type";
 inline constexpr auto array_sort_by       = "culebra_runtime_array_sort_by";
-inline constexpr auto array_sorted_by     = "culebra_runtime_array_sorted_by";
 inline constexpr auto array_sort          = "culebra_runtime_array_sort";
-inline constexpr auto array_sorted        = "culebra_runtime_array_sorted";
 // Tuple allocates a JitArray and returns it tagged TAG_TUPLE; storage
 // is shared with Array but the tag forbids mutation everywhere
 // downstream.
@@ -1002,7 +1000,6 @@ inline constexpr auto owned_hot           = "culebra_runtime_owned_hot";
 inline constexpr auto owned_scope_exit    = "culebra_runtime_owned_scope_exit";
 inline constexpr auto object_has          = "culebra_runtime_object_has";
 inline constexpr auto pattern_has         = "culebra_runtime_pattern_has";
-inline constexpr auto is_iterator_shaped  = "culebra_runtime_is_iterator_shaped";
 inline constexpr auto has_iter_method     = "culebra_runtime_has_iter_method";
 inline constexpr auto object_has_or_trait_default
     = "culebra_runtime_object_has_or_trait_default";
@@ -1068,6 +1065,9 @@ inline constexpr auto grid_new             = "culebra_runtime_grid_new";
 inline constexpr auto check_pos_count_cls  =
     "culebra_runtime_check_pos_count_cls";
 inline constexpr auto iter_collect         = "culebra_runtime_iter_collect";
+inline constexpr auto seq_to_array         = "culebra_runtime_seq_to_array";
+inline constexpr auto seq_sorted           = "culebra_runtime_seq_sorted";
+inline constexpr auto seq_sorted_by        = "culebra_runtime_seq_sorted_by";
 inline constexpr auto iter_join            = "culebra_runtime_iter_join";
 inline constexpr auto iter_count           = "culebra_runtime_iter_count";
 inline constexpr auto iter_for_each        = "culebra_runtime_iter_for_each";
@@ -1108,7 +1108,6 @@ inline constexpr auto iter_windows         = "culebra_runtime_iter_windows";
 inline constexpr auto iter_chain           = "culebra_runtime_iter_chain";
 inline constexpr auto iter_zip             = "culebra_runtime_iter_zip";
 inline constexpr auto iter_enumerate       = "culebra_runtime_iter_enumerate";
-inline constexpr auto enumerate_any        = "culebra_runtime_enumerate_any";
 inline constexpr auto iter_flat_map        = "culebra_runtime_iter_flat_map";
 inline constexpr auto iter_advance         = "culebra_runtime_iter_advance";
 inline constexpr auto iter_protocol_open   = "culebra_runtime_iter_protocol_open";

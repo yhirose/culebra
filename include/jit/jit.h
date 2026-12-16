@@ -3616,18 +3616,9 @@ struct JIT {
         rt::array_sort_by, builder_.getVoidTy(), ptrTy,
         builder_.getInt8Ty(), builder_.getInt64Ty(), builder_.getInt1Ty(),
         builder_.getInt64Ty(), builder_.getInt64Ty());
-    // sorted_by — same args, returns a new array (ptr)
-    module_->getOrInsertFunction(
-        rt::array_sorted_by, ptrTy, ptrTy,
-        builder_.getInt8Ty(), builder_.getInt64Ty(), builder_.getInt1Ty(),
-        builder_.getInt64Ty(), builder_.getInt64Ty());
     // sort (arr, reverse, line, col) -> void
     module_->getOrInsertFunction(
         rt::array_sort, builder_.getVoidTy(), ptrTy, builder_.getInt1Ty(),
-        builder_.getInt64Ty(), builder_.getInt64Ty());
-    // sorted — same args, returns a new array (ptr)
-    module_->getOrInsertFunction(
-        rt::array_sorted, ptrTy, ptrTy, builder_.getInt1Ty(),
         builder_.getInt64Ty(), builder_.getInt64Ty());
     // Iterator terminal methods, adapters and the iterators of a String, an
     // Array and an Object: core runtime (iter.inc.h), so core declares them.
@@ -3867,12 +3858,6 @@ struct JIT {
   // The two protocol-shape questions (runtime.inc.h, next to
   // _protocol_member): asked by name, so no site here spells a well-known
   // key to probe with.
-  llvm::Value* emit_is_iterator_shaped(llvm::Value* objPtr) {
-    return emit_call(module_->getOrInsertFunction(
-                         rt::is_iterator_shaped, builder_.getInt1Ty(),
-                         llvm::PointerType::get(ctx_, 0)),
-                     {objPtr}, "iter.shaped");
-  }
   llvm::Value* emit_has_iter_method(llvm::Value* objPtr) {
     return emit_call(module_->getOrInsertFunction(
                          rt::has_iter_method, builder_.getInt1Ty(),

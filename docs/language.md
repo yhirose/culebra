@@ -2351,6 +2351,10 @@ Built-in methods:
 | `to_array()`  | Fresh `Array` with the same elements               |
 | `iter()`      | Iterator yielding elements in index order          |
 
+A Tuple also has every iterator method (§18.5) — `map`, `filter`, `any`,
+`all`, `sorted`, `collect`, `min`, `sum`, ... — walking its elements in
+index order; `map` and `filter` give an Iterator, not a Tuple.
+
 ### Destructuring
 
 A tuple binding `let (a, b) = t` unpacks the tuple into named slots.
@@ -2485,6 +2489,10 @@ Built-in methods:
 | `iter()`       | Iterator yielding members in insertion order       |
 | `add(x)`       | Insert `x`; returns `true` if newly added |
 | `remove(x)`    | Remove `x`; returns `true` if present |
+
+A Set also has every iterator method (§18.5) — `map`, `filter`, `any`,
+`all`, `sorted`, `collect`, `min`, `sum`, ... — walking its members in
+insertion order; `map` and `filter` give an Iterator, not a Set.
 
 The set-operation methods preserve the left operand's insertion order
 for elements that survive. `.add(x)` and `.remove(x)` may shadow a
@@ -3319,6 +3327,11 @@ inspect((0.0..0.86).contains(0.86))  # => false
 inspect((..=0.5).contains(0.5))      # => true
 inspect((0..10).contains('a'))       # => false
 ```
+
+**Iterator methods** — a range that iterates has every method of §18.5
+(`(1..n).map(f)`, `(0..n by 2).filter(p).count()`, `(1..=3).sum()`),
+each call walking it from the start; `map` and the other non-terminals
+give an Iterator, so `.collect()` makes an `Array` of one.
 
 **Destructuring loop variable.** The `var` may be a pattern, matched
 against each element's shape (a mismatch raises `ValueError`).
@@ -6129,6 +6142,7 @@ inspect(seen)  # => [1, 2]
 | `a.max() -> Any`                            | Largest element. Same rule as `min`. |
 | `a.min_by(f: Function) -> Any`              | Element whose key `f(x)` is smallest; `f` must take one parameter, and the keys compare by the same rule as `<` — a Tuple key orders by several things at once. Each key is computed once, and ties keep the earlier element. Throws on empty. |
 | `a.max_by(f: Function) -> Any`              | Element whose key `f(x)` is largest. Same rules as `min_by`. |
+| `a.collect() -> Array`, `a.to_array() -> Array` | A fresh copy of the Array. Every value that walks has both names for "as an Array" (§18.5), so a chain can end in either whatever it started from. |
 | `a.to_set() -> Set`                         | Fresh `Set` of the elements in first-seen order, duplicates dropped. This is how a `Set` is built from a collection; `Set(a, b)` builds one from values. Unhashable elements throw. |
 | `a.to_tuple() -> Tuple`                     | Fresh `Tuple` of the elements in order. A Tuple hashes when its elements do, so this is how values whose count is known only at run time become one Set member or Object key: `seen.add(row.to_tuple())`. |
 | `a.to_object() -> Object`                   | Fresh `Object` from `(key, value)` tuples — the inverse of `Object.iter()`, so a table can be built as an expression instead of a `mut` + loop. Keys keep first-seen order and a repeat overwrites in place (last value, first position). Entries are **mutable**, like `group_by`'s and any other key inserted at runtime. An element that is not a 2-tuple raises `TypeError`; an unhashable key throws like any other. |
@@ -6399,6 +6413,9 @@ Iterable wrapper.
 | `Array` | elements | index order (0..size-1) |
 | `Object` | `(key, value)` tuples | insertion order (matches `o.keys()`) |
 | `String` | one-scalar `StringView` per UTF-8 code point | byte order |
+| `Set` | members | insertion order |
+| `Tuple` | elements | index order |
+| `Range` (bounded, `Long`) | its values | from `start`, by `step` |
 
 `String` iteration walks the UTF-8 buffer lazily, so iterating a
 100 MB string with `break` after a few steps does not materialize the
@@ -6455,9 +6472,10 @@ inspect(books.has('alpha'))  # => true
 method set below, which drives the receiver through `has_next()` /
 `next()`. This means a user `iter()` result (a plain `{has_next, next}`
 object) and a generator (§11 "Generators") chain the same combinators
-as a built-in iterator, not just `range`/array iterators. Non-terminal methods return
-a new Iterator; terminal methods consume the iterator and return a
-concrete value.
+as a built-in iterator, not just `range`/array iterators. A `Range`, a
+`Set` and a `Tuple` have the whole set too (see **Eager vs lazy** below).
+Non-terminal methods return a new Iterator; terminal methods consume the
+iterator and return a concrete value.
 
 ```culebra
 fn nums() {
@@ -6493,6 +6511,9 @@ inspect(nums().filter(|x| x % 2 == 0).map(|x| x * 10).collect())  # => [20, 40]
 | Terminal | Result | Notes |
 |---|---|---|
 | `it.collect()` | `Array` | materialize into an Array |
+| `it.to_array()` | `Array` | the same as `collect()`: one conversion under the name the other types use |
+| `it.sorted(reverse: false)` | `Array` | the elements in ascending order, compared as by `<`; the sort is stable |
+| `it.sorted_by(f, reverse: false)` | `Array` | ordered by the key `f(x)`, compared as by `<`; stable, so elements with equal keys keep their order |
 | `it.join(sep)` | `String` | concatenate elements with `sep` between them (each rendered as by `to_string`); like `Array.join`, so `xs.map(...).join(",")` needs no intermediate `.collect()` |
 | `it.for_each(f)` | `Nil` | invoke `f(x)` for side effects |
 | `it.reduce(init, f)` | Any | left fold: `acc = f(acc, x)` starting from `init` |
@@ -6536,13 +6557,28 @@ inspect(it.collect())         # => []
 The `find` also ran `g()`'s defers; the empty second answer is the
 disposed source reporting done.
 
-**Eager vs lazy**: `Array` has its own eager `map` / `filter` /
-`for_each` / `reduce` / `find` / `any` / `all` / `flat_map` (§18.2)
-which all return a new `Array`. Calling them on an `Array` dispatches
-to the eager versions; call `.iter()` first to opt into the lazy
-chain. The eager form is the default because a chain that materialises
-each step is easier to reason about; laziness is what you ask for when
-the sequence is large or unbounded.
+**Eager vs lazy**: the receiver decides, and only an `Array` is eager.
+An `Array` has its own `map` / `filter` / `flat_map` / `for_each` /
+`reduce` / `find` / `any` / `all` / ... (§18.2), and the ones that give a
+sequence give a new `Array`; call `.iter()` first to opt into the lazy
+chain. Every other value that walks — an iterator, a `Range`, a `Set`, a
+`Tuple` — has the methods of this section, so its `map` / `filter` /
+`take` / ... give an Iterator and its terminals answer directly. A
+`Range`, `Set` or `Tuple` is walked from the start on each call, as
+`x.iter().m()` would be, so it is never used up; a `Range` must be
+bounded with `Long` endpoints, as for `for`. `collect()` and `to_array()`
+are one conversion under two names, on all of these and on an `Array`
+(where it copies), and `sorted()` / `sorted_by(f)` give an `Array`
+everywhere. The eager form is the `Array`'s because a chain that
+materialises each step is easier to reason about; laziness is what you
+ask for when the sequence is large or unbounded.
+
+```culebra
+inspect((1..5).map(|x| x * x).collect())         # => [1, 4, 9, 16]
+inspect(Set(3, 1, 2).filter(|x| x > 1).to_array())  # => [3, 2]
+inspect((3, 1, 2).sorted())                      # => [1, 2, 3]
+inspect((0..10 by 3).any(|x| x == 9))            # => true
+```
 
 ```culebra
 # doctest: skip

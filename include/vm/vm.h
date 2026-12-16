@@ -1206,7 +1206,7 @@ enum class BMeth : uint8_t {
   Push, Pop, Insert, RemoveAt, Extend, Reverse, IndexOf,  // Array
   Slice, Contains, ToString,                    // polymorphic, eager
   Join, Sum, Product, Min, Max, ToSet,  // Array(+Tensor)+iterator, eager
-  Sorted,                                // Array only, eager
+  Sorted,                                // Array + sequence, an Array
   Distinct, Flatten,                    // iterator-shaped Object only
   // Array(+iterator)-dual, callback-taking: the eager arm drains an Array in
   // place, the lazy arm (Map/Filter/FlatMap) hands back a new iterator
@@ -1217,10 +1217,11 @@ enum class BMeth : uint8_t {
   // BParam into scope with `using enum`, and BParam::Any would collide.
   Map, Filter, ForEach, AnyOf, All, Find, FlatMap, MinBy, MaxBy, Reduce,
   GroupBy, Partition,
-  SortBy, SortedBy,                     // Array only, mutates / eager
+  SortBy, SortedBy,                     // SortBy: Array, in place;
+                                        // SortedBy: Array + sequence
   Union, Intersect, Diff, SymDiff, Subset, Superset, Add,
   Remove,                               // Set element, or an Object's dict key
-  ToArray,                              // Set only
+  ToArray,                              // every walker + Tensor (Collect too)
   ToTuple,                              // Array only
   Keys, Has, GetOrPut,                   // Object (dict) only
   Get,                                    // Array or Object (dual, eager)
@@ -1339,11 +1340,6 @@ inline constexpr BRecvMask kRecvSet = bmeth_tag_bit(TAG_SET);
 // Shared view's frozen-tree read) shadows both.
 inline constexpr BRecvMask kRecvSetOrObject =
     kRecvSet | bmeth_tag_bit(TAG_OBJECT);
-// to_array: three unrelated value tables bind it — Set, Tuple, and Tensor
-// (the canon tables' method rows), each with
-// its own conversion. No Array arm exists (an Array already is one).
-inline constexpr BRecvMask kRecvToArray =
-    kRecvSet | bmeth_tag_bit(TAG_TUPLE) | bmeth_tag_bit(TAG_TENSOR);
 // emit_size_probe's set. `contains` resolves on the same six tags today, but
 // the two are spelled out separately so that changing one cannot move the
 // other: they are equal by coincidence, not by construction.
@@ -1355,24 +1351,23 @@ inline constexpr BRecvMask kRecvContains =
     bmeth_tag_bit(TAG_OBJECT) | bmeth_tag_bit(TAG_SET);
 inline constexpr BRecvMask kRecvSliceable =
     kRecvStrLike | kRecvArray | bmeth_tag_bit(TAG_TENSOR);
-// The Array(+Tensor)-or-iterator-shaped-Object receiver gate join/sum/
-// product/min/max/to_set/distinct/flatten all share: an Array (plus Tensor
-// for sum/max) resolves the name from its own value table, and an
-// iterator-shaped Object resolves it by running the iterator_builtins()
-// version on it (a Terminal drains, a Lazy one — distinct/flatten — hands
-// back a new iterator instead) — two arms sharing one gate, split by
-// obj_iter_shaped the same way `contains` splits its five.
-inline constexpr BRecvMask kRecvArrayIter =
-    kRecvArray | bmeth_tag_bit(TAG_OBJECT);
+// What the iterator methods run on (docs/language.md §18.5): an iterator, and
+// the Range, Set and Tuple, each walked afresh by the one receiver door
+// (JitIterWalk). The Object bit stands for the first two — obj_iter_shaped
+// narrows it to a sequence Object — and the Set and Tuple tables take the
+// iterator rows they lack (canon_set_sigs / canon_tuple_sigs).
+inline constexpr BRecvMask kRecvIterOnly =
+    bmeth_tag_bit(TAG_OBJECT) | kRecvSet | bmeth_tag_bit(TAG_TUPLE);
+// The Array(+Tensor)-or-sequence receiver gate join/sum/product/min/max/
+// to_set and the higher-order group share: an Array (plus Tensor for sum/max)
+// resolves the name from its own value table, every other receiver by running
+// the iterator version on it (a Terminal drains, a Lazy one hands back a new
+// iterator) — two arms sharing one gate, split by tag.
+inline constexpr BRecvMask kRecvArrayIter = kRecvArray | kRecvIterOnly;
 inline constexpr BRecvMask kRecvArrayTensorIter =
-    kRecvArray | bmeth_tag_bit(TAG_TENSOR) | bmeth_tag_bit(TAG_OBJECT);
-// distinct/flatten have no eager Array arm at all (no such spelling exists in
-// any value table) — only an iterator-shaped Object resolves them, so an
-// Array receiver takes the ordinary method-miss path, same as any name it
-// doesn't have.
-inline constexpr BRecvMask kRecvIterOnly = bmeth_tag_bit(TAG_OBJECT);
-// keys/has/get_or_put: any plain dict, not just an iterator-shaped one —
-// unlike kRecvIterOnly's distinct/flatten, ObjectValue::builtins() answers
+    kRecvArrayIter | bmeth_tag_bit(TAG_TENSOR);
+// keys/has/get_or_put: any plain dict, not just a sequence one —
+// unlike kRecvIterOnly's names, ObjectValue::builtins() answers
 // for every Object regardless of an own/proto `next`.
 inline constexpr BRecvMask kRecvObject = bmeth_tag_bit(TAG_OBJECT);
 // get: Array indexes by Long, Object looks up by key — both read-only,
@@ -1424,11 +1419,10 @@ struct BMethSpec {
   // Whether the same-named stdlib global computes the same thing, so the call
   // needs no UFCS fallback to reach it (`to_string` alone).
   bool subsumes_global;
-  // Whether an Object receiver must be iterator-shaped to resolve the name at
-  // all. `contains` is an iterator-protocol method as well as a container one,
-  // so a plain dict simply lacks it (interp's is_iterator_shaped, the JIT's
-  // iterator receiver gate — both reduce to an own/proto `next`, since `iter`
-  // is a dict builtin every Object "has").
+  // Whether an Object receiver must be a sequence — an iterator (an own/proto
+  // `next`, since `iter` is a dict builtin every Object "has") or a Range — to
+  // resolve the name at all. `contains` is an iterator-protocol method as well
+  // as a container one, so a plain dict simply lacks it.
   bool obj_iter_shaped;
   // The keyword-only parameter this built-in declares, or null. It occupies
   // the trailing slot the way `def`'s optional positional does — the call
@@ -1441,9 +1435,6 @@ struct BMethSpec {
   // keyword shares the signature with one. Its check comes first — the binder
   // walks parameters in order — and the sorter's own would be too late.
   int8_t callback_param = -1;
-  // Whether a Range passes the iterator-shape gate too: `contains` on a range
-  // is interval membership, answered without walking a sequence.
-  bool range_recv = false;
   // The inverse of obj_iter_shaped: an Object resolves the name only if it is
   // NOT a sequence (an iterator or a Range). `size`/`empty`/`presence` measure
   // an Object by its property count, which for a sequence is its protocol
@@ -1458,13 +1449,13 @@ inline std::span<const BMethSpec> bmeth_specs() {
   static constexpr BMethSpec kSpecs[] = {
       {"size", 0, Size, kRecvSized, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/false, /*kw=*/nullptr,
-       /*callback_param=*/-1, /*range_recv=*/false, /*obj_plain_only=*/true},
+       /*callback_param=*/-1, /*obj_plain_only=*/true},
       {"empty", 0, Empty, kRecvSized, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/false, /*kw=*/nullptr,
-       /*callback_param=*/-1, /*range_recv=*/false, /*obj_plain_only=*/true},
+       /*callback_param=*/-1, /*obj_plain_only=*/true},
       {"presence", 0, Presence, kRecvSized, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/false, /*kw=*/nullptr,
-       /*callback_param=*/-1, /*range_recv=*/false, /*obj_plain_only=*/true},
+       /*callback_param=*/-1, /*obj_plain_only=*/true},
       {"upper", 0, Upper, kRecvStrLike, 0, nullptr, {}, {}},
       {"lower", 0, Lower, kRecvStrLike, 0, nullptr, {}, {}},
       {"capitalize", 0, Capitalize, kRecvStrLike, 0, nullptr, {}, {}},
@@ -1544,8 +1535,7 @@ inline std::span<const BMethSpec> bmeth_specs() {
       {"slice", 2, Slice, kRecvSliceable, 2, nullptr, {Long, Long},
        {"start", "end"}},
       {"contains", 1, Contains, kRecvContains, 1, nullptr, {StrLike}, {"sub"},
-       {kRecvStrLike}, /*subsumes_global=*/false, /*obj_iter_shaped=*/true,
-       /*kw=*/nullptr, /*callback_param=*/-1, /*range_recv=*/true},
+       {kRecvStrLike}, /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"to_string", 0, ToString, kRecvAny, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/true},
       // join/sum/product/min/max/to_set: Array's own value table plus an
@@ -1566,12 +1556,12 @@ inline std::span<const BMethSpec> bmeth_specs() {
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"to_set", 0, ToSet, kRecvArrayIter, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
-      // sorted: Array only — no iterator arm, no Tensor (both probed misses).
+      // sorted: an Array or a sequence, each giving a sorted Array (no Tensor).
       // `reverse:` is the keyword-only parameter, so the op reads one slot
       // more than the call writes positionally: the keyword's value, or the
       // declared default when the call omits it.
-      {"sorted", 0, Sorted, kRecvArray, 1, nullptr, {Bool}, {"reverse"}, {},
-       /*subsumes_global=*/false, /*obj_iter_shaped=*/false, /*kw=*/"reverse"},
+      {"sorted", 0, Sorted, kRecvArrayIter, 1, nullptr, {Bool}, {"reverse"}, {},
+       /*subsumes_global=*/false, /*obj_iter_shaped=*/true, /*kw=*/"reverse"},
       {"distinct", 0, Distinct, kRecvIterOnly, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"flatten", 0, Flatten, kRecvIterOnly, 0, nullptr, {}, {}, {},
@@ -1604,16 +1594,17 @@ inline std::span<const BMethSpec> bmeth_specs() {
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"partition", 1, Partition, kRecvArrayIter, 1, nullptr, {Any}, {"p"},
        {}, /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
-      // sort_by/sorted_by: Array only (no iterator arm exists). `reverse:`
-      // is kw-only in the interp/JIT signature; the spec's kw field is what
-      // keeps a keyword call on this arm (resolved_call's spec->kw gate).
+      // sort_by sorts an Array in place; sorted_by, like sorted, gives a new
+      // Array from an Array or a sequence. `reverse:` is kw-only in the
+      // interp/JIT signature; the spec's kw field is what keeps a keyword call
+      // on this arm (resolved_call's spec->kw gate).
       {"sort_by", 1, SortBy, kRecvArray, 2, nullptr, {Any, Bool},
        {"f", "reverse"}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/false, /*kw=*/"reverse",
        /*callback_param=*/0},
-      {"sorted_by", 1, SortedBy, kRecvArray, 2, nullptr, {Any, Bool},
+      {"sorted_by", 1, SortedBy, kRecvArrayIter, 2, nullptr, {Any, Bool},
        {"f", "reverse"}, {},
-       /*subsumes_global=*/false, /*obj_iter_shaped=*/false, /*kw=*/"reverse",
+       /*subsumes_global=*/false, /*obj_iter_shaped=*/true, /*kw=*/"reverse",
        /*callback_param=*/0},
       // Set: no polymorphism, so no param_when narrowing — `other` is
       // declared plain "Set" in the interp table, checked on the one
@@ -1628,7 +1619,10 @@ inline std::span<const BMethSpec> bmeth_specs() {
       {"superset", 1, Superset, kRecvSet, 1, nullptr, {Set}, {"other"}},
       {"add", 1, Add, kRecvSet, 1, nullptr, {Any}, {"x"}},
       {"remove", 1, Remove, kRecvSetOrObject, 1, nullptr, {Any}, {"x"}},
-      {"to_array", 0, ToArray, kRecvToArray, 0, nullptr, {}, {}},
+      // to_array/collect: the one "as an Array", on every receiver that
+      // walks, plus the Tensor's own to_array.
+      {"to_array", 0, ToArray, kRecvArrayTensorIter, 0, nullptr, {}, {}, {},
+       /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"to_tuple", 0, ToTuple, kRecvArray, 0, nullptr, {}, {}},
       // Object (dict): keys/has/get_or_put resolve on any plain Object, not
       // just an iterator-shaped one — MethGate's Object arm already reads the
@@ -1710,7 +1704,7 @@ inline std::span<const BMethSpec> bmeth_specs() {
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"zip", 1, Zip, kRecvIterOnly, 1, nullptr, {Any}, {"other"}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
-      {"collect", 0, Collect, kRecvIterOnly, 0, nullptr, {}, {}, {},
+      {"collect", 0, Collect, kRecvArrayIter, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"first", 0, First, kRecvIterOnly, 0, nullptr, {}, {}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
@@ -1916,11 +1910,11 @@ inline bool has_prop_apply(int32_t tags, const JitValue& recv,
   if (culebra_runtime_is_namespace(recv.data) ||
       culebra_runtime_object_has_or_trait_default(obj, key))
     return true;
-  // An iterator-shaped Object resolves the whole lazy method set through
-  // eval_property's duck-typed fallback; `next` is what shapes it — a
-  // concrete slot, like interp's is_iterator_shaped reads.
+  // A sequence Object (an iterator, shaped by its `next` — a concrete slot,
+  // like interp's is_iterator_shaped reads — or a Range) resolves the whole
+  // lazy method set.
   if ((tags & kHasPropIterBit) != 0 &&
-      culebra_runtime_is_iterator_shaped(obj))
+      culebra_runtime_is_sequence_object(obj))
     return true;
   // A name only a non-sequence Object resolves (`size`): the Object tag bit
   // was left clear for it, so this is where a plain dict answers.
@@ -2385,8 +2379,9 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
               static_cast<int8_t>(recv.tag), recv.data, line, col))};
     case BMeth::Sorted:
       return JitValue{TAG_ARRAY,
-                      reinterpret_cast<int64_t>(culebra_runtime_array_sorted(
-                          arr(recv), kw_flag(args[0]), line, col))};
+                      reinterpret_cast<int64_t>(culebra_runtime_seq_sorted(
+                          static_cast<int8_t>(recv.tag), recv.data,
+                          kw_flag(args[0]), line, col))};
     case BMeth::Distinct:
       // The gate proved TAG_OBJECT (iterator-shaped) — no other tag reaches
       // here.
@@ -2551,8 +2546,9 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
     case BMeth::SortedBy:
       return JitValue{
           TAG_ARRAY,
-          reinterpret_cast<int64_t>(culebra_runtime_array_sorted_by(
-              arr(recv), static_cast<int8_t>(args[0].tag), args[0].data,
+          reinterpret_cast<int64_t>(culebra_runtime_seq_sorted_by(
+              static_cast<int8_t>(recv.tag), recv.data,
+              static_cast<int8_t>(args[0].tag), args[0].data,
               kw_flag(args[1]), line, col))};
     // Set-only: union/intersect/diff/sym_diff/subset/superset borrow both
     // operands (the runtime helper retains fresh copies into a new Set, or
@@ -2603,25 +2599,12 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
       return JitValue{TAG_BOOL, culebra_runtime_set_remove(
                                     st(recv), static_cast<int8_t>(args[0].tag),
                                     args[0].data, line, col)};
-    // Three unrelated value tables bind this name — Set, Tuple, Tensor.
+    // One conversion behind both names, whatever the receiver.
     case BMeth::ToArray:
-      switch (recv.tag) {
-        case TAG_TUPLE:
-          return JitValue{TAG_ARRAY,
-                          reinterpret_cast<int64_t>(
-                              culebra_runtime_tuple_to_array(arr(recv)))};
-        case TAG_TENSOR:
-          // Above rank 2 the conversion raises positionless.
-          culebra_runtime_set_op_pos(line, col);
-          return JitValue{
-              TAG_ARRAY,
-              reinterpret_cast<int64_t>(culebra_runtime_tensor_to_array(
-                  reinterpret_cast<JitTensor*>(recv.data)))};
-        default:  // TAG_SET, the gate's remaining case
-          return JitValue{TAG_ARRAY, reinterpret_cast<int64_t>(
-                                         culebra_runtime_set_to_array(
-                                             st(recv)))};
-      }
+    case BMeth::Collect:
+      return JitValue{TAG_ARRAY,
+                      reinterpret_cast<int64_t>(culebra_runtime_seq_to_array(
+                          static_cast<int8_t>(recv.tag), recv.data))};
     case BMeth::ToTuple:
       return JitValue{TAG_TUPLE, reinterpret_cast<int64_t>(
                                      culebra_runtime_array_to_tuple(arr(recv)))};
@@ -2703,10 +2686,10 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
       return JitValue{TAG_LONG,
                       culebra_runtime_str_count(cstr(recv), cstr(args[0]))};
     case BMeth::Enumerate:
-      // One runtime entry for both receivers: it normalises an Array into a
-      // walker itself, then yields `(index, value)` tuples.
-      return obj(culebra_runtime_enumerate_any(static_cast<int8_t>(recv.tag),
-                                               recv.data));
+      // One runtime entry for every receiver: it walks an Array, Range, Set
+      // or Tuple itself, then yields `(index, value)` tuples.
+      return obj(culebra_runtime_iter_enumerate(static_cast<int8_t>(recv.tag),
+                                                recv.data));
     case BMeth::ToObject:
       if (recv.tag == TAG_ARRAY)
         return obj(culebra_runtime_array_to_object(arr(recv), line, col));
@@ -2771,10 +2754,6 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
       return obj(culebra_runtime_iter_zip(
           static_cast<int8_t>(recv.tag), recv.data,
           static_cast<int8_t>(args[0].tag), args[0].data, line, col));
-    case BMeth::Collect:
-      return JitValue{TAG_ARRAY,
-                      reinterpret_cast<int64_t>(culebra_runtime_iter_collect(
-                          static_cast<int8_t>(recv.tag), recv.data))};
     case BMeth::IterCount:
       return JitValue{TAG_LONG,
                       culebra_runtime_iter_count(static_cast<int8_t>(recv.tag),
@@ -19684,12 +19663,12 @@ struct Exec {
           const BMethSpec& gate = bmeth_specs()[in.d];
           bool ok = bmeth_receiver_ok(gate.recv, static_cast<int8_t>(recv.tag));
           // An iterator-protocol name resolves on an Object only when the
-          // object carries the protocol; a plain dict merely lacks it.
+          // object is a sequence (an iterator or a Range); a plain dict
+          // merely lacks it.
           if (ok && recv.tag == TAG_OBJECT) {
             auto* obj = reinterpret_cast<JitObject*>(recv.data);
             if (gate.obj_iter_shaped)
-              ok = gate.range_recv ? culebra_runtime_is_sequence_object(obj)
-                                   : culebra_runtime_is_iterator_shaped(obj);
+              ok = culebra_runtime_is_sequence_object(obj);
             // The inverse: a sequence (iterator or Range) lacks the name.
             else if (gate.obj_plain_only)
               ok = !culebra_runtime_is_sequence_object(obj);
@@ -19744,7 +19723,7 @@ struct Exec {
             const JitValue& recv = regs[in.a + 1];
             bool shaped =
                 recv.tag == TAG_OBJECT &&
-                culebra_runtime_is_iterator_shaped(
+                culebra_runtime_is_sequence_object(
                     reinterpret_cast<JitObject*>(recv.data));
             auto msg = bmeth_rival_arity_message(
                 bmeth_specs()[in.c], static_cast<int8_t>(recv.tag), shaped);
@@ -21265,7 +21244,7 @@ struct Exec {
                         o, reinterpret_cast<const char*>(
                                c.consts[arm.name_k].data)) &&
                     (arm.tag == Chunk::kArityObj ||
-                     culebra_runtime_is_iterator_shaped(o));
+                     culebra_runtime_is_sequence_object(o));
             }
             if (!hit) continue;
             culebra_runtime_throw_error(

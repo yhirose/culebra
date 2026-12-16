@@ -13892,9 +13892,11 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_bare_builtin_reject(
         return _find_property(obj, k) != nullptr ||
                culebra::is_object_builtin_method_name(k);
       };
+      // A sequence — an iterator, or a Range — dispatches the iterator table.
       would_dispatch =
           culebra::is_object_builtin_method_name(name) ||
-          (has("next") && (has("has_next") || has("iter")) &&
+          ((_jit_is_range_shaped(obj) ||
+            (has("next") && (has("has_next") || has("iter")))) &&
            culebra::canon_iterator_sigs().contains(name));
       break;
     }

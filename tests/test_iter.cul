@@ -173,3 +173,56 @@ assert_throws('TypeError', || rx.collect(), message: 'type error: iterator missi
 let ry = [1, 2, 3].iter()
 ry.remove('has_next')
 assert_throws('TypeError', || ry.map(|x| x).collect(), message: 'type error: iterator missing has_next()/next()')
+
+# Every value that walks has the iterator methods (docs/language.md §18.5).
+# A Range, Set or Tuple is walked from the start on each call, and its
+# map/filter give an Iterator; only an Array's are eager.
+let r = 1..5
+assert_eq(r.map(|x| x * 10).collect(), [10, 20, 30, 40])
+assert_eq(r.filter(|x| x % 2 == 0).to_array(), [2, 4])
+assert_true(r.any(|x| x == 4))
+assert_true(r.all(|x| x < 5))
+assert_eq(r.sum(), 10)
+assert_eq((5..0 by -2).collect(), [5, 3, 1])
+assert_eq((0..10 by 3).enumerate().collect(), [(0, 0), (1, 3), (2, 6), (3, 9)])
+assert_eq((1..=3).zip('abc'.code_points()).map(|p| p.first).collect(), [1, 2, 3])
+assert_eq(type_of((1..3).map(|x| x)), 'Object')
+assert_eq((1..4).sorted(reverse: true), [3, 2, 1])
+assert_throws('TypeError', || (0.0..1.0).map(|x| x),
+  message: 'type error: expected Long, got Float')
+let rr = 1..3
+assert_throws('TypeError', || rr.map)
+assert_throws('ArityError', || rr.take(1, 2))
+
+let s = Set(3, 1, 2)
+assert_eq(s.map(|x| x * 2).collect(), [6, 2, 4])
+assert_eq(s.filter(|x| x > 1).to_array(), [3, 2])
+assert_true(s.any(|x| x == 2))
+assert_false(s.all(|x| x == 2))
+assert_eq(s.sorted(), [1, 2, 3])
+assert_eq(s.sorted_by(|x| -x), [3, 2, 1])
+assert_eq(s.collect(), [3, 1, 2])
+assert_eq(s.min(), 1)
+assert_eq(s.first(), 3)
+assert_eq(s.enumerate().collect(), [(0, 3), (1, 1), (2, 2)])
+
+let t = (3, 'a', 2)
+assert_eq(t.map(|x| to_string(x)).collect(), ['3', 'a', '2'])
+assert_eq(t.filter(|x| x != 'a').to_array(), [3, 2])
+assert_eq(t.collect(), [3, 'a', 2])
+assert_eq((3, 1, 2).sorted(), [1, 2, 3])
+assert_eq((3, 1, 2).count(), 3)
+assert_eq(t.last(), 2)
+assert_eq(t.enumerate().collect(), [(0, 3), (1, 'a'), (2, 2)])
+assert_eq((1, 2).chain([3]).collect(), [1, 2, 3])
+
+# to_array/collect and sorted/sorted_by on an iterator and an Array.
+assert_eq([3, 1, 2].iter().sorted(), [1, 2, 3])
+assert_eq(['bb', 'a', 'cc'].iter().sorted_by(|w| w.size()), ['a', 'bb', 'cc'])
+assert_eq([1, 2].iter().to_array(), [1, 2])
+assert_eq({b: 2, a: 1}.values().sorted(), [1, 2])
+let xs = [1, 2]
+mut copy = xs.collect()
+copy.push(3)
+assert_eq(xs, [1, 2])
+assert_false(same(xs.to_array(), xs))
