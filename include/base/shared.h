@@ -177,6 +177,13 @@ inline std::string_view lazy_fn_group_of(std::string_view name) {
   return {};
 }
 
+// A String method the library writes in culebra (string_fns.cul): reached as
+// a UFCS call of the global, yet a method of String by the docs, so on a
+// String it wins over a free function of the same name, as a native one does.
+inline bool is_string_fn_method(std::string_view name) {
+  return lazy_fn_group_of(name) == "__StringFns";
+}
+
 // Transparent hash/eq for std::string-keyed unordered_map that allows
 // std::string_view lookups without constructing a temporary std::string
 // on every find (C++20 heterogeneous lookup needs is_transparent on

@@ -15208,6 +15208,34 @@ class Compiler {
 
   ExprResult compile_method_tail(const peg::Ast& at, const peg::Ast& post,
                                  const peg::Ast& args, ExprResult recv) {
+    // The candidate: a binding of the name, else the stdlib global.
+    const Binding* cb = lookup_or_declared(post, std::string(post.token));
+    if (!cb || !culebra::is_string_fn_method(post.token))
+      return compile_method_gate(at, post, args, recv, cb);
+    // A String method the library writes in culebra (`replace`,
+    // `split_once`) reaches the program as the global it binds, so a free
+    // function of the same name would take it as a UFCS candidate. On a
+    // String it is the String's own method, which wins (docs/handbook.md
+    // §10.1): that arm asks the library's global alone.
+    StampGuard pos(*this, at);
+    int32_t out = alloc_temp(at);
+    std::vector<size_t> not_string;
+    emit_tag_gate(recv.slot, {TAG_STRING, TAG_STRINGVIEW}, not_string);
+    store_into(out, compile_method_gate(at, post, args, recv, nullptr),
+               /*dst_is_fresh=*/true);
+    size_t done = emit(Op::Jump);
+    for (size_t ix : not_string) patch_to_here(ix);
+    store_into(out, compile_method_gate(at, post, args, recv, cb),
+               /*dst_is_fresh=*/true);
+    patch_to_here(done);
+    return {out, true};
+  }
+
+  // compile_method_tail with its candidate chosen: `cb` is the program's
+  // binding of the name, or null for the stdlib global (or none at all).
+  ExprResult compile_method_gate(const peg::Ast& at, const peg::Ast& post,
+                                 const peg::Ast& args, ExprResult recv,
+                                 const Binding* cb) {
     // By POSITIONAL count: a keyword binds by name, so it is not one of the
     // arguments a built-in's shape is written in.
     const BMethSpec* spec =
@@ -15238,8 +15266,6 @@ class Compiler {
     auto declined_call = [&](ExprResult r) -> ExprResult {
       return compile_property_call(at, post, args, r);
     };
-    // The candidate: a binding of the name, else the stdlib global.
-    const Binding* cb = lookup_or_declared(post, std::string(post.token));
     // A built-in that subsumes its same-named global (`to_string`) does so
     // only for a call it can bind: with a keyword it cannot, the global is
     // the callee the interp reaches, and its own binder answers.

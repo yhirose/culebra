@@ -631,4 +631,28 @@ assert_throws('TypeError', parameters_shadowed_by_value)
 # A closed namespace answers the name itself.
 assert_throws('AttributeError', fn () { Math.parameters() })
 
+# --- String methods the library writes in culebra (`replace`, ...) ---
+# They reach the program as globals, yet they are the String's own methods,
+# so a free function of the same name answers only what is not a String.
+
+fn replace(o) {
+  "ufcs replace"
+}
+fn replace_first(o) {
+  "ufcs replace_first"
+}
+fn split_once(o) {
+  "ufcs split_once"
+}
+fn rsplit_once(o) {
+  "ufcs rsplit_once"
+}
+assert_eq("abc".replace("b", "x"), "axc")
+assert_eq("abab".replace_first("b", "x"), "axab")
+assert_eq("a=b".split_once("="), ("a", "b"))
+assert_eq("a=b=c".rsplit_once("="), ("a=b", "c"))
+assert_eq("xabc".slice(1, 4).replace("b", "x"), "axc")
+assert_eq(5.replace(), "ufcs replace")
+assert_eq({z: 1}.split_once(), "ufcs split_once")
+
 inspect("test_ufcs_builtin_shadow: ok")
