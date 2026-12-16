@@ -2277,6 +2277,29 @@ shot(t4x2)
 println("line_scale 2: {columns(16, 16, 0).all(|s| s > 490 && s < 530)}")
 one.hide()
 
+# A width in world units is as many pixels as it spans where the line is: two
+# pixels' worth 10 m off, one 20 m off, and half a pixel's thinned to a
+# pixel as much fainter; a target's line_scale does not touch it.
+let near_m = view.add_lines(2.0 * px, world: true)
+near_m.segment(-100.0, 0.0, -10.0, 100.0, 0.0, -10.0).build()
+eye(t4x2, px * 0.5)
+shot(t4x2)
+let world_near = columns(16, 16, 0).all(|s| s > 490 && s < 530)
+near_m.hide()
+let far_m = view.add_lines(2.0 * px, world: true)
+far_m.segment(-200.0, 0.0, -20.0, 200.0, 0.0, -20.0).build()
+eye(t4, px * 0.5)
+shot(t4)
+let world_far = columns(16, 16, 0).all(|s| s > 240 && s < 270)
+far_m.hide()
+let thin_m = view.add_lines(0.5 * px, world: true)
+thin_m.segment(-100.0, 0.0, -10.0, 100.0, 0.0, -10.0).build()
+eye(t1, px * 0.3)
+shot(t1)
+let world_thin = columns(16, 16, 0).all(|s| s > 118 && s < 137)
+thin_m.hide()
+println("world widths: near {world_near} far {world_far} thin {world_thin}")
+
 # Thinner than a pixel of the target: a pixel wide, as much fainter.
 let thin = view.add_lines(0.5)
 thin.segment(-100.0, 0.0, -10.0, 100.0, 0.0, -10.0).build()
@@ -2632,6 +2655,7 @@ let mesh = view.add_mesh().segment(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 println("a mesh takes no segment: {mesh.vertex_count()}")
 println(err(fn () { view.add_lines(0.0) }))
 println(err(fn () { view.add_box(1.0, 1.0, 1.0).add_lines(-1.0) }))
+println(err(fn () { view.add_lines(0.0, world: true) }))
 view.drop()
 EOS
 
@@ -2970,7 +2994,7 @@ fi
 echo "OK: a surface's picture is the same whichever of the shader's programs draws it"
 run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "1x: no column is empty: true" "diagonal unbroken: true steady: true" "width 3: true" \
-  "line_scale 2: true" \
+  "line_scale 2: true" "world widths: near true far true thin true" \
   "half a pixel is half as bright: true" \
   "material times segment colour: true" "hidden behind a box: true" \
   "depth_test(false) shows through: true" "just over the ground, at a grazing angle: true" \
@@ -2989,7 +3013,8 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "a line's depth is its target's own: true" \
   "render_3d: about one window pixel a column: true" "ends 4 then 4" "a mesh takes no segment: 0" \
   "ValueError: add_lines: width must be a positive number of pixels, got 0" \
-  "ValueError: add_lines: width must be a positive number of pixels, got -1"
+  "ValueError: add_lines: width must be a positive number of pixels, got -1" \
+  "ValueError: add_lines: width must be a positive number of world units, got 0"
 echo "OK: 3D lines keep their width in output pixels, steady and unbroken in a 4x target"
 run_pair detail "8 repeats on the water: true" "the land keeps its colour: true" \
   "the water's mean is the texture's: true" "uv() moves the texture, not the detail: true" \

@@ -597,8 +597,14 @@ uniform mat4 matProjection;
 uniform mat4 matNormal;
 uniform vec2 targetSize;  // the pass's target, in its own pixels
 uniform float halfWidth;  // in the target's pixels
+uniform float worldHalf;  // > 0: half the width in world units, halfWidth unused
 uniform float nearPlane;
 uniform float facingOn;   // 1: the node's segments carry vertexTexCoord2
+// Half the width at this end, in target pixels (a world width's at its own
+// depth, at least half a pixel), and the share of its colour a line thinner
+// than a pixel keeps (1 for a width in pixels: the draw sets that one's).
+noperspective out float fragHalf;
+noperspective out float fragFaint;
 // This end, interpolated along the segment: the world point of the axis a
 // fragment lies beside, which the fog and the distance fade measure.
 out vec3 fragWorld;
@@ -617,6 +623,8 @@ void main() {
   vec4 a = matView * w0, b = matView * w1;   // eye space: -z is ahead
   vec4 run = matView * (matModel * vec4(p1 - p0, 0.0));   // start to end, eye space
   fragColor = vertexColor;
+  fragHalf = halfWidth;
+  fragFaint = 1.0;
   float lim = -nearPlane;
   // A segment with a facing shows only while the eye is on its side of the
   // plane through the segment's start, every vertex of it deciding alike, so
@@ -667,11 +675,17 @@ void main() {
   // cap, so the segments of a polyline meet without a notch), each plus the
   // half pixel the coverage ramps down over.
   float toward = atStart ? 1.0 : -1.0;
-  float reach = halfWidth + 0.5;
+  vec4 c = atStart ? ca : cb;
+  if (worldHalf > 0.0) {
+    // world units to target pixels at this end's depth
+    float wide = 2.0 * worldHalf * matProjection[1][1] * halfSize.y / c.w;
+    fragHalf = 0.5 * max(wide, 1.0);
+    fragFaint = min(wide, 1.0);
+  }
+  float reach = fragHalf + 0.5;
   vec2 off = (vec2(-d.y, d.x) * vertexTexCoord.x - d * toward) * reach;
   segStart = vec3(ca.xy / ca.w * halfSize + halfSize, ca.z / ca.w * 0.5 + 0.5);
   segDir = isDot ? vec4(d, 0.0, 0.0) : vec4(d, span, dz / len);
-  vec4 c = atStart ? ca : cb;
   c.xy += off / halfSize * c.w;
   gl_Position = c;
   fragWorld = atStart ? w0.xyz : w1.xyz;
@@ -686,7 +700,8 @@ flat in vec4 segDir;
 uniform sampler2D texture0;   // the pass's depth so far (View::read_depth)
 uniform vec2 targetSize;
 uniform vec4 colDiffuse;
-uniform float halfWidth;
+noperspective in float fragHalf;
+noperspective in float fragFaint;
 uniform float depthTest;  // 0: the material's depth_test(false)
 uniform vec2 depthBias;   // the material's depth_bias: slope, and units in window depth
 out vec4 finalColor;
@@ -734,9 +749,9 @@ void main() {
     }
     if (axis.z + depthBias.x * dz + depthBias.y > depthAt(at)) discard;
   }
-  float cover = clamp(halfWidth + 0.5 - abs(across), 0.0, 1.0) *
-                clamp(halfWidth + 0.5 + min(along, span - along), 0.0, 1.0);
-  finalColor = finish(fragColor.rgb * colDiffuse.rgb, fragWorld, opacity * cover);
+  float cover = clamp(fragHalf + 0.5 - abs(across), 0.0, 1.0) *
+                clamp(fragHalf + 0.5 + min(along, span - along), 0.0, 1.0);
+  finalColor = finish(fragColor.rgb * colDiffuse.rgb, fragWorld, opacity * cover * fragFaint);
 }
 )";
 
@@ -1864,7 +1879,8 @@ class Node : public std::enable_shared_from_this<Node> {
   std::vector<float> lf;
   float cur_facing_[3] = {0, 0, 0};
   bool facing_set_ = false;
-  double line_width_ = 1;     // in the pass's output pixels (View::emit)
+  double line_width_ = 1;     // in the pass's output pixels (View::emit), or world units
+  bool line_world_ = false;   // line_width_ is in world units
   bool line_facing_ = false;  // the uploaded segments carry their facing (texcoords2)
 
   // local-transform cache: recomputed only when a setter dirties it, so a
@@ -2309,11 +2325,16 @@ class Node : public std::enable_shared_from_this<Node> {
   static std::shared_ptr<Node> make_mesh() {
     auto n = std::make_shared<Node>(); n->shape = Shape::Mesh; return n;
   }
-  static std::shared_ptr<Node> make_lines(double width) {
+  static std::shared_ptr<Node> make_lines(double width, bool world) {
     if (!std::isfinite(width) || width <= 0)
       throw culebra::CulebraError("ValueError",
-          culebra::format("add_lines: width must be a positive number of pixels, got {}", width), 0, 0);
-    auto n = std::make_shared<Node>(); n->shape = Shape::Lines; n->line_width_ = width; return n;
+          culebra::format("add_lines: width must be a positive number of {}, got {}",
+                          world ? "world units" : "pixels", width), 0, 0);
+    auto n = std::make_shared<Node>();
+    n->shape = Shape::Lines;
+    n->line_width_ = width;
+    n->line_world_ = world;
+    return n;
   }
 
   std::shared_ptr<Node> child() { return push(std::make_shared<Node>()); }
@@ -2322,7 +2343,7 @@ class Node : public std::enable_shared_from_this<Node> {
   std::shared_ptr<Node> add_cylinder(double r, double h) { return push(make_cylinder(r, h)); }
   std::shared_ptr<Node> add_plane(double w, double d) { return push(make_plane(w, d)); }
   std::shared_ptr<Node> add_mesh() { return push(make_mesh()); }
-  std::shared_ptr<Node> add_lines(double width) { return push(make_lines(width)); }
+  std::shared_ptr<Node> add_lines(double width, bool world) { return push(make_lines(width, world)); }
 
   double x() const { return px; }
   double y() const { return py; }
@@ -2580,6 +2601,7 @@ class View {
     line_fin_ = FinishLocs::of(line_);
     loc_line_target_ = GetShaderLocation(line_, "targetSize");
     loc_line_halfwidth_ = GetShaderLocation(line_, "halfWidth");
+    loc_line_worldhalf_ = GetShaderLocation(line_, "worldHalf");
     loc_line_near_ = GetShaderLocation(line_, "nearPlane");
     loc_line_dtest_ = GetShaderLocation(line_, "depthTest");
     loc_line_dbias_ = GetShaderLocation(line_, "depthBias");
@@ -3145,7 +3167,7 @@ class View {
   std::shared_ptr<Node> add_cylinder(double r, double h) { return push(Node::make_cylinder(r, h)); }
   std::shared_ptr<Node> add_plane(double w, double d) { return push(Node::make_plane(w, d)); }
   std::shared_ptr<Node> add_mesh() { return push(Node::make_mesh()); }
-  std::shared_ptr<Node> add_lines(double width) { return push(Node::make_lines(width)); }
+  std::shared_ptr<Node> add_lines(double width, bool world) { return push(Node::make_lines(width, world)); }
 
   void camera(double px, double py, double pz, double tx, double ty, double tz,
               double ux, double uy, double uz, double fov) {
@@ -3367,8 +3389,13 @@ class View {
   // depth it tests against is line_mat_'s diffuse map (read_depth).
   void draw_lines(const DrawItem& it, const RenderCtx& ctx, const Pass& pass, const Ending& end) {
     const Material* m = it.mat;
-    float w = (float)it.node->line_width_ * pass.px_scale;
+    // A width in world units is worked out at each end in the shader, which
+    // thins it there; one in pixels is the pass's, thinned here.
+    bool world = it.node->line_world_;
+    float w = world ? 1.0f : (float)it.node->line_width_ * pass.px_scale;
     float half_width = 0.5f * std::max(w, 1.0f);
+    float world_half = world ? 0.5f * (float)it.node->line_width_ : 0.0f;
+    SetShaderValue(line_, loc_line_worldhalf_, &world_half, SHADER_UNIFORM_FLOAT);
     float dtest = m && !m->depth_test_ ? 0.0f : 1.0f;
     // units in steps of a 24-bit depth buffer, as glPolygonOffset counts them
     Vector2 dbias = m ? Vector2{m->depth_bias_.x, m->depth_bias_.y / 16777216.0f} : Vector2{0, 0};
@@ -3932,7 +3959,7 @@ class View {
   Shader depth_{}, post_{};
   Shader line_{};   // 3D lines (kVS_LINE), drawn in the lit pass
   FinishLocs line_fin_{};
-  int loc_line_target_ = 0, loc_line_halfwidth_ = 0, loc_line_near_ = 0;
+  int loc_line_target_ = 0, loc_line_halfwidth_ = 0, loc_line_worldhalf_ = 0, loc_line_near_ = 0;
   int loc_line_dtest_ = 0, loc_line_dbias_ = 0, loc_line_fade_ = 0;
   int loc_line_facing_ = 0;
   Shader box_{};   // the supersampled-target resolve
@@ -4100,7 +4127,7 @@ const bool registered = [] {
       .method<&gfx::Node::add_cylinder>("add_cylinder", {"r", "h"})
       .method<&gfx::Node::add_plane>("add_plane", {"w", "d"})
       .method<&gfx::Node::add_mesh>("add_mesh")
-      .method<&gfx::Node::add_lines>("add_lines", {{"width", 1.0}})
+      .method<&gfx::Node::add_lines>("add_lines", {{"width", 1.0}, {"world", false}})
       .method<&gfx::Node::x>("x")
       .method<&gfx::Node::y>("y")
       .method<&gfx::Node::z>("z");
@@ -4196,7 +4223,7 @@ const bool registered = [] {
       .method<&gfx::View::add_cylinder>("add_cylinder", {"r", "h"})
       .method<&gfx::View::add_plane>("add_plane", {"w", "d"})
       .method<&gfx::View::add_mesh>("add_mesh")
-      .method<&gfx::View::add_lines>("add_lines", {{"width", 1.0}})
+      .method<&gfx::View::add_lines>("add_lines", {{"width", 1.0}, {"world", false}})
       .method<&gfx::View::camera>(
           "camera", {"px", "py", "pz", "tx", "ty", "tz", "ux", "uy", "uz", "fov"})
       .method<&gfx::View::render_3d>("render_3d")

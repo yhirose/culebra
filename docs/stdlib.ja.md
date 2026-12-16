@@ -6298,7 +6298,7 @@ GPUを必要とするためです）。位置とサイズは`Float`
 | --- | --- |
 | `view.add_box(w, h, d)` / `add_sphere(r)` / `add_cylinder(r, h)` / `add_plane(w, d)` | プリミティブノードを追加（`node`からも同じ形状を子として追加できる） |
 | `view.add_mesh()` / `node.add_mesh()` | 空のカスタムメッシュを追加（下記） |
-| `view.add_lines(width = 1.0)` / `node.add_lines(width = 1.0)` | 画面で`width`画素の幅の、空の3Dの線を追加（下記） |
+| `view.add_lines(width = 1.0, world = false)` / `node.add_lines(width = 1.0, world = false)` | 画面で`width`画素の幅（`world: true`ならワールド座標で`width`の幅）の、空の3Dの線を追加（下記） |
 | `node.move(x, y, z)` | 位置を設定 |
 | `node.yaw(a)` / `pitch(a)` / `roll(a)` | 1軸まわりの回転（ラジアン） |
 | `node.spin(x, y, z, a)` / `euler(x, y, z)` | 軸角 / オイラー回転 |
@@ -6402,6 +6402,12 @@ m.load(
 なければ`ValueError`です。`line_scale: k`で作ったレンダーターゲットは、線の幅の1画素を
 自分の`k`画素で数えます。そのため、2倍の大きさの描画先に`line_scale: 2.0`で同じ絵を描くと、
 線は小さい描画先と同じ画面での幅と明るさになります。
+
+`world: true`にすると、幅はワールド座標の単位になります（ノードのscaleは掛かりません）。
+線分の各端は、その距離でその幅が覆う画素の幅になるので、線や点は、同じ大きさの面と
+同じく遠いほど細くなります。描画先の1画素より細くなった所は、線のどの画素でも1画素の
+幅で、その分だけ薄く描きます。そのため、線が絵に足す光は、同じ大きさの光る面と同じく
+距離の2乗で減ります。描画先の`line_scale`は掛かりません。
 
 線は照明を受けず、影も落としません。色は線分の色に材質の色（材質が無ければノードの
 `tint`）を掛けたもので、材質からは不透明度、`blend`、`depth_test`、`depth_bias`、
