@@ -1,6 +1,6 @@
 # A plain object reads a missing member as nil, so `d.nope()` fails at the
 # CALL, not at the read: the arguments have already run by then, and the
-# diagnostic is the ordinary "expected Function" one at the head of the chain.
+# diagnostic is the ordinary method miss at the head of the chain.
 fn side(n) {
   println('side')
   n

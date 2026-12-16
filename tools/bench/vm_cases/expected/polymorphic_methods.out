@@ -49,13 +49,13 @@ true
 'el'
 300
 ['[300, 301]']
-TypeError: type error: expected Function, got Nil ('slice' is not a method of Long)
+TypeError: type error: 'slice' is not a method of Long
 ran 2
-TypeError: type error: expected Function, got Nil ('slice' is not a method of Set)
+TypeError: type error: 'slice' is not a method of Set
 ran 3
-TypeError: type error: expected Function, got Nil ('index_of' is not a method of Tuple)
+TypeError: type error: 'index_of' is not a method of Tuple
 ran 4
-TypeError: type error: expected Function, got Nil ('slice' is not a method of Object)
+TypeError: type error: 'slice' is not a method of Object
 TypeError: type error: parameter 'start' expects Long
 TypeError: type error: parameter 'end' expects Long
 TypeError: type error: parameter 'sub' expects StringLike
@@ -87,9 +87,9 @@ Set(0, 1, 2, 3)
 1
 []
 Set()
-TypeError: type error: expected Function, got Nil ('sum' is not a method of Long)
+TypeError: type error: 'sum' is not a method of Long
 ValueError: min of empty Array
-TypeError: type error: expected Function, got Nil ('product' is not a method of Tensor)
+TypeError: type error: 'product' is not a method of Tensor
 ran 5
 TypeError: type error: parameter 'sep' expects String
 '3-1-2-1'

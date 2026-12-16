@@ -2,7 +2,7 @@ Generator
 Generator {}
 Generator {}
 []
-type error: expected Function, got Nil ('size' is not a method of Generator)
+type error: 'size' is not a method of Generator
 true
 false
 nil

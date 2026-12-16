@@ -386,7 +386,10 @@ vm_cases 192
 # AOT, and a program restarts itself; 0.8 s).
 # 48 since record_io_test (--record-io names what each door touched, the same
 # on the VM and the JIT, after a throw too; 0.7 s).
-ctest.entries 48
+# 49 since lint_members_test (`culebra lint` reports a member the receiver
+# plainly lacks, stays silent where the set is open, and agrees with every
+# namespace's keys() and every built-in value's method misses; 4 s).
+ctest.entries 49
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.

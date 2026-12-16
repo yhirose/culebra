@@ -1481,8 +1481,7 @@ class C {
   new() {}
   f() { self.g(0) }  # C に `g` は無く、自由関数の `g` は Long を取る
 }
-C().f()      # TypeError: expected Function, got Nil
-             #            ('g' is not a method of C)
+C().f()      # TypeError: 'g' is not a method of C
 7.g()        # UFCS → g(7)
 ```
 
@@ -1523,14 +1522,15 @@ iterator / `Tensor`）は引数を**位置で**バインドします。キーワ
 ```culebra
 # doctest: skip
 'abc'.truncate(bad(), loud())   # 両方走ってから `max` の型エラー
-'ab'.push(loud())               # loud() が走ってから "expected Function, got Nil
-                                # ('push' is not a method of String)"
+'ab'.push(loud())               # loud() が走ってから "'push' is not a method
+                                # of String"
 ```
 
 存在しないメンバーは`nil`として読めるので、レシーバが持たないメソッドは
-呼び出しの時点で表に出ます。`nil`を呼んだときと同じ`TypeError`です。
-括弧の部分はメソッド呼び出しが足すもので、読もうとした名前と、
-レシーバの型（`type_of`の語彙）を示します。
+呼び出しの時点で`TypeError`として表に出ます。文面は読もうとした名前と、
+レシーバの型（`type_of`の語彙）を示します。レシーバの型が字面から
+定まるところでは、`culebra lint`が実行前に同じ取りこぼしを報告します
+（docs/tooling.ja.md §2）。
 
 これより早く失敗する唯一の場合がスカラーのレシーバです。`nil`・
 `Bool`・`Long`・`Float`はそもそもメンバーを持てないので、
@@ -4895,7 +4895,7 @@ unionとしての順位で、`Object`より下です。
 `interrupted`を表示して130）。`culebra`でも`culebra build`で作った
 バイナリでも同じです:
 
-    TypeError: type error: expected Function, got Nil ('size' is not a method of Nil) at 2:3.
+    TypeError: type error: 'size' is not a method of Nil at 2:3.
       at lib.cul:2:3 in inner
       at lib.cul:5:3 in outer
       at main.cul:2:1

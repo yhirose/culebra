@@ -34,11 +34,11 @@ TypeError: type error: parameter 'i' expects Long
 TypeError: type error: parameter 'i' expects Long
 TypeError: type error: parameter 'other' expects Array
 [1, 2]
-TypeError: type error: expected Function, got Nil ('push' is not a method of Long)
+TypeError: type error: 'push' is not a method of Long
 ran 2
-TypeError: type error: expected Function, got Nil ('push' is not a method of String)
-TypeError: type error: expected Function, got Nil ('reverse' is not a method of Tuple)
-TypeError: type error: expected Function, got Nil ('pop' is not a method of Object)
+TypeError: type error: 'push' is not a method of String
+TypeError: type error: 'reverse' is not a method of Tuple
+TypeError: type error: 'pop' is not a method of Object
 ran 3
 ZeroDivisionError
 [1]

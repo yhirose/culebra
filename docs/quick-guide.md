@@ -47,10 +47,9 @@ library guess fails immediately rather than halfway through:
 puts('hi')
 ```
 
-That check covers names, not members: `Math.abss(1)` and `xs.len()`
-survive `lint` and fail when the line runs, and a missing property is
-`nil` rather than an error. So run what you write — a program that has
-only been linted has not been checked.
+`lint` flags a member the text shows is missing (`Math.abss(1)`), not
+one on a value it cannot see (`xs.len()` on a parameter): that fails when
+the line runs, and a missing property is `nil`. So run what you write.
 
 The reference is inside the binary and matches the build being run.
 `culebra docs -g <pattern>` prints the sections that match and exits 1

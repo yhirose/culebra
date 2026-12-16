@@ -40,7 +40,7 @@ try {
   assert_true(false)
 } catch e {
   assert_eq(e.kind, 'TypeError')
-  assert_true(e.message.contains('expected Function'))
+  assert_eq(e.message, "type error: 'push' is not a method of String")
 }
 
 # The whole argument list runs before the first one is bound.

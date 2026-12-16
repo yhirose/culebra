@@ -768,7 +768,7 @@ fn named_like_a_trait() {
 }
 
 assert_eq(named_like_a_trait(),
-          "type error: expected Function, got Nil ('builtin_lent' is not a method of Dot)")
+          "type error: 'builtin_lent' is not a method of Dot")
 
 # a field annotated with the class's own type parameter names no class,
 # whatever else is called that

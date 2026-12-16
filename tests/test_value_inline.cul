@@ -923,7 +923,7 @@ test_a_run_checks_what_an_instance_does = fn () {
   assert_eq(thrown_at(checked_rebuilt),
             ['type error: return value expects Long', 877, 3])
   assert_eq(thrown_at(checked_new_on_instance),
-            ["type error: expected Function, got Nil ('new' is not a method of Checked)",
+            ["type error: 'new' is not a method of Checked",
              880, 3])
   assert_eq(thrown_at(checked_let_long),
             ['type error: assignment expects Long', 883, 3])

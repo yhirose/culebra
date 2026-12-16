@@ -2422,6 +2422,13 @@ add_test(NAME lint_test
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/lint_test.sh
                  $<TARGET_FILE:culebra>)
 
+# `culebra lint`'s member check (include/cli/lint_members.h): what it reports,
+# where it must stay silent, and two sweeps that hold it to the runtime's own
+# namespaces and method misses.
+add_test(NAME lint_members_test
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/lint_members_test.sh
+                 $<TARGET_FILE:culebra>)
+
 # Embedded reference docs (src/docs_cmd.cc): the exit-code contract callers
 # script against, and the guard that keeps a broad pattern from dumping the
 # whole reference set.

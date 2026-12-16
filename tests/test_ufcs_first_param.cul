@@ -39,7 +39,7 @@ fn message_of(f) {
 # A method miss: the call's TypeError, naming the method no receiver answered.
 fn is_miss(said, name) {
   said.starts_with(
-    "TypeError: type error: expected Function, got Nil ('{name}' is not a method of ")
+    "TypeError: type error: '{name}' is not a method of ")
 }
 
 # A closure whose annotation rejects the receiver: the method miss.

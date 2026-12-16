@@ -41,12 +41,12 @@ true
 nil
 0
 nil
-TypeError: type error: expected Function, got Nil ('map' is not a method of Long)
+TypeError: type error: 'map' is not a method of Long
 ran 2
-TypeError: type error: expected Function, got Nil ('map' is not a method of String)
+TypeError: type error: 'map' is not a method of String
 ran 3
 ran 4
-TypeError: type error: expected Function, got Nil ('reduce' is not a method of Object)
+TypeError: type error: 'reduce' is not a method of Object
 TypeError: type error: parameter 'f' expects Function
 TypeError: type error: parameter 'f' expects Function
 TypeError: type error: map expects a 1-parameter function

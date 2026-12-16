@@ -608,12 +608,14 @@ inline std::string param_type_error_message(std::string_view name,
   return culebra::format("type error: parameter '{}' expects {}", name, type);
 }
 
-// What "expected Function, got Nil" adds when the nil was a member read for a
-// call: a missing member reads as nil, so the call is where a misspelt or
-// absent method surfaces, and this is the name it was looking for.
-inline std::string missing_method_hint(std::string_view name,
+// A method call whose member read nil: a missing member reads as nil, so the
+// call is where a misspelt or absent method surfaces. Says so first, naming
+// the member and what it was asked of, rather than the nil it found. The
+// runtime raises it as a TypeError ("type error: " ahead of it); `culebra
+// lint` reports the same sentence before the program runs.
+inline std::string missing_method_text(std::string_view name,
                                        std::string_view receiver_type) {
-  return culebra::format(" ('{}' is not a method of {})", name, receiver_type);
+  return culebra::format("'{}' is not a method of {}", name, receiver_type);
 }
 
 // A member read on a scalar (`nil.x`) or a member write on anything but an
@@ -1481,6 +1483,12 @@ inline std::string url_decode(std::string_view in) {
                      line, col);
 }
 
+// A closed namespace's miss, raised as an AttributeError below and reported
+// by `culebra lint` in the same words.
+inline std::string namespace_missing_member_text(std::string_view ns,
+                                                 std::string_view member) {
+  return culebra::format("namespace '{}' has no member '{}'", ns, member);
+}
 // `Ns.member` where `member` isn't in the closed namespace `Ns`'s member
 // set — on a read (`Ns.member`) or a plain/`??=` write (`Ns.member = v`).
 // Shared so both directions and both backends report the identical kind +
@@ -1489,8 +1497,7 @@ inline std::string url_decode(std::string_view in) {
     const char* ns_name, std::string_view member, int64_t line, int64_t col) {
   throw CulebraError(
       "AttributeError",
-      culebra::format("namespace '{}' has no member '{}'",
-                      ns_name ? ns_name : "?", member),
+      namespace_missing_member_text(ns_name ? ns_name : "?", member),
       line, col);
 }
 

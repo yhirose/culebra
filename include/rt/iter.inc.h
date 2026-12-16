@@ -3507,12 +3507,20 @@ inline void _jit_range_reversed_fn(JitValue* ret, JitClosure*, int8_t,
 }
 
 // The methods a Range has beyond the built-in table's (docs/language.md, the
-// Range section): bound once, on the meta every Range shares.
+// Range section): bound once, on the meta every Range shares. The one list of
+// them: `culebra lint` reads the names from it too (cli/lint_members.h).
+struct JitRangeMethod {
+  std::string_view name;
+  JitNativeFn fn;
+  size_t arity;
+};
+inline constexpr JitRangeMethod kJitRangeMethods[] = {
+    {"partition_point", _jit_native<_jit_range_partition_point_fn>, 1},
+    {"reversed", _jit_native<_jit_range_reversed_fn>, 0},
+};
 inline void _jit_range_fill(JitObject* meta) {
-  _jit_handle_bind_method(meta, "partition_point",
-                          _jit_native<_jit_range_partition_point_fn>, 1);
-  _jit_handle_bind_method(meta, "reversed",
-                          _jit_native<_jit_range_reversed_fn>, 0);
+  for (const auto& m : kJitRangeMethods)
+    _jit_handle_bind_method(meta, m.name, m.fn, m.arity);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_any(

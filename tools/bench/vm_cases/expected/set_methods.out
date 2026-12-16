@@ -28,11 +28,11 @@ TypeError: type error: parameter 'other' expects Set
 TypeError: type error: parameter 'other' expects Set
 TypeError: unhashable type: 'Array'
 TypeError: unhashable type: 'Array'
-TypeError: type error: expected Function, got Nil ('union' is not a method of Long)
+TypeError: type error: 'union' is not a method of Long
 ran 2
-TypeError: type error: expected Function, got Nil ('add' is not a method of Array)
+TypeError: type error: 'add' is not a method of Array
 ran 3
-TypeError: type error: expected Function, got Nil ('remove' is not a method of String)
+TypeError: type error: 'remove' is not a method of String
 ran 4
 ZeroDivisionError
 [1]

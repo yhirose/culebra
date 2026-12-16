@@ -392,6 +392,31 @@ What it reports today:
     the program can catch, and a declaration that never runs raises
     nothing. A trait default named `__drop__` is reported the same way,
     whatever it takes: no default is ever a release hook.
+  - **A member the receiver does not have** — a method call on a value of
+    a built-in type that has no such method (`[3, 1].revresed()`,
+    `'ab'.uper()`, `(0..5).mapp(f)`, `5.upper()`), a member of a stdlib
+    namespace that it does not have (`IO.eprntln(x)`, `Math.tau`, `let
+    {abss} = Math`), a method call on an instance of a class that declares
+    no such member (`Point(1, 2).lenght()`), and a member a module does not
+    export (`m.helpr()`, `let {helpr} = m`). A missing member reads as
+    `nil`, so the call fails only when its line runs (and a module member
+    read never does). The message names the nearest member when one is
+    close: `` namespace 'IO' has no member 'eprntln'; did you mean
+    `eprintln`? ``. Only a receiver whose type the text settles is
+    checked: a literal, a constructor call, a stdlib namespace, an
+    `import`, or a `let` bound once to one of those (an object literal aside)
+    and never written to.
+    It stays silent wherever the language leaves the set open: a call a
+    free function could answer through UFCS (a name the file declares, or
+    any stdlib global), a name a trait in view declares (its default
+    reaches every class that conforms), any name the program writes as a
+    member or spells as an object key, a class whose decorators may
+    replace it, whose methods write `self[k]` or which passes, returns or
+    stores `self`, an instance passed anywhere but a member call, and a
+    namespace that takes members it does not spell out. The traits it sees
+    are the file's, its imports' (transitively) and the library's: a call
+    on an instance that only a trait default from a module this file does
+    not reach can answer is reported.
 
   A leading underscore (`_x`, or the bare sink `_`) marks a binding as
   intentionally unused and is never flagged. **Parameters are not

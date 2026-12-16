@@ -2015,6 +2015,8 @@ inline void scan(const peg::Ast& n, std::map<long, LineUse>& out) {
 
 }  // namespace _detail
 
+using _detail::sort_by_position;
+
 // Cross-layer provider for the builtin / global names the undefined-var
 // check treats as always defined. lint.h sits below the stdlib layer that
 // owns the global environment, so that layer installs this hook (see

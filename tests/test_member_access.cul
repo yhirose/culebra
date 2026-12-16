@@ -4,8 +4,8 @@
 # type that can carry members or methods: String, StringView, Array, Set,
 # Tuple, Object, Function, Tensor. Scalars (Long/Float/Bool/Nil) cannot
 # carry members and raise a TypeError. Calling a missing member resolves
-# the member to nil first, so the *call* fails with "expected Function,
-# got Nil". The interpreter and JIT agree on all of this (this file runs
+# the member to nil first, so the *call* fails: "'nope' is not a method of
+# Array". The interpreter and JIT agree on all of this (this file runs
 # under the interp-vs-JIT diff harness).
 
 # --- permissive nil reads ---
@@ -46,6 +46,6 @@ let r_call = try {
   e
 }
 assert_eq(r_call.kind, 'TypeError')
-assert_true(r_call.message.contains('expected Function, got Nil'))
+assert_eq(r_call.message, "type error: 'nope' is not a method of Array")
 
 inspect("test_member_access OK")

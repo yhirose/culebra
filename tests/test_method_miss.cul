@@ -12,7 +12,7 @@ fn mm_said(f) {
   }
 }
 fn mm_miss(name, type) {
-  "TypeError: type error: expected Function, got Nil ('{name}' is not a method of {type})"
+  "TypeError: type error: '{name}' is not a method of {type}"
 }
 
 class MmPoint {

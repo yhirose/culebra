@@ -4,6 +4,7 @@
 // a language server publishes, from one function so the two cannot come to
 // disagree about a file.
 
+#include <cli/lint_members.h>
 #include <cli/test_runner.h>  // set_test_ambients, default_test_cul_matcher
 #include <frontend/effects_transform.h>
 #include <frontend/lint.h>
@@ -29,7 +30,10 @@ struct SourceLint {
   std::shared_ptr<peg::Ast> authored;
 };
 
-inline SourceLint lint_source(const std::string& path, std::string& src) {
+// `modules` reads the files the source imports, for the member check; a caller
+// linting many files passes one so each module is read once.
+inline SourceLint lint_source(const std::string& path, std::string& src,
+                              lint_members::ModuleReader* modules = nullptr) {
   SourceLint out;
   // Per file, because `culebra lint .` sees both kinds in one pass — and keyed
   // on the runner's own matcher, so the two cannot come to disagree about what
@@ -63,6 +67,10 @@ inline SourceLint lint_source(const std::string& path, std::string& src) {
   if (!lowered) return out;
   out.parsed = true;
   out.diagnostics = lint::collect_module(*lowered, *out.authored);
+  lint_members::ModuleReader own;
+  lint_members::analyze_module(*out.authored, path, modules ? *modules : own,
+                               out.diagnostics);
+  lint::sort_by_position(out.diagnostics, 0);
   return out;
 }
 

@@ -433,7 +433,7 @@ enum class Op : uint8_t {
                // receiver. Same JitFn ABI as Call (the callee consumes the
                // receiver and every arg, so the whole run is nil'd after),
                // and the same TAG_FUNC check — which is where a missing
-               // method surfaces, as "expected Function, got Nil" and the
+               // method surfaces, as "'m' is not a method of T" with the
                // name the site read (Chunk::call_names).
   CallKw,      // regs[a] = call regs[b] with the keyword-carrying argument
                // list described by kwcalls[d] over the run at c: the
@@ -1325,7 +1325,7 @@ inline int64_t bmeth_unary_op(BMeth id) {
 // The receivers a built-in resolves on, one bit per value tag. A gate's set
 // must be exactly the set of receivers whose built-in table holds the name at
 // this arity, because everything else is told the method is missing outright
-// ("expected Function, got Nil ('m' is not a method of T)": at the gate for
+// ("'m' is not a method of T": at the gate for
 // a scalar, after the arguments otherwise) instead of asking the tables again.
 using BRecvMask = CulebraTagSet;
 
@@ -20438,7 +20438,7 @@ struct Exec {
           // member (`Canvas.Font(bytes)`) becomes both the callee and the
           // receiver, in place of the one the call started with. Where a
           // missing method lands, the property read gave nil, so this is
-          // the interp's "expected Function, got Nil": the receiver and
+          // the "'m' is not a method of T" TypeError: the receiver and
           // args stay register-owned — nothing has been handed over yet, so
           // the enclosing ladder is still their releaser.
           JitHeldMethod keep;

@@ -12656,7 +12656,7 @@ inline void _each_linked_ns_row(F f) {
 // Namespace-level constants (Math.pi, etc). Slot values are immutable
 // at the language level; we register them once when building the
 // namespace object. Sys.argv is built dynamically (process arg list)
-// — see `_jit_build_namespace_object`.
+// — see kNsLeadingMembers below.
 struct NsConstant {
   const char* ns;
   const char* name;
@@ -12677,6 +12677,31 @@ inline const NsConstant kNsConstants[] = {
   {"Math", "e",   &_ns_const_e},
   {"Math", "inf", &_ns_const_inf},
   {"Math", "nan", &_ns_const_nan},
+};
+
+inline JitValue _ns_sys_argv() {
+  return {TAG_ARRAY, reinterpret_cast<int64_t>(culebra_runtime_sys_argv())};
+}
+inline JitValue _ns_sys_executable() {
+  return {TAG_STRING, reinterpret_cast<int64_t>(_culebra_heap_str(
+                          culebra::current_executable_path()))};
+}
+// `Sys.script` — the entry script's absolute path, or nil when there is no
+// source file at runtime (an AOT binary never sets the holder, and the source
+// Isolate.spawn_source runs is no file).
+inline JitValue _ns_sys_script() {
+  const auto& sp = culebra::main_script_path();
+  if (sp.empty() || culebra::current_source_origin()) return {TAG_NIL, 0};
+  return {TAG_STRING, reinterpret_cast<int64_t>(_culebra_heap_str(sp))};
+}
+
+// The members a namespace holds ahead of its table-driven ones: Sys's, which
+// are read off the process when the namespace is built. `keys()` is insertion
+// order, so they come first.
+inline const NsConstant kNsLeadingMembers[] = {
+  {"Sys", "argv",       &_ns_sys_argv},
+  {"Sys", "executable", &_ns_sys_executable},
+  {"Sys", "script",     &_ns_sys_script},
 };
 
 // --- Trampoline + factory + lazy table ---
@@ -13177,32 +13202,9 @@ inline JitObject* _jit_build_namespace_object(std::string_view ns_name,
   // slotted, so a GC_STRESS collect mid-build would sweep them.
   culebra::gc::Heap::CollectPause _pause(_gc_heap());
   auto* obj = culebra_runtime_object_new();
-  // Sys leads with its dynamic members — the interpreter's make_sys_namespace
-  // registers them before the table-driven ones, and `keys()` is insertion
-  // order on both backends.
-  if (ns_name == "Sys") {
-    auto* a = culebra_runtime_sys_argv();
-    obj->append_slot(
-        "argv", JitValue{TAG_ARRAY, reinterpret_cast<int64_t>(a)},
-        /*mut=*/false);
-    obj->append_slot(
-        "executable",
-        JitValue{TAG_STRING, reinterpret_cast<int64_t>(
-                                 _culebra_heap_str(
-                                     culebra::current_executable_path()))},
-        /*mut=*/false);
-    // `Sys.script` — the entry script's absolute path, or nil when there is no
-    // source file at runtime (an AOT binary never sets the holder, and the
-    // source Isolate.spawn_source runs is no file). Mirrors the interpreter's
-    // make_sys_namespace.
-    const auto& sp = culebra::main_script_path();
-    obj->append_slot(
-        "script",
-        sp.empty() || culebra::current_source_origin()
-            ? JitValue{TAG_NIL, 0}
-            : JitValue{TAG_STRING,
-                       reinterpret_cast<int64_t>(_culebra_heap_str(sp))},
-        /*mut=*/false);
+  for (auto& c : kNsLeadingMembers) {
+    if (ns_name != c.ns) continue;
+    obj->append_slot(JitKeyName::source(c.name), c.build(), /*mut=*/false);
   }
   // Sub-namespace objects, created lazily and keyed by `sub` (e.g. "html").
   // Reachable from `obj` (a pinned root), so the marker keeps them + their
@@ -13259,6 +13261,27 @@ inline JitObject* _jit_build_namespace_object(std::string_view ns_name,
   obj->is_namespace = true;
   obj->ns_name = _intern_str(ns_name);  // process-lifetime, NUL-terminated
   return obj;
+}
+
+// The names the object above holds at its top level for the native
+// namespace `ns`, read from the same tables without building it: `culebra
+// lint` checks a member against them (tests/lint_members_test.sh holds the
+// two together against every namespace's keys()).
+inline std::vector<std::string_view> ns_top_level_names(std::string_view ns) {
+  std::vector<std::string_view> out;
+  for (auto& c : kNsLeadingMembers)
+    if (ns == c.ns) out.push_back(c.name);
+  auto add_method = [&](const NsMethod& m) {
+    if (ns == m.ns) out.push_back(m.sub ? m.sub : m.name);
+  };
+  if (const NsGroupRef* ref = _ns_group_ref(ns); ref && ref->group)
+    for (const auto& m : ref->group->rows) add_method(m);
+  for (const auto& m : _wrapped_ns_methods()) add_method(m);
+  for (const auto& wc : culebra::wrapped_class_names())
+    if (ns == wc.ns) out.push_back(wc.name);
+  for (auto& c : kNsConstants)
+    if (ns == c.ns) out.push_back(c.name);
+  return out;
 }
 
 // Keyed heterogeneously so a resolve can look up the `const char*` the codegen
@@ -13608,7 +13631,9 @@ inline bool _is_known_ns(std::string_view name) {
   for (auto& wc : culebra::wrapped_class_names())
     if (name == wc.ns) return true;
   for (auto& c : kNsConstants) if (name == c.ns) return true;
-  return name == "Sys";  // Sys has only constants in some configs
+  // Sys has only these in some configs.
+  for (auto& c : kNsLeadingMembers) if (name == c.ns) return true;
+  return false;
 }
 
 // Resolve `Ns[.sub].method` to its NsMethod, or null. `sub` is nullptr for a

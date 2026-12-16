@@ -281,6 +281,11 @@ gen|class S { new() { self.n = 0; self.it = self.steps() }*
 # surfaces, and the baseline left the reader to find the name.
 + \s\('\w+' is not a method of \w+\)
 
+# The same miss leads with what is missing: "'fold' is not a method of Array"
+# rather than "expected Function, got Nil ('fold' is not a method of Array)",
+# whose first half named the nil the read gave and not the name it looked for.
+~ expected Function, got Nil \('[^']+' is not a method of \w+\) => '[^']+' is not a method of \w+
+
 # `<` orders two Tuples pair by pair: the first pair that is not `==` decides,
 # and the lengths have to match. The baseline refused every pair of Tuples
 # with "cannot compare Tuple and Tuple".
@@ -378,8 +383,11 @@ ufcsshadownest|__drop__|*
 # base N` with a base), `to_long: '…' does not fit a Long`, `to_float: 'x' is
 # not a number`. A number out of a Float's range is no longer an error at all:
 # `to_float` rounds it as IEEE 754 does, and so does a literal now (libstdc++
-# used to clamp a literal like `1e400` to the largest finite Float).
-~ type error => to_(long|float): '[^']*' (is not an? (integer|number)( in base \d+)?|does not fit a Long)
+# used to clamp a literal like `1e400` to the largest finite Float). The old
+# wording is the whole message (after the record's `|` or a value's type, and
+# before a `|` or the end): a bare `type error` would match the start of every
+# other TypeError and leave it unaccounted for.
+~ (?<=[|:])type error(?=\||$) => to_(long|float): '[^']*' (is not an? (integer|number)( in base \d+)?|does not fit a Long)
 
 # `s.byte_at(i)` is new: the baseline answers each case as an unknown member
 # where this build answers as a built-in, and a bare read of the name is now

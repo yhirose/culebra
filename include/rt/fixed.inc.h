@@ -1658,7 +1658,7 @@ culebra_runtime_method_not_callable(int64_t line, int64_t col,
 //   - Object -> object_get_ic (IC miss: real lookup + IC refresh)
 //   - container-ish receiver -> missing member reads as Nil (mirrors the
 //     interpreter's permissive member read; a `.foo()` on that Nil then
-//     fails with the usual "expected Function, got Nil")
+//     fails with the usual "'foo' is not a method of T")
 //   - scalar -> TypeError naming the member: a method call's callee read
 //     (`as_callee`, the callee half of `3.6.round()`) says what an Object
 //     missing the method says; any other read says it cannot read it.
@@ -1872,9 +1872,8 @@ culebra_runtime_method_not_callable(int64_t line, int64_t col,
     culebra_runtime_type_error_typed(line, col, "Function", callee_tag);
   throw culebra::CulebraError(
       "TypeError",
-      culebra::type_mismatch_message("Function", "Nil") +
-          culebra::missing_method_hint(
-              name, _culebra_type_of_name(recv_tag, recv_data)),
+      "type error: " + culebra::missing_method_text(
+                           name, _culebra_type_of_name(recv_tag, recv_data)),
       line, col);
 }
 
@@ -2503,6 +2502,11 @@ inline JitValue _jit_record_read(const uint8_t* p, const JitRecordType& rt,
   return {TAG_OBJECT, reinterpret_cast<int64_t>(inst)};
 }
 
+// A Range's own fields, in the order it is built with them. The one list of
+// them: `culebra lint` reads the names from it too (cli/lint_members.h).
+inline constexpr const char* kJitRangeFields[] = {"start", "end", "inclusive",
+                                                  "step"};
+
 // Build a range value `{start, end, inclusive, step}` carrying the shared
 // Range meta. Each endpoint arrives tagged — Long or Float, already checked
 // by the caller, or Nil for an open end; `step` is a Long, defaulting to 1.
@@ -2514,11 +2518,15 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_make_range(
   // Identity, not shape: every range shares one meta, so _jit_is_range_shaped
   // is a pointer compare and a dict wearing the same four keys is not a range.
   o->set_proto(_jit_range_meta());  // transferred
-  culebra_runtime_object_set(o, "start", false, start_tag, start, 0, 0);
-  culebra_runtime_object_set(o, "end", false, end_tag, end, 0, 0);
-  culebra_runtime_object_set(o, "inclusive", false, TAG_BOOL,
-                             inclusive ? 1 : 0, 0, 0);
-  culebra_runtime_object_set(o, "step", false, TAG_LONG, step, 0, 0);
+  const JitValue fields[] = {{start_tag, start},
+                             {end_tag, end},
+                             {TAG_BOOL, inclusive ? 1 : 0},
+                             {TAG_LONG, step}};
+  static_assert(std::size(fields) == std::size(kJitRangeFields));
+  for (size_t i = 0; i < std::size(fields); i++)
+    culebra_runtime_object_set(o, kJitRangeFields[i], false,
+                               static_cast<int8_t>(fields[i].tag),
+                               fields[i].data, 0, 0);
   return o;
 }
 

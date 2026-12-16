@@ -91,7 +91,7 @@ assert_throws('TypeError', fn () {
 })  # scalar member error
 assert_throws('TypeError', fn () {
   {a: 1}.shadow()
-})  # expected Function, got Nil
+})  # 'shadow' is not a method of Object
 assert_throws('TypeError', fn () {
   3.shadow(k: 1)
 })  # kwargs shape, same gate

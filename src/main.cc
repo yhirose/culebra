@@ -2243,6 +2243,7 @@ int run_lint(int argc, const char** argv) {
 
   int errors = 0, warnings = 0;
   bool had_failure = !expand_ok;
+  culebra::lint_members::ModuleReader modules;
   for (const auto& path : files) {
     auto contents = read_file(path.c_str());
     if (!contents) {
@@ -2251,7 +2252,7 @@ int run_lint(int argc, const char** argv) {
       continue;
     }
     std::string src = std::move(*contents);
-    auto linted = culebra::lint_source(path, src);
+    auto linted = culebra::lint_source(path, src, &modules);
     if (!linted.parsed) {
       for (const auto& m : linted.messages) std::print(stderr, "{}", m);
       had_failure = true;
@@ -2280,7 +2281,7 @@ int run_lint(int argc, const char** argv) {
                      path, shared_lines, shared_lines == 1 ? "" : "s");
       if (!import_lines.empty()) {
         auto fixed_src = remove_source_lines(src, import_lines);
-        auto fixed = culebra::lint_source(path, fixed_src);
+        auto fixed = culebra::lint_source(path, fixed_src, &modules);
         bool verified = fixed.parsed;
         if (verified) {
           int orig_errors = 0, new_errors = 0;

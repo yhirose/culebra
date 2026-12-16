@@ -62,7 +62,7 @@ fn rejects(v, kind, message_for) {
 }
 
 fn sized_miss(type) {
-  |name| "type error: expected Function, got Nil ('{name}' is not a method of {type})"
+  |name| "type error: '{name}' is not a method of {type}"
 }
 for scalar in [nil, true, 1, 1.5] {
   rejects(scalar, "TypeError", sized_miss(type_of(scalar)))

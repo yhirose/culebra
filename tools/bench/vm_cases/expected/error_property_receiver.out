@@ -1,8 +1,8 @@
 {kind: 'TypeError', message: 'type error: cannot read 'foo' of Long', line: 5, col: 7}
-{kind: 'TypeError', message: 'type error: expected Function, got Nil ('foo' is not a method of Long)', line: 6, col: 7}
+{kind: 'TypeError', message: 'type error: 'foo' is not a method of Long', line: 6, col: 7}
 {kind: 'TypeError', message: 'type error: cannot read 'foo' of Bool', line: 7, col: 7}
 {kind: 'TypeError', message: 'type error: cannot read 'foo' of Nil', line: 8, col: 7}
 {kind: 'TypeError', message: 'type error: cannot read 'foo' of Float', line: 9, col: 7}
-{kind: 'TypeError', message: 'type error: expected Function, got Nil ('foo' is not a method of Long)', line: 14, col: 7}
+{kind: 'TypeError', message: 'type error: 'foo' is not a method of Long', line: 14, col: 7}
 TypeError: type error: cannot read 'foo' of Long at 15:1.
   at error_property_receiver.cul:15:1

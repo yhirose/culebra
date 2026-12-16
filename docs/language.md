@@ -1568,8 +1568,7 @@ class C {
   new() {}
   f() { self.g(0) }  # C has no `g`, and the free `g` takes a Long
 }
-C().f()      # TypeError: expected Function, got Nil
-             #            ('g' is not a method of C)
+C().f()      # TypeError: 'g' is not a method of C
 7.g()        # UFCS → g(7)
 ```
 
@@ -1612,14 +1611,15 @@ list has run:
 ```culebra
 # doctest: skip
 'abc'.truncate(bad(), loud())   # both run, then the `max` type error
-'ab'.push(loud())               # loud() runs, then "expected Function, got Nil
-                                # ('push' is not a method of String)"
+'ab'.push(loud())               # loud() runs, then "'push' is not a method
+                                # of String"
 ```
 
 A missing member reads as `nil`, so a method the receiver does not have
-surfaces at the call, as the `TypeError` any call on `nil` raises. The
-parenthesis is what a method call adds to it: the name it read and the
-type of what it read it from, in `type_of`'s vocabulary.
+surfaces at the call, as a `TypeError` that names the member it read and
+the type of what it read it from, in `type_of`'s vocabulary. `culebra
+lint` reports the same miss before the program runs wherever the receiver's
+type is plain from the text (docs/tooling.md §2).
 
 The one thing that fails earlier is a scalar receiver: `nil`, `Bool`,
 `Long` and `Float` carry no members at all, so `(5).push(loud())` fails
@@ -5126,7 +5126,7 @@ calls that led there (`e.trace`), and exit with status 1 (an uncaught
 Ctrl+C prints `interrupted` and exits with 130), from `culebra` and from a
 `culebra build` binary alike:
 
-    TypeError: type error: expected Function, got Nil ('size' is not a method of Nil) at 2:3.
+    TypeError: type error: 'size' is not a method of Nil at 2:3.
       at lib.cul:2:3 in inner
       at lib.cul:5:3 in outer
       at main.cul:2:1

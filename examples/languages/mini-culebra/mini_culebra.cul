@@ -1631,11 +1631,11 @@ fn __type_of(v, line, col) {
   __type_name(v)
 }
 
-# a method call on a name the receiver does not have: the nil callee's
-# TypeError, naming the method and what it was asked of
+# a method call on a name the receiver does not have: the TypeError naming
+# the method and what it was asked of
 fn __method_miss(recv, name, line, col) {
-  __raise('TypeError', "type error: expected Function, got Nil ('" + name +
-          "' is not a method of " + __type_of(recv, line, col) + ')', line, col)
+  __raise('TypeError', "type error: '" + name + "' is not a method of " +
+          __type_of(recv, line, col), line, col)
 }
 
 fn __eq_list(xs, ys) {
