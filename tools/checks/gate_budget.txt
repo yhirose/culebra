@@ -536,7 +536,9 @@ ctest.entries 48
 # skipped block, as it needs a window.
 # 1288 since the call spread `f(*xs)` (language §11, en and ja), a block that
 # runs.
-docs.blocks 1288
+# 1290 since a lambda keeps its method's `self` (language §10, en and ja), a
+# block that runs.
+docs.blocks 1290
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

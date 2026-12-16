@@ -586,9 +586,11 @@ enum class Op : uint8_t {
                // (run_field_init; both borrowed). Emitted at the top of a
                // `new` body, after parameter binding — interp's timing, so
                // an arity error fires with no field side effects.
-  SelfMerge,   // regs[a] = the frame's `self`: the ABI receiver regs[b]
-               // when the call supplied one, else the value in the captured
-               // cell regs[c] (rt::self_merge, +1 either way; regs[b] keeps
+  SelfMerge,   // regs[a] = the frame's `self`: the enclosing `self` in the
+               // captured cell regs[c] when there is one, else the ABI
+               // receiver regs[b] the call supplied; d=1 (an object-literal
+               // property's function, that object's method) asks the
+               // receiver first (rt::self_merge, +1 either way; regs[b] keeps
                // its own). Only a frame that captured an enclosing `self`
                // emits it — a method's own receiver arrives through the
                // chunk's self_slot.
@@ -10149,7 +10151,13 @@ class Compiler {
                      info.fn_from) != info.free_vars.end());
     if (self_cap >= 0) {
       int32_t s = fc.alloc_slot(ast, "self");
-      fc.emit(Op::SelfMerge, s, fc.chunk_.self_slot, self_cap);
+      // A function written as an object-literal property's value is that
+      // object's method, whose `self` is the receiver it is called on; any
+      // other keeps the enclosing one (docs/language.md §10).
+      auto holder = ast.parent.lock();
+      bool literal_method = holder && holder->tag == "OBJECT_PROPERTY"_;
+      fc.emit(Op::SelfMerge, s, fc.chunk_.self_slot, self_cap,
+              literal_method ? 1 : 0);
       // Guarded either way: the merge yields the sentinel when neither the
       // call nor the capture supplied a receiver, and reading it is the
       // interp's NameError. A real receiver is never the sentinel, so the
@@ -20653,7 +20661,8 @@ struct Exec {
           // sentinel); the merge is a +1 of its own.
           regs[in.a] = culebra_runtime_self_merge(
               static_cast<int8_t>(regs[in.b].tag), regs[in.b].data,
-              reinterpret_cast<JitCell*>(regs[in.c].data));
+              reinterpret_cast<JitCell*>(regs[in.c].data),
+              static_cast<int8_t>(in.d));
           ++ip;
           break;
         } while (0);

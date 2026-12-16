@@ -2256,16 +2256,22 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_fn_handle(
   return *cache;
 }
 
-// Frame-prologue lexical merge for `self` (see compile_fn_common): a
-// dynamic receiver wins; with none, fall back to the captured enclosing
-// frame's self cell. The result is a +1 of its own either way — the ABI
-// slot keeps the receiver the call delivered (Chunk::self_slot). NO_SELF in
-// both means the frame keeps the sentinel and a read raises the interp's
-// NameError via the read guard.
+// Frame-prologue lexical merge for `self` (see compile_fn_common): a function
+// written inside a method keeps that method's receiver, the captured
+// enclosing frame's self cell, wherever it is kept and however it is called
+// (docs/language.md §10, JavaScript's arrow functions); only one with no
+// enclosing receiver takes the one a call supplies. `receiver_first` is an
+// object-literal property's function, that object's method: the receiver it
+// is called on wins, and the enclosing `self` is its fallback. The result is
+// a +1 of its own either way — the ABI slot keeps the receiver the call
+// delivered (Chunk::self_slot). NO_SELF in both means the frame keeps the
+// sentinel and a read raises the interp's NameError via the read guard.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_self_merge(
-    int8_t self_tag, int64_t self_data, JitCell* lex_cell) {
-  JitValue v = self_tag != TAG_NO_SELF ? JitValue{self_tag, self_data}
-                                       : lex_cell->value;
+    int8_t self_tag, int64_t self_data, JitCell* lex_cell,
+    int8_t receiver_first) {
+  bool use_receiver = receiver_first ? self_tag != TAG_NO_SELF
+                                     : lex_cell->value.tag == TAG_NO_SELF;
+  JitValue v = use_receiver ? JitValue{self_tag, self_data} : lex_cell->value;
   culebra_runtime_value_retain(v.tag, v.data);
   return v;
 }

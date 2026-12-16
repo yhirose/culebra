@@ -5300,9 +5300,11 @@ struct Lowering {
           auto abi = load_slot(in.b);  // kept: the merge is a +1 of its own
           auto merged = j.emit_value_call(
               j.module_->getOrInsertFunction(rt::self_merge, j.valueType_,
-                                             b.getInt8Ty(), i64Ty, ptrTy),
+                                             b.getInt8Ty(), i64Ty, ptrTy,
+                                             b.getInt8Ty()),
               {j.extract_tag(abi), j.extract_data(abi),
-               b.CreateIntToPtr(j.extract_data(load_slot(in.c)), ptrTy)},
+               b.CreateIntToPtr(j.extract_data(load_slot(in.c)), ptrTy),
+               b.getInt8(in.d)},
               "vm.self");
           b.CreateStore(merged, slots[in.a]);
           break;

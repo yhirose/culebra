@@ -515,7 +515,9 @@ Inside a method, `@name` is `self.name`, in a read, a write or a call
 (`@miles += @mpr * n`, `@items.push(x)`). The `@` touches the name, and
 a bare `@` is not `self`. Outside a method it raises the `NameError` that
 `self` does. `a @ b` (matrix product) and `@deco` before a declaration
-keep their meaning.
+keep their meaning. A lambda written in a method keeps that method's
+`self` wherever it is called from (an object literal's `f: fn` is that
+object's method).
 
 ```culebra
 class Tally {

@@ -27,7 +27,7 @@ say(A.new(2).deep())
 # Escaping the method keeps the captured receiver...
 let esc = A.new(3).mk()
 say(try { esc() } catch e { e.kind + '|' + e.message })
-# ...and a dynamic receiver still wins over it.
+# ...also when it is called through another object.
 say(try { {'f': A.new(4).mk(), 'n': 99}.f() } catch e { e.kind + '|' + e.message })
 say(try { {'f': A.new(5).mk()}.f() } catch e { e.kind + '|' + e.message })
 

@@ -1,8 +1,8 @@
   = 1
   = 2
   = 3
-  = 99
-  = nil
+  = 4
+  = 5
 built
   = NameError|undefined variable 'self'
   = NameError|undefined variable 'self'

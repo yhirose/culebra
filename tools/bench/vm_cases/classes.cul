@@ -115,7 +115,7 @@ inspect(bk.scaled_lambda([1, 2]))
 println(bk.total([1, 2]))
 # The closure outlives the call that made it.
 println(Basket.new(9).detached()())
-# A receiver supplied at the call still beats the captured one.
+# The captured one also beats a receiver supplied at the call.
 let host = {scale: 100, f: Basket.new(4).detached()}
 println(host.f())
 

@@ -1480,7 +1480,9 @@ A method call `receiver.name(args)` resolves in this order:
    a trait the receiver's class conforms to (§14) counts as one of its
    methods here, so it resolves at this step rather than falling
    through to UFCS. When the resolved value is a `Function`, `self`
-   is bound to `receiver` for the duration of the call.
+   is bound to `receiver` for the duration of the call, unless the
+   function was written inside a method and keeps that method's `self`
+   (below).
 2. Otherwise, if a free function named `name` is visible in the
    enclosing scope **and its first parameter accepts `receiver`**, call
    it with `receiver` as the first argument and the remaining arguments
@@ -1659,17 +1661,42 @@ as `nil` like any other miss (`{a: 1}.map`, or `C.join` on a class
 object whose `join` is an instance method). User-defined methods read
 as bound, first-class values (see `self` below).
 
-`self` resolves in two steps. A call that supplied a receiver binds it
-for the duration of the call, and that dynamic binding always wins. A
-body reached without one — a plain `f(x)`, a UFCS invocation, a
-function handed to a built-in like `map`, a `defer` block — falls back
-to the `self` of the lexically enclosing function, walking outward as
-far as needed, so a nested `fn`, lambda, or closure returned from a
-method keeps seeing the method's receiver. Only when neither a
-receiver nor an enclosing `self` exists does the read raise
+`self` is lexical first. A function written inside a method — a nested
+`fn`, a lambda, a closure the method returns — sees the `self` of the
+lexically enclosing function, walking outward as far as needed, and
+keeps it however it is called: by itself, handed to a built-in like
+`map`, or stored in a field of another object and called from there as
+`other.f()`. A method's own `self` is the receiver its call supplied,
+and so is the `self` of a function that has no enclosing `self` (one
+written at the top level and attached to an object). A function written
+as the value of an object-literal property (`{next: fn () { @i }}`) is
+that object's method, so it too takes the receiver it is called on, and
+falls back to the enclosing `self` only when called without one. Only
+when neither an enclosing `self` nor a receiver exists does the read raise
 `NameError: undefined variable 'self'`, exactly as any other unbound
 name does, and at the point of the read rather than on entry to the
 body.
+
+```culebra
+class Owner {
+  run = nil
+}
+class Maker {
+  name = 'maker'
+  attach(owner) {
+    owner.run = || @name
+  }
+}
+let o = Owner()
+Maker().attach(o)
+inspect(o.run())  # => 'maker'
+
+let greet = fn () {
+  "hi {self.name}"
+}
+let a = {name: 'a', greet: greet}
+inspect(a.greet())  # => 'hi a'
+```
 
 Inside a class or object-literal method, `@name` is `self.name`: the
 spelling is only a shorthand, and parses to the same tree. It heads a read,

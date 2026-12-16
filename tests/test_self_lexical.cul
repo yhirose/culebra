@@ -1,5 +1,6 @@
-// `self` resolution: dynamic receiver first, lexical fallback second
-// (docs/language.md §Methods and UFCS). Symmetric across interp/JIT/AOT:
+// `self` resolution: a function written inside a method keeps that
+// method's `self`; only one with no enclosing `self` takes the receiver a
+// call supplies (docs/language.md §Methods and UFCS). Symmetric across lanes:
 // nested fns, lambdas, defer, multifn, returned closures, the `fn`
 // recursion handle, and bound-method value reads all see the same self.
 
@@ -101,7 +102,7 @@ let o = {n: 3, m: fn () {
 }}
 assert_eq(o.m(), 3)
 
-// --- dynamic receiver wins over the lexical capture -------------------------
+// --- the lexical capture wins over a receiver the call supplies -------------
 class V {
   new(n) {
     self.n = n
@@ -112,11 +113,42 @@ class V {
     }
     g
   }
+  attach(other) {
+    other.run = || @n
+  }
 }
 let g = V.new(1).make()
 assert_eq(g(), 1)  // no receiver → lexical
 let o2 = {n: 99, g: g}
-assert_eq(o2.g(), 99)  // receiver call → dynamic wins
+assert_eq(o2.g(), 1)  // a receiver call keeps the method's self
+class VOwner {
+  n = 50
+  run = nil
+}
+let vo = VOwner()
+V.new(2).attach(vo)
+assert_eq(vo.run(), 2)  // kept in another object's field, called from there
+let vo_run = vo.run
+assert_eq(vo_run(), 2)
+assert_eq([vo].map(|x| x.run()), [2])
+// A function written as an object-literal property's value is that object's
+// method: it takes the receiver it is called on, even inside a method.
+class LitHost {
+  v = 1
+  make() {
+    {v: 2, get: fn () { @v }, lam: |x| @v + x}
+  }
+}
+let lit = LitHost().make()
+assert_eq(lit.get(), 2)
+assert_eq(lit.lam(1), 3)
+let lit_get = lit.get
+assert_eq(lit_get(), 2)
+// With no enclosing `self`, the receiver the call supplies is `self`.
+let top_level = fn () {
+  self.n
+}
+assert_eq({n: 4, f: top_level}.f(), 4)
 
 // --- no receiver anywhere → NameError at the read ---------------------------
 let bare = fn () {
@@ -226,10 +258,10 @@ assert_eq(rcap.recurse_by_value(2), 7)
 assert_eq(rcap.inner_recurse(), 7)
 assert_eq(rcap.inner_by_value(), 7)
 assert_true(rcap.inner_handle())
-// Called with a receiver of its own, that closure re-passes it, and the
-// frame keeps no reference to it.
+// Called with a receiver of its own, that closure still sees the method's,
+// and the frame keeps no reference to the one it was called with.
 let rcap_host = {v: 20, h: rcap.recursing_closure()}
-assert_eq(rcap_host.h(2), 20)
+assert_eq(rcap_host.h(2), 7)
 let rcap_refs = GC.refcount(rcap_host)
 rcap_host.h(2)
 assert_eq(GC.refcount(rcap_host) - rcap_refs, 0)

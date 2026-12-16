@@ -4305,9 +4305,12 @@ fn __iter_method(src, name, args, line, col) {
 # {"\zb": raw[, "\zspec": its parameter list][, "\zns": no receiver slot]
 # [, "\zS": bound receiver]}. A method call
 # supplies the receiver, a dot read binds it (an already-bound marker keeps
-# its receiver), and a plain call passes nil -- which the body's prologue
-# replaces with the receiver of the enclosing method, if any, so a closure
-# built inside a method still sees self when called on its own.
+# its receiver), and a plain call passes nil. The body's prologue keeps the
+# self of the enclosing function when there is one, so a closure built
+# inside a method sees that method's self however it is called; the
+# receiver is self only where there is none. A closure written as an
+# object literal's property value is that object's method: the receiver
+# comes first there, and the enclosing self is its fallback.
 
 fn __is_marker(v) {
   if __typeof(v) != 'object' { return false }
@@ -4351,6 +4354,11 @@ fn __bind(v, recv) {
 fn __self_pick(sp, outer) {
   if __typeof(sp) == 'nil' { return outer }
   sp
+}
+
+fn __self_lexical(sp, outer) {
+  if __typeof(outer) == 'nil' { return sp }
+  outer
 }
 
 fn __self_use(v, line, col) {
@@ -5703,6 +5711,7 @@ mut prelude_named = {}  # prelude fn name -> func index
 # enclosing function (kind 'var' record, or 'none'), plus the closure's own
 # `self` slot and definition position for its prologue diagnostics
 mut self_closure = {}
+mut literal_method = {} # closure func written as an object literal's property value
 mut self_slot = {}
 mut fn_pos = {}
 mut own_binding = {}    # letrec closure func -> the variable holding it
@@ -8011,7 +8020,11 @@ fn scan_expr(node, f) {
             if !is_str_key(k) {
               scan_expr(k, f)
             }
-            scan_expr(pair.nodes[1], f)
+            let v = pair.nodes[1]
+            scan_expr(v, f)
+            if v.name == 'lambda' || v.name == 'closure' {
+              literal_method[closure_of[pkey(v)]] = true
+            }
           },
         }
       }
@@ -11275,7 +11288,7 @@ fn emit_funcs(m) {
       let picked = call_pre(
         m,
         f,
-        '__self_pick',
+        literal_method.has(f) ? '__self_pick' : '__self_lexical',
         [local_ref(0, ORIGIN), outer_ref],
         ORIGIN,
       )
@@ -11484,6 +11497,7 @@ for path in cli {
   block_info = {}
   prelude_named = {}
   self_closure = {}
+  literal_method = {}
   self_slot = {}
   fn_pos = {}
   own_binding = {}
