@@ -1229,7 +1229,7 @@ let reps = [
   '"a1b22c333".replace(re"\d+", "#")',
   '"x@y".replace(re"(\w+)@(\w+)", "$2.$1")',
   '"x12y3".replace(re"\d+", fn (m) { "[{m.value}]" })',
-  '"10-20".replace(Regex.compile("(?<a>\d+)-(?<b>\d+)"), "$<a>から$<b>")',
+  '"10-20".replace(Regex.compile("(?<a>\\d+)-(?<b>\\d+)"), "$<a>から$<b>")',
   '"a, b  1".replace(",", "、").replace(re"\s+", " ").replace(re"\d", "N")',
 ]
 for r in reps {
