@@ -159,6 +159,7 @@ to_long(v: Any, *, base: Long = 10) -> Long
 to_float(v: Any) -> Float
 to_string(v: Any) -> String
 class_of(v: Any) -> Object?
+same(a: Any, b: Any) -> Bool
 type_of(v: Any) -> String
 range(n: Long, *, step: Long = 1) -> Iterator
 range(start: Long, end: Long, *, step: Long = 1) -> Iterator

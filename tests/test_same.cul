@@ -1,0 +1,98 @@
+# `same(a, b)`: whether two names hold one value (docs/language.md §5, §19).
+# A value that can change is the same only as itself; one that cannot is the
+# same as an equal value of its own type.
+
+class Scope {
+  names = {}
+  new(@parent) {}
+}
+class Loud {
+  new(@v) {}
+  __eq__(other) {
+    true
+  }
+}
+
+let a = Scope(nil)
+let b = Scope(nil)
+assert_eq(a == b, true)
+assert_false(same(a, b))
+assert_true(same(a, a))
+let alias = a
+assert_true(same(alias, a))
+assert_eq([a, b].iter().position(|s| same(s, b)), 1)
+
+# `__eq__` is never asked.
+assert_false(same(Loud(1), Loud(1)))
+
+# Mutable containers and functions: identity.
+let xs = [1, 2]
+assert_false(same(xs, [1, 2]))
+assert_true(same(xs, xs))
+assert_false(same({k: 1}, {k: 1}))
+assert_false(same(Set(1), Set(1)))
+let f = |x| x
+assert_true(same(f, f))
+assert_false(same(f, |x| x))
+
+# Values that cannot change: by value, within their own type.
+assert_true(same(nil, nil))
+assert_true(same(true, true))
+assert_false(same(true, false))
+assert_true(same(3, 3))
+assert_false(same(1, 1.0))
+assert_false(same(nil, false))
+assert_true(same(Math.nan, Math.nan))
+assert_false(same(0.0, -0.0))
+assert_true(same(1.5, 1.5))
+assert_true(same('ab', 'ab'))
+assert_true(same('ab', 'xaby'.slice(1, 3)))
+assert_false(same('ab', 'abc'))
+assert_true(same((1, 'x'), (1, 'x')))
+assert_false(same((1, 2), (1, 2.0)))
+assert_false(same((a,), (b,)))
+assert_true(same((a,), (a,)))
+assert_false(same((1, 2), (1, 2, 3)))
+
+# A @value instance gave up its identity: the same as one of its class with
+# the same fields, also after the compiler rebuilt it from machine slots.
+@value
+class P {
+  x: Long
+  y: Long
+  new(@x, @y) {}
+  plus(o: P) -> P {
+    P(@x + o.x, @y + o.y)
+  }
+}
+@value
+class Q {
+  x: Long
+  y: Long
+  new(@x, @y) {}
+}
+fn rebuilt() {
+  let v = P(1, 2)
+  let w = v.plus(P(0, 0))
+  (same(v, v), same(w, w), same(v, w))
+}
+assert_eq(rebuilt(), (true, true, true))
+assert_true(same(P(1, 2), P(1, 2)))
+assert_false(same(P(1, 2), P(1, 3)))
+assert_false(same(P(1, 2), Q(1, 2)))
+
+# A variant is an object a write can change: identity.
+enum Shape { Circle(Float), Dot }
+let c = Shape.Circle(1.0)
+assert_true(same(c, c))
+assert_false(same(Shape.Circle(1.0), Shape.Circle(1.0)))
+assert_true(same(Shape.Dot, Shape.Dot))
+
+# A free function `same` of the program's own shadows the builtin.
+fn local_shadow() {
+  let same = |x, y| 'mine'
+  same(1, 2)
+}
+assert_eq(local_shadow(), 'mine')
+
+inspect('same OK')

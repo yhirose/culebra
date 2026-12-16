@@ -4448,6 +4448,63 @@ inline JitValue _ns_global_type_of(JitValue* a, int64_t) {
   }
   return _ns_adapt::v_string(culebra_runtime_type_of(a[0].tag));
 }
+// `same(a, b)` — whether `a` and `b` are one value (docs/language.md §5).
+// A value that can change (an Array, an Object, a class instance, a Set, a
+// Function, a handle) is the same only as itself: the pointer decides, never
+// `==` or `__eq__`. A value that cannot change has no identity to observe
+// (a copy and the original are indistinguishable), so it is the same as an
+// equal value of its own type, as JavaScript's Object.is has it: no Long is
+// the same as a Float, NaN is the same as NaN and 0.0 is not -0.0; a String
+// and a StringView with the same bytes are one String (§18.1); a Tuple is the
+// same as a Tuple whose elements are the same, pair by pair, and an instance
+// of a `@value` class (§21, which gives up identity and may be rebuilt from
+// its fields at any point) one of the same class whose fields are the same.
+inline bool _ns_same_value(JitValue a, JitValue b) {
+  bool a_str = a.tag == TAG_STRING || a.tag == TAG_STRINGVIEW;
+  bool b_str = b.tag == TAG_STRING || b.tag == TAG_STRINGVIEW;
+  if (a_str || b_str)
+    return a_str && b_str && (a.data == b.data ||
+                              _culebra_str_view(a.tag, a.data) ==
+                                  _culebra_str_view(b.tag, b.data));
+  if (a.tag != b.tag) return false;
+  if (a.data == b.data) return true;
+  switch (a.tag) {
+    case TAG_FLOAT:
+      return std::isnan(std::bit_cast<double>(a.data)) &&
+             std::isnan(std::bit_cast<double>(b.data));
+    case TAG_TUPLE: {
+      auto* x = reinterpret_cast<const JitArray*>(a.data);
+      auto* y = reinterpret_cast<const JitArray*>(b.data);
+      if (x->size != y->size) return false;
+      culebra::ValueWalkFrame frame;  // a deep nest, bounded as `==` is
+      for (size_t i = 0; i < x->size; i++)
+        if (!_ns_same_value(x->items[i], y->items[i])) return false;
+      return true;
+    }
+    case TAG_OBJECT: {
+      auto* x = reinterpret_cast<JitObject*>(a.data);
+      auto* y = reinterpret_cast<JitObject*>(b.data);
+      // fields_closed: a @value instance, whose fields are its class's
+      if (!x->fields_closed || !y->fields_closed || x->proto() != y->proto())
+        return false;
+      culebra::ValueWalkFrame frame;
+      bool same = true;
+      x->for_each([&](std::string_view name, const JitObjectEntry& e) {
+        if (!same) return;
+        auto idx = y->find_slot(name);
+        same = idx != static_cast<size_t>(-1) &&
+               _ns_same_value(e.value, y->slots[idx].value);
+      });
+      return same;
+    }
+    default:
+      return false;  // the pointers differ, or the scalars do
+  }
+}
+inline JitValue _ns_global_same(JitValue* a, int64_t) {
+  return _ns_adapt::v_bool(_ns_same_value(a[0], a[1]));
+}
+
 // `class_of(v)` — the class object that built `v`, or nil. The class is
 // where a decorator's additions and the statics live, so this is how an
 // instance reaches them; `type_of` answers the name, and this answers the
@@ -13230,6 +13287,8 @@ CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_type_of{
     "", "type_of", 1, &_ns_global_type_of};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_class_of{
     "", "class_of", 1, &_ns_global_class_of};
+CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_same{
+    "", "same", 2, &_ns_global_same};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_to_long{
     "", "to_long", 2, &_ns_global_to_long};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_to_float{
@@ -13296,6 +13355,7 @@ inline const NsMethod* const kBuiltinFns[] = {
     &culebra_builtin_fn_println,
     &culebra_builtin_fn_type_of,
     &culebra_builtin_fn_class_of,
+    &culebra_builtin_fn_same,
     &culebra_builtin_fn_to_long,
     &culebra_builtin_fn_to_float,
     &culebra_builtin_fn_to_string,
@@ -14214,7 +14274,7 @@ inline const std::unordered_set<std::string_view>& builtin_var_names() {
       "inspect", "print",   "println",   "repeat",
       "to_long", "to_float",  "to_string", "type_of", "hash", "__eff_copy",
       "__eff_recapture",
-      "Range",   "class_of",
+      "Range",   "class_of",  "same",
       "__eff_abort", "__eff_catch_abort", "__for_iter",
       "__raise", "__raise_at",
       "Math",    "IO",        "FS",        "File",     "_Time",

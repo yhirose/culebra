@@ -413,6 +413,9 @@ promotion slow path with bit-for-bit identical semantics.
   identity. (Value equality does not make arrays hashable — they still
   can't be Object/Set keys.)
 
+To ask whether two names hold one object rather than equal ones, use
+`same(a, b)` (§19): it calls no `__eq__`.
+
 Cross-type numeric equality: `Long` and `Float` compare by numeric
 value. `1 == 1.0`, `0 == 0.0`. `NaN` compares unequal to everything
 including itself.
@@ -6741,6 +6744,39 @@ class-sugar values have both.
 inspect(class_of(42))        # => nil
 inspect(class_of({a: 1}))    # => nil
 inspect(class_of(1..3))      # => nil
+```
+
+### `same(a: Any, b: Any) -> Bool`
+
+Whether `a` and `b` are one value. For a value that can change — an
+Array, an Object, a class instance, a Set, a Function, a Tensor — that
+means one object: `same` reads no field and calls no `__eq__`, so two
+instances whose fields are equal are `==` but not the same, and an
+Array's `index_of`, `contains` and a `Set`, which compare by `==`, cannot
+tell them apart where `same` can. A value that cannot change has no
+identity apart from what it holds, so `same` compares it by value
+within its own type: a `Long` is never the same as a `Float`, `NaN` is
+the same as `NaN`, and `0.0` is not the same as `-0.0`; a `String` and
+a `StringView` with the same bytes are the same; two Tuples are the
+same when their elements are, pair by pair. An instance of a `@value`
+class gives up its identity (§21), so it is the same as an instance of
+its class whose fields are the same.
+
+```culebra
+class Scope {
+  names = {}
+  new(@parent) {}
+}
+let a = Scope(nil)
+let b = Scope(nil)
+inspect(a == b)                                   # => true
+inspect(same(a, b))                               # => false
+inspect(same(a, a))                               # => true
+inspect([a, b].index_of(b))                       # => 0
+inspect([a, b].iter().position(|s| same(s, b)))   # => 1
+inspect(same(1, 1.0))                             # => false
+inspect(same(Math.nan, Math.nan))                 # => true
+inspect(same('ab', 'xaby'.slice(1, 3)))           # => true
 ```
 
 ### `type_of(v: Any) -> String`

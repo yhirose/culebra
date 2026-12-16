@@ -391,6 +391,9 @@ LLVM ORC JITのどちらでも完全にサポートされています。Longの�
   `Set(1, 7) == Set(1.0, 7)`は偽です。`Function`と`Tensor`のみ参照同一性。
   （値等価でもArrayはハッシュ不可のままなので、キーには使えません。）
 
+2つの名前が等しい値ではなく1つのオブジェクトを持っているかを問うには
+`same(a, b)`を使います（§19）。`__eq__`は呼びません。
+
 型をまたぐ数値等価性：`Long`と`Float`は数値として比較されます。
 `1 == 1.0`、`0 == 0.0`は真。`NaN`は自分自身とも等価になりません。
 
@@ -6465,6 +6468,37 @@ classインスタンスは、メソッドがそのクラスを名指すときだ
 inspect(class_of(42))        # => nil
 inspect(class_of({a: 1}))    # => nil
 inspect(class_of(1..3))      # => nil
+```
+
+### `same(a: Any, b: Any) -> Bool`
+
+`a`と`b`が1つの値かどうか。変わりうる値（Array、Object、クラスの
+インスタンス、Set、Function、Tensor）では1つのオブジェクトかどうかです。
+`same`はフィールドを読まず、`__eq__`も呼びません。フィールドの等しい
+2つのインスタンスは`==`ですが同じではなく、`==`で比べるArrayの
+`index_of`や`contains`、`Set`には区別できないものを`same`は区別できます。
+変わらない値には持っている中身のほかに同一性がないので、`same`は
+同じ型の中で値として比べます。`Long`が`Float`と同じになることはなく、
+`NaN`は`NaN`と同じで、`0.0`は`-0.0`と同じではありません。同じバイトの
+`String`と`StringView`は同じです。2つのTupleは、要素が対ごとに同じなら
+同じです。`@value`クラスのインスタンスは同一性を手放している（§21）ので、
+フィールドが同じである同じクラスのインスタンスと同じです。
+
+```culebra
+class Scope {
+  names = {}
+  new(@parent) {}
+}
+let a = Scope(nil)
+let b = Scope(nil)
+inspect(a == b)                                   # => true
+inspect(same(a, b))                               # => false
+inspect(same(a, a))                               # => true
+inspect([a, b].index_of(b))                       # => 0
+inspect([a, b].iter().position(|s| same(s, b)))   # => 1
+inspect(same(1, 1.0))                             # => false
+inspect(same(Math.nan, Math.nan))                 # => true
+inspect(same('ab', 'xaby'.slice(1, 3)))           # => true
 ```
 
 ### `type_of(v: Any) -> String`

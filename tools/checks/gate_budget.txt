@@ -299,7 +299,9 @@
 # --vm, 0.38 s under --jit). 393 since test_call_spread.cul (`f(*xs)`
 # spreads an Array, Tuple or Set as positional arguments, with keywords and
 # `**`, into every kind of callee; 0.04 s under --vm, 0.60 s under --jit).
-tests.cul 393
+# 394 since test_same.cul (`same(a, b)`: identity for what can change, the
+# value for what cannot; 0.03 s under --vm, 0.30 s under --jit).
+tests.cul 394
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
@@ -538,7 +540,8 @@ ctest.entries 48
 # runs.
 # 1290 since a lambda keeps its method's `self` (language §10, en and ja), a
 # block that runs.
-docs.blocks 1290
+# 1292 since `same(a, b)` (language §19, en and ja), a block that runs.
+docs.blocks 1292
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130
