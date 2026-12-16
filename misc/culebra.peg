@@ -158,8 +158,8 @@
   PLACE                    <-  (AT_SELF AT_MEMBER / IDENTIFIER) (_h_ (ARGUMENTS / INDEX) / _ DOT)*
   # ASSIGN_OP captures the literal so eval_assignment can dispatch on
   # `=` (plain) vs the compound forms. `**=` precedes `*=` so the
-  # alternation chooses the longer match, as `>>>=` precedes `>>=`. `??=` is the nil-coalescing
-  # assign (`a ??= b` assigns only when `a` is nil; short-circuits b).
+  # alternation chooses the longer match, as `>>>=` precedes `>>=`. `??=` is
+  # the nil-coalescing assign (`a ??= b` assigns only when `a` is nil; short-circuits b).
   ASSIGN_OP                <-  < '**=' / '??=' / '+=' / '-=' / '*=' / '/=' / '%=' / '@='
                                  / '&=' / '|=' / '^=' / '<<=' / '>>>=' / '>>=' / '=' >
 

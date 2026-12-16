@@ -35,6 +35,7 @@
 #include <string_view>
 #include <vector>
 
+#include "frontend/fragments.h"
 #include "frontend/parser.h"
 
 namespace culebra::fmt {
@@ -2164,27 +2165,12 @@ inline std::vector<std::string> comment_multiset(std::string_view s) {
   return out;
 }
 
-// The 1-based line of `s` that byte `off` is on.
-inline size_t line_of(std::string_view s, size_t off) {
-  off = std::min(off, s.size());
-  return 1 + static_cast<size_t>(std::count(s.begin(), s.begin() + off, '\n'));
-}
-
-// The byte offset of 1-based `line` and byte column `col` in `s`.
-inline size_t offset_of(std::string_view s, size_t line, size_t col) {
-  size_t b = 0;
-  for (size_t l = 1; l < line && b < s.size(); l++) {
-    size_t nl = s.find('\n', b);
-    b = nl == std::string_view::npos ? s.size() : nl + 1;
-  }
-  return std::min(b + (col ? col - 1 : 0), s.size());
-}
-
 // Line `line` (1-based) of `s` without its indentation, for a message.
-inline std::string_view line_text(std::string_view s, size_t line) {
-  size_t b = offset_of(s, line, 1);
+inline std::string_view line_text(const std::string& s, size_t line) {
+  size_t b = offset_at(s, line, 1).value_or(s.size());
   size_t e = s.find('\n', b);
-  auto t = s.substr(b, e == std::string_view::npos ? s.size() - b : e - b);
+  auto t = std::string_view(s).substr(
+      b, e == std::string::npos ? s.size() - b : e - b);
   while (!t.empty() && (t.front() == ' ' || t.front() == '\t'))
     t.remove_prefix(1);
   return t;
@@ -2219,7 +2205,7 @@ inline size_t first_misplaced_comment_line(std::string_view src,
   auto in_src = scan_comments(src);
   for (const auto& c : in_src) balance[text(src, c)]++;
   for (const auto& c : in_src)
-    if (balance[text(src, c)] != 0) return line_of(src, c.start);
+    if (balance[text(src, c)] != 0) return line_col_at(src, c.start).first;
   return 1;
 }
 
@@ -2259,10 +2245,11 @@ inline FormatResult format_source(const std::string& path,
   auto ast2 = parse_for_format(path, out, failures2);
   if (!ast2) {
     size_t at = failures2.empty() ? 0
-                                  : offset_of(out, failures2.front().line,
-                                              failures2.front().col);
+                                  : offset_at(out, failures2.front().line,
+                                              failures2.front().col)
+                                        .value_or(out.size());
     return refuse("formatted output would not parse",
-                  line_of(text, source_offset_of(text, out, at)));
+                  line_col_at(text, source_offset_of(text, out, at)).first);
   }
   if (auto* d = first_ast_difference(*ast, *ast2))
     return refuse("formatted output would change program meaning", d->line);
