@@ -951,6 +951,11 @@ struct JitObject {
   // (culebra_runtime_module_register): what a refused write calls it.
   // Never GEP'd.
   bool is_module = false;
+  // A module's export Object registered before the module finished (a
+  // circular import): not frozen yet, it gains each member as the module
+  // binds it, and a read of one it has not bound yet is an ImportError
+  // (_jit_module_loading_miss). Never GEP'd.
+  bool module_loading = false;
   // Set on a `@value` INSTANCE for its whole life, from the allocation on:
   // its own properties are exactly the fields its class declares. The stores
   // that put those fields there are the compiler's own (`is_init`, which no

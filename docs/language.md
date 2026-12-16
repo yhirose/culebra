@@ -5008,7 +5008,7 @@ builds (unless noted).
 | `SyntaxError` | Structural errors raised during AST lowering: `**rest` not last param, duplicate `*` separator, non-default param after default, `compound let`, `break` / `continue` outside loop. Surfaces at function decl evaluation, before that function runs. | yes |
 | `ShadowError` | Static shadow analyzer (§6) detected a binding that shadows a captured outer name. Fires before any user `try` block can observe it. | **no** (pre-eval analyzer) |
 | `IOError` | `FS` / `File` / stdlib file ops failing (missing path, permission, closed handle); `Tensor.from_csv` failure. | yes |
-| `ImportError` | A circular `import` (A imports B which imports A). Reported while the program loads, with no position, so no `try` can observe it (§24). | **no** (load time) |
+| `ImportError` | A member of a module read before the module declares it, in a circular `import` (A imports B which imports A), at the read (§24). | yes |
 | `EffectError` | A `perform` reaches no handler, or a full-control handler clause from ordinary code (§16). Carries the perform's `e.line` / `e.col`. | yes |
 | `ProcessError` | `Proc.run` spawn failure (e.g. the executable doesn't exist), or a non-zero exit / signal death under `check: true`. | yes |
 | `SendError` | A value that is not Sendable was passed across an isolate boundary (`Isolate.spawn` / `tx.send`) — a native handle, a `Tensor`, a closure capturing a `mut`, a standard library function as a value, a `@packable` class, or a cyclic value. | yes |
@@ -7751,7 +7751,8 @@ for both bundled AOT builds and tree-shaking analysis.
    walks its `import` statements to find dependencies, recurses,
    and records absolute paths in load order. The resulting graph
    is topologically sorted (every module appears after its
-   dependencies).
+   dependencies), except where two modules import each other: see
+   "Circular imports" below.
 2. **Per-module scope.** Each dependency is evaluated in its own
    fresh scope. Top-level bindings inside the module are visible
    only within that file plus its export Object — they do not
@@ -7814,13 +7815,46 @@ called as `mod.f()` or read first (`let f = mod.f; f()`). The freeze is
 shallow, as a `@value` instance's is: a member that holds an Array or an
 Object can still change what it holds (`mod.items.push(x)`).
 
+### Circular imports
+
+Two modules may import each other, directly or through others, when
+what each reads of the other is read inside functions that run once
+both are loaded. The module reached first through the imports runs
+second: when `even.cul` imports `odd.cul`, which imports `even.cul`
+back, `odd.cul` runs first, while `even.cul` has bound none of its
+names. Its import still binds `even`, to `even.cul`'s export Object,
+which gains each name `even.cul` exports as soon as the top-level
+statement that declares it has run, and is frozen with the final
+values when `even.cul` ends:
+
+    # even.cul
+    import odd from './odd.cul'
+    fn is_even(n) { n == 0 ? true : odd.is_odd(n - 1) }
+    println(is_even(4))     # true: is_even is there by now
+    export { is_even }
+
+    # odd.cul
+    import even from './even.cul'
+    fn is_odd(n) { n == 0 ? false : even.is_even(n - 1) }
+    export { is_odd }
+
+Reading a member the other module exports before it has declared it
+(at `odd.cul`'s top level, say) is an `ImportError` at the read, naming
+the member and the module: `circular import: 'is_even' is read from
+'/path/even.cul' before that module defines it`. A destructuring
+import, `let { is_even } = even` at the top level, reads the members at
+once and so fails the same way; inside a function it is fine. A name
+the module does not export reads as `nil`, as on any module, and the
+Object refuses a write from another module while it loads as it does
+once frozen.
+
 ### Errors
 
 | Trigger | `kind` |
 |---|---|
 | `import` from a file that doesn't exist | `IOError` |
 | Imported file fails to parse | `SyntaxError` |
-| Circular import (A imports B which imports A) | `ImportError` |
+| In a circular import, a member read before its module declares it | `ImportError` |
 | `import` or `export` outside top level | `SyntaxError` |
 | Duplicate name in one `export` statement | `SyntaxError` |
 | `export { foo }` but `foo` is not defined in the module | `NameError` |
@@ -7831,11 +7865,12 @@ error — `mod.unknown` returns `nil`, matching the rule for
 plain Objects in §10.)
 
 Both backends surface these errors identically. Module resolution
-(a missing file, a circular import) is reported while the program loads,
-before any code runs, and without a `line` / `col`. Imports are top-level
-only, so no `try` can wrap one: those two errors cannot be caught.
-`ImportError` (the circular-dependency case) is listed with the other
-kinds in §15.
+(a missing file, a file that does not parse) is reported while the
+program loads, before any code runs, and without a `line` / `col`.
+Imports are top-level only, so no `try` can wrap one: those two errors
+cannot be caught. The `ImportError` of a circular import is raised at
+the read, with its position, and a `try` around the read catches it; it
+is listed with the other kinds in §15.
 
 ### Backend equivalence
 

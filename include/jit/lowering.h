@@ -2021,9 +2021,11 @@ struct Lowering {
           j.emit_call(
               j.module_->getOrInsertFunction(rt::module_register,
                                              b.getVoidTy(), ptrTy,
-                                             b.getInt8Ty(), i64Ty),
+                                             b.getInt8Ty(), i64Ty, ptrTy),
               {vm_str_const(in.b, ".vm.modpath"), j.extract_tag(v),
-               j.extract_data(v)});
+               j.extract_data(v),
+               in.d ? vm_str_const(in.c, ".vm.modexports")
+                    : llvm::ConstantPointerNull::get(ptrTy)});
           b.CreateStore(j.make_nil(), slots[in.a]);  // the table took the +1
           break;
         }
@@ -2170,10 +2172,11 @@ struct Lowering {
           b.CreateCondBr(isObj, hasBB, blocks.at(in.b));
           b.SetInsertPoint(hasBB);
           auto obj = b.CreateIntToPtr(j.extract_data(v), ptrTy);
+          auto [line, col] = chunk_pos_at(c, i);
           auto has = j.emit_call(
-              j.module_->getOrInsertFunction(rt::object_has, b.getInt1Ty(),
-                                             ptrTy, ptrTy),
-              {obj, key}, "vobj.hit");
+              j.module_->getOrInsertFunction(rt::pattern_has, b.getInt1Ty(),
+                                             ptrTy, ptrTy, i64Ty, i64Ty),
+              {obj, key, b.getInt64(line), b.getInt64(col)}, "vobj.hit");
           b.CreateCondBr(has, getBB, blocks.at(in.b));
           b.SetInsertPoint(getBB);
           // Entry-block allocas — same loop-body stack-growth trap as SeqGet.

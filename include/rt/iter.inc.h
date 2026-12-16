@@ -3985,7 +3985,7 @@ inline void _jit_object_remove(JitObject* obj, JitKeyName key) {
   // field would break the fixed shape the contract exists to guarantee, so it
   // is refused for the same reason an add is (positionless, like the reject
   // above — the call site backfills).
-  if (obj->frozen)
+  if (obj->frozen || obj->module_loading)
     throw culebra::CulebraError(
         "ImmutableError",
         culebra::format("cannot remove property '{}' from {}", key.view(),

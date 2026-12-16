@@ -4783,7 +4783,7 @@ unionとしての順位で、`Object`より下です。
 | `SyntaxError` | ASTの書き換えで検出される構造エラー：`**rest`が末尾でない、`*`区切りの重複、デフォルト値後に非デフォルト、`let`付きcompound、ループ外の`break` / `continue`等。該当functionの宣言評価時に発火 | はい |
 | `ShadowError` | §6のシャドウ解析でキャプチャ済み外側名と衝突する束縛を検出。ユーザの`try`が走る前に発火 | **いいえ**（eval前のanalyzer） |
 | `IOError` | `FS` / `File`等stdlibファイル操作の失敗（パス不在・権限・クローズ済みハンドル）；`Tensor.from_csv`失敗 | はい |
-| `ImportError` | `import`の循環（AがBをimportし、BがAをimport）。プログラムのロード中に位置なしで報告されるので、どの`try`も観測できない（§24） | **いいえ**（ロード時） |
+| `ImportError` | 循環`import`（AがBをimportし、BがAをimport）で、モジュールが宣言する前にその要素を読んだ。読んだ箇所で報告する（§24） | はい |
 | `EffectError` | `perform`がどのhandlerにも届かない、またはordinaryなコードからfull-controlのhandler節に届く（§16）。performの位置を`e.line` / `e.col`に持つ | はい |
 | `ProcessError` | `Proc.run`の起動失敗（実行ファイルが存在しない等）、または`check: true`での非0終了 / シグナル死 | はい |
 | `SendError` | Sendableでない値をisolate境界（`Isolate.spawn` / `tx.send`）で渡した — ネイティブハンドル、`Tensor`、`mut`を捕獲したクロージャ、値として取り出した標準ライブラリの関数、`@packable`のクラス、循環参照 | はい |
@@ -7441,7 +7441,8 @@ AOTバンドリングとtree-shaking解析が成り立つ前提になります�
 
 1. **依存解決.** ドライバはエントリモジュールを読み込み、`import`
    文を辿って依存を再帰収集します。結果はトポロジカル順
-   （依存が依存先より前）に整列されます。
+   （依存が依存先より前）に整列されます。2つのモジュールが互いを
+   importする場合は例外です。下の「循環import」を参照してください。
 2. **モジュール毎のスコープ.** 各依存モジュールは新しいスコープ
    で評価され、内部のtop-level束縛はそのファイル＋export
    Objectの中だけで見えます。importer側へは漏れません。
@@ -7500,13 +7501,45 @@ export Objectを`self`として読みます。凍結は`@value`のインスタ�
 浅く、ArrayやObjectを持つ要素は、持っているものを変えられます
 （`mod.items.push(x)`）。
 
+### 循環import
+
+2つのモジュールは、直接でもほかのモジュールを介してでも、互いを
+importできます。ただし相手から読むものは、両方がロードされた後に走る
+関数の中で読みます。importをたどって先に着いたモジュールが後に走ります。
+`even.cul`が`odd.cul`をimportし、`odd.cul`が`even.cul`をimportし返す
+とき、`odd.cul`が先に走り、その間`even.cul`はまだ名前を1つも束縛して
+いません。それでも`odd.cul`のimportは`even`を`even.cul`のexport Objectに
+束縛します。このObjectには、`even.cul`がexportする名前が、それを宣言する
+トップレベル文が走った時点で1つずつ加わり、`even.cul`の終わりに最後の値で
+凍結されます。
+
+    # even.cul
+    import odd from './odd.cul'
+    fn is_even(n) { n == 0 ? true : odd.is_odd(n - 1) }
+    println(is_even(4))     # true: is_evenはもうある
+    export { is_even }
+
+    # odd.cul
+    import even from './even.cul'
+    fn is_odd(n) { n == 0 ? false : even.is_even(n - 1) }
+    export { is_odd }
+
+相手のモジュールがexportする要素を、それが宣言される前に（たとえば
+`odd.cul`のトップレベルで）読むと、読んだ箇所で要素とモジュールを示す
+`ImportError`になります: `circular import: 'is_even' is read from
+'/path/even.cul' before that module defines it`。分割代入のimport
+（トップレベルの`let { is_even } = even`）は要素をその場で読むので同じく
+失敗します。関数の中なら問題ありません。モジュールがexportしない名前は、
+どのモジュールでもそうであるように`nil`です。ロード中のObjectも、
+凍結後と同じく、ほかのモジュールからの書き込みを拒みます。
+
 ### エラー
 
 | 発生条件 | `kind` |
 |---|---|
 | `import`先ファイルが存在しない | `IOError` |
 | import先がparse失敗 | `SyntaxError` |
-| 循環import (A → B → A) | `ImportError` |
+| 循環importで、モジュールが宣言する前にその要素を読んだ | `ImportError` |
 | `import` / `export`がトップレベル外 | `SyntaxError` |
 | 1つの`export`内に重複名 | `SyntaxError` |
 | `export { foo }`の`foo`がmodule内に未定義 | `NameError` |
@@ -7517,10 +7550,11 @@ export Objectを`self`として読みます。凍結は`@value`のインスタ�
 `nil`を返します。）
 
 これらのエラーは両backendで同一に発生します。モジュール解決
-（ファイルが無い、循環import）はプログラムのロード中、コードが走る前に
+（ファイルが無い、parseできない）はプログラムのロード中、コードが走る前に
 `line` / `col`なしで報告されます。importはトップレベルにしか書けず
-`try`で囲めないので、この2つはキャッチできません。`ImportError`
-（循環依存）は§15のほかのkindと並べて載せています。
+`try`で囲めないので、この2つはキャッチできません。循環importの
+`ImportError`は読んだ箇所で位置付きで送出され、読む式を囲む`try`で
+キャッチできます。§15のほかのkindと並べて載せています。
 
 ### 両 backend で同一動作
 

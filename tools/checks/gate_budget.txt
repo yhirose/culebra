@@ -301,7 +301,10 @@
 # `**`, into every kind of callee; 0.04 s under --vm, 0.60 s under --jit).
 # 394 since test_same.cul (`same(a, b)`: identity for what can change, the
 # value for what cannot; 0.03 s under --vm, 0.30 s under --jit).
-tests.cul 394
+# 395 since test_import_cycle.cul (two modules import each other; a member
+# read before its module binds it is an ImportError at the read; 0.03 s
+# under --vm, 0.22 s under --jit).
+tests.cul 395
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an

@@ -1,0 +1,20 @@
+# One half of a circular import (test_import_cycle.cul): this module imports
+# cycle_odd.cul, which imports this one back. cycle_odd.cul runs first, and
+# reads the members of this one inside functions that run later.
+
+import odd from './cycle_odd.cul'
+
+fn is_even(n) {
+  n == 0 ? true : odd.is_odd(n - 1)
+}
+
+# A call at load time that comes back here: `is_even` is on this module's
+# export Object from the statement that declared it.
+let four_is_even = is_even(4)
+
+mut counter = 1
+counter += 1
+
+let late = 'late'
+
+export {is_even, four_is_even, counter, late}

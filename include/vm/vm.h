@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <iterator>
 #include <map>
+#include <set>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -183,6 +184,9 @@ enum class Op : uint8_t {
                // absorbing the register's +1 (module_register). The importing
                // module's ModGet reads it back out by the same key, which is
                // why both spell the path the way resolve_module_path does.
+               // d=1 registers it open, for a module imported before it
+               // finishes (a circular import), with the names it exports in
+               // consts[c]; the module's last ModReg (d=0) freezes it.
   ModGet,      // regs[a] = the export Object registered for the absolute path
                // consts[b], as a fresh +1 (module_get). A path nothing
                // registered is an ImportError at this instruction — the
@@ -5604,17 +5608,33 @@ class Compiler {
             main.library_, culebra::is_library_path(p->path));
         const peg::Ast* entry_root = std::exchange(main.module_root_, p);
         main.predeclare_forward_refs(*p);
-        if (p->tag == "STATEMENTS"_) {
-          for (const auto& n : p->nodes) main.compile_statement(*n);
-        } else {
-          main.compile_statement(*p);
-        }
+        culebra::for_each_toplevel_statement(*p, [&](const peg::Ast& n) {
+          main.compile_statement(n);
+          main.publish_exports_after(n);
+        });
         main.library_ = entry_library;
         main.module_root_ = entry_root;
       };
       main.predeclare_forward_refs(ast);
       run_prologue(preamble);
       run_prologue(stdlib);
+      // A module imported before it finishes (a circular import) has its
+      // export Object from the start, so the module that imports it back can
+      // bind its name; what it exports goes on as the module binds it.
+      std::vector<const peg::Ast*> order;
+      if (opts.deps) order = *opts.deps;
+      order.push_back(&ast);
+      const auto targets = loading_targets(order);
+      std::unordered_map<std::string, ExportPoints> loading;
+      for (const peg::Ast* m : order) {
+        if (!targets.contains(m->path)) continue;
+        loading.emplace(m->path, export_points(*m));
+        main.emit_module_open(*m);
+      }
+      auto publishing = [&](const peg::Ast& m) -> const ExportPoints* {
+        auto it = loading.find(m.path);
+        return it == loading.end() ? nullptr : &it->second;
+      };
       // Each dependency runs to completion in a scope of its own, then hands
       // the runtime module table the Object its `export` statements name.
       // The scope closes before the next module opens, which is what keeps a
@@ -5632,8 +5652,10 @@ class Compiler {
         main.repl_ = false;
         main.info_ = &dep_infos[i];
         main.push_scope(dep, /*owned_mark=*/false);
+        main.publishing_ = publishing(dep);
         run_prologue(&dep);
         main.emit_module_export(dep);
+        main.publishing_ = nullptr;
         main.pop_scope();
         main.info_ = saved;
         main.repl_ = saved_repl;
@@ -5650,15 +5672,25 @@ class Compiler {
         main.compile_body_into(ast, rv);
         int32_t cell = main.session_slot(ast, kReplResultName);
         main.store_cell(ast, cell, {rv, true});
-      } else if (ast.tag == "STATEMENTS"_) {
-        for (size_t i = 0; i < ast.nodes.size(); i++) {
-          main.precheck_value_bindings_at(ast.nodes, i);
-          main.compile_statement(*ast.nodes[i]);
-        }
       } else {
-        main.compile_statement(ast);
+        main.publishing_ = publishing(ast);
+        if (ast.tag == "STATEMENTS"_) {
+          for (size_t i = 0; i < ast.nodes.size(); i++) {
+            main.precheck_value_bindings_at(ast.nodes, i);
+            main.compile_statement(*ast.nodes[i]);
+            main.publish_exports_after(*ast.nodes[i]);
+          }
+        } else {
+          main.compile_statement(ast);
+          main.publish_exports_after(ast);
+        }
       }
-      main.check_entry_exports(ast);
+      // An entry module some dependency imports has its Object to finish.
+      if (main.publishing_)
+        main.emit_module_export(ast);
+      else
+        main.check_entry_exports(ast);
+      main.publishing_ = nullptr;
       if (main.frame_defer_mark_ >= 0)
         main.emit(Op::DeferRunTo, main.frame_defer_mark_);
       // Program exit releases the top level's bindings without running their
@@ -6137,6 +6169,13 @@ class Compiler {
   // reason: what a `@value` field may name is read off the whole module, as
   // lint reads it (FnAnalysis::declared_types).
   const peg::Ast* module_root_ = nullptr;
+  // A module imported before it finishes (loading_targets): the names it
+  // exports by the top-level statement after which each is bound, where
+  // publish_exports_after puts it on the module's export Object. Null for
+  // every other module.
+  using ExportPoints =
+      std::unordered_map<const peg::Ast*, std::vector<const peg::Ast*>>;
+  const ExportPoints* publishing_ = nullptr;
 
   int64_t pos_line(size_t line) const {
     return static_cast<int64_t>(line) | (library_ ? culebra::kLibraryLineBit : 0);
@@ -10447,7 +10486,9 @@ class Compiler {
   // `import name from './rel.cul'` — the dependency already ran (the loader
   // orders every module after the ones it imports), so its export Object is
   // in the runtime table under the absolute path both sides spell through
-  // resolve_module_path. The name binds immutably here, like the interp's
+  // resolve_module_path. In a circular import the module imported back has
+  // not run yet: its Object is the open one emit_module_open registered,
+  // and the loader binds none of its members here (module_members.h). The name binds immutably here, like the interp's
   // env->initialize, and so does each member the module reads, which the
   // loader names after the path (module_members.h): read out of the
   // namespace first, as `name.member` would read it, declared in the order
@@ -10480,15 +10521,119 @@ class Compiler {
                       /*is_mut=*/false, /*declares=*/true);
   }
 
+  // The paths of the modules, of these in the order they run, that one of
+  // them imports before they finish: itself, or one that runs earlier (the
+  // loader lets an import come back to a module still loading).
+  static std::set<std::string, std::less<>> loading_targets(
+      const std::vector<const peg::Ast*>& order) {
+    using namespace peg::udl;
+    std::set<std::string, std::less<>> finished, targets;
+    for (const peg::Ast* m : order) {
+      if (m->path.empty()) continue;
+      culebra::for_each_toplevel_statement(*m, [&](const peg::Ast& s) {
+        if (s.tag != "IMPORT_STMT"_) return;
+        auto path = culebra::resolve_module_path(
+                        std::string(s.nodes[1]->token),
+                        std::filesystem::path(m->path).parent_path())
+                        .string();
+        if (!finished.contains(path)) targets.insert(path);
+      });
+      finished.insert(m->path);
+    }
+    return targets;
+  }
+
+  // The top-level statement of `mod` after which each name it exports is
+  // bound: the first one that declares it where it always runs. A name none
+  // declares goes on the Object when the module ends, as every name does.
+  static ExportPoints export_points(const peg::Ast& mod) {
+    using namespace peg::udl;
+    std::map<std::string_view, const peg::Ast*, std::less<>> pending;
+    culebra::for_each_export(
+        mod, [&](const peg::Ast& id) { pending.emplace(id.token, &id); });
+    ExportPoints out;
+    culebra::for_each_toplevel_statement(mod, [&](const peg::Ast& s) {
+      auto bound = [&](std::string_view name) {
+        auto it = pending.find(name);
+        if (it == pending.end()) return;
+        out[&s].push_back(it->second);
+        pending.erase(it);
+      };
+      switch (s.tag) {
+        case "MULTIFN_DECL"_:
+        case "CLASS_DECL"_:
+        case "ENUM_DECL"_:
+        case "TRAIT_DECL"_:
+          bound(culebra::type_decl_name(s));
+          return;
+        case "IMPORT_STMT"_:
+          bound(s.nodes[0]->token);
+          return;
+        default:
+          break;
+      }
+      struct Sites {
+        decltype(bound)& bound;
+        void site(const peg::Ast& n, bool conditional) {
+          if (conditional) return;
+          culebra::for_each_site_declaration(
+              n, [&](const peg::Ast& id, bool, bool) { bound(id.token); });
+        }
+        void scope(const peg::Ast&) {}
+      } sites{bound};
+      culebra::resolve::walk_declaring_sites(s, false, sites);
+    });
+    return out;
+  }
+
+  // Register the export Object of a module imported before it finishes,
+  // empty and open, before any module runs.
+  void emit_module_open(const peg::Ast& mod) {
+    StampGuard pos(*this, mod);
+    TempScope temps(*this);
+    std::string names;
+    culebra::for_each_export(mod, [&](const peg::Ast& id) {
+      if (!names.empty()) names += ' ';
+      names += id.token;
+    });
+    int32_t obj = alloc_temp(mod);
+    emit(Op::ObjectNew, obj);
+    emit(Op::ModReg, obj, kconst_str(std::string(mod.path)), kconst_str(names),
+         /*open=*/1);
+  }
+
+  // After a top-level statement of a module imported before it finishes: put
+  // what the statement bound of the names the module exports on its export
+  // Object, where a function of the module that imported it reads them.
+  void publish_exports_after(const peg::Ast& stmt) {
+    if (!publishing_) return;
+    auto it = publishing_->find(&stmt);
+    if (it == publishing_->end()) return;
+    StampGuard pos(*this, stmt);
+    TempScope temps(*this);
+    int32_t obj = alloc_temp(stmt);
+    emit(Op::ModGet, obj, kconst_str(std::string(module_root_->path)));
+    for (const peg::Ast* id : it->second) {
+      auto v = compile_expr(*id);
+      emit(Op::ObjectSet, obj, owned_src(*id, v), name_const(id->token),
+           /*mut=*/0);
+    }
+  }
+
   // A dependency module's body is done: collect what its `export` statements
   // name into one Object and hand it to the module table. Read through
   // compile_expr, so a name no statement bound raises the same NameError the
-  // interp's extract_export does — at run time, where the read happens.
+  // interp's extract_export does — at run time, where the read happens. A
+  // module imported before it finished already has its Object, open since
+  // the program started; it takes the final values and is frozen here.
   void emit_module_export(const peg::Ast& mod) {
     StampGuard pos(*this, mod);
     TempScope temps(*this);  // a statement of its own, after the module's
     int32_t obj = alloc_temp(mod);
-    emit(Op::ObjectNew, obj);
+    if (publishing_)
+      emit(Op::ModGet, obj, kconst_str(std::string(mod.path)));
+    else
+      emit(Op::ObjectNew, obj);
     culebra::for_each_export(mod, [&](const peg::Ast& id) {
       auto v = compile_expr(id);
       emit(Op::ObjectSet, obj, owned_src(id, v), name_const(id.token),
@@ -19247,7 +19392,9 @@ struct Exec {
           const JitValue& v = regs[in.a];
           culebra_runtime_module_register(
               reinterpret_cast<const char*>(c.consts[in.b].data),
-              static_cast<int8_t>(v.tag), v.data);
+              static_cast<int8_t>(v.tag), v.data,
+              in.d ? reinterpret_cast<const char*>(c.consts[in.c].data)
+                   : nullptr);
           regs[in.a] = JitValue{TAG_NIL, 0};  // the table took the +1
           ++ip;
           break;
@@ -19966,9 +20113,10 @@ struct Exec {
           [[maybe_unused]] const Insn& in = *ip;
           const JitValue& recv = regs[in.c];
           const auto* key = reinterpret_cast<const char*>(c.consts[in.d].data);
+          auto [line, col] = chunk_pos_at(c, VM_PC);
           if (recv.tag != TAG_OBJECT ||
-              !culebra_runtime_object_has(
-                  reinterpret_cast<JitObject*>(recv.data), key)) {
+              !culebra_runtime_pattern_has(
+                  reinterpret_cast<JitObject*>(recv.data), key, line, col)) {
             ip = code + static_cast<size_t>(in.b);
             break;
           }

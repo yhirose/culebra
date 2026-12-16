@@ -1,0 +1,42 @@
+# The other half of the circular import in cycle_even.cul. This module runs
+# first, while cycle_even.cul has bound none of its names.
+
+import even from './cycle_even.cul'
+
+fn is_odd(n) {
+  n == 0 ? false : even.is_even(n - 1)
+}
+
+# A member read before its module binds it is the error, at the read.
+let early = try {
+  even.late
+} catch e {
+  "{e.kind}: {e.message}"
+}
+
+# So is a call of one.
+let early_call = try {
+  even.is_even(1)
+} catch e {
+  e.kind
+}
+
+# A name the module does not export reads as nil, as on any module.
+let unexported = even.not_exported
+
+# The module is not this one's to change.
+let write = try {
+  even.extra = 1
+} catch e {
+  e.kind
+}
+
+# A destructuring reads the members at once.
+let destructured = try {
+  let {late} = even
+  late
+} catch e {
+  e.kind
+}
+
+export {is_odd, early, early_call, unexported, write, destructured}

@@ -1,0 +1,30 @@
+# Conformance: docs/language.md §24 (Modules), "Circular imports": two
+# modules may import each other. The one imported back runs second, and the
+# other reads its members as it binds them.
+
+import even from './test_import_helpers/cycle_even.cul'
+import odd from './test_import_helpers/cycle_odd.cul'
+
+# --- The members each reads of the other, once both have run ---
+assert_true(even.is_even(10))
+assert_false(even.is_even(7))
+assert_true(odd.is_odd(7))
+assert_true(even.four_is_even)
+
+# --- What cycle_odd.cul saw while cycle_even.cul had not run ---
+assert_true(odd.early.starts_with("ImportError: circular import: 'late' is read from '"))
+assert_true(odd.early.ends_with("cycle_even.cul' before that module defines it"))
+assert_eq(odd.early_call, 'ImportError')
+assert_eq(odd.unexported, nil)
+assert_eq(odd.write, 'ImmutableError')
+assert_eq(odd.destructured, 'ImportError')
+
+# --- Once it has run, the module is complete and frozen ---
+assert_eq(even.counter, 2)
+assert_eq(even.late, 'late')
+assert_eq(even.keys(), ['is_even', 'four_is_even', 'counter', 'late'])
+assert_throws('ImmutableError', fn () {
+  even.added = 1
+}, message: "cannot add property 'added' to a module")
+
+inspect('import cycle OK')

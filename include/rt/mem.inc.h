@@ -1000,6 +1000,7 @@ inline constexpr auto mono_admits         = "culebra_runtime_mono_admits";
 inline constexpr auto owned_hot           = "culebra_runtime_owned_hot";
 inline constexpr auto owned_scope_exit    = "culebra_runtime_owned_scope_exit";
 inline constexpr auto object_has          = "culebra_runtime_object_has";
+inline constexpr auto pattern_has         = "culebra_runtime_pattern_has";
 inline constexpr auto is_iterator_shaped  = "culebra_runtime_is_iterator_shaped";
 inline constexpr auto has_iter_method     = "culebra_runtime_has_iter_method";
 inline constexpr auto object_has_or_trait_default

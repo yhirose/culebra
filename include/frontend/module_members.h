@@ -51,7 +51,9 @@ inline std::string_view module_member_of(std::string_view bound) {
 }
 
 // `exports_of(import)` is what the module an IMPORT_STMT names exports, or
-// nullptr when the loader does not know it.
+// nullptr when the loader does not know it: a module imported back while it
+// loads (a circular import), whose members are read where they are used,
+// as it gains them.
 inline void bind_module_members(
     peg::Ast& module, std::string_view source,
     const std::function<const std::set<std::string, std::less<>>*(

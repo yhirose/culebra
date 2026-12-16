@@ -1593,6 +1593,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_object_get_ic(
   if (obj->is_namespace && !culebra::is_object_builtin_method_name(key)) {
     culebra::throw_namespace_missing_member_at(obj->ns_name, key, line, col);
   }
+  if (obj->module_loading) _jit_module_loading_miss(obj, key, line, col);
   // Trait default-method fallback (T4 part 2), raising an ambiguous one at
   // the read.
   if (auto d = _jit_at_pos(line, col, [&] {
@@ -1707,6 +1708,17 @@ inline bool _jit_object_has(JitObject* obj, JitKeyName key) {
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_object_has(JitObject* obj,
                                                              const char* key) {
   return _jit_object_has(obj, JitKeyName::source(key));
+}
+
+// An Object pattern's key (`let {f} = mod`, a `match` arm): whether `obj`
+// holds `key`. A module still loading that exports the name but has not
+// bound it yet is the circular import's ImportError at the pattern, not a
+// pattern that did not match.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_pattern_has(
+    JitObject* obj, const char* key, int64_t line, int64_t col) {
+  if (_jit_object_has(obj, JitKeyName::source(key))) return true;
+  if (obj->module_loading) _jit_module_loading_miss(obj, key, line, col);
+  return false;
 }
 
 // The UFCS gate's question for an Object receiver: does it resolve `key` as a

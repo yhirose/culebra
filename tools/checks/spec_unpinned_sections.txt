@@ -87,6 +87,8 @@
 # a doctest block is one file, which imports nothing: tests/test_import_members.cul runs it
 24. Modules > A module's members
 24. Modules > Backend equivalence
+# two modules that import each other: tests/test_import_cycle.cul runs them
+24. Modules > Circular imports
 24. Modules > Errors
 24. Modules > Evaluation rules
 24. Modules > Exports

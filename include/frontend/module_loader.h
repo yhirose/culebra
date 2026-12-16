@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -76,10 +77,13 @@ inline std::filesystem::path resolve_module_path(
 
 // Walks the dependency graph reachable from an entry module, returning
 // every loaded module in topological order (every module appears after
-// all of its dependencies). interp / JIT / AOT all share this loader
-// so they observe identical evaluation order, identical caching, and
-// identical cycle / I/O / parse errors. The loader itself does not
-// evaluate user code — each backend processes the returned ASTs.
+// all of its dependencies, except one it imports back while that one is
+// still loading: a circular import, which runs the module reached first to
+// completion and lets it read the other's members only once they exist).
+// interp / JIT / AOT all share this loader so they observe identical
+// evaluation order, identical caching, and identical I/O / parse errors.
+// The loader itself does not evaluate user code — each backend processes
+// the returned ASTs.
 class ModuleLoader {
  public:
   // `entry_source` is the already-preprocessed source for the entry
@@ -97,7 +101,7 @@ class ModuleLoader {
  private:
   std::unordered_map<std::string, size_t> index_;  // abs path → loaded_ idx
   std::vector<LoadedModule> loaded_;               // in load (post-order)
-  std::vector<std::filesystem::path> stack_;       // for cycle detection
+  std::vector<std::filesystem::path> stack_;       // the modules loading
   // The entry script, whose directory every other module's `Dir.embedded`
   // names are rebased onto (frontend/embed_paths.h).
   std::filesystem::path entry_abs_;
@@ -106,9 +110,9 @@ class ModuleLoader {
   std::unordered_map<std::string, std::set<std::string, std::less<>>>
       exports_;
 
-  size_t load_recursive(const std::filesystem::path& abs_path,
-                        std::optional<std::string_view> source,
-                        std::vector<std::string>& parse_msgs);
+  void load_recursive(const std::filesystem::path& abs_path,
+                      std::optional<std::string_view> source,
+                      std::vector<std::string>& parse_msgs);
 
   static std::vector<std::filesystem::path> extract_imports(
       const peg::Ast& ast, const std::filesystem::path& from_dir);
@@ -123,9 +127,6 @@ class ModuleLoader {
   static void validate_module(const peg::Ast& ast);
 
   [[noreturn]] static void throw_io_error(const std::filesystem::path& p);
-  [[noreturn]] static void throw_cycle_error(
-      const std::vector<std::filesystem::path>& stack,
-      const std::filesystem::path& reentered);
 };
 
 // A module's top-level statements. AstOptimizer folds every one-child node
@@ -171,16 +172,17 @@ inline std::vector<LoadedModule> ModuleLoader::load_program(
   return std::move(loaded_);
 }
 
-inline size_t ModuleLoader::load_recursive(
+inline void ModuleLoader::load_recursive(
     const std::filesystem::path& abs_path,
     std::optional<std::string_view> source,
     std::vector<std::string>& parse_msgs) {
   auto key = abs_path.string();
-  // In-progress modules are on `stack_` but not yet in `index_`.
-  for (const auto& on_stack : stack_) {
-    if (on_stack == abs_path) throw_cycle_error(stack_, abs_path);
-  }
-  if (auto it = index_.find(key); it != index_.end()) return it->second;
+  if (index_.contains(key)) return;
+  // Imported back while it loads (it is on `stack_`, not yet in `index_`):
+  // a circular import. The module runs after its importer, which reads its
+  // members as they appear (vm.h, Compiler::loading_targets); its exports
+  // are unknown here, so the importer binds none of them at the import.
+  if (std::ranges::find(stack_, abs_path) != stack_.end()) return;
 
   stack_.push_back(abs_path);
 
@@ -243,12 +245,10 @@ inline size_t ModuleLoader::load_recursive(
   for_each_export(*ast,
                   [&](const peg::Ast& id) { exports.emplace(id.token); });
 
-  size_t idx = loaded_.size();
+  index_[key] = loaded_.size();
   loaded_.push_back(LoadedModule{abs_path, src_buf, ast, deps,
                                  std::move(scope)});
-  index_[key] = idx;
   stack_.pop_back();
-  return idx;
 }
 
 inline std::vector<std::filesystem::path> ModuleLoader::extract_imports(
@@ -308,20 +308,6 @@ inline void ModuleLoader::validate_module(const peg::Ast& ast) {
   throw CulebraError(
       "IOError",
       std::format("can't open module '{}'", p.string()));
-}
-
-[[noreturn]] inline void ModuleLoader::throw_cycle_error(
-    const std::vector<std::filesystem::path>& stack,
-    const std::filesystem::path& reentered) {
-  std::string chain;
-  for (const auto& p : stack) {
-    chain += p.string();
-    chain += " -> ";
-  }
-  chain += reentered.string();
-  throw CulebraError(
-      "ImportError",
-      std::format("circular import: {}", chain));
 }
 
 }  // namespace culebra

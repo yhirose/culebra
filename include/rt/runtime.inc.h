@@ -803,6 +803,14 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_safepoint() {
 // than persisting as thread-local state across embedding sessions.
 struct _JitModuleTable {
   std::unordered_map<std::string, JitValue> entries;
+  // The export Objects of the modules still loading (JitObject::
+  // module_loading): the module's path and the names it exports, which are
+  // what a read of a member not there yet is told apart by.
+  struct Loading {
+    std::string path;
+    std::vector<std::string> exports;
+  };
+  std::unordered_map<const JitObject*, Loading> loading;
   ~_JitModuleTable() {
     // Runtime teardown: what a module exported goes the way of the entry's
     // own top-level bindings (docs §17) — released without `drop`, whose
@@ -813,13 +821,21 @@ struct _JitModuleTable {
     _jit_drop_suppressed() = was;
   }
 };
-inline std::unordered_map<std::string, JitValue>& _jit_module_table() {
+inline _JitModuleTable& _jit_modules() {
   return culebra::runtime_substate<_JitModuleTable>(
-             culebra::kSlotJitModuleTable).entries;
+      culebra::kSlotJitModuleTable);
+}
+inline std::unordered_map<std::string, JitValue>& _jit_module_table() {
+  return _jit_modules().entries;
 }
 
+// `loading_exports` (the names, space-separated) registers the export
+// Object of a module that is imported before it finishes, a circular
+// import: open to the module's own stores until the module ends, when the
+// same Object is registered again without them and frozen.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void
-culebra_runtime_module_register(const char* path, int8_t tag, int64_t data) {
+culebra_runtime_module_register(const char* path, int8_t tag, int64_t data,
+                                const char* loading_exports) {
   auto& t = _jit_module_table();
   auto key = std::string(path ? path : "");
   auto it = t.find(key);
@@ -836,9 +852,45 @@ culebra_runtime_module_register(const char* path, int8_t tag, int64_t data) {
   // makes the same as reading it at each use.
   if (tag == TAG_OBJECT) {
     auto* o = reinterpret_cast<JitObject*>(data);
-    o->frozen = true;
     o->is_module = true;
+    if (loading_exports) {
+      o->module_loading = true;
+      auto& entry = _jit_modules().loading[o];
+      entry.path = path ? path : "";
+      std::string_view names(loading_exports);
+      while (!names.empty()) {
+        auto end = names.find(' ');
+        entry.exports.emplace_back(names.substr(0, end));
+        names = end == names.npos ? std::string_view{} : names.substr(end + 1);
+      }
+      return;
+    }
+    o->frozen = true;
+    if (o->module_loading) {
+      o->module_loading = false;
+      _jit_modules().loading.erase(o);
+    }
   }
+}
+
+// A read of `key` that the export Object of a module still loading does not
+// hold: an ImportError when the module exports that name, since it is read
+// before the module bound it (a circular import read too early); nil, as on
+// any module, when it does not.
+inline void _jit_module_loading_miss(const JitObject* obj, const char* key,
+                                     int64_t line, int64_t col) {
+  auto& loading = _jit_modules().loading;
+  auto it = loading.find(obj);
+  if (it == loading.end() ||
+      std::ranges::find(it->second.exports, std::string_view(key)) ==
+          it->second.exports.end())
+    return;
+  culebra::throw_runtime_error_at(
+      "ImportError",
+      culebra::format("circular import: '{}' is read from '{}' before that "
+                      "module defines it",
+                      key, it->second.path),
+      line, col);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void
@@ -4242,7 +4294,8 @@ inline const char* _jit_closed_noun(const JitObject* obj) {
 // be set from the allocation on, and every other route to a new property is
 // refused however it is spelled.
 inline bool _jit_value_add_refused(const JitObject* obj, bool is_init) {
-  return obj->frozen || (obj->fields_closed && !is_init);
+  return obj->frozen ||
+         ((obj->fields_closed || obj->module_loading) && !is_init);
 }
 
 // The releasing form, for the append branches that own the caller's +1 on
