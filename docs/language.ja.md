@@ -2231,6 +2231,10 @@ inspect(notes.min_by(|n| (n.bar, n.beat)).beat)    # => 1.0
     let grid = {(0, 0): 'origin', (1, 0): 'east'}
     let visited = Set((0, 0), (1, 1))   # TupleのSet
 
+Arrayは`to_tuple()`でTupleになります。個数が実行時まで分からない値の並びを
+キーにする手段で、`xs.to_tuple()`は同じ値を並べたTupleリテラルと同じように
+ハッシュされ、比較されます。
+
 `for x in t { ... }`で要素を順に列挙できます。両バックエンドで
 同一のセマンティクスです。
 
@@ -5856,6 +5860,7 @@ inspect(seen)  # => [1, 2]
 | `a.min_by(f: Function) -> Any`              | キー`f(x)`が最小の要素。`f`は1引数を受け取り、キーは`<`と同じ規則で比較する（Tupleのキーなら複数の項目で一度に比べられる）。キーは各要素につき1回だけ計算し、同値なら先に現れた方を返す。空配列では例外 |
 | `a.max_by(f: Function) -> Any`              | キー`f(x)`が最大の要素。規則は`min_by`と同じ |
 | `a.to_set() -> Set`                         | 要素を初出順に持つ新しい`Set`（重複は除去）。コレクションから`Set`を作る手段で、値から作るのは`Set(a, b)`。ハッシュ不可の要素は例外 |
+| `a.to_tuple() -> Tuple`                     | 要素を順に持つ新しい`Tuple`。要素がハッシュ可能ならTupleもハッシュ可能なので、個数が実行時にしか分からない値の並びを1つのSetのメンバーやObjectのキーにする手段: `seen.add(row.to_tuple())` |
 | `a.to_object() -> Object`                   | `(key, value)`タプル列から新しい`Object`を作る。`Object.iter()`の逆なので、テーブルを`mut` + ループでなく式として組める。キーは初出順を保ち、重複したキーはその位置のまま値だけ上書き（後勝ち）。エントリは`group_by`と同じく **mutable**（実行時に挿入したキーの既定）。要素が2要素タプルでなければ`TypeError`、ハッシュ不可のキーは通常どおり例外 |
 | `a.group_by(f: Function) -> Object`         | `f(x)`をキーに要素をArrayへ振り分ける（キーは初出順）。`f`は1引数を受け取り、ハッシュ可能なキーを返す必要あり |
 | `a.partition(p: Function) -> Tuple`         | 1パスで`(条件を満たす, 満たさない)`に分割し、両方とも順序を保つ。`p`は1引数を受け取る。分配束縛できる: `let (yes, no) = xs.partition(p)` |

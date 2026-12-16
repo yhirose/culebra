@@ -392,3 +392,9 @@ bareread|*|byte_at
 # built-in-method diagnostic where the baseline read nil.
 m|*|code_point_indices|*
 bareread|*|code_point_indices
+
+# `a.to_tuple()` is new: the baseline answers each case as an unknown member
+# where this build answers as a built-in, and a bare read of the name is now
+# the built-in-method diagnostic where the baseline read nil.
+m|*|to_tuple|*
+bareread|*|to_tuple

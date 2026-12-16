@@ -83,6 +83,7 @@ a.max() -> Any
 a.min_by(f: Function) -> Any
 a.max_by(f: Function) -> Any
 a.to_set() -> Set
+a.to_tuple() -> Tuple
 a.to_object() -> Object
 a.group_by(f: Function) -> Object
 a.partition(p: Function) -> Tuple

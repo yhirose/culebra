@@ -2955,6 +2955,7 @@ inline constexpr CanonSig kCanonArraySigs[] = {
   {"", "", "sum", {}, "Long | Float"},
   {"", "", "to_object", {}, "Object"},
   {"", "", "to_set", {}, "Set"},
+  {"", "", "to_tuple", {}, "Tuple"},
   {"", "", "unzip", {}, "Tuple"},
 };
 

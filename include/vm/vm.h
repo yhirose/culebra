@@ -1221,6 +1221,7 @@ enum class BMeth : uint8_t {
   Union, Intersect, Diff, SymDiff, Subset, Superset, Add,
   Remove,                               // Set element, or an Object's dict key
   ToArray,                              // Set only
+  ToTuple,                              // Array only
   Keys, Has, GetOrPut,                   // Object (dict) only
   Get,                                    // Array or Object (dual, eager)
   // The iterator sources: every spelling that turns a value into a fresh
@@ -1628,6 +1629,7 @@ inline std::span<const BMethSpec> bmeth_specs() {
       {"add", 1, Add, kRecvSet, 1, nullptr, {Any}, {"x"}},
       {"remove", 1, Remove, kRecvSetOrObject, 1, nullptr, {Any}, {"x"}},
       {"to_array", 0, ToArray, kRecvToArray, 0, nullptr, {}, {}},
+      {"to_tuple", 0, ToTuple, kRecvArray, 0, nullptr, {}, {}},
       // Object (dict): keys/has/get_or_put resolve on any plain Object, not
       // just an iterator-shaped one — MethGate's Object arm already reads the
       // receiver's own property first, so an own `get_or_put` field (or a
@@ -2620,6 +2622,9 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
                                          culebra_runtime_set_to_array(
                                              st(recv)))};
       }
+    case BMeth::ToTuple:
+      return JitValue{TAG_TUPLE, reinterpret_cast<int64_t>(
+                                     culebra_runtime_array_to_tuple(arr(recv)))};
     case BMeth::Keys:
       return JitValue{
           TAG_ARRAY,

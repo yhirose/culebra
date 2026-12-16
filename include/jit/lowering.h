@@ -3678,6 +3678,12 @@ struct Lowering {
               res = b.CreateLoad(j.valueType_, out);
               break;
             }
+            case BMeth::ToTuple:
+              res = j.make_tuple(j.emit_call(
+                  j.module_->getOrInsertFunction(rt::array_to_tuple, ptrTy,
+                                                 ptrTy),
+                  {arr()}, "vbm.tt"));
+              break;
             case BMeth::Keys:
               res = j.make_array(j.emit_call(
                   j.module_->getOrInsertFunction(rt::object_keys, ptrTy,

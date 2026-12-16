@@ -3148,6 +3148,26 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_tuple_to_array(
   return arr;
 }
 
+// A fresh Tuple of `src->items[s..e)` (an Array's or a Tuple's), each
+// retained.
+inline JitArray* _jit_tuple_copy(JitArray* src, size_t s, size_t e) {
+  auto* tup = culebra_runtime_tuple_new(static_cast<int64_t>(e - s));
+  for (size_t i = s; i < e; i++) {
+    auto& v = src->items[i];
+    culebra_runtime_value_retain(v.tag, v.data);
+    culebra_runtime_tuple_push(tup, v.tag, v.data);
+  }
+  return tup;
+}
+
+// `a.to_tuple()`: the Array's elements, in order, as a Tuple — what makes a
+// run of values whose count is known only at run time a key, since a Tuple
+// hashes and compares by its elements as a literal one does.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_to_tuple(
+    JitArray* arr) {
+  return _jit_tuple_copy(arr, 0, arr->size);
+}
+
 // Tuple element search (linear). Returns 1 if `v` is present, 0 otherwise.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int8_t culebra_runtime_tuple_contains(
     JitArray* tup, int8_t tag, int64_t data) {
@@ -3400,12 +3420,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_slice(
     auto [s, e] = culebra::_slice_bounds(lo, hi, inclusive, src->size);
     JitArray* r;
     if (tag == TAG_TUPLE) {
-      r = culebra_runtime_tuple_new(static_cast<int64_t>(e - s));
-      for (size_t i = s; i < e; i++) {
-        auto& v = src->items[i];
-        culebra_runtime_value_retain(v.tag, v.data);
-        culebra_runtime_tuple_push(r, v.tag, v.data);
-      }
+      r = _jit_tuple_copy(src, s, e);
     } else {
       r = culebra_runtime_array_slice(src, static_cast<int64_t>(s),
                                       static_cast<int64_t>(e - s));

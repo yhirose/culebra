@@ -208,6 +208,7 @@ let methods = [
   'to_object',
   'to_set',
   'to_string',
+  'to_tuple',
   'tr',
   'transpose',
   'trim',

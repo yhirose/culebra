@@ -2333,6 +2333,10 @@ and Set keys:
     let grid = {(0, 0): 'origin', (1, 0): 'east'}
     let visited = Set((0, 0), (1, 1))   # Set of Tuples
 
+An Array becomes one with `to_tuple()`, which is how a run of values whose
+count is not known until run time becomes a key: `xs.to_tuple()` hashes and
+compares as the literal Tuple of the same values does.
+
 Iteration with `for x in t { ... }` walks the elements in order. Both
 backends implement these semantics identically.
 
@@ -6126,6 +6130,7 @@ inspect(seen)  # => [1, 2]
 | `a.min_by(f: Function) -> Any`              | Element whose key `f(x)` is smallest; `f` must take one parameter, and the keys compare by the same rule as `<` — a Tuple key orders by several things at once. Each key is computed once, and ties keep the earlier element. Throws on empty. |
 | `a.max_by(f: Function) -> Any`              | Element whose key `f(x)` is largest. Same rules as `min_by`. |
 | `a.to_set() -> Set`                         | Fresh `Set` of the elements in first-seen order, duplicates dropped. This is how a `Set` is built from a collection; `Set(a, b)` builds one from values. Unhashable elements throw. |
+| `a.to_tuple() -> Tuple`                     | Fresh `Tuple` of the elements in order. A Tuple hashes when its elements do, so this is how values whose count is known only at run time become one Set member or Object key: `seen.add(row.to_tuple())`. |
 | `a.to_object() -> Object`                   | Fresh `Object` from `(key, value)` tuples — the inverse of `Object.iter()`, so a table can be built as an expression instead of a `mut` + loop. Keys keep first-seen order and a repeat overwrites in place (last value, first position). Entries are **mutable**, like `group_by`'s and any other key inserted at runtime. An element that is not a 2-tuple raises `TypeError`; an unhashable key throws like any other. |
 | `a.group_by(f: Function) -> Object`         | Buckets elements into Arrays keyed by `f(x)`, in first-seen key order; `f` must take one parameter and return a hashable key. |
 | `a.partition(p: Function) -> Tuple`         | One-pass split into `(matching, non_matching)`, order preserved in both halves. `p` must take one parameter. Destructures: `let (yes, no) = xs.partition(p)`. |
