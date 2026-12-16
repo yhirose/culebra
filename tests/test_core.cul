@@ -1374,6 +1374,26 @@ test_stdlib = fn () {
   assert_eq(iota(5, 2).size(), 0)
   assert_eq(to_long('42'), 42)
   assert_eq(to_long('  -7  '), -7)
+  // A number out of a Float's range rounds as IEEE 754 does, as a literal
+  // does; text that is no number, or no Long, says which.
+  assert_eq(to_float('1e400'), Math.inf)
+  assert_eq(to_float('-1e400'), -Math.inf)
+  assert_eq(to_float('1e-400'), 0.0)
+  assert_eq(to_float('1e-310'), 1e-310)
+  assert_eq(to_float(' 4.9e-324 '), 4.9e-324)
+  assert_eq(1e400, Math.inf)
+  assert_eq(-1e400, -Math.inf)
+  assert_throws('TypeError', || to_float('abc'),
+                message: "to_float: 'abc' is not a number")
+  assert_throws('TypeError', || to_long('9223372036854775808'),
+                message: "to_long: '9223372036854775808' does not fit a Long")
+  assert_throws('TypeError', || to_long('-9223372036854775809'),
+                message: "to_long: '-9223372036854775809' does not fit a Long")
+  assert_eq(to_long('-9223372036854775808'), -9223372036854775807 - 1)
+  assert_throws('TypeError', || to_long('1.5'),
+                message: "to_long: '1.5' is not an integer")
+  assert_throws('TypeError', || to_long('zz', base: 16),
+                message: "to_long: 'zz' is not an integer in base 16")
   assert_eq(to_string(42), '42')
   assert_eq(to_string('hi'), 'hi')
   assert_eq(type_of(42), 'Long')

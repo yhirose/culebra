@@ -372,3 +372,11 @@ ufcsshadow|drop|*
 ufcsshadownest|drop|*
 ufcsshadow|__drop__|*
 ufcsshadownest|__drop__|*
+
+# `to_long` and `to_float` of a String say what was wrong with it, where the
+# baseline said only "type error": `to_long: 'x' is not an integer` (`... in
+# base N` with a base), `to_long: '…' does not fit a Long`, `to_float: 'x' is
+# not a number`. A number out of a Float's range is no longer an error at all:
+# `to_float` rounds it as IEEE 754 does, and so does a literal now (libstdc++
+# used to clamp a literal like `1e400` to the largest finite Float).
+~ type error => to_(long|float): '[^']*' (is not an? (integer|number)( in base \d+)?|does not fit a Long)

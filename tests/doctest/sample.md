@@ -27,7 +27,7 @@ for i in iota(3) {
 Expected throw, substring match:
 
 ```culebra
-to_long('abc')  # !! type error
+to_long('abc')  # !! is not an integer
 ```
 
 No markers — only needs to run without error:

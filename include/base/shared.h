@@ -2341,8 +2341,9 @@ inline std::string canonicalize_type_annotation(std::string_view name) {
 }
 
 // Parse a full string as a signed long in `base` (2-36); whitespace-trim
-// allowed, any other trailing content or invalid form throws `type error at
-// L:C`. A base outside the range is a ValueError.
+// allowed. Text that is no integer, or one past Long's range, is a TypeError
+// that says which (`to_long: '1e3' is not an integer`, `... does not fit a
+// Long`). A base outside the range is a ValueError.
 inline int64_t parse_long_strict(std::string_view s, int64_t line, int64_t col,
                                  int64_t base = 10) {
   if (base < 2 || base > 36) {
@@ -2351,31 +2352,37 @@ inline int64_t parse_long_strict(std::string_view s, int64_t line, int64_t col,
         culebra::format("to_long() base must be between 2 and 36, got {}", base),
         line, col);
   }
-  auto t = trim_ascii(s);
-  if (t.empty()) throw_type_error_at(line, col);
-  try {
-    size_t used = 0;
-    std::string owned(t);
-    // Accept the radix prefix that matches the base, so a literal copied out
-    // of source (`0xff`, `0b1010`) parses as itself. Dropping just the letter
-    // leaves its `0` as a leading digit, which every base accepts.
-    size_t at = (owned[0] == '+' || owned[0] == '-') ? 1 : 0;
-    std::string_view marks =
-        base == 16 ? "xX" : base == 8 ? "oO" : base == 2 ? "bB" : "";
-    if (!marks.empty() && owned.size() > at + 2 && owned[at] == '0' &&
-        marks.find(owned[at + 1]) != std::string_view::npos) {
-      owned.erase(at + 1, 1);
-    }
-    int64_t v = std::stoll(owned, &used, static_cast<int>(base));
-    if (used != owned.size()) throw std::invalid_argument("");
-    return v;
-  } catch (const std::runtime_error&) {
-    throw;
-  } catch (...) {
-    // thrown value: none arrives; the block is one std::stoll.
-    throw_type_error_at(line, col);
+  auto not_integer = [&]() -> CulebraError {
+    return CulebraError(
+        "TypeError",
+        culebra::format("to_long: '{}' is not an integer{}", s,
+                        base == 10 ? std::string()
+                                   : culebra::format(" in base {}", base)),
+        line, col);
+  };
+  std::string owned(trim_ascii(s));
+  if (owned.empty()) throw not_integer();
+  // Accept the radix prefix that matches the base, so a literal copied out
+  // of source (`0xff`, `0b1010`) parses as itself. Dropping just the letter
+  // leaves its `0` as a leading digit, which every base accepts.
+  size_t at = (owned[0] == '+' || owned[0] == '-') ? 1 : 0;
+  std::string_view marks =
+      base == 16 ? "xX" : base == 8 ? "oO" : base == 2 ? "bB" : "";
+  if (!marks.empty() && owned.size() > at + 2 && owned[at] == '0' &&
+      marks.find(owned[at + 1]) != std::string_view::npos) {
+    owned.erase(at + 1, 1);
   }
-  return 0;  // unreachable
+  errno = 0;
+  char* end = nullptr;
+  long long v = std::strtoll(owned.c_str(), &end, static_cast<int>(base));
+  if (end != owned.c_str() + owned.size()) throw not_integer();
+  if (errno == ERANGE) {
+    throw CulebraError(
+        "TypeError",
+        culebra::format("to_long: '{}' does not fit a Long", s),
+        line, col);
+  }
+  return static_cast<int64_t>(v);
 }
 
 // Parse an integer literal token to a signed long, recognizing the
@@ -2410,16 +2417,34 @@ inline int64_t parse_integer_literal(std::string_view tok) {
   return v;
 }
 
-// A FLOAT token's value, read the way cpp-peglib's token_to_number<double>
-// reads one (an istringstream) once the digit separators (`3.141_592`) are
-// out of it.
+// All of `t` read as a decimal or exponent-form Float, rounded the way IEEE
+// 754 rounds: past the largest Float is an infinity, and below the smallest
+// subnormal a zero, as C's strtod, Python's float() and JavaScript's Number()
+// read them. nullopt unless all of `t` is the number. `overflow` marks a
+// finite number that came out infinite, for a format that has no infinity
+// to read it into (JSON). Literals, to_float and JSON read a Float's text
+// here; CSV and TOML ask strtod the same way.
+struct ParsedFloat {
+  double value;
+  bool overflow;
+};
+inline std::optional<ParsedFloat> parse_float_text(std::string_view t) {
+  if (t.empty()) return std::nullopt;
+  std::string owned(t);  // strtod wants a terminated string
+  errno = 0;
+  char* end = nullptr;
+  double v = std::strtod(owned.c_str(), &end);
+  if (end != owned.c_str() + owned.size()) return std::nullopt;
+  // ERANGE also marks an underflow, whose rounded value strtod has returned.
+  return ParsedFloat{v, errno == ERANGE && std::isinf(v)};
+}
+
+// A FLOAT token's value, once the digit separators (`3.141_592`) are out of
+// it. The grammar has vetted the digits, so it always reads.
 inline double parse_float_literal(std::string_view tok) {
   std::string owned(tok);
   std::erase(owned, '_');
-  std::istringstream in(owned);
-  double v = 0;
-  in >> v;
-  return v;
+  return parse_float_text(owned).value_or(ParsedFloat{0.0, false}).value;
 }
 
 // --- Interpolation format spec (`"{x:.2f}"`) ----------------------------
@@ -2483,24 +2508,18 @@ inline std::string format_value_string(std::string v, std::string_view spec,
   return format_value_as(v, "String", spec, line, col);
 }
 
-// Parse a full string as a double; same trim / full-consumption rules.
+// Parse a full string as a double; whitespace-trim allowed. A number out of
+// range rounds (parse_float_text); text that is no number is a TypeError that
+// shows it (`to_float: 'abc' is not a number`).
 inline double parse_double_strict(std::string_view s, int64_t line,
                                   int64_t col) {
-  auto t = trim_ascii(s);
-  if (t.empty()) throw_type_error_at(line, col);
-  try {
-    size_t used = 0;
-    std::string owned(t);
-    double v = std::stod(owned, &used);
-    if (used != owned.size()) throw std::invalid_argument("");
-    return v;
-  } catch (const std::runtime_error&) {
-    throw;
-  } catch (...) {
-    // thrown value: none arrives; the block is one std::stod.
-    throw_type_error_at(line, col);
+  auto r = parse_float_text(trim_ascii(s));
+  if (!r) {
+    throw CulebraError("TypeError",
+                       culebra::format("to_float: '{}' is not a number", s),
+                       line, col);
   }
-  return 0.0;  // unreachable
+  return r->value;
 }
 
 // --- Runtime context ---

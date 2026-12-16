@@ -4769,13 +4769,13 @@ unionとしての順位で、`Object`より下です。
 
 | Kind | 発生条件 | catch可能 |
 |---|---|---|
-| `TypeError` | 演算子・比較における型不一致；非callableの呼出；`: T`型注釈失敗；`to_long`/`to_float`の非変換可能値；`__str__`がString以外を返す；`*` splatの非Array / `**` splatの非Object；組み込み引数チェックの失敗；同一パラメータへpositional + keyword重複；duplicate keyword；`*`区切りが許す数を超えたpositional（`takes N positional arguments but M given`） | はい |
+| `TypeError` | 演算子・比較における型不一致；非callableの呼出；`: T`型注釈失敗；`to_long`/`to_float`の非変換可能値（数でない文字列、`to_long`ではLongの範囲外の文字列を含む）；`__str__`がString以外を返す；`*` splatの非Array / `**` splatの非Object；組み込み引数チェックの失敗；同一パラメータへpositional + keyword重複；duplicate keyword；`*`区切りが許す数を超えたpositional（`takes N positional arguments but M given`） | はい |
 | `ZeroDivisionError` | 整数`/`, `%`, 負指数の`**`で除算になるケース；浮動小数`/`または`%`のRHS == 0 | はい |
 | `NameError` | 未定義識別子の読み取り；compound代入（`x += rhs`）の`x`が未定義；REPL global検索のmiss。スコープ規則（§6）で見える宣言がどれも解決しない読み取り（builtinを除く）は評価前に検出（コンパイル時エラー参照）；宣言は見えるが未実行（またはスキップ）の読み取りはruntimeエラーのまま | はい¹ |
 | `ImmutableError` | `let`（非`mut`）束縛への代入；immutable ObjectプロパティまたはDictエントリへの代入；コンストラクタ本体内の`self`再代入 | はい |
 | `KeyError` | Dictの存在しないキーsubscript；Objectの存在しないキーsubscript | はい |
 | `IndexError` | Array / String / Tensorの範囲外index；Tensor slice範囲外；Tensor reduction axis範囲外 | はい |
-| `ValueError` | Destructure pattern mismatch；Tensorのshape / dtype不一致；`[].min()`等空コレクションへのreduce；不正な数値文字列；JSON parse失敗；1000段を超えてネストした値のwalk（下記「値ネストの上限」参照）；走っているジェネレータや標準ライブラリのイテレータを、その一歩の中から再び進める；ネイティブのオブジェクト（`Search`の索引、`Http.client`、`Llama`のモデル）を、それに対してまだ走っている呼び出しのコールバックから閉じる、または再入できない形で使う | はい |
+| `ValueError` | Destructure pattern mismatch；Tensorのshape / dtype不一致；`[].min()`等空コレクションへのreduce；NaN・無限大・Longの範囲外のFloatの`to_long`；JSON parse失敗；1000段を超えてネストした値のwalk（下記「値ネストの上限」参照）；走っているジェネレータや標準ライブラリのイテレータを、その一歩の中から再び進める；ネイティブのオブジェクト（`Search`の索引、`Http.client`、`Llama`のモデル）を、それに対してまだ走っている呼び出しのコールバックから閉じる、または再入できない形で使う | はい |
 | `AttributeError` | compound代入（`o.x += ...`）で`x`が存在しない；組み込み名前空間が持たないメンバーの読み取り・書き込み（`=`/`??=`）（名前空間は閉じている — クラスやプレーンなdictは自由に読み書きできる） | はい |
 | `ArityError` | 必須引数の欠如 — 関数やclass constructorへのpositional不足；**組み込み**・名前空間関数が受け取れる数を超えたpositional。**ユーザ定義**関数への余分なpositionalはエラーではなく`__ARGS__`（§19）に溢れる。ただし`fn name(…)`宣言はディスパッチするので、余分があると合うメソッドが無い（`DispatchError`）。class constructorは`new`の無いclassも含めて無視する。操作が渡す引数と数の合わないハンドラのclause（§16） | はい |
 | `DispatchError` | 多重ディスパッチ（§20）でマッチなし、またはspecificity同点 | はい |
@@ -6352,7 +6352,8 @@ inspect(f(0, 10, step: 2).collect())  # => [0, 2, 4, 6, 8]
   `to_long(3.7) == 3`、`to_long(-3.7) == -3`。NaN、無限大、Longの範囲
   （±2⁶³）を超える値は`ValueError`。
 * `String` → `base`の符号付き整数としてパース。前後の空白は許容、
-  それ以外は失敗。
+  それ以外は失敗。Longの範囲を超える整数も失敗（Stringには切り捨てて
+  収める先がない）。
 * 上記以外の型は`type error`。
 
 `base`はキーワード専用で2〜36。base 16 / 8 / 2では対応する
@@ -6361,8 +6362,10 @@ inspect(f(0, 10, step: 2).collect())  # => [0, 2, 4, 6, 8]
 黙って無視せずエラーにします。キーワード専用にしているのは、
 `to_long`を1引数関数のまま保って`map(to_long)`が通るようにするためです。
 
-**例外**: パースできない文字列、非数値・非文字列、それらに`base`を
-渡した場合は`type error at L:C.`。`base`が2〜36の外なら`ValueError`。
+**例外**: 整数でない文字列（`to_long: 'abc' is not an integer`、`base`
+付きなら`... in base 16`）、収まらない文字列（`to_long:
+'9223372036854775808' does not fit a Long`）、非数値・非文字列、それらに
+`base`を渡した場合は`TypeError`。`base`が2〜36の外なら`ValueError`。
 
 ```culebra
 inspect(to_long('42'))               # => 42
@@ -6380,13 +6383,18 @@ inspect(to_long('0b1010', base: 2))  # => 10
 * `Long` → `Float`に昇格（絶対値2⁵³までは厳密、それ以上は精度を
   失うことがある）。
 * `String` → 10進または指数表記の浮動小数点数としてパース。前後の
-  空白は許容。
+  空白は許容。範囲外の数はリテラル、Cの`strtod`、Pythonの`float()`と
+  同じくIEEE 754のとおりに丸めます。最大のFloatを超えれば無限大、最小の
+  非正規化数より小さければ`0.0`、その間は非正規化数です。数でない文字列は
+  それを示す`TypeError`です（`to_float: 'abc' is not a number`）。
 * 上記以外の型は`type error`。
 
 ```culebra
 inspect(to_float(3))       # => 3.0
 inspect(to_float('1.5'))   # => 1.5
 inspect(to_float('1e-5'))  # => 1e-05
+inspect(to_float('-1e400'))  # => -inf
+inspect(to_float('1e-400'))  # => 0.0
 ```
 
 ### `to_string(v: Any) -> String`

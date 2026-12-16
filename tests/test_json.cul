@@ -302,6 +302,10 @@ assert_eq(JSON.parse(JSON.stringify(control)), control)
 assert_eq(JSON.parse('12345678901234567890'), 12345678901234567890.0)
 assert_eq(JSON.parse('-9223372036854775808'), -9223372036854775807 - 1)
 assert_throws("ValueError", || JSON.parse('1e999'))
+// Below a Float's range rounds, as IEEE 754 does: JS writes its smallest
+// Number as 5e-324.
+assert_eq(JSON.parse('5e-324'), 4.9e-324)
+assert_eq(JSON.parse('[1e-310, 1e-400]'), [1e-310, 0.0])
 for bad in ['1.', '01', '1e', '1.5e+', '-'] {
   assert_throws("ValueError", || JSON.parse(bad))
 }

@@ -310,11 +310,11 @@ struct Parser {
       // what JavaScript makes of every number (`std::stoll` threw a C++
       // out_of_range no `try` could catch).
     }
-    std::string buf(start, p);  // strtod wants a terminated string
-    errno = 0;
-    double d = std::strtod(buf.c_str(), nullptr);
-    if (errno == ERANGE) fail("number out of range");
-    return B::real(d);
+    // Below Float's range rounds to a subnormal or zero; past it there is no
+    // infinity in JSON to read the number as (stringify refuses one too).
+    auto d = parse_float_text(std::string_view(start, p - start));
+    if (!d || d->overflow) fail("number out of range");
+    return B::real(d->value);
   }
 };
 

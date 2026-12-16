@@ -4994,13 +4994,13 @@ builds (unless noted).
 
 | Kind | Trigger | Catchable |
 |---|---|---|
-| `TypeError` | Arithmetic / comparison on incompatible operand types; calling a non-callable; failing `: T` annotation; `to_long`/`to_float` on non-coercible value; `__str__` returning non-String; `*` splat of non-Array / `**` splat of non-Object; built-in arg-type check failure; mixed positional + keyword targeting the same parameter; duplicate keyword; more positionals than the `*` separator allows (`takes N positional arguments but M given`). | yes |
+| `TypeError` | Arithmetic / comparison on incompatible operand types; calling a non-callable; failing `: T` annotation; `to_long`/`to_float` on non-coercible value (including a String that is no number, or for `to_long` one past the Long range); `__str__` returning non-String; `*` splat of non-Array / `**` splat of non-Object; built-in arg-type check failure; mixed positional + keyword targeting the same parameter; duplicate keyword; more positionals than the `*` separator allows (`takes N positional arguments but M given`). | yes |
 | `ZeroDivisionError` | Integer `/`, `%`, `**` with negative exponent collapsing to division; float `/` or `%` with RHS == 0. | yes |
 | `NameError` | Read of an undefined identifier; compound assignment (`x += rhs`) on undefined `x`; REPL global lookup miss. A read that no declaration visible under the scope rules (§6) resolves, and that is not a builtin, is caught before evaluation — see Compile-time errors; a read whose declaration is visible but has not run (or was skipped) stays a runtime error. | yes¹ |
 | `ImmutableError` | Assignment to a `let` (non-`mut`) binding; assignment to an immutable Object property or `Dict` entry; rebinding `self` inside a constructor body. | yes |
 | `KeyError` | Dict subscript on absent key; Object subscript on absent key. | yes |
 | `IndexError` | Array / String / Tensor index out of range; Tensor slice out of bounds; Tensor reduction axis out of range. | yes |
-| `ValueError` | Destructure pattern mismatch (`[a, b] = ...` shape mismatch); Tensor shape / dtype mismatch; `[].min()` or other empty-collection reductions; numeric conversion of malformed string; JSON parse failure; walking a value nested deeper than 1000 levels (see the value-nesting bound below); a running generator or standard-library iterator stepped again from inside its own step; a native object (a `Search` index, an `Http.client`, a `Llama` model) closed, or used in a way it cannot be re-entered, from a callback of a call still running on it. | yes |
+| `ValueError` | Destructure pattern mismatch (`[a, b] = ...` shape mismatch); Tensor shape / dtype mismatch; `[].min()` or other empty-collection reductions; `to_long` of a Float that is NaN, infinite, or past the Long range; JSON parse failure; walking a value nested deeper than 1000 levels (see the value-nesting bound below); a running generator or standard-library iterator stepped again from inside its own step; a native object (a `Search` index, an `Http.client`, a `Llama` model) closed, or used in a way it cannot be re-entered, from a callback of a call still running on it. | yes |
 | `AttributeError` | Compound assignment (`o.x += ...`) on a missing property; reading or writing (`=`/`??=`) a member a builtin namespace doesn't have (namespaces are closed — a class or plain dict still reads/writes freely). | yes |
 | `ArityError` | Call missing a required argument — too few positional args to a function or a class constructor; more positional args than a *built-in* or namespace function accepts. Surplus positionals to a **user** function are not an error: they overflow into `__ARGS__` (§19), except that a `fn name(…)` declaration dispatches, so a surplus finds no method (`DispatchError`). A class constructor ignores them, and so does a class with no `new`. A handler clause whose parameters are not the arguments its operation passes (§16). | yes |
 | `DispatchError` | Multimethod call with no matching method or with ambiguous specificity tie (§20). | yes |
@@ -6626,7 +6626,8 @@ Convert `v` to `Long`:
   `to_long(3.7) == 3`, `to_long(-3.7) == -3`. NaN, an infinity, or a
   value past the Long range (±2⁶³) raises `ValueError`.
 * `String` → parsed as a signed integer in `base`; leading/trailing
-  whitespace is allowed, anything else fails.
+  whitespace is allowed, anything else fails, and so does an integer past
+  the Long range, since a String has no truncation to fall back on.
 * Other types raise `type error`.
 
 `base` is keyword-only and ranges over 2–36. For base 16 / 8 / 2 the
@@ -6635,9 +6636,11 @@ of source parses as itself. Naming a `base` for a non-String `v` is an
 error rather than a silently ignored argument — keyword-only also keeps
 `to_long` a one-parameter function, so `map(to_long)` still binds.
 
-**Throws**: `type error at L:C.` on an unparseable string, a
-non-numeric / non-string argument, or a `base` given for one;
-`ValueError` for a `base` outside 2–36.
+**Throws**: `TypeError` on a String that is not an integer
+(`to_long: 'abc' is not an integer`; with a `base`, `... in base 16`)
+or that does not fit (`to_long: '9223372036854775808' does not fit a
+Long`), on a non-numeric / non-string argument, or on a `base` given
+for one; `ValueError` for a `base` outside 2–36.
 
 ```culebra
 inspect(to_long('42'))             # => 42
@@ -6655,13 +6658,19 @@ Convert `v` to `Float`:
 * `Long` → promoted to `Float` (exact for absolute values up to
   2⁵³; larger magnitudes may lose precision).
 * `String` → parsed as a decimal or exponent-form float; leading /
-  trailing whitespace is allowed.
+  trailing whitespace is allowed. A number out of range rounds as IEEE
+  754 does, like a literal, C's `strtod` and Python's `float()`: past the
+  largest Float to an infinity, below the smallest subnormal to `0.0`,
+  and in between to the subnormal. Text that is not a number is a
+  `TypeError` that shows it (`to_float: 'abc' is not a number`).
 * Other types raise `type error`.
 
 ```culebra
 inspect(to_float(3))       # => 3.0
 inspect(to_float('1.5'))   # => 1.5
 inspect(to_float('1e-5'))  # => 1e-05
+inspect(to_float('-1e400'))  # => -inf
+inspect(to_float('1e-400'))  # => 0.0
 ```
 
 ### `to_string(v: Any) -> String`

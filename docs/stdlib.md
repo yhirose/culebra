@@ -2249,7 +2249,8 @@ Parse a JSON string into a Culebra value.
 * `number_mode='auto'` (default): integers (no decimal point or
   exponent) read as `Long`; everything else as `Float`. An integer past
   `Long`'s range reads as a `Float` too (JSON bounds no number); one past
-  `Float`'s range is a `ValueError`.
+  `Float`'s range is a `ValueError` (JSON has no infinity to read it as),
+  and one below it rounds to a subnormal or `0.0`, as IEEE 754 does.
 * `number_mode='float'` reads every number as `Float` — useful for
   round-trip safety when the producer treats numbers uniformly.
 * `lines=true` parses **JSON Lines**: split `s` on `\n`, parse each

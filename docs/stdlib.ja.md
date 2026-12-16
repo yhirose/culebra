@@ -2188,7 +2188,9 @@ JSON文字列をCulebraの値に変換します。
 
 * `number_mode='auto'`（既定）: 小数点や指数を含まない数値は`Long`、
   それ以外は`Float`。`Long`に収まらない整数も`Float`として読みます（JSONは
-  数の大きさを制限しません）。`Float`にも収まらなければ`ValueError`です。
+  数の大きさを制限しません）。`Float`の範囲を超えれば`ValueError`です
+  （JSONには読み込む先の無限大がない）。範囲より小さければIEEE 754の
+  とおり非正規化数か`0.0`に丸めます。
 * `number_mode='float'`: すべての数値を`Float`にします。生産者側が
   数値型を統一している場合に、round-trip安全性を高められます。
 * `lines=true`: 入力を`\n`で分割し、空でない各行を独立したJSON
