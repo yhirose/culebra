@@ -1811,11 +1811,13 @@ struct Lowering {
         case Op::BitOr:
         case Op::BitXor:
         case Op::Shl:
-        case Op::Shr: {
+        case Op::Shr:
+        case Op::UShr: {
           const char* op = in.op == Op::BitAnd   ? "&"
                            : in.op == Op::BitOr  ? "|"
                            : in.op == Op::BitXor ? "^"
                            : in.op == Op::Shl    ? "<<"
+                           : in.op == Op::UShr   ? ">>>"
                                                  : ">>";
           auto r = j.emit_bitwise_step(load_slot(in.b), load_slot(in.c), op);
           b.CreateStore(r, slots[in.a]);

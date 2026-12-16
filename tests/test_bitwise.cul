@@ -1,5 +1,5 @@
 // Hex / octal / binary integer literals + bitwise operators
-// (`|` `&` `^` `<<` `>>`) and `~`.
+// (`|` `&` `^` `<<` `>>` `>>>`) and `~`.
 
 // --- Radix literals ---
 assert_eq(0xFF, 255)
@@ -25,6 +25,15 @@ assert_eq(1 | 4 | 16, 21)  // chained
 assert_eq(1 << 4, 16)
 assert_eq(256 >> 2, 64)
 assert_eq(0b1 << 3, 8)
+
+// --- Logical right shift: the Long read as unsigned 64 bits, zeros come in ---
+assert_eq(-1 >>> 60, 15)
+assert_eq(-16 >>> 2, 4611686018427387900)
+assert_eq(256 >>> 2, 64)          // a non-negative Long shifts as with `>>`
+assert_eq(-1 >>> 64, -1)          // the count masks to its low 6 bits
+assert_eq(64 >>> 1 + 1, 16)       // 64 >>> (1 + 1)
+assert_eq(-1 >>> 61 & 3, 3)       // (-1 >>> 61) & 3
+assert_throws("TypeError", || 1.5 >>> 1)
 
 // --- Complement ---
 assert_eq(~0, -1)
@@ -78,7 +87,7 @@ assert_eq(em2, "type error: expected Long, got String")
 let em3 = try { ~1.5 } catch er { er.message }
 assert_eq(em3, "type error: expected Long, got Float")
 
-// --- Compound assignment: `&=` `|=` `^=` `<<=` `>>=` ---
+// --- Compound assignment: `&=` `|=` `^=` `<<=` `>>=` `>>>=` ---
 mut b = 0b1100
 b &= 0b1010
 assert_eq(b, 0b1000)
@@ -93,6 +102,9 @@ assert_eq(b, 0b111000)
 mut neg = -16
 neg >>= 2  // arithmetic, like `>>`
 assert_eq(neg, -4)
+mut uns = -1
+uns >>>= 57  // logical, like `>>>`
+assert_eq(uns, 127)
 mut wide = 1
 wide <<= 65  // count masked to the low 6 bits, like `<<`
 assert_eq(wide, 2)
@@ -137,6 +149,8 @@ let ce = try { mut s = "a"; s |= 1; nil } catch er { er.message }
 assert_eq(ce, "type error: expected Long, got String")
 let ce2 = try { mut f = 1; f <<= 1.5; nil } catch er { er.message }
 assert_eq(ce2, "type error: expected Long, got Float")
+let ce4 = try { mut u = "a"; u >>>= 1; nil } catch er { er.message }
+assert_eq(ce4, "type error: expected Long, got String")
 let ce3 = try { let k = 1; k ^= 2; nil } catch er { er.kind }
 assert_eq(ce3, "ImmutableError")
 

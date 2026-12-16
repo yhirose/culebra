@@ -4484,8 +4484,8 @@ struct JIT {
     return merge.finish(mergeBB).consume();
   }
 
-  // One bitwise / shift step (`|` `^` `&` `<<` `>>`), Long-only — a non-Long
-  // operand raises the typed TypeError, reporting the lhs first. One
+  // One bitwise / shift step (`|` `^` `&` `<<` `>>` `>>>`), Long-only — a
+  // non-Long operand raises the typed TypeError, reporting the lhs first. One
   // definition, two consumers — compile_bitwise and the VM lowering's Bit*
   // ops (the emit_arith_step precedent).
   llvm::Value* emit_bitwise_step(llvm::Value* lhs, llvm::Value* rhs,
@@ -4515,6 +4515,7 @@ struct JIT {
       // `rhs & 63` (hardware/Java/C# rule). `1 << 64 == 1`.
       auto sh = builder_.CreateAnd(rd, builder_.getInt64(63), "shcnt");
       if (op == "<<") r = builder_.CreateShl(ld, sh, "shl");
+      else if (op == ">>>") r = builder_.CreateLShr(ld, sh, "lshr");
       else r = builder_.CreateAShr(ld, sh, "ashr");  // ">>" (signed)
     }
     OwnedPhi step(this, "bit.r");

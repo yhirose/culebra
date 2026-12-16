@@ -106,12 +106,13 @@ enum class Op : uint8_t {
                // no numeric meaning and no in-place form (the result's shape
                // is not the lhs's), so `@=` steps through this op too: it is
                // always a `__matmul__` dispatch, and a TypeError otherwise.
-  BitAnd,      // regs[a] = regs[b] & regs[c]; the five bitwise ops are
+  BitAnd,      // regs[a] = regs[b] & regs[c]; the six bitwise ops are
   BitOr,       // Long-only — anything else raises the typed TypeError
   BitXor,      // ("expected Long, got X", lhs reported first), matching
   Shl,         // emit_bitwise_step. Shift counts mask to the low 6 bits;
-  Shr,         // `<<` wraps (unsigned shift), `>>` is arithmetic.
-  BitNot,      // regs[a] = ~regs[b], Long-only like the binary five
+  Shr,         // `<<` wraps (unsigned shift), `>>` is arithmetic, and
+  UShr,        // `>>>` is logical: the Long read as unsigned, zeros come in.
+  BitNot,      // regs[a] = ~regs[b], Long-only like the binary six
   Eq,          // regs[a] = Bool(regs[b] == regs[c]): both-Long inline,
   Ne,          // both-numeric via double (the helper's own promotion), else
   Lt,          // value_equal; the ordering ops below go the same three ways,
@@ -971,6 +972,7 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::BitXor,           OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
     {Op::Shl,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
     {Op::Shr,              OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
+    {Op::UShr,             OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
     {Op::BitNot,           OpFlow::Fall,    OpOut::Scalar,    kReadsB, kWritesA | kDestOnly},
     {Op::Eq,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
     {Op::Ne,               OpFlow::Fall,    OpOut::Scalar,    kReadsB | kReadsC, kWritesA | kDestOnly},
@@ -5048,6 +5050,7 @@ inline bool owned_registers(Op op) {
     case Op::BitXor:
     case Op::Shl:
     case Op::Shr:
+    case Op::UShr:
     case Op::BitNot:
     case Op::ToFloat:
     case Op::PosSnap:
@@ -10749,6 +10752,7 @@ class Compiler {
     if (t == "&") return Op::BitAnd;
     if (t == "<<") return Op::Shl;
     if (t == ">>") return Op::Shr;
+    if (t == ">>>") return Op::UShr;
     if (t == "+") return Op::Add;
     if (t == "-") return Op::Sub;
     if (t == "*") return Op::Mul;
@@ -17274,7 +17278,7 @@ inline const char* op_name(Op op) {
       "Neg",       "Not",       "Add",        "Sub",          "Mul",
       "Div",       "Mod",       "Pow",        "JumpIfSame",   "MatMul",
       "BitAnd",    "BitOr",     "BitXor",     "Shl",          "Shr",
-      "BitNot",
+      "UShr",      "BitNot",
       "Eq",        "Ne",        "Lt",
       "Le",        "Gt",        "Ge",         "ArrayNew",     "ArrayAppend",
       "ArrayPush", "ArrayExtend", "ArrayResize",
@@ -18514,8 +18518,8 @@ struct Exec {
         &&L_LoadConst, &&L_Move, &&L_Take, &&L_Release, &&L_Neg,
         &&L_Not, &&L_Add, &&L_Sub, &&L_Mul, &&L_Div, &&L_Mod, &&L_Pow,
         &&L_JumpIfSame, &&L_MatMul, &&L_BitAnd, &&L_BitOr, &&L_BitXor,
-        &&L_Shl, &&L_Shr, &&L_BitNot, &&L_Eq, &&L_Ne, &&L_Lt, &&L_Le, &&L_Gt,
-        &&L_Ge, &&L_ArrayNew, &&L_ArrayAppend, &&L_ArrayPush, &&L_ArrayExtend,
+        &&L_Shl, &&L_Shr, &&L_UShr, &&L_BitNot, &&L_Eq, &&L_Ne, &&L_Lt,
+        &&L_Le, &&L_Gt, &&L_Ge, &&L_ArrayNew, &&L_ArrayAppend, &&L_ArrayPush, &&L_ArrayExtend,
         &&L_ArrayResize, &&L_TupleNew, &&L_TuplePush,
         &&L_ObjectNew, &&L_ObjectNewShaped, &&L_ObjectSet, &&L_SlotInit,
         &&L_ObjectSetAny, &&L_ObjectMerge, &&L_ModReg, &&L_ModGet,
@@ -18839,6 +18843,7 @@ struct Exec {
       L_BitXor:
       L_Shl:
       L_Shr:
+      L_UShr:
         do {
           [[maybe_unused]] const Insn& in = *ip;
           const JitValue& l = regs[in.b];
@@ -18859,6 +18864,10 @@ struct Exec {
             case Op::Shl:
               out = static_cast<int64_t>(static_cast<uint64_t>(ld)
                                          << (rd & 63));
+              break;
+            case Op::UShr:
+              out = static_cast<int64_t>(static_cast<uint64_t>(ld) >>
+                                         (rd & 63));
               break;
             default: out = ld >> (rd & 63); break;  // Shr (arithmetic)
           }

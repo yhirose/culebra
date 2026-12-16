@@ -194,7 +194,7 @@ means something only in `(x,)`, where it makes a one-element tuple.
     is  !is                     # type test (`x is Long | Float`, §13)
     +  -  *  /  %  **           # arithmetic (`**` exponentiation); `+` also concatenates strings and Arrays
     @                           # matmul (user-defined via `__matmul__`)
-    |  &  ^  <<  >>  ~          # bitwise or / and / xor / shifts / complement (Long only)
+    |  &  ^  <<  >>  >>>  ~     # bitwise or / and / xor / shifts / complement (Long only)
     !                           # logical not
     &&  ||                      # logical and/or (short-circuit)
     ??                          # nil coalesce (lower precedence than ||)
@@ -204,7 +204,7 @@ means something only in `(x,)`, where it makes a one-element tuple.
     ..  ..=                     # range literals (exclusive / inclusive)
     =                           # assignment
     +=  -=  *=  /=  %=  **=  @= # compound assignment
-    &=  |=  ^=  <<=  >>=        # compound assignment (bitwise)
+    &=  |=  ^=  <<=  >>=  >>>=  # compound assignment (bitwise)
     ??=                         # nil-coalescing assignment
     =>                          # match arm separator
     ->                          # return type
@@ -493,6 +493,7 @@ assignment only updates an existing binding):
     x ^= 1
     x <<= 2
     x >>= 2
+    x >>>= 7
 
 The LHS may be an identifier, an array element (`a[i]`), or an object
 property (`o.x`). Index expressions and property names are evaluated
@@ -747,10 +748,13 @@ Division or modulo by zero raises `divide by 0 error at L:C` for both
 
 ### Bitwise
 
-`|` (or), `&` (and), `^` (xor), `<<` / `>>` (left / arithmetic-right
-shift), and unary `~` (complement) operate on **two `Long` operands**
-(one for `~`); any non-`Long` operand raises `type error`. `>>` is an
-arithmetic (sign-preserving) shift, matching `Long`'s signedness. Shifts
+`|` (or), `&` (and), `^` (xor), `<<` / `>>` / `>>>` (left /
+arithmetic-right / logical-right shift), and unary `~` (complement) operate
+on **two `Long` operands** (one for `~`); any non-`Long` operand raises
+`type error`. `>>` is an arithmetic (sign-preserving) shift, matching
+`Long`'s signedness; `>>>` reads the `Long` as an unsigned 64-bit number
+and brings in zeros, so `-1 >>> 60 == 15` where `-1 >> 60 == -1` (Java's and
+JavaScript's `>>>`, for a hash or an unsigned wire format). Shifts
 wrap like the rest of `Long` arithmetic (no bignum); the shift count is
 taken modulo 64 (its low 6 bits), so `1 << 64 == 1` and a negative count
 wraps the same way.
@@ -759,12 +763,14 @@ wraps the same way.
     12 ^ 10           # → 6
     0b1010 | 0b0101   # → 15
     1 << 4            # → 16
+    -16 >> 2          # → -4
+    -16 >>> 60        # → 15
     ~0                # → -1
     5 & ~1            # → 4   (clear the low bit)
     READ | WRITE      # combine disjoint flag bits
 
 Precedence: comparison `<` or `|` `<` xor `^` `<` and `&` `<` shift
-`<<`/`>>` `<` additive `+`. So `1 << 2 + 1 == 8` (`1 << (2+1)`),
+`<<`/`>>`/`>>>` `<` additive `+`. So `1 << 2 + 1 == 8` (`1 << (2+1)`),
 `2 & 3 ^ 1 == 3` (`(2 & 3) ^ 1`), and `1 | 2 == 3` (`(1 | 2) == 3`).
 `~` binds at the unary level.
 

@@ -158,10 +158,10 @@
   PLACE                    <-  (AT_SELF AT_MEMBER / IDENTIFIER) (_h_ (ARGUMENTS / INDEX) / _ DOT)*
   # ASSIGN_OP captures the literal so eval_assignment can dispatch on
   # `=` (plain) vs the compound forms. `**=` precedes `*=` so the
-  # alternation chooses the longer match. `??=` is the nil-coalescing
+  # alternation chooses the longer match, as `>>>=` precedes `>>=`. `??=` is the nil-coalescing
   # assign (`a ??= b` assigns only when `a` is nil; short-circuits b).
   ASSIGN_OP                <-  < '**=' / '??=' / '+=' / '-=' / '*=' / '/=' / '%=' / '@='
-                                 / '&=' / '|=' / '^=' / '<<=' / '>>=' / '=' >
+                                 / '&=' / '|=' / '^=' / '<<=' / '>>>=' / '>>=' / '=' >
 
   # C-style ternary: `c ? a : b`. Right-associative; sits just below
   # assignment and just above `??` (so `a ?? b ? c : d` is `(a ?? b) ? c : d`).
@@ -519,7 +519,7 @@
   BIT_OR_OPERATOR          <-  < '|' !'|' !'>' >
   BIT_XOR_OPERATOR         <-  < '^' >
   BIT_AND_OPERATOR         <-  < '&' >
-  SHIFT_OPERATOR           <-  < '<<' / '>>' >
+  SHIFT_OPERATOR           <-  < '<<' / '>>>' / '>>' >
   # '*' negative-lookahead avoids chewing the first '*' of '**' when a
   # left-over arithmetic chain hands back to MULTIPLICATIVE.
   # '@' is matrix-multiply (PEP 465) and shares multiplicative precedence.
