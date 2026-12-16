@@ -166,3 +166,24 @@ assert_throws("TypeError", fn () {
   String.from_bytes(['a'])
 })  # not a Long
 
+# --- String.code_point_indices(): (byte offset, code point) -------------
+# The offset is where the scalar starts, in the bytes `slice` and `index_of`
+# count: it advances by each scalar's length in UTF-8.
+assert_eq('aé漢😀'.code_point_indices().collect(),
+          [(0, 97), (1, 233), (3, 28450), (6, 128512)])
+assert_eq(''.code_point_indices().count(), 0)
+mut at_s = []
+for (at, c) in 'xé'.code_point_indices() {
+  at_s.push("{at}:{c}")
+}
+assert_eq(at_s, ['0:120', '1:233'])
+# A StringView walks its own bytes, from its own offset 0
+assert_eq('aé漢'.slice(1, 6).code_point_indices().collect(), [(0, 233), (2, 28450)])
+# A byte that starts no well-formed UTF-8 sequence is one U+FFFD, one byte
+# long, in both walks, so the offsets still say which bytes it was.
+let bad = String.from_bytes([97, 255, 0xE6, 0xBC, 98])
+assert_eq(bad.code_points().collect(), [97, 0xFFFD, 0xFFFD, 0xFFFD, 98])
+assert_eq(bad.code_point_indices().collect(),
+          [(0, 97), (1, 0xFFFD), (2, 0xFFFD), (3, 0xFFFD), (4, 98)])
+assert_eq(bad.code_point_indices().map(|(at, _)| bad.byte_at(at)).collect(),
+          [97, 255, 0xE6, 0xBC, 98])

@@ -1752,44 +1752,74 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_zip(
 // String lazily — one decode per next() step — mirroring the interp
 // behaviour in `string_builtins()`.
 
+// One step of a code point walk: the scalar at the offset `cls` has reached
+// (culebra::utf8_scalar_at, so an invalid byte is one U+FFFD), with that
+// offset in `at`; false at the end.
+inline bool _iter_code_point_step(JitClosure* cls, char32_t& cp,
+                                  int64_t& at) {
+  auto off_cell = cls->captures[1];
+  const char* s = reinterpret_cast<const char*>(cls->captures[0]->value.data);
+  int64_t len = cls->captures[2]->value.data;
+  at = off_cell->value.data;
+  if (at >= len) return false;
+  size_t bytes;
+  cp = culebra::utf8_scalar_at(std::string_view(s, static_cast<size_t>(len)),
+                               static_cast<size_t>(at), bytes);
+  off_cell->value.data = at + static_cast<int64_t>(bytes);
+  return true;
+}
+
 inline void _iter_code_points_fast_fn(JitClosure* cls, bool* done,
                                       int8_t* out_tag, int64_t* out_data) {
-  auto buf_cell = cls->captures[0];
-  auto off_cell = cls->captures[1];
-  auto len_cell = cls->captures[2];
-  const char* s = reinterpret_cast<const char*>(buf_cell->value.data);
-  int64_t off = off_cell->value.data;
-  int64_t len = len_cell->value.data;
-  if (off >= len) {
-    *done = true;
-    return;
-  }
   char32_t cp;
-  size_t bytes;
-  if (!unicode::utf8::decode_codepoint(s + off, len - off, bytes, cp)) {
-    cp = 0xFFFD;  // U+FFFD replacement; source bytes stay in the String
-    bytes = 1;
-  }
-  off_cell->value.data = off + static_cast<int64_t>(bytes);
-  *done = false;
+  int64_t at;
+  *done = !_iter_code_point_step(cls, cp, at);
+  if (*done) return;
   *out_tag = TAG_LONG;
   *out_data = static_cast<int64_t>(cp);
 }
 
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_code_points(
-    const char* s) {
-  // Store the backing buffer as a TAG_STRING (not TAG_LONG) so the tracing
-  // collector roots it for the iterator's whole lifetime — each step reads
-  // `s + off`, so a traced-only String must not be swept while the iterator
-  // is live. (A literal / interned base is untracked: the extra root is a
-  // harmless no-op.) Lifetime is documented in §16.
+// code_point_indices: `(byte offset, code point)` per step, Rust's
+// char_indices. The offset is the one `slice` and `index_of` count in.
+inline void _iter_code_point_indices_fast_fn(JitClosure* cls, bool* done,
+                                             int8_t* out_tag,
+                                             int64_t* out_data) {
+  char32_t cp;
+  int64_t at;
+  *done = !_iter_code_point_step(cls, cp, at);
+  if (*done) return;
+  auto* pair = culebra_runtime_tuple_new(2);
+  culebra_runtime_tuple_push(pair, TAG_LONG, at);
+  culebra_runtime_tuple_push(pair, TAG_LONG, static_cast<int64_t>(cp));
+  *out_tag = TAG_TUPLE;
+  *out_data = reinterpret_cast<int64_t>(pair);
+}
+
+// The captures a walk over a String's bytes steps through: [buffer, offset,
+// length].
+// The buffer is a TAG_STRING cell (not TAG_LONG) so the tracing collector
+// roots it for the iterator's whole lifetime — each step reads `s + off`, so
+// a traced-only String must not be swept while the iterator is live. (A
+// literal / interned base is untracked: the extra root is a harmless no-op.)
+// Lifetime is documented in §16.
+extern "C++" template <JitIterFastFn FastFn>
+inline JitObject* _iter_str_walk(const char* s) {
   auto* buf_cell = culebra_runtime_cell_new(
       TAG_STRING, reinterpret_cast<int64_t>(s));
   auto* off_cell = culebra_runtime_cell_new(TAG_LONG, 0);
   auto* len_cell = culebra_runtime_cell_new(
       TAG_LONG, static_cast<int64_t>(_str_len(s)));
-  return _iter_wrap_source<&_iter_code_points_fast_fn>(
-      {buf_cell, off_cell, len_cell});
+  return _iter_wrap_source<FastFn>({buf_cell, off_cell, len_cell});
+}
+
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_code_points(
+    const char* s) {
+  return _iter_str_walk<&_iter_code_points_fast_fn>(s);
+}
+
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject*
+culebra_runtime_str_code_point_indices(const char* s) {
+  return _iter_str_walk<&_iter_code_point_indices_fast_fn>(s);
 }
 
 // String.bytes(): yields the receiver's raw UTF-8 bytes as Long (0-255), one
@@ -1815,13 +1845,7 @@ inline void _iter_bytes_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_bytes(
     const char* s) {
-  auto* buf_cell = culebra_runtime_cell_new(
-      TAG_STRING, reinterpret_cast<int64_t>(s));
-  auto* off_cell = culebra_runtime_cell_new(TAG_LONG, 0);
-  auto* len_cell = culebra_runtime_cell_new(
-      TAG_LONG, static_cast<int64_t>(_str_len(s)));
-  return _iter_wrap_source<&_iter_bytes_fast_fn>(
-      {buf_cell, off_cell, len_cell});
+  return _iter_str_walk<&_iter_bytes_fast_fn>(s);
 }
 
 // Like code_points, but yields each scalar as a 1-scalar StringView into
@@ -1849,13 +1873,7 @@ inline void _iter_str_scalars_fast_fn(JitClosure* cls, bool* done,
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_scalars(
     const char* s) {
-  auto* buf_cell = culebra_runtime_cell_new(
-      TAG_STRING, reinterpret_cast<int64_t>(s));
-  auto* off_cell = culebra_runtime_cell_new(TAG_LONG, 0);
-  auto* len_cell = culebra_runtime_cell_new(
-      TAG_LONG, static_cast<int64_t>(_str_len(s)));
-  return _iter_wrap_source<&_iter_str_scalars_fast_fn>(
-      {buf_cell, off_cell, len_cell});
+  return _iter_str_walk<&_iter_str_scalars_fast_fn>(s);
 }
 
 // `for c in s` yields a StringView over the scalar at [off, off+len) of the
@@ -1905,15 +1923,10 @@ inline void _grapheme_window_extend(const char* s, int64_t src_len,
       cap = new_cap;
       win_cap_cell->value.data = cap;
     }
-    char32_t cp;
     size_t bytes;
-    if (!unicode::utf8::decode_codepoint(s + src_off,
-                                         static_cast<size_t>(src_len - src_off),
-                                         bytes, cp)) {
-      cp = 0xFFFD;  // U+FFFD replacement; source bytes stay in the String
-      bytes = 1;
-    }
-    win[count] = cp;
+    win[count] = culebra::utf8_scalar_at(
+        std::string_view(s, static_cast<size_t>(src_len)),
+        static_cast<size_t>(src_off), bytes);
     count++;
     src_off += static_cast<int64_t>(bytes);
   }

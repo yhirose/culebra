@@ -3817,12 +3817,15 @@ struct Lowering {
               break;
             }
             case BMeth::CodePoints:
+            case BMeth::CodePointIndices:
             case BMeth::Bytes:
             case BMeth::Graphemes:
             case BMeth::Words:
             case BMeth::Sentences: {
               auto id2 = spec.id;
               const char* sym = id2 == BMeth::CodePoints ? rt::str_code_points
+                                : id2 == BMeth::CodePointIndices
+                                    ? rt::str_code_point_indices
                                 : id2 == BMeth::Bytes    ? rt::str_bytes
                                 : id2 == BMeth::Graphemes ? rt::str_graphemes
                                 : id2 == BMeth::Words    ? rt::str_words

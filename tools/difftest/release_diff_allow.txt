@@ -386,3 +386,9 @@ ufcsshadownest|__drop__|*
 # the built-in-method diagnostic where the baseline read nil.
 m|*|byte_at|*
 bareread|*|byte_at
+
+# `s.code_point_indices()` is new (Rust's char_indices): the baseline answers
+# each case as an unknown member, and a bare read of the name is now the
+# built-in-method diagnostic where the baseline read nil.
+m|*|code_point_indices|*
+bareread|*|code_point_indices

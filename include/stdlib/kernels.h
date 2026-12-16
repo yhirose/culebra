@@ -49,16 +49,8 @@ namespace _glob_detail {
 // byte that starts no UTF-8 sequence is one U+FFFD.
 inline std::u32string code_points(std::string_view s) {
   std::u32string out;
-  for (size_t i = 0; i < s.size();) {
-    char32_t cp;
-    size_t n;
-    if (!unicode::utf8::decode_codepoint(s.data() + i, s.size() - i, n, cp)) {
-      cp = 0xFFFD;
-      n = 1;
-    }
-    out.push_back(cp);
-    i += n;
-  }
+  for (size_t i = 0, n = 0; i < s.size(); i += n)
+    out.push_back(culebra::utf8_scalar_at(s, i, n));
   return out;
 }
 

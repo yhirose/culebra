@@ -5609,7 +5609,8 @@ matcher関数`assert_true` / `assert_eq`など）は
 | `s.view() -> StringView`                        | レシーバのバイトをaliasするview (コピーなし) |
 | `s.to_string() -> String`                       | 所有権付き`String`にmaterialize (String受信はno-op、StringView受信はコピー) |
 | `s.iter() -> Iterator<StringView>`              | UTF-8をスカラー単位でwalkし**1スカラー`StringView`** をyield。`for c in s { ... }`の内部実装。不正バイトは1バイト部分view |
-| `s.code_points() -> Iterator<Long>`             | **Unicodeスカラー値**を`Long`（`U+0000`–`U+10FFFF`）としてyieldする遅延イテレータ。`iter`の毎反復アロケが無駄になる数値・範囲・分類処理向け。不正バイトは生バイト値（0–255） |
+| `s.code_points() -> Iterator<Long>`             | **Unicodeスカラー値**を`Long`（`U+0000`–`U+10FFFF`）としてyieldする遅延イテレータ。`iter`の毎反復アロケが無駄になる数値・範囲・分類処理向け。整形式のUTF-8列を始めないバイトは`0xFFFD`（U+FFFD REPLACEMENT CHARACTER、`65533`）をyieldし、そのバイト1つだけ進む（`iter`と同じ区切り）。どのバイトだったかは`code_point_indices`でわかる |
+| `s.code_point_indices() -> Iterator<Tuple>`     | `(オフセット, コードポイント)`の組をyieldする遅延イテレータ（Rustの`char_indices`）。`code_points`のコードポイントに、それが始まるバイトオフセット（`slice`、`index_of`、`byte_at`が数える位置）を添える。`for (at, c) in s.code_point_indices() { ... }`。オフセットは各スカラーのバイト数ずつ進み、不正バイトも1バイトとして数える |
 | `s.graphemes() -> Iterator<StringView>`         | **Extended Grapheme Cluster**（UAX #29）を1つずつyield。1ステップが1ユーザー知覚文字（絵文字ZWJシーケンス等は1要素にまとまる） |
 | `s.words() -> Iterator<Tuple>`                  | **UAX #29の単語境界**でセグメントに分け、`(text, is_word)`のペアを1つずつyield。境界と境界の間は全部1セグメントになるので、空白や句読点の並びもセグメントとして出てくる。`is_word`はそのセグメントに英数字が1文字でも含まれていれば`true`。単語だけ欲しいときは`s.words().filter(\|(_, w)\| w).map(\|(t, _)\| t)`のようにfilterで絞り込む |
 | `s.sentences() -> Iterator<StringView>`         | **UAX #29の文境界**でセグメントに分けて1つずつyield。1ステップが1文になり、末尾の空白は直前の文にそのままくっつく |

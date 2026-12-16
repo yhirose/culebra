@@ -1116,6 +1116,8 @@ inline constexpr auto for_dispose          = "culebra_runtime_for_dispose";
 inline constexpr auto shared_for_open      = "culebra_runtime_shared_for_open";
 inline constexpr auto shared_for_next      = "culebra_runtime_shared_for_next";
 inline constexpr auto str_code_points      = "culebra_runtime_str_code_points";
+inline constexpr auto str_code_point_indices
+    = "culebra_runtime_str_code_point_indices";
 inline constexpr auto str_scalars          = "culebra_runtime_str_scalars";
 inline constexpr auto str_scalar_view      = "culebra_runtime_str_scalar_view";
 inline constexpr auto str_graphemes        = "culebra_runtime_str_graphemes";

@@ -42,6 +42,7 @@ s.view() -> StringView
 s.to_string() -> String
 s.iter() -> Iterator<StringView>
 s.code_points() -> Iterator<Long>
+s.code_point_indices() -> Iterator<Tuple>
 s.graphemes() -> Iterator<StringView>
 s.words() -> Iterator<Tuple>
 s.sentences() -> Iterator<StringView>

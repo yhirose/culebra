@@ -1227,7 +1227,8 @@ enum class BMeth : uint8_t {
   // iterator object. `Iter` is the general one; the String walkers and
   // SplitIter answer a String's own; Enumerate/ToObject/Unzip are
   // Array-or-iterator duals like ToSet.
-  Iter, CodePoints, Bytes, Graphemes, Words, Sentences, SplitIter, StrCount,
+  Iter, CodePoints, CodePointIndices, Bytes, Graphemes, Words, Sentences,
+  SplitIter, StrCount,
   Enumerate, ToObject, Unzip,
   // Iterator-only, on an iterator-shaped Object: the lazy adapters that wrap
   // one iterator in another, and the terminals that drive one to its end.
@@ -1650,6 +1651,8 @@ inline std::span<const BMethSpec> bmeth_specs() {
       // eager `split` wrapped in an Array walker, so it shares split's `sep`.
       {"iter", 0, Iter, kRecvIterSource, 0, nullptr, {}, {}},
       {"code_points", 0, CodePoints, kRecvStrLike, 0, nullptr, {}, {}},
+      {"code_point_indices", 0, CodePointIndices, kRecvStrLike, 0, nullptr,
+       {}, {}},
       {"bytes", 0, Bytes, kRecvStrLike, 0, nullptr, {}, {}},
       {"graphemes", 0, Graphemes, kRecvStrLike, 0, nullptr, {}, {}},
       {"words", 0, Words, kRecvStrLike, 0, nullptr, {}, {}},
@@ -2669,6 +2672,8 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
       }
     case BMeth::CodePoints:
       return obj(culebra_runtime_str_code_points(cstr(recv)));
+    case BMeth::CodePointIndices:
+      return obj(culebra_runtime_str_code_point_indices(cstr(recv)));
     case BMeth::Bytes:
       return obj(culebra_runtime_str_bytes(cstr(recv)));
     case BMeth::Graphemes:

@@ -3729,6 +3729,7 @@ struct JIT {
     module_->getOrInsertFunction(rt::iter_advance, i64,
                                  ptrTy, ptrTy, i8, i64, ptrTy, ptrTy);
     module_->getOrInsertFunction(rt::str_code_points, ptrTy, ptrTy);
+    module_->getOrInsertFunction(rt::str_code_point_indices, ptrTy, ptrTy);
     module_->getOrInsertFunction(rt::str_graphemes, ptrTy, ptrTy);
     module_->getOrInsertFunction(rt::str_words, ptrTy, ptrTy);
     module_->getOrInsertFunction(rt::str_sentences, ptrTy, ptrTy);

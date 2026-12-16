@@ -105,7 +105,7 @@ inline const std::unordered_set<std::string_view>& builtin_method_names() {
       "last_index_of", "strip_prefix", "strip_suffix", "rsplit",
       "split_whitespace", "normalize", "title", "eq_ignore_case",
       "is_digit",   "is_alpha",    "is_alnum",   "is_space",   "is_ascii",
-      "byte_at"};
+      "byte_at",    "code_point_indices"};
   return kNames;
 }
 inline bool is_builtin_method_name(std::string_view name) {
@@ -1619,6 +1619,17 @@ inline std::string ascii_capitalize(std::string s) {
 inline size_t utf8_scalar_len(std::string_view s, size_t i) {
   size_t n = unicode::utf8::codepoint_length(s.data() + i, s.size() - i);
   return n ? n : 1;
+}
+
+// The scalar that starts at `s[i]`, its length in `bytes`: a byte that starts
+// no well-formed UTF-8 sequence is one U+FFFD, one byte long, the split
+// utf8_scalar_len walks by. Every walk that yields code points decodes here.
+inline char32_t utf8_scalar_at(std::string_view s, size_t i, size_t& bytes) {
+  char32_t cp;
+  if (unicode::utf8::decode_codepoint(s.data() + i, s.size() - i, bytes, cp))
+    return cp;
+  bytes = 1;
+  return 0xFFFD;
 }
 
 // Start of the UTF-8 scalar that ends at `s[e]`, not before `lo` (`lo < e`):

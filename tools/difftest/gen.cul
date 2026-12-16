@@ -91,6 +91,7 @@ let methods = [
   'chunks',
   'clamp',
   'clone',
+  'code_point_indices',
   'code_points',
   'collect',
   'contains',

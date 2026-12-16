@@ -3048,6 +3048,7 @@ inline constexpr CanonSig kCanonStringSigs[] = {
   {"", "", "byte_at", kCanonParams_StringMethod_byte_at, "Long"},
   {"", "", "bytes", {}, "Iterator<Long>"},
   {"", "", "capitalize", {}, "String"},
+  {"", "", "code_point_indices", {}, "Iterator<Tuple>"},
   {"", "", "code_points", {}, "Iterator<Long>"},
   {"", "", "contains", kCanonParams_StringMethod_contains, "Bool"},
   {"", "", "count", kCanonParams_StringMethod_count, "Long"},
