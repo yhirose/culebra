@@ -1202,6 +1202,9 @@ class Texture : public std::enable_shared_from_this<Texture> {
   RenderTexture2D ss_rt{};
   int supersample() const { return ss_rt.id ? ss_rt.texture.width / rt.texture.width : 1; }
   const RenderTexture2D& draw_target() const { return ss_rt.id ? ss_rt : rt; }
+  // How many of a render target's own pixels a line's width counts each of
+  // (render_target's line_scale): what render_to draws its lines nodes in.
+  float line_scale = 1.0f;
   // A render target is stored bottom-up. Rather than bake an upright copy
   // (a GPU -> CPU -> GPU round trip, unthinkable per frame for a mirror), the
   // flip is folded into wherever the texture is read: the material's UV
@@ -2536,8 +2539,9 @@ static Mesh poles_to_y(Mesh m) {   // -90 degrees about X: (x, y, z) -> (x, z, -
 }
 
 // One lit pass: its target, whether the post stack reads depth from the
-// target's alpha (render_3d), and how many of the target's pixels make one
-// of the output's (its supersample factor) — the unit a line's width is in.
+// target's alpha (render_3d), and how many of the target's pixels a pixel of
+// a line's width spans: its supersample factor, times a render target's
+// line_scale.
 struct Pass {
   const RenderTexture2D& rt;
   bool depth_in_alpha;
@@ -2983,16 +2987,22 @@ class View {
   // canvas is, kept for as long as the handle lives, so a mirror redraws into
   // it every frame. Clamped, not repeating — a target's edge pixels have no
   // business wrapping round. With supersample n, render_to draws into a target
-  // n times larger each way and averages it down into this one.
-  std::shared_ptr<Texture> render_target(int64_t w, int64_t h, int64_t supersample) {
+  // n times larger each way and averages it down into this one. A lines node
+  // drawn into it is line_scale of its pixels wide a pixel of its width, so a
+  // larger target of the same picture draws its lines as wide on screen.
+  std::shared_ptr<Texture> render_target(int64_t w, int64_t h, int64_t supersample, double line_scale) {
     auto size = culebra::PixelSize::checked(w, h, "view.render_target", 0, 0);
     if (supersample < 1 || supersample > kMaxSupersample)
       throw culebra::CulebraError("ValueError",
           "view.render_target: supersample must be 1 to " + std::to_string(kMaxSupersample) +
               ", got " + std::to_string(supersample), 0, 0);
+    if (!std::isfinite(line_scale) || line_scale <= 0)
+      throw culebra::CulebraError("ValueError",
+          culebra::format("view.render_target: line_scale must be a positive number, got {}", line_scale), 0, 0);
     auto big = culebra::PixelSize::checked(w * supersample, h * supersample, "view.render_target", 0, 0);
     auto t = make_target(size);
     SetTextureWrap(t->tex, TEXTURE_WRAP_CLAMP);
+    t->line_scale = (float)line_scale;
     if (supersample > 1) {
       t->ss_rt = LoadLitTarget(big.w(), big.h());
       if (!IsRenderTextureValid(t->ss_rt)) big.refuse();
@@ -3058,7 +3068,7 @@ class View {
     // sprite() of it (or anything else blending by alpha) must see the image
     // as opaque, not as 0.4% of itself.
     int n = tex.supersample();
-    lit_target(Pass{tex.draw_target(), /*depth_in_alpha=*/false, (float)n}, cam, std::log2((float)n));
+    lit_target(Pass{tex.draw_target(), /*depth_in_alpha=*/false, (float)n * tex.line_scale}, cam, std::log2((float)n));
     if (n > 1) resolve(tex, n);
     set_view_pos(cam_.position);
   }
@@ -4170,7 +4180,7 @@ const bool registered = [] {
       .method<&gfx::View::grain>("grain", {"px", "r", "g", "b", "amt"})
       .method<&gfx::View::canvas>("canvas", {"w", "h"})
       .method<&gfx::View::canvas_end>("canvas_end")
-      .method<&gfx::View::render_target>("render_target", {"w", "h", {"supersample", 1}})
+      .method<&gfx::View::render_target>("render_target", {"w", "h", {"supersample", 1}, {"line_scale", 1.0}})
       .method<&gfx::View::render_to>(
           "render_to", {"tex", "px", "py", "pz", "tx", "ty", "tz", "ux", "uy", "uz", "fov"})
       .method<&gfx::View::font>("font", {"path", "size", {"chars", ""}})

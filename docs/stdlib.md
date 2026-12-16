@@ -6635,7 +6635,10 @@ between them: it neither breaks up nor flickers as it moves. Its edges are
 smoothed — each pixel takes the share of it the line covers — so this holds at
 any angle and at 1× too. A line narrower than one pixel of the target being
 drawn is drawn one pixel wide and as much fainter, and a `width` that is not a
-positive number is a `ValueError`.
+positive number is a `ValueError`. A render target made with `line_scale: k`
+counts `k` of its pixels to each pixel of a line's width, so a picture drawn
+into a target twice the size, `line_scale: 2.0`, keeps its lines as wide on
+screen and as bright as in the smaller one.
 
 A line is never lit and casts no shadow. It takes its colour from its segments
 times the material's colour (or the node's `tint`), and from the material its
@@ -6911,8 +6914,10 @@ window's `view.supersample(n)` does this for `render_3d()` with a bilinear tap
 instead of the whole block. `tex.width()` and `tex.height()` stay `w` and `h`; the
 larger target costs `n²` times the memory and one more pass per `render_to`.
 Mip levels are chosen as at the output size, so a mipmapped texture reads the
-same at any `n` and only the edges are smoothed. A `supersample` outside 1 to 4,
-or a size that cannot be allocated, is a `ValueError`.
+same at any `n` and only the edges are smoothed. `line_scale` (default 1.0) is
+what the widths of the lines nodes drawn into it are multiplied by (above). A
+`supersample` outside 1 to 4, a `line_scale` that is not a positive number, or a
+size that cannot be allocated, is a `ValueError`.
 The window's own targets (at `view.supersample(n)`) and the two 2048 × 2048
 shadow cascades are made by the first `render_3d()`: a view that draws only
 through `render_to` holds none of them.
@@ -6943,7 +6948,7 @@ given even if the script lets go of the handle before `present()`.
 | `view.checker(px, checks, r1,g1,b1, r2,g2,b2) -> Texture` | a checkerboard |
 | `view.grain(px, r, g, b, amt) -> Texture` | a flat colour with noise grain |
 | `view.canvas(w, h) -> Texture` / `view.canvas_end()` | open a render-to-texture the 2D calls paint into, and close it |
-| `view.render_target(w, h, supersample = 1) -> Texture` | a texture the scene renders into from a second camera (below) |
+| `view.render_target(w, h, supersample = 1, line_scale = 1.0) -> Texture` | a texture the scene renders into from a second camera (below) |
 | `tex.width()` / `tex.height() -> Float` | size in pixels |
 | `tex.filter(name) -> Texture` | sampling: `"point"` (pixel art, a LUT's exact cells), `"bilinear"`, `"trilinear"` (mipmapped), `"point_mipmap"` (mipmapped, but a magnified texel stays a sharp square: dots up close, averaged colour far away), `"point_coverage"` (as `"point_mipmap"`, but a pixel on a texel edge takes each side by the share of the pixel it covers, so an edge slides across the pixels as the camera moves instead of jumping one and back), `"point_majority"` (as `"point_coverage"`, but a texel magnified past two pixels takes, of the four texels bilinear filtering would blend, the colour that holds most of their weight: every pixel is still one texel's colour, and a region of one colour is outlined by a curve through the texel corners rather than by their square edges, as the shapes a palette image was drawn from would be; that outline is an edge like a mesh's, smoothed by the pass's supersample. Between one and two pixels a texel blends into `"point_coverage"`). A name it does not know is logged and the filter is unchanged |
 | `tex.wrap(name) -> Texture` | past the edge: `"repeat"`, `"clamp"`, `"mirror"` |

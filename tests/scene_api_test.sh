@@ -1856,6 +1856,7 @@ view.present()
 let default_target = view.render_target(8, 4)
 let bad_zero = err(fn () { view.render_target(16, 16, supersample: 0) })
 let bad_five = err(fn () { view.render_target(16, 16, supersample: 5) })
+let bad_scale = err(fn () { view.render_target(16, 16, line_scale: 0.0) })
 let bad_size = err(fn () { view.render_target(1 << 16, 1 << 16, supersample: 2) })
 # The window's 2x with the post pass off: the same edge, half a pixel into
 # pixel 80 (120 pixels span 150 units at 10), is averaged down too, not one
@@ -1885,6 +1886,7 @@ let w_edge = Canvas.get_pixel(80, 60) & 255
 println("the window's 2x averages the edge pixel without the post pass: {w_edge > 100 && w_edge < 155 && Canvas.get_pixel(79, 60) & 255 == 255 && Canvas.get_pixel(81, 60) & 255 == 0}")
 println(bad_zero)
 println(bad_five)
+println(bad_scale)
 println(bad_size)
 EOS
 
@@ -2264,6 +2266,16 @@ shot(t4)
 let w3 = columns(16, 16, 0)
 println("width 3: {w3.all(|s| s > 740 && s < 790)}")
 wide.hide()
+
+# A target of line_scale 2 counts a line's width in pairs of its pixels: a
+# width of 1 is two pixels' worth, as many as a width of 2 in a plain one.
+let one = view.add_lines()
+one.segment(-100.0, 0.0, -10.0, 100.0, 0.0, -10.0).build()
+let t4x2 = view.render_target(16, 16, supersample: 4, line_scale: 2.0)
+eye(t4x2, px * 0.5)
+shot(t4x2)
+println("line_scale 2: {columns(16, 16, 0).all(|s| s > 490 && s < 530)}")
+one.hide()
 
 # Thinner than a pixel of the target: a pixel wide, as much fainter.
 let thin = view.add_lines(0.5)
@@ -2929,6 +2941,7 @@ run_pair tss "a 4x target is 16.0x16.0 to its readers: true" "1x is the default:
   "solid inside, empty outside: true" "level 2 at 1x, 2x and 4x: true" \
   "ValueError: view.render_target: supersample must be 1 to 4, got 0" \
   "ValueError: view.render_target: supersample must be 1 to 4, got 5" \
+  "ValueError: view.render_target: line_scale must be a positive number, got 0" \
   "ValueError: view.render_target: 65536x65536 is too large"
 echo "OK: a supersampled render target averages its edges and keeps the output's mip levels"
 run_pair bias "biased: the marking only: true" "unbiased: the ground shows through: true"
@@ -2957,6 +2970,7 @@ fi
 echo "OK: a surface's picture is the same whichever of the shader's programs draws it"
 run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "1x: no column is empty: true" "diagonal unbroken: true steady: true" "width 3: true" \
+  "line_scale 2: true" \
   "half a pixel is half as bright: true" \
   "material times segment colour: true" "hidden behind a box: true" \
   "depth_test(false) shows through: true" "just over the ground, at a grazing angle: true" \

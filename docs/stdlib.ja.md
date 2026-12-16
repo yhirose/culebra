@@ -6399,7 +6399,9 @@ m.load(
 かかるときは2つに分かれる）。動いても途切れず、点滅しません。線の縁はなめらかにする
 （各画素が、線に覆われる割合だけ色を受ける）ので、どの角度でも、1倍でも同じです。描いて
 いる描画先の1画素より細い線は、1画素の幅で、その分だけ薄く描きます。`width`が正の数で
-なければ`ValueError`です。
+なければ`ValueError`です。`line_scale: k`で作ったレンダーターゲットは、線の幅の1画素を
+自分の`k`画素で数えます。そのため、2倍の大きさの描画先に`line_scale: 2.0`で同じ絵を描くと、
+線は小さい描画先と同じ画面での幅と明るさになります。
 
 線は照明を受けず、影も落としません。色は線分の色に材質の色（材質が無ければノードの
 `tint`）を掛けたもので、材質からは不透明度、`blend`、`depth_test`、`depth_bias`、
@@ -6631,7 +6633,9 @@ canvasと同じく、メッシュ上でも`sprite`でも`uv()`越しでも正し
 `tex.width()`と`tex.height()`は`w`と`h`のままで、大きい描画先はメモリが`n²`倍、
 `render_to`ごとにパスが1つ増えます。模様（ミップマップ）の段は出力の解像度で
 選ばれるので、ミップマップのある模様はどの`n`でも同じに見え、縁だけがなめらかに
-なります。`supersample`が1から4の外か、確保できない大きさなら`ValueError`です。
+なります。`line_scale`（既定は1.0）は、そこへ描く線のノードの幅に掛ける倍率です（上記）。
+`supersample`が1から4の外、`line_scale`が正の数でない、または確保できない大きさなら
+`ValueError`です。
 ウィンドウの描画先（`view.supersample(n)`の倍率）と2048×2048の影の描画先2枚は、
 最初の`render_3d()`が作ります。`render_to`だけで描くビューは、どれも持ちません。
 
@@ -6661,7 +6665,7 @@ while !view.closing() {
 | `view.checker(px, checks, r1,g1,b1, r2,g2,b2) -> Texture` | 市松 |
 | `view.grain(px, r, g, b, amt) -> Texture` | 単色＋ノイズの粒 |
 | `view.canvas(w, h) -> Texture` / `view.canvas_end()` | 2D呼び出しで塗るrender-to-textureを開く / 閉じる |
-| `view.render_target(w, h, supersample = 1) -> Texture` | 第2カメラからシーンを描き込むテクスチャ（下記） |
+| `view.render_target(w, h, supersample = 1, line_scale = 1.0) -> Texture` | 第2カメラからシーンを描き込むテクスチャ（下記） |
 | `tex.width()` / `tex.height() -> Float` | ピクセル寸法 |
 | `tex.filter(name) -> Texture` | サンプリング: `"point"`（ピクセルアート、LUTのセルそのまま）、`"bilinear"`、`"trilinear"`（ミップマップ）、`"point_mipmap"`（ミップマップを使うが、拡大されたテクセルは鋭い四角のまま。近くはドット、遠くは平均の色）、`"point_coverage"`（`"point_mipmap"`と同じだが、テクセルの境目にかかる画素は、両側をその画素に占める割合で混ぜる。カメラが動くと境目が画素の上をなめらかに動き、1画素跳んで戻ることがない）、`"point_majority"`（`"point_coverage"`と同じだが、2画素より大きく拡大されたテクセルは、バイリニアが混ぜる4テクセルのうち重みを一番多く持つ色を選ぶ。どの画素もいずれかのテクセルの色のままで、同じ色の領域の輪郭はテクセルの四角の辺ではなく角を通る曲線になり、パレットの画像の元の形に近づく。この輪郭はメッシュの縁と同じく、描画のスーパーサンプルでなめらかになる。1〜2画素の間は`"point_coverage"`へ混ざる）。知らない名前はログに出して、フィルタは変えない |
 | `tex.wrap(name) -> Texture` | 端の外側: `"repeat"`、`"clamp"`、`"mirror"` |
