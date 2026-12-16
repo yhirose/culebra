@@ -6643,7 +6643,8 @@ screen and as bright as in the smaller one.
 With `world: true` the width is in world units instead (the node's scale
 does not apply): each end of a segment is as many pixels wide as that width
 spans at its own distance, and the width goes between them along it, so a
-line, or a dot, narrows with distance as a surface of that size does. A part
+line, or a dot, narrows with distance as a surface of that size does (a dot
+whose ends lie one behind the other takes the nearer's width). A part
 of it thinner than a pixel of the target is drawn a pixel wide and as much
 fainter, a dot (or a segment shorter than a pixel) fainter again by its
 length, so the light a dot adds to the picture falls off with the square of

@@ -683,6 +683,9 @@ void main() {
     float k = 2.0 * worldHalf * matProjection[1][1] * halfSize.y;
     segWide = vec2(k / ca.w, k / cb.w);
     if (widest > 0.0) segWide = min(segWide, vec2(widest));
+    // a dot is a square: the larger end's width on both sides, as its
+    // corners reach (both ends at nearly one place on the screen)
+    if (isDot) segWide = vec2(max(segWide.x, segWide.y));
   }
   float reach = 0.5 * max(atStart ? segWide.x : segWide.y, 1.0) + 0.5;
   vec2 off = (vec2(-d.y, d.x) * vertexTexCoord.x - d * toward) * reach;
@@ -755,7 +758,9 @@ void main() {
   // wide at least; one narrower than that keeps its share of the light
   // across, and along it what a pixel-wide cap adds over its own (a dot's
   // light goes as its width squared, a long line's as its width).
-  float wide = mix(segWide.x, segWide.y, span > 0.0 ? clamp(along / span, 0.0, 1.0) : 0.0);
+  // (written out, not mix(): ends of one width give it exactly)
+  float wide = segWide.x + (segWide.y - segWide.x) *
+                               (span > 0.0 ? clamp(along / span, 0.0, 1.0) : 0.0);
   float halfW = 0.5 * max(wide, 1.0);
   float faint = wide < 1.0 ? wide * (span + wide) / (span + 1.0) : 1.0;
   float cover = clamp(halfW + 0.5 - abs(across), 0.0, 1.0) *

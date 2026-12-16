@@ -2424,7 +2424,16 @@ view.render_to(t1, 0.1, 0.1, 0.0, 0.1, 0.1, -10.0, 0.0, 1.0, 0.0, 90.0)
 shot(t1)
 let bounded_sum = total(16, 16, 0)
 bounded.hide()
-println("world dots: a quarter {small_sum > 50 && small_sum < 80} bounded {bounded_sum > 980 && bounded_sum < 1060}")
+# A dot whose ends lie one behind the other on the line of sight, the
+# nearer first: a square of the nearer's width, eight pixels, whole on
+# both sides.
+let deep = view.add_lines(4.0 * px, world: true)
+deep.segment(0.0, 0.0, -5.0, 0.0, 0.0, -10.0).build()
+view.render_to(t1, 0.0, 0.0, 0.0, 0.0, 0.0, -10.0, 0.0, 1.0, 0.0, 90.0)
+shot(t1)
+let deep_sum = total(16, 16, 0)
+deep.hide()
+println("world dots: a quarter {small_sum > 50 && small_sum < 80} bounded {bounded_sum > 980 && bounded_sum < 1060} deep {deep_sum > 15800 && deep_sum < 16800}")
 
 # Dots 8 pixels apart across a target 1920 pixels wide at 4x (7680 samples),
 # their centres on pixel corners: each 64-pixel window of the row holds 8, the
@@ -3014,7 +3023,7 @@ echo "OK: a surface's picture is the same whichever of the shader's programs dra
 run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "1x: no column is empty: true" "diagonal unbroken: true steady: true" "width 3: true" \
   "line_scale 2: true" "world widths: near true far true thin true" \
-  "world dots: a quarter true bounded true" \
+  "world dots: a quarter true bounded true deep true" \
   "half a pixel is half as bright: true" \
   "material times segment colour: true" "hidden behind a box: true" \
   "depth_test(false) shows through: true" "just over the ground, at a grazing angle: true" \
