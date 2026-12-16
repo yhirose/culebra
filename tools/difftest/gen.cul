@@ -2646,9 +2646,9 @@ for c in elemwin {
 # returned closure) keep the enclosing method's receiver, however they are
 # called; an object literal's method and a function with no enclosing `self`
 # take the call's receiver; a bound-method value read carries its receiver
-# permanently; the
-# `fn` handle in a method frame is the bound wrapper. NameError shapes use the
-# built-in unbound-self error so `_p` records kind+position symmetrically.
+# permanently; the `fn` handle in a method frame is the bound wrapper.
+# NameError shapes use the built-in unbound-self error so `_p` records
+# kind+position symmetrically.
 let selflex = [
   # lexical fallback shapes inside a method
   'class A1 { new(n){ self.n = n } m(){ let f = fn (x) { x + self.n }; f(10) } }; A1.new(7).m()',

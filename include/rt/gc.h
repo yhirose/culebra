@@ -61,7 +61,7 @@ namespace culebra::gc {
 // The current thread's native stack: where it is now, where it starts, and
 // how far it may grow. The conservative scanner walks [stack_pointer,
 // stack_base); the recursion guard (rt_runtime.inc.h) asks how much of it is
-// left. Each query is the one OS-specific point for its answer.
+// left. thread_stack_bounds is the one OS-specific point for the bounds.
 
 // Current stack pointer (low end of the live region). The frame
 // pointer is too high — it excludes this frame's locals/spills.
@@ -84,11 +84,17 @@ inline void* stack_pointer() {
 #endif
 }
 
-// Highest address of the current thread's stack (it grows down toward
-// lower addresses, so the live region is [stack_pointer, base)).
-inline void* stack_base() {
+// Both ends of the current thread's stack: `high` is where it starts, `low`
+// the end it grows down toward, so the live region is [stack_pointer, high)
+// and the room left is stack_pointer() minus `low`.
+struct StackBounds {
+  uintptr_t low, high;
+};
+inline StackBounds thread_stack_bounds() {
 #if defined(__APPLE__)
-  return pthread_get_stackaddr_np(pthread_self());
+  auto high =
+      reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(pthread_self()));
+  return {high - pthread_get_stacksize_np(pthread_self()), high};
 #elif defined(__linux__)
   // glibc: pthread_attr_getstack returns the LOW address + size; the base
   // (highest address, where the stack starts) is addr + size.
@@ -98,50 +104,35 @@ inline void* stack_base() {
   size_t size = 0;
   pthread_attr_getstack(&attr, &addr, &size);
   pthread_attr_destroy(&attr);
-  return static_cast<char*>(addr) + size;
+  auto low = reinterpret_cast<uintptr_t>(addr);
+  return {low, low + size};
 #elif defined(_WIN32)
-  // The TIB records the current thread's stack bounds; the high limit is the
-  // base (the stack grows down toward the low limit). GetCurrentThreadStackLimits
-  // is available on Windows 8 / Server 2012+.
+  // The TIB records the current thread's stack bounds.
+  // GetCurrentThreadStackLimits is available on Windows 8 / Server 2012+.
   ULONG_PTR low = 0, high = 0;
   GetCurrentThreadStackLimits(&low, &high);
-  return reinterpret_cast<void*>(high);
+  return {static_cast<uintptr_t>(low), static_cast<uintptr_t>(high)};
 #elif defined(__EMSCRIPTEN__)
   // wasm's value stack lives outside linear memory, where nothing can scan
   // it; the user stack emscripten reserves inside it is where an
   // address-taken local goes — the only locals a conservative scan finds.
-  return reinterpret_cast<void*>(emscripten_stack_get_base());
+  return {static_cast<uintptr_t>(emscripten_stack_get_end()),
+          static_cast<uintptr_t>(emscripten_stack_get_base())};
 #else
-#error "stack_base: unsupported platform"
+#error "thread_stack_bounds: unsupported platform"
 #endif
 }
 
-// Lowest address of the current thread's stack: the end it grows toward, so
-// the room left is stack_pointer() minus this. Asked once per thread, as
+// Highest address of the current thread's stack.
+inline void* stack_base() {
+  return reinterpret_cast<void*>(thread_stack_bounds().high);
+}
+
+// Lowest address of the current thread's stack, asked once per thread, as
 // Linux reads it from /proc for the main thread.
 inline uintptr_t stack_limit() {
   static thread_local uintptr_t limit = 0;  // a thread's stack never moves
-  if (limit) return limit;
-#if defined(__APPLE__)
-  limit = reinterpret_cast<uintptr_t>(stack_base()) -
-          pthread_get_stacksize_np(pthread_self());
-#elif defined(__linux__)
-  pthread_attr_t attr;
-  if (pthread_getattr_np(pthread_self(), &attr) != 0) std::abort();
-  void* addr = nullptr;
-  size_t size = 0;
-  pthread_attr_getstack(&attr, &addr, &size);
-  pthread_attr_destroy(&attr);
-  limit = reinterpret_cast<uintptr_t>(addr);
-#elif defined(_WIN32)
-  ULONG_PTR low = 0, high = 0;
-  GetCurrentThreadStackLimits(&low, &high);
-  limit = static_cast<uintptr_t>(low);
-#elif defined(__EMSCRIPTEN__)
-  limit = static_cast<uintptr_t>(emscripten_stack_get_end());
-#else
-#error "stack_limit: unsupported platform"
-#endif
+  if (!limit) limit = thread_stack_bounds().low;
   return limit;
 }
 

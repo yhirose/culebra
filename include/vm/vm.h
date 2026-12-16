@@ -10486,13 +10486,13 @@ class Compiler {
   // `import name from './rel.cul'` — the dependency already ran (the loader
   // orders every module after the ones it imports), so its export Object is
   // in the runtime table under the absolute path both sides spell through
-  // resolve_module_path. In a circular import the module imported back has
-  // not run yet: its Object is the open one emit_module_open registered,
-  // and the loader binds none of its members here (module_members.h). The name binds immutably here, like the interp's
+  // resolve_module_path. The name binds immutably here, like the interp's
   // env->initialize, and so does each member the module reads, which the
   // loader names after the path (module_members.h): read out of the
   // namespace first, as `name.member` would read it, declared in the order
-  // the resolver declares them.
+  // the resolver declares them. In a circular import the module imported
+  // back has not run yet: its Object is the open one emit_module_open
+  // registered, and the loader binds none of its members here.
   void compile_import(const peg::Ast& ast) {
     if (ast.path.empty()) {
       // No module to resolve against: the REPL and a direct eval, in the
@@ -10526,18 +10526,12 @@ class Compiler {
   // loader lets an import come back to a module still loading).
   static std::set<std::string, std::less<>> loading_targets(
       const std::vector<const peg::Ast*>& order) {
-    using namespace peg::udl;
     std::set<std::string, std::less<>> finished, targets;
     for (const peg::Ast* m : order) {
       if (m->path.empty()) continue;
-      culebra::for_each_toplevel_statement(*m, [&](const peg::Ast& s) {
-        if (s.tag != "IMPORT_STMT"_) return;
-        auto path = culebra::resolve_module_path(
-                        std::string(s.nodes[1]->token),
-                        std::filesystem::path(m->path).parent_path())
-                        .string();
-        if (!finished.contains(path)) targets.insert(path);
-      });
+      for (const auto& dep : culebra::module_imports(
+               *m, std::filesystem::path(m->path).parent_path()))
+        if (!finished.contains(dep.string())) targets.insert(dep.string());
       finished.insert(m->path);
     }
     return targets;
@@ -10613,11 +10607,15 @@ class Compiler {
     TempScope temps(*this);
     int32_t obj = alloc_temp(stmt);
     emit(Op::ModGet, obj, kconst_str(std::string(module_root_->path)));
-    for (const peg::Ast* id : it->second) {
-      auto v = compile_expr(*id);
-      emit(Op::ObjectSet, obj, owned_src(*id, v), name_const(id->token),
-           /*mut=*/0);
-    }
+    for (const peg::Ast* id : it->second) emit_export_member(obj, *id);
+  }
+
+  // One exported name onto a module's export Object: what publish_exports_after
+  // puts there early and emit_module_export puts there at the end.
+  void emit_export_member(int32_t obj, const peg::Ast& id) {
+    auto v = compile_expr(id);
+    emit(Op::ObjectSet, obj, owned_src(id, v), name_const(id.token),
+         /*mut=*/0);
   }
 
   // A dependency module's body is done: collect what its `export` statements
@@ -10634,11 +10632,8 @@ class Compiler {
       emit(Op::ModGet, obj, kconst_str(std::string(mod.path)));
     else
       emit(Op::ObjectNew, obj);
-    culebra::for_each_export(mod, [&](const peg::Ast& id) {
-      auto v = compile_expr(id);
-      emit(Op::ObjectSet, obj, owned_src(id, v), name_const(id.token),
-           /*mut=*/0);
-    });
+    culebra::for_each_export(
+        mod, [&](const peg::Ast& id) { emit_export_member(obj, id); });
     emit(Op::ModReg, obj, kconst_str(std::string(mod.path)));
   }
 

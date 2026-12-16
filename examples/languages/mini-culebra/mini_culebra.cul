@@ -4351,14 +4351,9 @@ fn __bind(v, recv) {
   o
 }
 
-fn __self_pick(sp, outer) {
-  if __typeof(sp) == 'nil' { return outer }
-  sp
-}
-
-fn __self_lexical(sp, outer) {
-  if __typeof(outer) == 'nil' { return sp }
-  outer
+fn __self_pick(first, fallback) {
+  if __typeof(first) == 'nil' { return fallback }
+  first
 }
 
 fn __self_use(v, line, col) {
@@ -11285,11 +11280,14 @@ fn emit_funcs(m) {
         },
         _ => ir.nil_literal(ORIGIN),
       }
+      # the receiver first for an object literal's method, else the
+      # enclosing self first
+      let recv = local_ref(0, ORIGIN)
       let picked = call_pre(
         m,
         f,
-        literal_method.has(f) ? '__self_pick' : '__self_lexical',
-        [local_ref(0, ORIGIN), outer_ref],
+        '__self_pick',
+        literal_method.has(f) ? [recv, outer_ref] : [outer_ref, recv],
         ORIGIN,
       )
       ids.push(rs.write(ir, f, self_slot[f], picked, ORIGIN))

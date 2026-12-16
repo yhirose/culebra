@@ -15,7 +15,7 @@ class Loud {
 
 let a = Scope(nil)
 let b = Scope(nil)
-assert_eq(a == b, true)
+assert_true(a == b)
 assert_false(same(a, b))
 assert_true(same(a, a))
 let alias = a
@@ -82,13 +82,16 @@ assert_false(same(P(1, 2), P(1, 3)))
 assert_false(same(P(1, 2), Q(1, 2)))
 
 # A variant is an object a write can change: identity.
-enum Shape { Circle(Float), Dot }
+enum Shape {
+  Circle(Float),
+  Dot,
+}
 let c = Shape.Circle(1.0)
 assert_true(same(c, c))
 assert_false(same(Shape.Circle(1.0), Shape.Circle(1.0)))
 assert_true(same(Shape.Dot, Shape.Dot))
 
-# A free function `same` of the program's own shadows the builtin.
+# A local binding named `same` shadows the builtin.
 fn local_shadow() {
   let same = |x, y| 'mine'
   same(1, 2)

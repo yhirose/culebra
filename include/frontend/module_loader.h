@@ -114,9 +114,6 @@ class ModuleLoader {
                       std::optional<std::string_view> source,
                       std::vector<std::string>& parse_msgs);
 
-  static std::vector<std::filesystem::path> extract_imports(
-      const peg::Ast& ast, const std::filesystem::path& from_dir);
-
   // Enforce two rules that the grammar can't express directly:
   // (1) IMPORT_STMT / EXPORT_STMT only at PROGRAM/STATEMENTS top level
   //     — nested forms (inside fn bodies, if branches, etc.) are
@@ -153,6 +150,22 @@ inline void for_each_export(const peg::Ast& module, Fn&& fn) {
     if (s.tag == "EXPORT_STMT"_)
       for (const auto& id : s.nodes) fn(*id);
   });
+}
+
+// The absolute paths a module imports, each once, in source order: the
+// loader's edges, and the compiler's (vm.h, Compiler::loading_targets).
+inline std::vector<std::filesystem::path> module_imports(
+    const peg::Ast& ast, const std::filesystem::path& from_dir) {
+  using namespace peg::udl;
+  std::vector<std::filesystem::path> out;
+  std::unordered_set<std::string> seen;
+  for_each_toplevel_statement(ast, [&](const peg::Ast& node) {
+    if (node.tag != "IMPORT_STMT"_) return;
+    auto canon = resolve_module_path(
+        std::string(node.nodes[1]->token), from_dir);
+    if (seen.insert(canon.string()).second) out.push_back(canon);
+  });
+  return out;
 }
 
 inline std::vector<LoadedModule> ModuleLoader::load_program(
@@ -227,7 +240,7 @@ inline void ModuleLoader::load_recursive(
     rebase_embedded_calls(
         *ast, embed_base(abs_path.parent_path(), entry_abs_.parent_path()));
   validate_module(*ast);
-  auto deps = extract_imports(*ast, abs_path.parent_path());
+  auto deps = module_imports(*ast, abs_path.parent_path());
 
   // Recurse before recording self so dependencies sit at lower indices
   // — the result vector ends up topologically sorted.
@@ -249,20 +262,6 @@ inline void ModuleLoader::load_recursive(
   loaded_.push_back(LoadedModule{abs_path, src_buf, ast, deps,
                                  std::move(scope)});
   stack_.pop_back();
-}
-
-inline std::vector<std::filesystem::path> ModuleLoader::extract_imports(
-    const peg::Ast& ast, const std::filesystem::path& from_dir) {
-  using namespace peg::udl;
-  std::vector<std::filesystem::path> out;
-  std::unordered_set<std::string> seen;
-  for_each_toplevel_statement(ast, [&](const peg::Ast& node) {
-    if (node.tag != "IMPORT_STMT"_) return;
-    auto canon = resolve_module_path(
-        std::string(node.nodes[1]->token), from_dir);
-    if (seen.insert(canon.string()).second) out.push_back(canon);
-  });
-  return out;
 }
 
 inline void ModuleLoader::validate_module(const peg::Ast& ast) {

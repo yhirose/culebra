@@ -196,7 +196,7 @@ inline std::span<const LazyNsModule> lazy_ns_modules() {
 // The source backing a bare-function group (see LazyFnGroup in shared.h).
 inline std::string_view lazy_fn_group_source(std::string_view group) {
   if (group == "__Matchers") return MATCHERS_MODULE_SOURCE;
-  if (group == "__StringFns") return STRING_FNS_MODULE_SOURCE;
+  if (group == kStringFnsGroup) return STRING_FNS_MODULE_SOURCE;
   return {};
 }
 

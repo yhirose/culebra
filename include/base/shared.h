@@ -156,6 +156,10 @@ struct LazyFnGroup {
   std::span<const std::string_view> members;
 };
 
+// The group of String methods the library writes in culebra
+// (string_fns.cul), named where it is built, looked up and compiled.
+inline constexpr std::string_view kStringFnsGroup = "__StringFns";
+
 inline std::span<const LazyFnGroup> lazy_fn_groups() {
   // Only assert_throws is lazy source now; the comparison matchers are
   // native globals in kBuiltinFns (they need the call site's position).
@@ -164,7 +168,7 @@ inline std::span<const LazyFnGroup> lazy_fn_groups() {
                                                     "split_once",
                                                     "rsplit_once"};
   static constexpr LazyFnGroup kGroups[] = {{"__Matchers", kMatchers},
-                                            {"__StringFns", kStringFns}};
+                                            {kStringFnsGroup, kStringFns}};
   return kGroups;
 }
 
@@ -181,7 +185,7 @@ inline std::string_view lazy_fn_group_of(std::string_view name) {
 // a UFCS call of the global, yet a method of String by the docs, so on a
 // String it wins over a free function of the same name, as a native one does.
 inline bool is_string_fn_method(std::string_view name) {
-  return lazy_fn_group_of(name) == "__StringFns";
+  return lazy_fn_group_of(name) == kStringFnsGroup;
 }
 
 // Transparent hash/eq for std::string-keyed unordered_map that allows

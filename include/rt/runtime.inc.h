@@ -847,9 +847,9 @@ culebra_runtime_module_register(const char* path, int8_t tag, int64_t data,
   } else {
     t.emplace(std::move(key), JitValue{tag, data});
   }
-  // Frozen from here on: an importer reads each member it names once, as it
-  // imports (module_members.h), which only a namespace that cannot change
-  // makes the same as reading it at each use.
+  // Unless still loading, frozen from here on: an importer reads each member
+  // it names once, as it imports (module_members.h), which only a namespace
+  // that cannot change makes the same as reading it at each use.
   if (tag == TAG_OBJECT) {
     auto* o = reinterpret_cast<JitObject*>(data);
     o->is_module = true;
