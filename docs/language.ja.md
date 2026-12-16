@@ -410,6 +410,7 @@ LLVM ORC JITのどちらでも完全にサポートされています。Longの�
 * `Nil` — `nil`同士は等価、順序比較は常に`false`。
 * クラスが`__lt__`か`cmp`を定義している`Object` —
   *traitメソッドへのフォールバック*を参照。
+* 2つの`desc(x)` — 中の`x`の順序の逆（§19）。
 
 （数値ペアと2種類の文字列以外の）異なる型同士の順序比較は`type error`になります。
 `Array`どうし、`Set`どうし、どちらのメソッドも無い`Object`どうしも
@@ -2222,8 +2223,14 @@ inspect(ordered.map(|n| n.beat))                   # => [1.0, 2.5, 0.0]
 inspect(notes.min_by(|n| (n.bar, n.beat)).beat)    # => 1.0
 ```
 
-`reverse: true`は順序全体を逆にします。位置ごとに向きを変える指定は
-ありません。`Array`は順序を持ちません。
+`reverse: true`は順序全体を逆にします。1つの位置だけ向きを変えるには
+その位置を`desc`（§19）で包みます。マイナス符号が効くのは数値だけですが、
+`desc`は文字列にも効きます。`Array`は順序を持ちません。
+
+```culebra
+let rows = [('b', 1), ('a', 2), ('b', 0)]
+inspect(rows.sorted_by(|r| (desc(r[0]), r[1])))  # => [('b', 0), ('b', 1), ('a', 2)]
+```
 
 要素がハッシュ可能ならTupleもハッシュ可能なので、ObjectやSetの
 キーに使えます:
@@ -5895,7 +5902,7 @@ inspect(seen)  # => [1, 2]
 | `a.unzip() -> Tuple`                        | `(a, b)`ペアを`(Array, Array)`に分割する — `zip`の逆。各要素は2要素タプルか`{first, second}`形のObjectのどちらかを受け付け、それ以外は`TypeError`。分配束縛できる: `let (xs, ys) = pairs.unzip()` |
 | `a.sort(reverse: Bool = false) -> Nil` *(破壊的)* | 自然順でin-place安定ソート。要素は`<`と同じ規則で比較し、Objectの`__lt__` / `cmp`を尊重する（`Path`配列もソート可）。比較不能な要素はthrow（このとき配列は元のまま）。キーワード専用`reverse: true`で降順（安定のまま） |
 | `a.sorted(reverse: Bool = false) -> Array` | `sort`の非破壊版。新しいソート済みArrayを返し、受け手は不変＝チェーン可（`xs.sorted().join(",")`）。`reverse: true`で安定降順 |
-| `a.sort_by(key: Function, reverse: Bool = false) -> Nil` *(破壊的)* | `key(x)`を比較キーとして昇順にin-placeで安定ソート。`key`は1引数を受け取る。キーは`<`と同じ規則で比較するので、数値・String・Tuple（複数の項目で一度に並べる: `\|n\| (n.bar, n.beat)`）・`cmp` / `__lt__`を持つObjectのどれでもよい。キーワード専用`reverse: true`で降順（安定のまま） |
+| `a.sort_by(key: Function, reverse: Bool = false) -> Nil` *(破壊的)* | `key(x)`を比較キーとして昇順にin-placeで安定ソート。`key`は1引数を受け取る。キーは`<`と同じ規則で比較するので、数値・String・Tuple（複数の項目で一度に並べる: `\|n\| (n.bar, n.beat)`）・`cmp` / `__lt__`を持つObjectのどれでもよい。Tupleのキーの一部だけを逆順にするには`desc(k)`（§19）。キーワード専用`reverse: true`で降順（安定のまま） |
 | `a.sorted_by(key: Function, reverse: Bool = false) -> Array` | `sort_by`の非破壊版。新しいソート済みArrayを返し、受け手は不変＝チェーン可（`xs.sorted_by(f).join(",")`）。`reverse: true`で安定降順 |
 
 ```culebra
@@ -6569,6 +6576,25 @@ inspect([a, b].iter().position(|s| same(s, b)))   # => 1
 inspect(same(1, 1.0))                             # => false
 inspect(same(Math.nan, Math.nan))                 # => true
 inspect(same('ab', 'xaby'.slice(1, 3)))           # => true
+```
+
+### `desc(x: Any) -> Desc`
+
+`x`を逆の順序にした値（Rustの`Reverse`）で、ソートのキーの一部だけを
+降順にするのに使います。`rows.sort_by(|r| (desc(r.name), r.age))`は
+名前の降順、次に年齢の昇順に並べます。2つの`desc`は中の`x`を`<`で
+比べた順序の逆になるので、文字列、Tuple、`cmp`を持つObjectの`desc`も
+数値の`desc`と同じように使えます。`desc`とそれ以外の値を比べると、
+型の違う2つの値と同じく`type error`です。`==`では`x`で比べます。
+値はクラス`Desc`の`Object`で、ただ1つのフィールド`value`が`x`です。
+`value`には代入できません。ソートはどれも安定なので、キーの等しい行は
+`desc`の部分も含めて元の順序を保ちます。
+
+```culebra
+inspect(desc(1) < desc(2))                          # => false
+inspect(['b', 'c', 'a'].sorted_by(|s| desc(s)))     # => ['c', 'b', 'a']
+inspect([3, 1, 2].min_by(|x| desc(x)))              # => 3
+inspect(desc('a').value)                            # => 'a'
 ```
 
 ### `type_of(v: Any) -> String`

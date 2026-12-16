@@ -279,3 +279,44 @@ fn tower(n) {
 }
 assert_throws('ValueError', || tower(2000) < tower(2000))
 assert_false(tower(100) < tower(100))
+
+// --- desc(x): x ordered the other way round, for one part of a key ---
+let desc_rows = [('b', 1), ('a', 2), ('b', 0)]
+assert_eq(desc_rows.sorted_by(|r| (desc(r[0]), r[1])),
+  [('b', 0), ('b', 1), ('a', 2)])
+let desc_inplace = desc_rows.sorted()
+desc_inplace.sort_by(|r| (r[1] % 2, desc(r[0])))
+assert_eq(desc_inplace, [('b', 0), ('a', 2), ('b', 1)])
+assert_eq([desc(1) < desc(2), desc(2) < desc(1), desc(1) <= desc(1),
+  desc(1) > desc(2), desc(2) >= desc(1)], [false, true, true, true, false])
+assert_true(desc('a') > desc('b'))  // text turns round, as a minus cannot
+assert_true(desc(1) < desc(0.5))  // a Long and a Float, as `<` mixes them
+assert_true(desc(desc(1)) < desc(desc(2)))
+assert_true((desc('b'), 1) < (desc('a'), 0))
+// Stable: equal keys keep their order, the descending part included.
+assert_eq([(1, 'x'), (2, 'z'), (1, 'y')].sorted_by(|p| desc(p[0])),
+  [(2, 'z'), (1, 'x'), (1, 'y')])
+assert_eq([2, 3, 1].sorted_by(|x| desc(x), reverse: true), [1, 2, 3])
+assert_eq([3, 1, 2].min_by(|x| desc(x)), 3)
+assert_eq([desc(1), desc(3), desc(2)].sorted().map(|d| d.value), [3, 2, 1])
+assert_true(desc(1) == desc(1) && desc(1) != desc(2))
+assert_eq([type_of(desc(1)), desc('a').value], ['Desc', 'a'])
+assert_throws('ImmutableError', fn () {
+  let d = desc(1)
+  d.value = 2
+})
+// Closed: what it holds stays its one field.
+assert_throws('ImmutableError', || desc(1).remove('value'),
+  message: "cannot remove property 'value' from a desc value")
+assert_throws('ImmutableError', fn () {
+  let d = desc(1)
+  d.other = 2
+}, message: "cannot add property 'other' to a desc value")
+assert_throws('TypeError', || desc(1) < 2)
+assert_throws('TypeError', || 2 < desc(1))
+assert_throws('TypeError', || desc([1]) < desc([2]))
+// A class of the same name is not one: the meta says so, not the name.
+class Desc {
+  new(@value) {}
+}
+assert_throws('TypeError', || Desc(1) < Desc(2))

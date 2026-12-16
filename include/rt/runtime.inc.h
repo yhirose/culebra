@@ -2492,6 +2492,23 @@ inline bool _culebra_items_equal(int8_t tag, JitArray* a, JitArray* b) {
   return a->size == b->size;
 }
 
+// A `desc(x)` value (_jit_desc_meta), whose meta says so by a flag, and the
+// `x` it holds: its one slot, which culebra_runtime_make_desc wrote and
+// froze, so no store can replace, remove or move it.
+inline bool _jit_is_desc(int8_t tag, int64_t data) {
+  if (tag != TAG_OBJECT) return false;
+  auto* meta = reinterpret_cast<const JitObject*>(data)->proto();
+  return meta && meta->specials && meta->specials->order_reversed;
+}
+inline JitValue _jit_desc_value(int64_t data) {
+  auto* o = reinterpret_cast<const JitObject*>(data);
+  assert(o->frozen && o->prop_size() == 1 && o->prop_name(0) == "value");
+  return o->slots[0].value;
+}
+// Two `desc` values are equal when what they hold is (defined after
+// _culebra_value_equal, which it asks).
+inline bool _culebra_desc_equal(int64_t d1, int64_t d2);
+
 // The structure of two values, their elements compared by `==`'s rule. Strings
 // compare by contents; a Function by identity. Long↔Float cross-type uses
 // numeric equality (`1 == 1.0`). Only _culebra_value_equal calls this.
@@ -2550,6 +2567,10 @@ inline bool _culebra_structure_equal(int8_t t1, int64_t d1, int8_t t2,
       auto* a = reinterpret_cast<JitObject*>(d1);
       auto* b = reinterpret_cast<JitObject*>(d2);
       if (a == b) return true;
+      // The walk of the fields below would answer for two `desc` values too,
+      // the slow way, in every sort that has one in a Tuple key.
+      if (_jit_is_desc(t1, d1) && _jit_is_desc(t2, d2))
+        return _culebra_desc_equal(d1, d2);
       // A generator is where its body stands, which no slot shows.
       if (a->is_gen_frame || b->is_gen_frame) return false;
       // So is a handle where its C++ half points.
@@ -2607,6 +2628,11 @@ inline std::optional<bool> _culebra_user_equal(int8_t t1, int64_t d1,
   return _culebra_structure_equal(t1, d1, t2, d2);
 }
 
+inline bool _culebra_desc_equal(int64_t d1, int64_t d2) {
+  const JitValue x = _jit_desc_value(d1), y = _jit_desc_value(d2);
+  return _culebra_value_equal(x.tag, x.data, y.tag, y.data);
+}
+
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_value_equal_borrow(
     int8_t t1, int64_t d1, int8_t t2, int64_t d2) {
   return _culebra_value_equal(t1, d1, t2, d2);
@@ -2644,6 +2670,10 @@ inline std::optional<bool> _special_le(int8_t t1, int64_t d1,
   return _extract_bool_and_release(*lt) || _culebra_value_equal(t1, d1, t2, d2);
 }
 
+[[gnu::always_inline]] inline bool _culebra_value_order(
+    Ord op, int8_t t1, int64_t d1, int8_t t2, int64_t d2, int64_t line,
+    int64_t col);  // below: a pair of `desc` values asks it again
+
 // An Object on the left: its `__lt__` / `__le__`, then its `cmp`, and with
 // neither it does not order. `line`, when given, is the comparison's own
 // position: these methods have no call site, so it is published for them to
@@ -2653,6 +2683,12 @@ inline std::optional<bool> _special_le(int8_t t1, int64_t d1,
 [[gnu::noinline]] inline bool _culebra_object_order(
     Ord op, int8_t t1, int64_t d1, int8_t t2, int64_t d2, int64_t line,
     int64_t col) {
+  // Two `desc` values: their values, the other way round (Rust's Reverse).
+  // One of them against anything else falls through to the type error.
+  if (_jit_is_desc(t1, d1) && _jit_is_desc(t2, d2)) {
+    const JitValue x = _jit_desc_value(d1), y = _jit_desc_value(d2);
+    return _culebra_value_order(op, y.tag, y.data, x.tag, x.data, line, col);
+  }
   // The method may drop the last reference to a Tuple this pair came from.
   _culebra_eq_walks_hold();
   if (line) culebra_runtime_set_op_pos(line, col);
@@ -4057,6 +4093,14 @@ inline JitObject* _jit_native_meta(const char* name, const char* enum_name,
   return meta;
 }
 
+// The meta every `desc(x)` shares; see JitSpecialTable::order_reversed.
+inline JitObject* _jit_desc_meta() {
+  static const char* const kName = _intern_str("Desc");
+  return _jit_native_meta(kName, nullptr, [](JitObject* meta) {
+    meta->specials->order_reversed = true;
+  });
+}
+
 // The one meta every Range value shares (its interned name, which
 // _jit_is_range_shaped compares against, lives in rt_string.inc.h beside
 // that check — this file is included after it).
@@ -4289,7 +4333,10 @@ inline void _jit_overwrite_slot(JitObjectEntry& entry, JitKeyName key,
 // a property.
 // What a refused write calls a closed object.
 inline const char* _jit_closed_noun(const JitObject* obj) {
-  return obj->is_module ? "a module" : "a @value instance";
+  if (obj->is_module) return "a module";
+  return _jit_is_desc(TAG_OBJECT, reinterpret_cast<int64_t>(obj))
+             ? "a desc value"
+             : "a @value instance";
 }
 
 [[noreturn]] inline void _jit_throw_value_add(

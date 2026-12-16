@@ -2615,6 +2615,10 @@ inline constexpr CanonParam kCanonParams_Bare_class_of[] = {
   {"v", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
 
+inline constexpr CanonParam kCanonParams_Bare_desc[] = {
+  {"x", false, false, false, false, false, "", CanonDefault::None, 0, {}},
+};
+
 inline constexpr CanonParam kCanonParams_Bare_same[] = {
   {"a", false, false, false, false, false, "", CanonDefault::None, 0, {}},
   {"b", false, false, false, false, false, "", CanonDefault::None, 0, {}},
@@ -2752,6 +2756,7 @@ inline constexpr CanonSig kCanonSigs_Bare[] = {
   {"", "", "type_of", kCanonParams_Bare_type_of, "String"},
   {"", "", "class_of", kCanonParams_Bare_class_of, ""},
   {"", "", "same", kCanonParams_Bare_same, "Bool"},
+  {"", "", "desc", kCanonParams_Bare_desc, "Object"},
   {"", "", "to_long", kCanonParams_Bare_to_long, "Long"},
   {"", "", "to_float", kCanonParams_Bare_to_float, "Float"},
   {"", "", "to_string", kCanonParams_Bare_to_string, "String"},

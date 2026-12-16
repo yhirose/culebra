@@ -680,7 +680,7 @@ inspect(show('hi'))  # => 'hi'
 | `.length` / `.count` | `.size()`。無いプロパティは`nil`なので`.length`はエラーでなく`nil` |
 | イテレータやRangeへの`it.size()`／`it.empty()` | `TypeError`。遅延評価の列は、たどるまで長さを持たない。`it.count()`はたどって数える（消費する）。`it.collect().size()`は要素を残す |
 | `.append(x)` | `.push(x)` |
-| `xs.sort(\|a, b\| ...)` — 比較関数を渡す | `xs.sorted_by(key)`が取るのは比較関数ではなく**キー関数**。降順は`reverse: true`。Tupleのキーなら複数の項目で並ぶ: `xs.sorted_by(\|x\| (x.a, x.b))`。`<=>`は無い |
+| `xs.sort(\|a, b\| ...)` — 比較関数を渡す | `xs.sorted_by(key)`が取るのは比較関数ではなく**キー関数**。降順は`reverse: true`。Tupleのキーなら複数の項目で並ぶ: `xs.sorted_by(\|x\| (x.a, x.b))`。`desc(x.a)`でその項目だけ逆順。ソートは安定。`<=>`は無い |
 | `xs.take(n)` / `xs[:n]` | `xs.slice(0, n)`。`take`はIteratorのメソッド — `xs.iter().take(n).collect()` |
 | `obj.items()` / `obj.entries()` / `obj.to_array()` | `for k, v in obj`、または`obj.keys().map(\|k\| (k, obj[k]))` |
 | `del a[i]` / `a.splice(i, 1)` | `a.remove_at(i)`。取り除いた要素を返す |
@@ -791,7 +791,7 @@ inspect(match 9 {
 
 **イテレータメソッド** — iter(); it.map(f); it.filter(p); it.take(n); it.skip(n); it.take_while(p); it.skip_while(p); it.step_by(n); it.distinct(); it.tap(f); it.scan(init, f); it.flatten(); it.chunk_by(f); it.chunks(n); it.windows(n); it.flat_map(f); it.chain(other); it.zip(other); it.enumerate(); it.collect(); it.to_array(); it.sorted(reverse: false); it.sorted_by(f, reverse: false); it.join(sep); it.for_each(f); it.reduce(init, f); it.find(p); it.any(p); it.all(p); it.count(); it.first(); it.last(); it.nth(n); it.position(p); it.contains(v); it.sum(); it.product(); it.min(); it.max(); it.min_by(f); it.max_by(f); it.to_set(); it.to_object(); it.group_by(f); it.partition(p); it.unzip()
 
-**コア組み込み関数** — to_long(v: Any, *, base: Long = 10) -> Long; to_float(v: Any) -> Float; to_string(v: Any) -> String; class_of(v: Any) -> Object?; same(a: Any, b: Any) -> Bool; type_of(v: Any) -> String; range(n: Long, *, step: Long = 1) -> Iterator; range(start: Long, end: Long, *, step: Long = 1) -> Iterator; iota(n: Long) -> Array; iota(start: Long, end: Long) -> Array; repeat(n: Long, value: Any) -> Array; grid(x_range: Range, y_range: Range) -> Iterator
+**コア組み込み関数** — to_long(v: Any, *, base: Long = 10) -> Long; to_float(v: Any) -> Float; to_string(v: Any) -> String; class_of(v: Any) -> Object?; same(a: Any, b: Any) -> Bool; desc(x: Any) -> Desc; type_of(v: Any) -> String; range(n: Long, *, step: Long = 1) -> Iterator; range(start: Long, end: Long, *, step: Long = 1) -> Iterator; iota(n: Long) -> Array; iota(start: Long, end: Long) -> Array; repeat(n: Long, value: Any) -> Array; grid(x_range: Range, y_range: Range) -> Iterator
 
 **Math** — Math.pi; Math.e; Math.inf; Math.nan; Math.abs(x: Long|Float) -> Long|Float; Math.min(a, ...) -> Long|Float; Math.max(a, ...) -> Long|Float; Math.log(x: Long|Float) -> Float; Math.exp(x: Long|Float) -> Float; Math.sqrt(x: Long|Float) -> Float; Math.sin(x) -> Float; Math.cos(x) -> Float; Math.tan(x) -> Float; Math.asin(x) -> Float; Math.acos(x) -> Float; Math.atan(x) -> Float; Math.atan2(y, x) -> Float; Math.floor(x: Long|Float) -> Long; Math.ceil(...) -> Long; Math.round(...) -> Long; Math.f32(x: Long|Float) -> Float; Math.pow(base: Long, exp: Long) -> Long; Math.sign(x: Long) -> Long; Math.clamp(x: Long|Float, lo: Long|Float, hi: Long|Float) -> Long|Float; Math.wrap(x: Long, n: Long) -> Long
 

@@ -550,7 +550,9 @@ ctest.entries 48
 # "Eager vs lazy", en and ja), a block that runs.
 # 1298 since a Range's partition_point (language §12, en and ja), a block
 # that runs.
-docs.blocks 1298
+# 1302 since desc(x) (language §19 and the Tuples section, en and ja), two
+# blocks that run.
+docs.blocks 1302
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

@@ -2480,6 +2480,23 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_make_range(
   return o;
 }
 
+// `desc(x)`: a value that orders as `x` does, the other way round, so one
+// part of a sort key can be descending (`(desc(r.name), r.age)`). It holds
+// `x` (+1, consumed) as its one field, `value`, and compares by it under
+// `==` and as a key as any Object does by its fields.
+// Built with its one-key Shape at once, as an object literal is: a sort
+// makes one per row.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_make_desc(
+    int8_t tag, int64_t data) {
+  static void* shape_cache = nullptr;
+  static const char* const kKeys[] = {"value"};
+  auto* o = culebra_runtime_object_new_shaped(&shape_cache, kKeys, 1);
+  o->set_proto(_jit_desc_meta());  // transferred
+  o->slots[0].value = JitValue{tag, data};  // immutable, as it starts
+  o->frozen = true;  // closed: _jit_desc_value reads the one slot
+  return o;
+}
+
 // True iff `tag:data` is a range value — an Object carrying the full
 // Range shape (_jit_is_range_shaped), not just a class:"Range" tag.
 // Cheap: a non-Object short-circuits on the tag before any slot scan.

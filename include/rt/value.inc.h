@@ -685,6 +685,10 @@ struct JitSpecialTable {
   // a Dir (`srv.static`) knows the class by identity and never by its name:
   // a program's own class called EmbedDir is not one.
   int8_t dir_kind = 0;
+  // The meta every `desc(x)` shares (_jit_desc_meta): two of its values
+  // order as their `value`s do, the other way round (_culebra_object_order).
+  // A flag, not the name, so a program's own class called Desc is not one.
+  bool order_reversed = false;
 };
 
 // All refcounted heap types share the same first field: i64 refcount.

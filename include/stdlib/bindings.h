@@ -4513,6 +4513,14 @@ inline JitValue _ns_global_same(JitValue* a, int64_t) {
   return _ns_adapt::v_bool(_ns_same_value(a[0], a[1]));
 }
 
+// `desc(x)` — `x`, ordered the other way round (docs/language.md §4), for
+// one descending part of a sort key: culebra_runtime_make_desc.
+inline JitValue _ns_global_desc(JitValue* a, int64_t) {
+  culebra_runtime_value_retain(a[0].tag, a[0].data);  // the value holds it
+  return _ns_adapt::v_object(culebra_runtime_make_desc(
+      static_cast<int8_t>(a[0].tag), a[0].data));
+}
+
 // `class_of(v)` — the class object that built `v`, or nil. The class is
 // where a decorator's additions and the statics live, so this is how an
 // instance reaches them; `type_of` answers the name, and this answers the
@@ -13316,6 +13324,8 @@ CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_class_of{
     "", "class_of", 1, &_ns_global_class_of};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_same{
     "", "same", 2, &_ns_global_same};
+CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_desc{
+    "", "desc", 1, &_ns_global_desc};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_to_long{
     "", "to_long", 2, &_ns_global_to_long};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_to_float{
@@ -13383,6 +13393,7 @@ inline const NsMethod* const kBuiltinFns[] = {
     &culebra_builtin_fn_type_of,
     &culebra_builtin_fn_class_of,
     &culebra_builtin_fn_same,
+    &culebra_builtin_fn_desc,
     &culebra_builtin_fn_to_long,
     &culebra_builtin_fn_to_float,
     &culebra_builtin_fn_to_string,
@@ -14303,7 +14314,7 @@ inline const std::unordered_set<std::string_view>& builtin_var_names() {
       "inspect", "print",   "println",   "repeat",
       "to_long", "to_float",  "to_string", "type_of", "hash", "__eff_copy",
       "__eff_recapture",
-      "Range",   "class_of",  "same",
+      "Range",   "class_of",  "same",      "desc",
       "__eff_abort", "__eff_catch_abort", "__for_iter",
       "__raise", "__raise_at",
       "Math",    "IO",        "FS",        "File",     "_Time",

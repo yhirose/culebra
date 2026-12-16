@@ -436,6 +436,8 @@ Ordering (`<`, `<=`, `>`, `>=`) is defined for:
   for ordering comparisons.
 * An `Object` whose class defines `__lt__` or `cmp` — see
   *Trait-method fallback*.
+* Two `desc(x)` values — as their `x`s order, the other way round
+  (§19).
 
 Ordering values of different types (outside the numeric pair and the
 two string flavors) raises
@@ -2324,8 +2326,14 @@ inspect(ordered.map(|n| n.beat))                   # => [1.0, 2.5, 0.0]
 inspect(notes.min_by(|n| (n.bar, n.beat)).beat)    # => 1.0
 ```
 
-`reverse: true` reverses the whole order; there is no per-position
-direction. An `Array` does not order.
+`reverse: true` reverses the whole order. To turn one position round,
+wrap it in `desc` (§19), which orders text as well as numbers, where a
+minus sign orders numbers only. An `Array` does not order.
+
+```culebra
+let rows = [('b', 1), ('a', 2), ('b', 0)]
+inspect(rows.sorted_by(|r| (desc(r[0]), r[1])))  # => [('b', 0), ('b', 1), ('a', 2)]
+```
 
 Tuples are hashable when their elements are, so they double as Object
 and Set keys:
@@ -6166,7 +6174,7 @@ inspect(seen)  # => [1, 2]
 | `a.unzip() -> Tuple`                        | Split `(a, b)` pairs into `(Array, Array)` — the inverse of `zip`. Each element must be a 2-element `Tuple` or a `{first, second}` Object (either pair spelling is accepted); anything else raises `TypeError`. Destructures: `let (xs, ys) = pairs.unzip()`. |
 | `a.sort(reverse: Bool = false) -> Nil` *(mutating)* | Stable-sort in place in natural order — elements compare by the same rule as `<`, so an Object's `__lt__` / `cmp` is honored (a `Path` array sorts) and incomparable elements throw (leaving the array as it was). Keyword-only `reverse: true` sorts descending (still stable). |
 | `a.sorted(reverse: Bool = false) -> Array` | Like `sort` but returns a new sorted Array, leaving the receiver unchanged — so it chains (`xs.sorted().join(",")`). `reverse: true` for stable descending. |
-| `a.sort_by(key: Function, reverse: Bool = false) -> Nil` *(mutating)* | Stable-sort in place using `key(x)` as the comparison key (ascending). `key` must take one parameter; the keys compare by the same rule as `<`, so a key can be a number, a String, a Tuple (to order by several things at once: `\|n\| (n.bar, n.beat)`) or an Object with `cmp` / `__lt__`. Keyword-only `reverse: true` sorts descending (still stable). |
+| `a.sort_by(key: Function, reverse: Bool = false) -> Nil` *(mutating)* | Stable-sort in place using `key(x)` as the comparison key (ascending). `key` must take one parameter; the keys compare by the same rule as `<`, so a key can be a number, a String, a Tuple (to order by several things at once: `\|n\| (n.bar, n.beat)`) or an Object with `cmp` / `__lt__`; `desc(k)` (§19) turns one part of a Tuple key round. Keyword-only `reverse: true` sorts descending (still stable). |
 | `a.sorted_by(key: Function, reverse: Bool = false) -> Array` | Like `sort_by` but returns a new sorted Array, leaving the receiver unchanged — so it chains (`xs.sorted_by(f).join(",")`). `reverse: true` for stable descending. |
 
 ```culebra
@@ -6852,6 +6860,26 @@ inspect([a, b].iter().position(|s| same(s, b)))   # => 1
 inspect(same(1, 1.0))                             # => false
 inspect(same(Math.nan, Math.nan))                 # => true
 inspect(same('ab', 'xaby'.slice(1, 3)))           # => true
+```
+
+### `desc(x: Any) -> Desc`
+
+`x`, ordered the other way round (Rust's `Reverse`), for one descending
+part of a sort key: `rows.sort_by(|r| (desc(r.name), r.age))` sorts by
+name descending, then by age ascending. Two `desc` values order as their
+`x`s do under `<`, turned round, so a `desc` of text, a Tuple or an
+Object with `cmp` works as one of a number does; a `desc` against
+anything else raises `type error`, as two values of different types do.
+Under `==` they compare by `x`. The value is an `Object` of class
+`Desc` whose one field, `value`, is `x` and cannot be assigned. Every
+sort is stable, so rows whose keys are equal keep their order, `desc`
+parts included.
+
+```culebra
+inspect(desc(1) < desc(2))                          # => false
+inspect(['b', 'c', 'a'].sorted_by(|s| desc(s)))     # => ['c', 'b', 'a']
+inspect([3, 1, 2].min_by(|x| desc(x)))              # => 3
+inspect(desc('a').value)                            # => 'a'
 ```
 
 ### `type_of(v: Any) -> String`
