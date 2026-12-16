@@ -697,6 +697,7 @@ produces something else, in Culebra.
 | `del a[i]` / `a.splice(i, 1)` | `a.remove_at(i)`, which returns the removed element |
 | `obj['missing']` | `KeyError`. `obj.missing` is `nil`; `obj.get('missing', dflt)` takes a fallback |
 | `'ab' * 3` | `TypeError`. There is no string repetition operator |
+| `"\0"`, `"\d+"` | `SyntaxError`: unknown escape. The byte 0 is `"\x00"`; a regex goes in single quotes, `'\d+'` |
 | `s.find(x)` / `s.indexOf(x)` | `s.index_of(x)` — a byte offset, `-1` when absent |
 | `s.ljust(10)` / `s.padStart(10)` / `s.zfill(5)` | the interpolation format spec: `"{s:<10}"`, `"{n:05}"` |
 | `s.split()` with no argument, splitting on whitespace | `s.split_whitespace()`. `split` always takes a separator |

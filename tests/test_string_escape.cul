@@ -40,9 +40,9 @@ assert_eq("""b\xffe""".size(), 3)
 assert_eq('\x41'.size(), 4)    // backslash, x, 4, 1 — verbatim
 assert_eq('\u0041'.size(), 6)  // backslash, u, 0, 0, 4, 1 — verbatim
 
-// Error paths (codepoint > U+10FFFF, surrogate range, malformed \x / \u / \U)
-// are rejected at parse time, so they can't be caught with try/catch in
-// a single module. They're covered by tests/embedding/utf8_invalid_smoke
-// / a parse-failure check instead.
+// Error paths (codepoint > U+10FFFF, surrogate range, malformed \x / \u / \U,
+// an unknown escape) are rejected at parse time, so they can't be caught
+// with try/catch in a single module. They're covered by
+// tests/embedding/utf8_invalid_smoke and tests/lint_test.sh instead.
 
 IO.inspect("test_string_escape OK")

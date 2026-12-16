@@ -688,6 +688,7 @@ inspect(show('hi'))  # => 'hi'
 | `del a[i]` / `a.splice(i, 1)` | `a.remove_at(i)`。取り除いた要素を返す |
 | `obj['missing']` | `KeyError`。`obj.missing`は`nil`、`obj.get('missing', dflt)`はfallbackを取る |
 | `'ab' * 3` | `TypeError`。文字列の繰り返し演算子は無い |
+| `"\0"`、`"\d+"` | `SyntaxError`（未知のエスケープ）。バイト0は`"\x00"`、正規表現はシングルクォートの`'\d+'` |
 | `s.find(x)` / `s.indexOf(x)` | `s.index_of(x)` — バイトオフセット、無ければ`-1` |
 | `s.ljust(10)` / `s.padStart(10)` / `s.zfill(5)` | 補間の書式指定: `"{s:<10}"`、`"{n:05}"` |
 | 引数なしの`s.split()`（空白で分割） | `s.split_whitespace()`。`split`は必ず区切りを取る |

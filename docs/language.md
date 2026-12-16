@@ -174,8 +174,11 @@ The parser also recognizes `let` as an optional prefix in assignments.
   (exactly four hex digits → a BMP Unicode scalar value, UTF-8 encoded),
   and `\UXXXXXXXX` (exactly eight hex digits → a Unicode scalar value,
   UTF-8 encoded; the only form that reaches beyond the BMP). Both reject
-  values above `U+10FFFF` and the surrogate range. An unknown `\X` is
-  preserved as the two literal characters `\` and `X`.
+  values above `U+10FFFF` and the surrogate range. Any other `\X` is a
+  `SyntaxError` naming the escape and its line: `"\0"` is not the byte 0
+  (that is `"\x00"`), and `"\d"` is not a regex class. A backslash is
+  `\\`, or the string goes in single quotes, which take every character
+  as written: `'\d+'`.
 * Boolean: `true`, `false`.
 * Nil: `nil`.
 
@@ -1055,8 +1058,8 @@ Escape sequences (in plain-text segments only):
 write a codepoint: both reject values above `U+10FFFF` and the surrogate
 range `U+D800`–`U+DFFF` (not Unicode scalar values); only `\U` reaches
 beyond the BMP. A `}` does not need
-escaping outside of an interpolation. An unknown `\X` is preserved
-unchanged as two characters (`\` and `X`). An embedded NUL (`\x00` /
+escaping outside of an interpolation. Any other `\X` is a
+`SyntaxError` at the line it is on. An embedded NUL (`\x00` /
 `\u0000`) is an ordinary byte: `size()` counts it and every String
 operation preserves it — a `String` never terminates at a NUL.
 

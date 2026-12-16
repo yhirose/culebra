@@ -158,72 +158,119 @@ inline void normalize_source_newlines(std::string& src) {
   src.resize(w);
 }
 
-// `\xHH` — exactly two hex digits → one raw byte (0x00–0xFF). `i` points
-// at the backslash; returns the index of the last consumed char.
-inline size_t decode_hex_byte(std::string_view raw, size_t i, std::string& out) {
-  if (i + 3 >= raw.size() ||
-      hex_digit(raw[i + 2]) < 0 || hex_digit(raw[i + 3]) < 0) {
-    throw CulebraError("SyntaxError",
-        "invalid \\x escape: expected two hex digits (\\xHH).");
-  }
-  out += static_cast<char>(hex_digit(raw[i + 2]) * 16 + hex_digit(raw[i + 3]));
-  return i + 3;
+// The 1-based line and byte column of byte `off` of `src`, as a failure's own
+// position is printed.
+inline std::pair<size_t, size_t> line_col_at(std::string_view src,
+                                             size_t off) {
+  size_t line = 1, bol = 0;
+  for (size_t i = 0; i < off && i < src.size(); ++i)
+    if (src[i] == '\n') { ++line; bol = i + 1; }
+  return {line, off - bol + 1};
 }
 
-// Parses exactly `width` hex digits starting at raw[start]. `escape_name` is
-// the introducer (e.g. "\\u") used in error messages.
-inline uint32_t parse_fixed_hex(std::string_view raw, size_t start, int width,
-                                 std::string_view escape_name) {
-  if (start + width > raw.size()) {
-    throw CulebraError("SyntaxError", std::format(
-        "invalid {} escape: expected {} hex digits.", escape_name, width));
-  }
+// A `\X` escape a `"..."` / `"""..."""` string cannot decode: where its
+// backslash sits in the text handed to decode_escapes, and why.
+struct EscapeError {
+  size_t at;
+  std::string message;
+};
+
+// An unknown `\X`, `esc` being the backslash and the character after it.
+// Refused rather than kept as two characters, as Rust, Go and Swift refuse
+// it: a `\0` meant as the byte 0 otherwise runs as a backslash and a `0`.
+inline std::string unknown_escape_message(std::string_view esc) {
+  const auto next = static_cast<unsigned char>(esc.size() > 1 ? esc[1] : 0);
+  // A line break or another control byte, written as itself, would break
+  // the message across lines.
+  const std::string what =
+      next == '\n'  ? "`\\` before a line break"
+      : next < 0x20 ? std::format("`\\` before the byte 0x{:02X}", next)
+                    : std::format("`{}`", esc);
+  const bool digit = next >= '0' && next <= '9';
+  return std::format(
+      "unknown escape {} in a string: {}", what,
+      digit ? "a byte is written `\\xHH` (the byte 0 is `\\x00`)"
+            : "a backslash is `\\\\`, or the string goes in single quotes, "
+              "which have no escapes");
+}
+
+// Exactly `width` hex digits at raw[start], or nullopt.
+inline std::optional<uint32_t> parse_fixed_hex(std::string_view raw,
+                                               size_t start, int width) {
+  if (start + width > raw.size()) return std::nullopt;
   uint32_t cp = 0;
   for (int k = 0; k < width; k++) {
     int v = hex_digit(raw[start + k]);
-    if (v < 0) {
-      throw CulebraError("SyntaxError", std::format(
-          "invalid {} escape: expected {} hex digits.", escape_name, width));
-    }
+    if (v < 0) return std::nullopt;
     cp = cp * 16 + static_cast<uint32_t>(v);
   }
   return cp;
 }
 
-// `\uXXXX` — exactly 4 hex digits → a BMP Unicode scalar value, UTF-8
-// encoded. Rejects surrogates (U+D800–U+DFFF). `i` points at the backslash;
-// returns the index of the last consumed hex digit.
-inline size_t decode_unicode_escape_u(std::string_view raw, size_t i,
-                                       std::string& out) {
-  uint32_t cp = parse_fixed_hex(raw, i + 2, 4, "\\u");
-  if (!is_unicode_scalar_value(cp)) {  // 4 hex digits: only a surrogate fails
-    throw CulebraError("SyntaxError", std::format(
-        "invalid \\u escape: U+{:04X} is not a Unicode scalar value "
-        "(surrogate).", cp));
+// Decode the escapes of an INTERPOLATED_CONTENT / TRIPLE_CONTENT token into
+// `out`, stopping at the first one that is not:
+//   \n \r \t \\ \" \{       the character itself
+//   \xHH                    exactly two hex digits: one raw byte (0x00–0xFF)
+//   \uXXXX                  exactly four: a BMP scalar value, UTF-8 encoded
+//   \UXXXXXXXX              exactly eight: any scalar value, UTF-8 encoded
+// Both Unicode forms reject a surrogate, and `\U` anything past U+10FFFF.
+// The parse runs this over every string (check_string_escapes), so a bad
+// escape is a syntax error at its own line before any backend decodes it.
+inline std::optional<EscapeError> decode_escapes(std::string_view raw,
+                                                 std::string& out) {
+  out.reserve(out.size() + raw.size());
+  for (size_t i = 0; i < raw.size(); i++) {
+    char c = raw[i];
+    if (c != '\\' || i + 1 >= raw.size()) {
+      out += c;
+      continue;
+    }
+    char n = raw[i + 1];
+    switch (n) {
+      case 'n':  out += '\n'; i++; continue;
+      case 'r':  out += '\r'; i++; continue;
+      case 't':  out += '\t'; i++; continue;
+      case '\\': out += '\\'; i++; continue;
+      case '"':  out += '"';  i++; continue;
+      case '{':  out += '{';  i++; continue;
+      case 'x': {
+        auto b = parse_fixed_hex(raw, i + 2, 2);
+        if (!b)
+          return EscapeError{i, "invalid \\x escape: expected two hex digits "
+                                "(\\xHH)."};
+        out += static_cast<char>(*b);
+        i += 3;
+        continue;
+      }
+      case 'u':
+      case 'U': {
+        const int width = n == 'u' ? 4 : 8;
+        auto cp = parse_fixed_hex(raw, i + 2, width);
+        if (!cp)
+          return EscapeError{i, std::format("invalid \\{} escape: expected {} "
+                                            "hex digits.", n, width)};
+        if (!is_unicode_scalar_value(*cp))
+          return EscapeError{
+              i, n == 'u'
+                     ? std::format("invalid \\u escape: U+{:04X} is not a "
+                                   "Unicode scalar value (surrogate).", *cp)
+                     : std::format("invalid \\U escape: U+{:X} is not a "
+                                   "Unicode scalar value.", *cp)};
+        append_utf8(out, *cp);
+        i += 1 + width;
+        continue;
+      }
+      default: {
+        // The whole character after the backslash, however many bytes.
+        return EscapeError{i, unknown_escape_message(raw.substr(
+                                  i, 1 + utf8_scalar_len(raw, i + 1)))};
+      }
+    }
   }
-  append_utf8(out, cp);
-  return i + 5;
+  return std::nullopt;
 }
 
-// `\UXXXXXXXX` — exactly 8 hex digits → a Unicode scalar value, UTF-8
-// encoded. Rejects > U+10FFFF and surrogates. `i` points at the backslash;
-// returns the index of the last consumed hex digit.
-inline size_t decode_unicode_escape_U(std::string_view raw, size_t i,
-                                       std::string& out) {
-  uint32_t cp = parse_fixed_hex(raw, i + 2, 8, "\\U");
-  if (!is_unicode_scalar_value(cp)) {
-    throw CulebraError("SyntaxError", std::format(
-        "invalid \\U escape: U+{:X} is not a Unicode scalar value.", cp));
-  }
-  append_utf8(out, cp);
-  return i + 9;
-}
-
-// Decode escape sequences in an INTERPOLATED_CONTENT token. Recognized:
-//   \n \r \t \\ \" \{ \xHH \uXXXX \UXXXXXXXX
-// Unknown '\X' is preserved literally as backslash + char (Python's
-// permissive default — keeps the string round-trippable rather than
-// silently dropping the escape introducer).
+// The text of an INTERPOLATED_CONTENT token, decoded.
 inline std::string decode_interpolated_content(std::string_view raw) {
   // Common case: most plain-text segments contain no backslash. Skip the
   // per-byte loop and emit the source bytes verbatim.
@@ -231,31 +278,28 @@ inline std::string decode_interpolated_content(std::string_view raw) {
     return std::string(raw);
   }
   std::string out;
-  out.reserve(raw.size());
-  for (size_t i = 0; i < raw.size(); i++) {
-    char c = raw[i];
-    if (c == '\\' && i + 1 < raw.size()) {
-      char n = raw[i + 1];
-      switch (n) {
-        case 'n':  out += '\n'; i++; continue;
-        case 'r':  out += '\r'; i++; continue;
-        case 't':  out += '\t'; i++; continue;
-        case '\\': out += '\\'; i++; continue;
-        case '"':  out += '"';  i++; continue;
-        case '{':  out += '{';  i++; continue;
-        case 'x':  i = decode_hex_byte(raw, i, out); continue;
-        case 'u':  i = decode_unicode_escape_u(raw, i, out); continue;
-        case 'U':  i = decode_unicode_escape_U(raw, i, out); continue;
-        default:
-          out += '\\';
-          out += n;
-          i++;
-          continue;
-      }
-    }
-    out += c;
-  }
+  if (auto e = decode_escapes(raw, out))
+    throw CulebraError("SyntaxError", e->message);
   return out;
+}
+
+// Every string's escapes, checked as the parse ends: a bad one is a syntax
+// error at the line and column of its backslash in `src`, the buffer the
+// AST's tokens view.
+inline void check_string_escapes(const peg::Ast& ast, std::string_view src) {
+  using namespace peg::udl;
+  if (ast.tag == "INTERPOLATED_CONTENT"_ || ast.tag == "TRIPLE_CONTENT"_) {
+    std::string_view raw = ast.token;
+    if (raw.find('\\') == std::string_view::npos) return;
+    std::string scratch;
+    auto e = decode_escapes(raw, scratch);
+    if (!e) return;
+    auto [line, col] = line_col_at(
+        src, static_cast<size_t>(raw.data() - src.data()) + e->at);
+    throw CulebraError("SyntaxError", e->message, static_cast<int64_t>(line),
+                       static_cast<int64_t>(col));
+  }
+  for (const auto& n : ast.nodes) check_string_escapes(*n, src);
 }
 
 // A normalized piece of an interpolated/triple string: either a literal text
@@ -3116,14 +3160,7 @@ inline std::string open_string_note(std::string_view src,
   if (!failed.start) return {};
   const auto at = static_cast<size_t>(failed.start - src.data());
   if (at >= fail_pos || fail_pos > src.size()) return {};
-  // 1-based line and byte column, as a failure's own position is printed.
-  auto where = [&](size_t off) {
-    size_t line = 1, bol = 0;
-    for (size_t i = 0; i < off; ++i)
-      if (src[i] == '\n') { ++line; bol = i + 1; }
-    return std::pair{line, off - bol + 1};
-  };
-  const auto [line, col] = where(at);
+  const auto [line, col] = line_col_at(src, at);
   if (line >= fail_line) return {};
   // A brace is this string's when it lies between its quote and the failure.
   const size_t brace = failed.brace && failed.brace > failed.start
@@ -3132,7 +3169,7 @@ inline std::string open_string_note(std::string_view src,
   if (brace >= fail_pos)
     return std::format(" The string opened at {}:{} is not closed.", line,
                        col);
-  const auto [bline, bcol] = where(brace);
+  const auto [bline, bcol] = line_col_at(src, brace);
   return std::format(
       " The string opened at {}:{} is still open: its '{{' at {}:{} starts an "
       "interpolation (write '\\{{' for a brace).",
@@ -3174,6 +3211,7 @@ inline std::shared_ptr<peg::Ast> parse_undesugared(
       failed_string() = {};
       std::shared_ptr<peg::Ast> ast;
       if (parser.parse_n(expr.data(), expr.size(), ast, path.c_str())) {
+        check_string_escapes(*ast, expr);
         return ast;
       }
     }

@@ -306,7 +306,7 @@ class Parser {
   // TOML v1.0 requires the escape to name a Unicode scalar value, so a
   // surrogate or an out-of-range code point is a parse error rather than a
   // replacement character — the same boundary culebra's own `\u`/`\U` string
-  // escapes reject at (parser.h::decode_unicode_escape_u/_U). The encoder
+  // escapes reject at (parser.h::decode_escapes). The encoder
   // answers both questions at once: it writes nothing and returns 0 for a
   // non-scalar value.
   void read_unicode_escape(std::string& out, int digits) {

@@ -336,7 +336,7 @@ assert_eq([frozen_wide_set.contains('k300'), frozen_wide_set.contains((0, 't1'))
 assert_eq(frozen_wide_set.size(), frozen_wide.size())
 
 # Strings: empty, long, repeated as key and as value, with bytes of every width.
-let frozen_texts = ['', 'a', 'id', 'id', 'é', '日本語', 'k' + 'k', "a\0b"]
+let frozen_texts = ['', 'a', 'id', 'id', 'é', '日本語', 'k' + 'k', "a\x00b"]
 let frozen_text_view = Shared.new({id: frozen_texts, texts: 'id', '': ''})
 for i in 0..frozen_texts.size() {
   assert_eq(frozen_text_view.id[i], frozen_texts[i])

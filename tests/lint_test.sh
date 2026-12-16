@@ -78,6 +78,29 @@ expect_syntax_message "class body"          'class C { 1 }' \
 expect_syntax_reject "doubled digit separator"   "syntax error" 'x = 1__0'
 expect_syntax_reject "trailing digit separator"  "syntax error" 'x = 1_'
 expect_syntax_reject "separator after a prefix"  "syntax error" 'x = 0x_ff'
+# A `"..."` escape that is not one of the table's is a syntax error at its
+# backslash (line 2 and on: the harness puts a line first), wherever the string
+# sits; a malformed `\x` says where too.
+bs_tail='a backslash is `\\`, or the string goes in single quotes, which have no escapes'
+expect_syntax_reject "unknown escape" \
+  't.cul:2:11: unknown escape `\0` in a string: a byte is written `\xHH` (the byte 0 is `\x00`)' \
+  'let s = "a\0b"'
+expect_syntax_reject "escape in a regex" "t.cul:3:14: unknown escape \`\\d\` in a string: $bs_tail" \
+  'let x = 1
+let r = "{x}(\d+)"'
+expect_syntax_reject "escape in a triple string" "t.cul:3:3: unknown escape \`\\é\` in a string: $bs_tail" \
+  'let t = """
+  \é
+  """'
+expect_syntax_reject "escape in a nested string" "t.cul:2:12: unknown escape \`\\q\` in a string: $bs_tail" \
+  'let s = "{"\q"}"'
+# A line break after the backslash is named, not printed.
+expect_syntax_reject "escape before a line break" \
+  "t.cul:2:11: unknown escape \`\\\` before a line break in a string: $bs_tail" \
+  'let s = "a\
+b"'
+expect_syntax_reject "short hex escape" 't.cul:2:10: invalid \x escape: expected two hex digits (\xHH).' \
+  'let s = "\x4"'
 # An object pattern's `...rest` comes last and there is one.
 expect_syntax_reject "object rest not last" "invalid variable name" 'let {...r, a} = {}'
 expect_syntax_reject "two object rests"     "invalid variable name" 'let {...r, ...s} = {}'

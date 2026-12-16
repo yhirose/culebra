@@ -882,7 +882,7 @@ inline std::string json_escape(std::string_view s) {
 
 // Whether `cp` is a Unicode scalar value: <= U+10FFFF and not a surrogate
 // (U+D800-U+DFFF). Same boundary the `\u`/`\U` string-literal escapes enforce
-// (parser.h::decode_unicode_escape_u/_U) — `String.from_code_point` reuses it
+// (parser.h::decode_escapes) — `String.from_code_point` reuses it
 // so both ways of turning a number into a codepoint agree on what's valid.
 // Takes int64_t so a negative code point is rejected here rather than
 // wrapping into the valid range.

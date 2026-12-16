@@ -726,10 +726,7 @@ test_string_escapes = fn () {
   n = 42
   assert_eq("a\{n}", 'a{n}')
 
-  // Unknown escapes pass through unchanged (Python-style: kept as the
-  // backslash + char, not silently stripped).
-  assert_eq("\q", '\q')
-  assert_eq("\q".size(), 2)
+  // An unknown escape (`"\q"`) is a syntax error: tests/lint_test.sh.
 
   // Interpolation still composes with escapes in the same string.
   v = 7

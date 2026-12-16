@@ -21,7 +21,7 @@ assert_eq("x12y3".replace(re'\d+', fn (m) {
 }), "x[12]y[3]")
 
 # A pre-compiled named Regex works too.
-let R = Regex.compile("(?<a>\d+)-(?<b>\d+)")
+let R = Regex.compile('(?<a>\d+)-(?<b>\d+)')
 assert_eq("10-20".replace(R, "$<a>から$<b>"), "10から20")
 
 # Chaining — the whole point.
