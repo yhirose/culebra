@@ -3201,6 +3201,19 @@ inspect((0..10).contains('a'))       # => false
 呼ぶたびに先頭からたどります。`map`などの非終端はIteratorを返すので、
 `Array`にするには`.collect()`を付けます。
 
+**二分探索** — `r.partition_point(p)`は、たどる値の前の方で成り立ち残りで
+成り立たない`p`について、成り立たなくなる最初の値を半分ずつ絞って求めます。
+`p`を呼ぶのはおよそlog2(n)回です。すべてで成り立つときは最後の次に
+たどるはずの値（`a..b`なら`end`）を返し、そこに`Long`がなければ
+`ValueError`を投げます。同名のArrayのメソッド（§18.2）は値でなく
+添字を返します。`0..xs.size()`の上では両者は一致します。
+
+```culebra
+inspect((0..=1000).partition_point(|x| x * x <= 99))  # => 10
+inspect((5..10).partition_point(|x| x < 7))           # => 7
+inspect((0..10).partition_point(|x| true))            # => 10
+```
+
 **ループ変数の分解。** `var`はパターンにでき、各要素の形にマッチさせます
 （不一致は`ValueError`）。括弧なしのカンマ区切りはタプルパターンの糖衣で、
 `for k, v in xs`は`for (k, v) in xs`と同じ:
@@ -5878,6 +5891,7 @@ inspect(seen)  # => [1, 2]
 | `a.to_object() -> Object`                   | `(key, value)`タプル列から新しい`Object`を作る。`Object.iter()`の逆なので、テーブルを`mut` + ループでなく式として組める。キーは初出順を保ち、重複したキーはその位置のまま値だけ上書き（後勝ち）。エントリは`group_by`と同じく **mutable**（実行時に挿入したキーの既定）。要素が2要素タプルでなければ`TypeError`、ハッシュ不可のキーは通常どおり例外 |
 | `a.group_by(f: Function) -> Object`         | `f(x)`をキーに要素をArrayへ振り分ける（キーは初出順）。`f`は1引数を受け取り、ハッシュ可能なキーを返す必要あり |
 | `a.partition(p: Function) -> Tuple`         | 1パスで`(条件を満たす, 満たさない)`に分割し、両方とも順序を保つ。`p`は1引数を受け取る。分配束縛できる: `let (yes, no) = xs.partition(p)` |
+| `a.partition_point(p: Function) -> Long`    | 二分探索（Rustの`partition_point`、Pythonの`bisect`）。Arrayの前の方で成り立ち残りで成り立たない`p`について、成り立たなくなる最初の要素の添字を返す。すべてで成り立てば`size()`。`p`を呼ぶのはおよそlog2(n)回なので、整列済みArrayでは`xs.partition_point(\|x\| x < key)`が`key`の入る位置になる。`p`は1引数を受け取り、結果の真偽は`filter`と同じに数える。Rangeにもある（§12、`for` ... `in`） |
 | `a.unzip() -> Tuple`                        | `(a, b)`ペアを`(Array, Array)`に分割する — `zip`の逆。各要素は2要素タプルか`{first, second}`形のObjectのどちらかを受け付け、それ以外は`TypeError`。分配束縛できる: `let (xs, ys) = pairs.unzip()` |
 | `a.sort(reverse: Bool = false) -> Nil` *(破壊的)* | 自然順でin-place安定ソート。要素は`<`と同じ規則で比較し、Objectの`__lt__` / `cmp`を尊重する（`Path`配列もソート可）。比較不能な要素はthrow（このとき配列は元のまま）。キーワード専用`reverse: true`で降順（安定のまま） |
 | `a.sorted(reverse: Bool = false) -> Array` | `sort`の非破壊版。新しいソート済みArrayを返し、受け手は不変＝チェーン可（`xs.sorted().join(",")`）。`reverse: true`で安定降順 |

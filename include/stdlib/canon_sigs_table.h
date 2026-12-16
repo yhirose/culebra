@@ -2880,6 +2880,10 @@ inline constexpr CanonParam kCanonParams_ArrayMethod_partition[] = {
   {"p", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
 };
 
+inline constexpr CanonParam kCanonParams_ArrayMethod_partition_point[] = {
+  {"p", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
+};
+
 inline constexpr CanonParam kCanonParams_ArrayMethod_push[] = {
   {"arg", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
@@ -2940,6 +2944,7 @@ inline constexpr CanonSig kCanonArraySigs[] = {
   {"", "", "min", {}, "Any"},
   {"", "", "min_by", kCanonParams_ArrayMethod_min_by, "Any"},
   {"", "", "partition", kCanonParams_ArrayMethod_partition, "Tuple"},
+  {"", "", "partition_point", kCanonParams_ArrayMethod_partition_point, "Long"},
   {"", "", "pop", {}, "Any"},
   {"", "", "presence", {}, "Array | Nil"},
   {"", "", "product", {}, "Long | Float"},

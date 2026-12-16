@@ -3289,6 +3289,111 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_find(
   *out_data = 0;
 }
 
+// The binary search both partition_points run (Rust's): the first k in
+// [0, n) at which `holds(k)` is false, for a test that is true over a prefix
+// and false after it; n when it holds everywhere. About log2(n) tests.
+extern "C++" template <class Holds>
+inline uint64_t _partition_point(uint64_t n, Holds holds) {
+  uint64_t lo = 0, hi = n;
+  while (lo < hi) {
+    uint64_t mid = lo + (hi - lo) / 2;
+    if (holds(mid)) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+// `p(v)` for one value `v` (borrowed), kept as `filter` keeps it.
+inline bool _partition_test(JitClosure* p, JitValue v, int64_t line,
+                            int64_t col) {
+  culebra_runtime_value_retain(v.tag, v.data);  // the call consumes one
+  JitValue r = _culebra_invoke1_at(p, v, line, col);
+  bool keep = (r.tag == TAG_BOOL || r.tag == TAG_LONG) ? (r.data != 0) : false;
+  _culebra_value_release_impl(r.tag, r.data);
+  return keep;
+}
+
+// `a.partition_point(p)`. A test past the end (a `p` that shrank the Array)
+// is false, so no read leaves it.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_partition_point(
+    JitArray* arr, int8_t fn_tag, int64_t fn_data, int64_t line, int64_t col) {
+  JitHofCallback fn(fn_tag, fn_data, 1, "partition_point", "p", line, col);
+  return static_cast<int64_t>(_partition_point(arr->size, [&](uint64_t k) {
+    return k < arr->size && _partition_test(fn, arr->items[k], line, col);
+  }));
+}
+
+// How many values a range walks. At most 2^64 - 1: the one range with more,
+// `INT64_MIN..=INT64_MAX`, loses its last value.
+// The value a range's walk reaches after `i` steps, in a Long's wrapping
+// arithmetic, which lands on the true value whenever that is a Long.
+inline int64_t _range_value_at(const culebra::RangeBounds& b, uint64_t i) {
+  return static_cast<int64_t>(static_cast<uint64_t>(b.cur) +
+                              i * static_cast<uint64_t>(b.step));
+}
+
+inline uint64_t _range_count(const culebra::RangeBounds& b) {
+  if (b.done()) return 0;
+  const bool up = b.step > 0;
+  const uint64_t span = up ? static_cast<uint64_t>(b.end) - static_cast<uint64_t>(b.cur)
+                           : static_cast<uint64_t>(b.cur) - static_cast<uint64_t>(b.end);
+  const uint64_t step = up ? static_cast<uint64_t>(b.step)
+                           : 0 - static_cast<uint64_t>(b.step);
+  const uint64_t q = (b.inclusive ? span : span - 1) / step;
+  return q == UINT64_MAX ? q : q + 1;
+}
+
+// `r.partition_point(p)` (a method of the Range meta, see _jit_range_fill):
+// the search over the values the range walks, giving the first value for
+// which `p` is false, or the one the walk would reach after its last when
+// `p` holds for all (`end` for `a..b`). That one may not exist: a range that
+// ends at a Long's limit has nothing after it.
+inline void _jit_range_partition_point_fn(JitValue* ret, JitClosure*, int8_t,
+                                          int64_t self_data,
+                                          int64_t n_args, JitValue* args) {
+  _jit_at_call_site([&] {
+    const int64_t line = _jit_thread.call_line, col = _jit_thread.call_col;
+    if (n_args != 1) {  // the closure ABI hands over whatever was passed
+      throw culebra::CulebraError(
+          "ArityError",
+          culebra::builtin_arity_error_message("partition_point", 1, 1, n_args),
+          line, col);
+    }
+    culebra_runtime_value_retain(args[0].tag, args[0].data);  // fn adopts it
+    JitHofCallback fn(static_cast<int8_t>(args[0].tag), args[0].data, 1,
+                      "partition_point", "p", line, col);
+    auto b = _range_bounds_from_object(reinterpret_cast<JitObject*>(self_data),
+                                       line, col);
+    culebra_runtime_range_step_check(b.step, line, col);
+    const uint64_t n = _range_count(b);
+    const uint64_t k = _partition_point(n, [&](uint64_t i) {
+      return _partition_test(fn, JitValue{TAG_LONG, _range_value_at(b, i)},
+                             line, col);
+    });
+    if (k > 0 && k == n) {  // past the last value, which is in range
+      int64_t past;
+      if (__builtin_add_overflow(_range_value_at(b, n - 1), b.step, &past)) {
+        throw culebra::CulebraError(
+            "ValueError",
+            "partition_point: p holds for every value, and the range has no "
+            "Long after its last",
+            line, col);
+      }
+    }
+    *ret = {TAG_LONG, _range_value_at(b, k)};
+  });
+}
+
+// The methods a Range has beyond the built-in table's (docs/language.md, the
+// Range section): bound once, on the meta every Range shares.
+inline void _jit_range_fill(JitObject* meta) {
+  _jit_handle_bind_method(meta, "partition_point",
+                          _jit_native<_jit_range_partition_point_fn>, 1);
+}
+
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_any(
     JitArray* arr, int8_t fn_tag, int64_t fn_data, int64_t line, int64_t col) {
   JitHofCallback fn(fn_tag, fn_data, 1,"any", "f", line, col);

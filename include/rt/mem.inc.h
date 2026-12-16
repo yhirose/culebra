@@ -678,6 +678,7 @@ namespace culebra {
 namespace rt {
 inline constexpr auto array_all           = "culebra_runtime_array_all";
 inline constexpr auto array_any           = "culebra_runtime_array_any";
+inline constexpr auto array_partition_point = "culebra_runtime_array_partition_point";
 inline constexpr auto array_contains      = "culebra_runtime_array_contains";
 inline constexpr auto array_insert        = "culebra_runtime_array_insert";
 inline constexpr auto array_remove_at     = "culebra_runtime_array_remove_at";

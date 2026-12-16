@@ -216,3 +216,65 @@ let grower = fn (id) {
 holder[0] = grower('a')
 holder[0] = grower('b')
 assert_eq([holder[0].id, holder.size(), holder[-1]], ['b', 1002, 999])
+
+// partition_point: for a test that holds over a prefix and fails after it,
+// the first place where it fails, found by halving (about log2(n) tests). An
+// Array answers an index; a Range answers the value, or the one its walk
+// would reach after its last when the test holds for all.
+mut pp_calls = 0
+let pp_below = fn (key) {
+  fn (k) {
+    pp_calls += 1
+    k < key
+  }
+}
+let pp_yes = |x| true
+let pp_boom = |x| 1 / 0
+let pp_keys = iota(400).map(|i| i * 10)
+assert_eq(pp_keys.partition_point(pp_below(25)), 3)
+assert_true(pp_calls > 0 && pp_calls <= 9)
+assert_eq(pp_keys.partition_point(pp_below(0)), 0)
+assert_eq(pp_keys.partition_point(pp_below(4000)), 400)
+assert_eq([1, 2, 2, 2, 3].partition_point(pp_below(2)), 1)
+assert_eq([1, 2, 2, 2, 3].partition_point(pp_below(3)), 4)
+assert_eq([].partition_point(pp_boom), 0)  // an empty Array calls nothing
+assert_eq([1, 2].partition_point(|x| nil), 0)  // kept as `filter` keeps
+assert_eq([1, 2].partition_point(|x| 1), 2)
+assert_throws('TypeError', || [1].partition_point(5),
+  message: "type error: parameter 'p' expects Function")
+assert_throws('TypeError', || [1].partition_point(|a, b| a),
+  message: 'type error: partition_point expects a 1-parameter function')
+assert_throws('ZeroDivisionError', || [1].partition_point(pp_boom))
+// A test that shrinks the Array never reads past its end.
+mut pp_shrinking = [1, 2, 3, 4, 5, 6, 7, 8]
+assert_eq(type_of(pp_shrinking.partition_point(fn (x) {
+  pp_shrinking.pop()
+  true
+})), 'Long')
+
+assert_eq((0..400).partition_point(|j| pp_keys[j] < 25), 3)
+assert_eq((5..10).partition_point(pp_below(7)), 7)  // a value, not an index
+assert_eq((0..10).partition_point(pp_yes), 10)
+assert_eq((0..=10).partition_point(pp_yes), 11)
+assert_eq((0..10 by 3).partition_point(pp_yes), 12)
+assert_eq((0..10 by 3).partition_point(pp_below(5)), 6)
+assert_eq((10..0 by -2).partition_point(|x| x > 5), 4)
+assert_eq((10..0 by -2).partition_point(pp_below(0)), 10)
+assert_eq((5..3).partition_point(pp_boom), 5)
+assert_eq((0..=1000).partition_point(|x| x * x <= 99), 10)
+pp_calls = 0
+assert_eq((0..1000000).partition_point(pp_below(123457)), 123457)
+assert_true(pp_calls > 0 && pp_calls <= 20)
+assert_eq((9223372036854775800..=9223372036854775807)
+  .partition_point(pp_below(9223372036854775805)), 9223372036854775805)
+assert_throws('ValueError', || (0..=9223372036854775807).partition_point(pp_yes),
+  message: 'partition_point: p holds for every value, and the range has no Long after its last')
+assert_throws('TypeError', || (0.0..1.0).partition_point(pp_yes),
+  message: 'type error: expected Long, got Float')
+assert_throws('TypeError', || (0..).partition_point(pp_yes),
+  message: 'cannot iterate an unbounded range')
+assert_throws('TypeError', || (0..3).partition_point(5),
+  message: "type error: parameter 'p' expects Function")
+assert_throws('ArityError', || (0..3).partition_point(),
+  message: "'partition_point' takes 1 argument but 0 given")
+assert_eq(type_of((0..3).partition_point), 'Function')

@@ -89,6 +89,7 @@ a.to_tuple() -> Tuple
 a.to_object() -> Object
 a.group_by(f: Function) -> Object
 a.partition(p: Function) -> Tuple
+a.partition_point(p: Function) -> Long
 a.unzip() -> Tuple
 a.sort(reverse: Bool = false) -> Nil (mutating)
 a.sorted(reverse: Bool = false) -> Array

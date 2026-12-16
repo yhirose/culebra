@@ -105,7 +105,7 @@ inline const std::unordered_set<std::string_view>& builtin_method_names() {
       "last_index_of", "strip_prefix", "strip_suffix", "rsplit",
       "split_whitespace", "normalize", "title", "eq_ignore_case",
       "is_digit",   "is_alpha",    "is_alnum",   "is_space",   "is_ascii",
-      "byte_at",    "code_point_indices", "to_tuple"};
+      "byte_at",    "code_point_indices", "to_tuple",   "partition_point"};
   return kNames;
 }
 inline bool is_builtin_method_name(std::string_view name) {

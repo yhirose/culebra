@@ -417,3 +417,10 @@ bareread|*|sorted
 bareread|*|sorted_by
 ufcsshadow*|map|*|(1, 2)
 ufcsshadow*|collect|*
+
+# `a.partition_point(p)` is new (Rust's): the baseline answers each case as an
+# unknown member, and a bare read of the name is now the built-in-method
+# diagnostic where the baseline read nil. A Range's is a method of its meta,
+# so a bare read there gives the Function (`bareread|0..3|*` above).
+m|*|partition_point|*
+bareread|*|partition_point

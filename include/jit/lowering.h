@@ -3346,6 +3346,15 @@ struct Lowering {
               res = j.make_nil();
               break;
             }
+            case BMeth::PartitionPoint:
+              res = j.make_long(j.emit_call(
+                  j.module_->getOrInsertFunction(
+                      rt::array_partition_point, i64Ty, ptrTy,
+                      b.getInt8Ty(), i64Ty, i64Ty, i64Ty),
+                  {arr(), j.extract_tag(arg(0)), j.extract_data(arg(0)),
+                   b.getInt64(line), b.getInt64(col)},
+                  "vbm.pp"));
+              break;
             case BMeth::AnyOf:
             case BMeth::All: {
               bool is_any = spec.id == BMeth::AnyOf;

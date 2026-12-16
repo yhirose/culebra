@@ -156,6 +156,7 @@ let methods = [
   'nth',
   'pad',
   'partition',
+  'partition_point',
   'permute',
   'pop',
   'position',

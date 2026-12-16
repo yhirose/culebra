@@ -1217,6 +1217,7 @@ enum class BMeth : uint8_t {
   // BParam into scope with `using enum`, and BParam::Any would collide.
   Map, Filter, ForEach, AnyOf, All, Find, FlatMap, MinBy, MaxBy, Reduce,
   GroupBy, Partition,
+  PartitionPoint,                       // Array only (a Range's is its meta's)
   SortBy, SortedBy,                     // SortBy: Array, in place;
                                         // SortedBy: Array + sequence
   Union, Intersect, Diff, SymDiff, Subset, Superset, Add,
@@ -1594,6 +1595,10 @@ inline std::span<const BMethSpec> bmeth_specs() {
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"partition", 1, Partition, kRecvArrayIter, 1, nullptr, {Any}, {"p"},
        {}, /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
+      // A binary search, so an Array's alone: an iterator has no middle. A
+      // Range has its own, on the meta every Range shares (_jit_range_fill).
+      {"partition_point", 1, PartitionPoint, kRecvArray, 1, nullptr, {Any},
+       {"p"}},
       // sort_by sorts an Array in place; sorted_by, like sorted, gives a new
       // Array from an Array or a sequence. `reverse:` is kw-only in the
       // interp/JIT signature; the spec's kw field is what keeps a keyword call
@@ -1948,6 +1953,7 @@ inline bool bmeth_is_hof(BMeth id) {
     case BMeth::AnyOf: case BMeth::All: case BMeth::Find:
     case BMeth::FlatMap: case BMeth::MinBy: case BMeth::MaxBy:
     case BMeth::Reduce: case BMeth::GroupBy: case BMeth::Partition:
+    case BMeth::PartitionPoint:
     // The iterator adapters that capture a callback (and scan's seed): the
     // factory owns it from entry, exactly as the AST arms' own
     // `f.consume()` before the call hands it over.
@@ -2432,6 +2438,10 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
                                       static_cast<int8_t>(args[0].tag),
                                       args[0].data, line, col);
       return JitValue{TAG_NIL, 0};
+    case BMeth::PartitionPoint:
+      return JitValue{TAG_LONG, culebra_runtime_array_partition_point(
+                                    arr(recv), static_cast<int8_t>(args[0].tag),
+                                    args[0].data, line, col)};
     case BMeth::AnyOf:
     case BMeth::All: {
       bool is_any = id == BMeth::AnyOf;

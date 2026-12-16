@@ -3333,6 +3333,20 @@ inspect((0..10).contains('a'))       # => false
 each call walking it from the start; `map` and the other non-terminals
 give an Iterator, so `.collect()` makes an `Array` of one.
 
+**Binary search** — `r.partition_point(p)`, for a `p` that holds over the
+first values of the walk and fails over the rest, gives the first value
+where it fails, found by halving: about log2(n) calls of `p`. When `p`
+holds for all, it gives the value the walk would reach after its last
+(`end` for `a..b`), and raises `ValueError` if no `Long` is there. The
+Array method of the same name (§18.2) gives an index instead; over
+`0..xs.size()` the two agree.
+
+```culebra
+inspect((0..=1000).partition_point(|x| x * x <= 99))  # => 10
+inspect((5..10).partition_point(|x| x < 7))           # => 7
+inspect((0..10).partition_point(|x| true))            # => 10
+```
+
 **Destructuring loop variable.** The `var` may be a pattern, matched
 against each element's shape (a mismatch raises `ValueError`).
 Comma-separated targets without parens are sugar for a tuple pattern:
@@ -6148,6 +6162,7 @@ inspect(seen)  # => [1, 2]
 | `a.to_object() -> Object`                   | Fresh `Object` from `(key, value)` tuples — the inverse of `Object.iter()`, so a table can be built as an expression instead of a `mut` + loop. Keys keep first-seen order and a repeat overwrites in place (last value, first position). Entries are **mutable**, like `group_by`'s and any other key inserted at runtime. An element that is not a 2-tuple raises `TypeError`; an unhashable key throws like any other. |
 | `a.group_by(f: Function) -> Object`         | Buckets elements into Arrays keyed by `f(x)`, in first-seen key order; `f` must take one parameter and return a hashable key. |
 | `a.partition(p: Function) -> Tuple`         | One-pass split into `(matching, non_matching)`, order preserved in both halves. `p` must take one parameter. Destructures: `let (yes, no) = xs.partition(p)`. |
+| `a.partition_point(p: Function) -> Long`    | Binary search (Rust's `partition_point`, Python's `bisect`): for a `p` that holds over a prefix of the Array and fails over the rest, the index of the first element where it fails, or `size()` when it holds for all. Calls `p` about log2(n) times, so on a sorted Array `xs.partition_point(\|x\| x < key)` is where `key` goes. `p` must take one parameter; its result counts as `filter`'s does. A Range has one too (§12, `for` ... `in`). |
 | `a.unzip() -> Tuple`                        | Split `(a, b)` pairs into `(Array, Array)` — the inverse of `zip`. Each element must be a 2-element `Tuple` or a `{first, second}` Object (either pair spelling is accepted); anything else raises `TypeError`. Destructures: `let (xs, ys) = pairs.unzip()`. |
 | `a.sort(reverse: Bool = false) -> Nil` *(mutating)* | Stable-sort in place in natural order — elements compare by the same rule as `<`, so an Object's `__lt__` / `cmp` is honored (a `Path` array sorts) and incomparable elements throw (leaving the array as it was). Keyword-only `reverse: true` sorts descending (still stable). |
 | `a.sorted(reverse: Bool = false) -> Array` | Like `sort` but returns a new sorted Array, leaving the receiver unchanged — so it chains (`xs.sorted().join(",")`). `reverse: true` for stable descending. |

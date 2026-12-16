@@ -548,7 +548,9 @@ ctest.entries 48
 # runs.
 # 1296 since the iterator methods on a Range, Set and Tuple (language §18.5
 # "Eager vs lazy", en and ja), a block that runs.
-docs.blocks 1296
+# 1298 since a Range's partition_point (language §12, en and ja), a block
+# that runs.
+docs.blocks 1298
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

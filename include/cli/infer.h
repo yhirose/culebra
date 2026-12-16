@@ -372,6 +372,7 @@ enum class CallbackResult : uint8_t {
   Object,      // group_by
   Tuple,       // partition
   Position,    // an index or nil
+  Index,       // an index, of an Array only: partition_point
   Iterator,    // an iterator of something else: chunk_by, scan
 };
 
@@ -396,6 +397,7 @@ inline const CallbackRule* callback_rule(std::string_view method) {
       {"max_by", 0, 0, CallbackResult::Element},
       {"min_by", 0, 0, CallbackResult::Element},
       {"partition", 0, 0, CallbackResult::Tuple},
+      {"partition_point", 0, 0, CallbackResult::Index},
       {"position", 0, 0, CallbackResult::Position},
       {"reduce", 1, 1, CallbackResult::Fold},
       {"scan", 1, 1, CallbackResult::Iterator},
@@ -1358,6 +1360,9 @@ class Inference {
           break;
         case CallbackResult::Iterator:
           add_alt(out, Alt{Kind::Iterator});
+          break;
+        case CallbackResult::Index:
+          if (a.kind == Kind::Array) add_alt(out, Alt{Kind::Long});
           break;
       }
     }
