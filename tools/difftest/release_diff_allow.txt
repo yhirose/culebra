@@ -380,3 +380,9 @@ ufcsshadownest|__drop__|*
 # `to_float` rounds it as IEEE 754 does, and so does a literal now (libstdc++
 # used to clamp a literal like `1e400` to the largest finite Float).
 ~ type error => to_(long|float): '[^']*' (is not an? (integer|number)( in base \d+)?|does not fit a Long)
+
+# `s.byte_at(i)` is new: the baseline answers each case as an unknown member
+# where this build answers as a built-in, and a bare read of the name is now
+# the built-in-method diagnostic where the baseline read nil.
+m|*|byte_at|*
+bareread|*|byte_at

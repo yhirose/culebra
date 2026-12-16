@@ -2979,6 +2979,10 @@ inline constexpr CanonParam kCanonParams_StringMethod_index_of[] = {
   {"start", true, false, false, false, false, "Long", CanonDefault::Long, 0, {}},
 };
 
+inline constexpr CanonParam kCanonParams_StringMethod_byte_at[] = {
+  {"i", false, false, false, false, false, "Long", CanonDefault::None, 0, {}},
+};
+
 inline constexpr CanonParam kCanonParams_StringMethod_last_index_of[] = {
   {"sub", false, false, false, false, false, "StringLike", CanonDefault::None, 0, {}},
 };
@@ -3041,6 +3045,7 @@ inline constexpr CanonParam kCanonParams_StringMethod_truncate[] = {
 };
 
 inline constexpr CanonSig kCanonStringSigs[] = {
+  {"", "", "byte_at", kCanonParams_StringMethod_byte_at, "Long"},
   {"", "", "bytes", {}, "Iterator<Long>"},
   {"", "", "capitalize", {}, "String"},
   {"", "", "code_points", {}, "Iterator<Long>"},

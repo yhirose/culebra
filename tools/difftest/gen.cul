@@ -82,6 +82,7 @@ let methods = [
   'any',
   'argmax',
   'backward',
+  'byte_at',
   'bytes',
   'capitalize',
   'causal_attention',

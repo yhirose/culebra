@@ -1202,6 +1202,7 @@ enum class BMeth : uint8_t {
   // so the two arities cannot share one.
   IndexOfFrom,
   RSplit, SplitWhitespace, IsDigit, IsAlpha, IsAlnum, IsSpace, IsAscii,
+  ByteAt,
   Push, Pop, Insert, RemoveAt, Extend, Reverse, IndexOf,  // Array
   Slice, Contains, ToString,                    // polymorphic, eager
   Join, Sum, Product, Min, Max, ToSet,  // Array(+Tensor)+iterator, eager
@@ -1520,6 +1521,7 @@ inline std::span<const BMethSpec> bmeth_specs() {
       {"is_alnum", 0, IsAlnum, kRecvStrLike, 0, nullptr, {}, {}},
       {"is_space", 0, IsSpace, kRecvStrLike, 0, nullptr, {}, {}},
       {"is_ascii", 0, IsAscii, kRecvStrLike, 0, nullptr, {}, {}},
+      {"byte_at", 1, ByteAt, kRecvStrLike, 1, nullptr, {Long}, {"i"}},
       // Array. `push`/`insert` take the value's +1 off the register, so the
       // compiler nils the run before the call (see bmeth_consumes_args);
       // `pop`/`remove_at` hand one back the other way.
@@ -2263,6 +2265,11 @@ inline JitValue bmeth_apply(BMeth id, const JitValue& recv,
                       culebra_runtime_str_is_class(cstr(recv),
                                                    bmeth_str_class(id))
                           ? 1 : 0};
+    case BMeth::ByteAt:
+      // Read in place: a StringView receiver is not copied to read a byte.
+      return JitValue{TAG_LONG, culebra_runtime_str_byte_at(
+                                    static_cast<int8_t>(recv.tag), recv.data,
+                                    args[0].data, line, col)};
     // The polymorphic arms dispatch on the receiver the gate let through.
     // String/StringView is the default arm here and in the lowering's switch,
     // so the two lanes read the same way.

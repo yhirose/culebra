@@ -2974,6 +2974,15 @@ struct Lowering {
                    b.getInt64(bmeth_str_class(spec.id))},
                   "vbm.isc"));
               break;
+            case BMeth::ByteAt:
+              // (tag, data), not cstr: a StringView is read in place.
+              res = j.make_long(j.emit_call(
+                  j.module_->getFunction(rt::str_byte_at),
+                  {j.extract_tag(recv), j.extract_data(recv),
+                   j.extract_data(arg(0)), b.getInt64(line),
+                   b.getInt64(col)},
+                  "vbm.bat"));
+              break;
             case BMeth::Slice:
             case BMeth::Contains: {
               // The polymorphic arms: one block per receiver, merged through

@@ -5875,6 +5875,7 @@ receiver is never mutated.
 | `s.words() -> Iterator<Tuple>`                  | Lazy walk yielding **UAX #29 word boundary** segments as `(text, is_word)` pairs — every run between two boundaries is its own segment, including whitespace/punctuation runs; `is_word` is `true` when the segment holds at least one alphabetic or numeric scalar. Filter to real words: `s.words().filter(\|(_, w)\| w).map(\|(t, _)\| t)`. |
 | `s.sentences() -> Iterator<StringView>`         | Lazy walk yielding **UAX #29 sentence boundary** segments — one sentence per step, trailing whitespace stays attached to the sentence before it. |
 | `s.bytes() -> Iterator<Long>`                   | Lazy walk yielding the receiver's **raw UTF-8 bytes** as `Long` (`0`–`255`), one byte per step — no decoding, unlike `code_points`. For when the encoding itself is wanted (hashing, tokenizer vocabularies, wire formats). |
+| `s.byte_at(i: Long) -> Long`                    | The byte at offset `i` as a `Long` (`0`–`255`), read in place: unlike `String.unpack('u8', s, i, 1)[0]` it builds no Array, and a `StringView` is not copied. A negative `i` counts from the end, as `a[-1]` does; past either end is an `IndexError`. |
 | `String.from_code_point(cp: Long) -> String`    | The inverse of `code_points()`: one Unicode scalar value in, a one-character `String` out. Raises `ValueError` for `cp` above `U+10FFFF` or in the surrogate range `U+D800`–`U+DFFF` — the same boundary the `\u`/`\U` literal escapes (§2, Literals) reject at parse time. |
 | `String.from_code_points(cps: Array) -> String` | The plural inverse of `code_points()`: an `Array` of Unicode scalar values in, a `String` out. Each element passes through the same check as `from_code_point`, so `String.from_code_points([cp]) == String.from_code_point(cp)`; a non-`Long` element is a `TypeError`, an out-of-range one a `ValueError`. |
 | `String.from_bytes(bytes: Array) -> String`     | The inverse of `bytes()`: an `Array` of raw byte values (`0`–`255`) in, a `String` out. **No UTF-8 validation**, and no error on malformed input: culebra `String`s tolerate invalid UTF-8 (same as `iter()`), so `String.from_bytes(s.bytes().collect()) == s` holds for every `String`, including ones with invalid sequences. A non-`Long` element is a `TypeError`, an out-of-range one (outside `0`–`255`) a `ValueError`. |
@@ -5923,7 +5924,8 @@ existing `Array` instead of making a new one — as many as it holds — and
 returns that same `Array`, for an array other code also refers to. An
 `at` outside `data`, or a read past its end, is an `IndexError`; giving
 both `count` and `into` is a `ValueError`. `data` may be a `StringView`,
-so a `slice` is read without a copy.
+so a `slice` is read without a copy. One byte is `s.byte_at(i)`, which
+builds no `Array` to hold it.
 
 ```culebra
 let b = String.pack("u16", [1, 256, 65535])

@@ -84,4 +84,22 @@ assert_eq(text.count(","), text.split(",").size() - 1)
 // Iterator.count() still resolves at zero args
 assert_eq([1, 2, 3].iter().count(), 3)
 
+// --- byte_at --------------------------------------------------------
+// One byte as a Long, by byte offset: negative counts from the end, as an
+// Array index does, and a byte of a multi-byte scalar reads on its own.
+let raw = String.from_bytes([0, 97, 255, 0xC3, 0xA9])
+assert_eq(raw.byte_at(0), 0)
+assert_eq(raw.byte_at(2), 255)
+assert_eq(raw.byte_at(-1), 0xA9)
+assert_eq(raw.byte_at(-5), 0)
+// a StringView reads its own bytes, not its source's
+assert_eq(raw.slice(3, 5).byte_at(0), 0xC3)
+assert_eq(raw.slice(1, 3).byte_at(-1), 255)
+assert_throws("IndexError", || raw.byte_at(5))
+assert_throws("IndexError", || raw.byte_at(-6))
+assert_throws("IndexError", || raw.slice(1, 3).byte_at(2))
+assert_throws("IndexError", || "".byte_at(0))
+assert_throws("TypeError", || raw.byte_at("0"),
+              message: "type error: parameter 'i' expects Long")
+
 IO.inspect("test_string_prims OK")

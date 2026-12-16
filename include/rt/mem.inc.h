@@ -1164,6 +1164,7 @@ inline constexpr auto str_eq_ignore_case
 inline constexpr auto str_index_of        = "culebra_runtime_str_index_of";
 inline constexpr auto str_last_index_of
     = "culebra_runtime_str_last_index_of";
+inline constexpr auto str_byte_at         = "culebra_runtime_str_byte_at";
 inline constexpr auto str_strip_prefix    = "culebra_runtime_str_strip_prefix";
 inline constexpr auto str_strip_suffix    = "culebra_runtime_str_strip_suffix";
 inline constexpr auto str_split_whitespace

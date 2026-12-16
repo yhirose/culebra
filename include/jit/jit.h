@@ -3514,6 +3514,10 @@ struct JIT {
     module_->getOrInsertFunction(rt::str_strip_suffix, ptrTy, ptrTy, ptrTy);
     module_->getOrInsertFunction(rt::str_is_class, builder_.getInt1Ty(), ptrTy,
                                  builder_.getInt64Ty());
+    module_->getOrInsertFunction(rt::str_byte_at, builder_.getInt64Ty(),
+                                 builder_.getInt8Ty(), builder_.getInt64Ty(),
+                                 builder_.getInt64Ty(), builder_.getInt64Ty(),
+                                 builder_.getInt64Ty());
     module_->getOrInsertFunction(rt::str_slice, ptrTy, ptrTy,
                                  builder_.getInt64Ty(), builder_.getInt64Ty());
     module_->getOrInsertFunction(rt::strlike_view, ptrTy,

@@ -5614,6 +5614,7 @@ matcher関数`assert_true` / `assert_eq`など）は
 | `s.words() -> Iterator<Tuple>`                  | **UAX #29の単語境界**でセグメントに分け、`(text, is_word)`のペアを1つずつyield。境界と境界の間は全部1セグメントになるので、空白や句読点の並びもセグメントとして出てくる。`is_word`はそのセグメントに英数字が1文字でも含まれていれば`true`。単語だけ欲しいときは`s.words().filter(\|(_, w)\| w).map(\|(t, _)\| t)`のようにfilterで絞り込む |
 | `s.sentences() -> Iterator<StringView>`         | **UAX #29の文境界**でセグメントに分けて1つずつyield。1ステップが1文になり、末尾の空白は直前の文にそのままくっつく |
 | `s.bytes() -> Iterator<Long>`                   | レシーバの**生UTF-8バイト**を`Long`（`0`–`255`）として1バイトずつyield — `code_points`と違いデコードしない。エンコーディングそのものが欲しい場面向け（ハッシュ計算、tokenizerの語彙、ワイヤーフォーマット等） |
+| `s.byte_at(i: Long) -> Long`                    | オフセット`i`のバイトを`Long`（`0`–`255`）で返す。その場で読むので、`String.unpack('u8', s, i, 1)[0]`と違ってArrayを作らず、`StringView`もコピーしない。負の`i`は`a[-1]`と同じく末尾から数え、両端の外は`IndexError` |
 | `String.from_code_point(cp: Long) -> String`    | `code_points()`の逆演算: Unicodeスカラー値1つを受け取り1文字の`String`を返す。`cp`が`U+10FFFF`超過またはサロゲート範囲`U+D800`–`U+DFFF`の場合`ValueError`（`\u`/`\U`リテラルエスケープ（§2、リテラル）がパース時に拒否するのと同じ境界） |
 | `String.from_code_points(cps: Array) -> String` | `code_points()`の複数形の逆演算: Unicodeスカラー値の`Array`を受け取り`String`を返す。各要素は`from_code_point`と同じ検査を通るので`String.from_code_points([cp]) == String.from_code_point(cp)`。要素が`Long`でなければ`TypeError`、範囲外なら`ValueError` |
 | `String.from_bytes(bytes: Array) -> String`     | `bytes()`の逆演算: 生バイト値（`0`–`255`）の`Array`を受け取り`String`を返す。**UTF-8の検証は行わず**、不正入力でも例外を投げない: culebraの`String`は不正なUTF-8を許容する（`iter()`と同様）ため、不正なバイト列を含むあらゆる`String`について`String.from_bytes(s.bytes().collect()) == s`が成立する。要素が`Long`でなければ`TypeError`、範囲外（`0`–`255`の外）なら`ValueError` |
@@ -5660,7 +5661,7 @@ inspect(String.from_code_points([99, 97, 102, 233]))  # => 'café'
 要素数）、その`Array`自身を返します。他の場所からも参照されている配列を
 書き換えるときに使います。`at`が`data`の外にあるとき、または末尾を越えて
 読もうとしたときは`IndexError`です。`count`と`into`を両方渡すと`ValueError`です。
-`data`には`StringView`も渡せるので、`slice`した部分をコピーせずに読めます。
+`data`には`StringView`も渡せるので、`slice`した部分をコピーせずに読めます。1バイトなら`s.byte_at(i)`で、それを入れる`Array`を作りません。
 
 ```culebra
 let b = String.pack("u16", [1, 256, 65535])

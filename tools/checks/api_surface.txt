@@ -46,6 +46,7 @@ s.graphemes() -> Iterator<StringView>
 s.words() -> Iterator<Tuple>
 s.sentences() -> Iterator<StringView>
 s.bytes() -> Iterator<Long>
+s.byte_at(i: Long) -> Long
 String.from_code_point(cp: Long) -> String
 String.from_code_points(cps: Array) -> String
 String.from_bytes(bytes: Array) -> String

@@ -3621,6 +3621,15 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_str_last_index_of(
   return culebra::str_last_index_of(_str_sv(s), _str_sv(sub));
 }
 
+// `s.byte_at(i)` — the byte at offset `i` (0-255), a negative `i` counting
+// from the end as `a[i]` does, and the subscript's IndexError past either end.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_str_byte_at(
+    int8_t tag, int64_t data, int64_t i, int64_t line, int64_t col) {
+  auto s = _culebra_str_view(tag, data);
+  return static_cast<unsigned char>(s[culebra::resolve_position_index(
+      i, s.size(), /*allow_end=*/false, line, col)]);
+}
+
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE const char* culebra_runtime_str_strip_prefix(
     const char* s, const char* prefix) {
   return _culebra_heap_str(
