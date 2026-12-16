@@ -542,7 +542,9 @@ rows it was written with.
 How it works: the source is parsed, re-printed from the syntax tree, and
 then **re-parsed and compared** against the original — if formatting would
 change the program's meaning, or would drop or duplicate a comment, `fmt`
-refuses and leaves the file untouched rather than risk corrupting it.
+refuses and leaves the file untouched rather than risk corrupting it. The
+refusal names the line of the file it is about and quotes it; such a
+refusal is a bug in `fmt`, and the line is what to report.
 Formatting is idempotent: running it twice yields the same result as
 running it once.
 

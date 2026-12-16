@@ -3214,17 +3214,23 @@ inline std::shared_ptr<peg::Ast> parse(const std::string& path,
 // which expects the desugared form.
 inline std::shared_ptr<peg::Ast> parse_for_format(
     const std::string& path, std::string& expr,
-    std::vector<std::string>& msgs) {
-  std::vector<ParseFailure> failures;
+    std::vector<ParseFailure>& failures) {
   auto ast = parse_undesugared(path, expr, failures);
-  for (const auto& f : failures) msgs.push_back(format_parse_failure(path, f));
   // The brace Set is refused after the parse on every path; fmt reports it as
   // the syntax error it is rather than print it back.
   if (auto* s = ast ? find_brace_set(*ast) : nullptr) {
-    msgs.push_back(
-        format_parse_failure(path, {s->line, s->column, kBraceSetMessage}));
+    failures.push_back({s->line, s->column, kBraceSetMessage});
     return nullptr;
   }
+  return ast;
+}
+
+inline std::shared_ptr<peg::Ast> parse_for_format(
+    const std::string& path, std::string& expr,
+    std::vector<std::string>& msgs) {
+  std::vector<ParseFailure> failures;
+  auto ast = parse_for_format(path, expr, failures);
+  for (const auto& f : failures) msgs.push_back(format_parse_failure(path, f));
   return ast;
 }
 

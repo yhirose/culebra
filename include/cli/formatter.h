@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
+#include <map>
 #include <optional>
 #include <print>
 #include <string>
@@ -438,15 +439,17 @@ inline std::string_view normalized_pattern_name(std::string_view name) {
   return name == "FOR_BINDING" ? std::string_view("TUPLE_PATTERN") : name;
 }
 
-inline bool ast_equal(const peg::Ast& a, const peg::Ast& b) {
-  if (normalized_pattern_name(a.name) != normalized_pattern_name(b.name))
-    return false;
-  if (a.is_token != b.is_token) return false;
-  if (a.is_token) return a.token == b.token;
-  if (a.nodes.size() != b.nodes.size()) return false;
-  for (size_t i = 0; i < a.nodes.size(); i++)
-    if (!ast_equal(*a.nodes[i], *b.nodes[i])) return false;
-  return true;
+// The deepest node of `a` where `b` stops matching it, or nullptr when the two
+// are equal: what the safety net names when it refuses a file.
+inline const peg::Ast* first_ast_difference(const peg::Ast& a,
+                                            const peg::Ast& b) {
+  if (normalized_pattern_name(a.name) != normalized_pattern_name(b.name) ||
+      a.is_token != b.is_token)
+    return &a;
+  if (a.is_token) return a.token == b.token ? nullptr : &a;
+  for (size_t i = 0; i < a.nodes.size() && i < b.nodes.size(); i++)
+    if (auto* d = first_ast_difference(*a.nodes[i], *b.nodes[i])) return d;
+  return a.nodes.size() == b.nodes.size() ? nullptr : &a;
 }
 
 // ----------------------------------------------------------------------------
@@ -2157,6 +2160,65 @@ inline std::vector<std::string> comment_multiset(std::string_view s) {
   return out;
 }
 
+// The 1-based line of `s` that byte `off` is on.
+inline size_t line_of(std::string_view s, size_t off) {
+  off = std::min(off, s.size());
+  return 1 + static_cast<size_t>(std::count(s.begin(), s.begin() + off, '\n'));
+}
+
+// The byte offset of 1-based `line` and byte column `col` in `s`.
+inline size_t offset_of(std::string_view s, size_t line, size_t col) {
+  size_t b = 0;
+  for (size_t l = 1; l < line && b < s.size(); l++) {
+    size_t nl = s.find('\n', b);
+    b = nl == std::string_view::npos ? s.size() : nl + 1;
+  }
+  return std::min(b + (col ? col - 1 : 0), s.size());
+}
+
+// Line `line` (1-based) of `s` without its indentation, for a message.
+inline std::string_view line_text(std::string_view s, size_t line) {
+  size_t b = offset_of(s, line, 1);
+  size_t e = s.find('\n', b);
+  auto t = s.substr(b, e == std::string_view::npos ? s.size() - b : e - b);
+  while (!t.empty() && (t.front() == ' ' || t.front() == '\t'))
+    t.remove_prefix(1);
+  return t;
+}
+
+// The offset in `src` of the code `out` holds at `out_pos`. fmt changes only
+// the layout — whitespace, a trailing comma, a `;` between statements, the
+// brackets it adds or drops — so the same count of the other bytes lands on the same token in both.
+inline size_t source_offset_of(std::string_view src, std::string_view out,
+                               size_t out_pos) {
+  auto counts = [](char c) {
+    return c != ' ' && c != '\t' && c != '\n' && c != ',' && c != ';' &&
+           c != '(' && c != ')' && c != '{' && c != '}';
+  };
+  size_t n = 0;
+  for (size_t i = 0; i < out_pos && i < out.size(); i++) n += counts(out[i]);
+  for (size_t i = 0; i < src.size(); i++)
+    if (counts(src[i]) && n-- == 0) return i;
+  return src.size();
+}
+
+// The 1-based line of `src` that holds the first comment `out` does not keep
+// as many times as `src` has it (dropped, or duplicated): the one a refusal of
+// safety net 2 names.
+inline size_t first_misplaced_comment_line(std::string_view src,
+                                           std::string_view out) {
+  auto text = [](std::string_view s, const Comment& c) {
+    return s.substr(c.start, c.end - c.start);
+  };
+  std::map<std::string_view, int> balance;
+  for (const auto& c : scan_comments(out)) balance[text(out, c)]--;
+  auto in_src = scan_comments(src);
+  for (const auto& c : in_src) balance[text(src, c)]++;
+  for (const auto& c : in_src)
+    if (balance[text(src, c)] != 0) return line_of(src, c.start);
+  return 1;
+}
+
 inline FormatResult format_source(const std::string& path,
                                   const std::string& src,
                                   int width = 80) {
@@ -2178,22 +2240,34 @@ inline FormatResult format_source(const std::string& path,
   if (out.empty() || out.back() != '\n') out += '\n';
   out = align_trailing_comments(out);
 
+  // A refusal names the line of the file it is about, quoting it, so the file
+  // can be fixed by hand (or reported) without bisecting it.
+  auto refuse = [&](std::string_view why, size_t line) -> FormatResult {
+    return {FormatStatus::Refused, "",
+            std::format("culebra fmt: internal check failed ({}) at line {}: "
+                        "`{}`; left unchanged",
+                        why, line, line_text(text, line))};
+  };
+
   // Safety net 1: re-parse and require structural AST equality, so a printer
   // bug can never silently change program meaning.
-  std::vector<std::string> msgs2;
-  auto ast2 = parse_for_format(path, out, msgs2);
-  if (!ast2 || !ast_equal(*ast, *ast2)) {
-    return {FormatStatus::Refused, "",
-            "culebra fmt: internal check failed (formatted output would change "
-            "program meaning); left unchanged"};
+  std::vector<ParseFailure> failures2;
+  auto ast2 = parse_for_format(path, out, failures2);
+  if (!ast2) {
+    size_t at = failures2.empty() ? 0
+                                  : offset_of(out, failures2.front().line,
+                                              failures2.front().col);
+    return refuse("formatted output would not parse",
+                  line_of(text, source_offset_of(text, out, at)));
   }
+  if (auto* d = first_ast_difference(*ast, *ast2))
+    return refuse("formatted output would change program meaning", d->line);
 
   // Safety net 2: comments are absent from the AST, so AST equality can't catch
   // a dropped or duplicated comment. Require the comment multiset to match.
   if (comment_multiset(text) != comment_multiset(out)) {
-    return {FormatStatus::Refused, "",
-            "culebra fmt: internal check failed (a comment would be dropped or "
-            "moved incorrectly); left unchanged"};
+    return refuse("a comment would be dropped or moved incorrectly",
+                  first_misplaced_comment_line(text, out));
   }
 
   if (out == src) return {FormatStatus::Unchanged, out, ""};
