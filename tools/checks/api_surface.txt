@@ -263,6 +263,7 @@ f.lines() -> Iterator<String>
 f.chunks(n: Long) -> Iterator<String>
 f.write(data: String) -> Nil
 f.flush() -> Nil
+f.sync() -> Nil
 f.seek(offset: Long, whence: String = "set") -> Nil
 f.tell() -> Long
 f.close() -> Nil

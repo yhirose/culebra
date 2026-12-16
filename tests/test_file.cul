@@ -139,6 +139,68 @@ a.write("!")
 a.close()
 assert_eq(FS.read(p), "hello\nworld\n!")
 
+// --- r+ / w+ / a+: one handle reads and writes ---
+// r+ changes a file in place: no truncation, and every byte value
+// round-trips at the offset the handle stands at.
+let up = FS.join(tmp_root, "culebra_file_update.bin")
+FS.write(up, bytes)
+let page = String.pack("u8", iota(256).map(|i| 255 - i))
+File.with(up, "r+", fn (f) {
+  f.seek(4096)
+  f.write(page)
+  assert_eq(f.tell(), 4096 + 256)
+  f.sync()
+})
+assert_eq(FS.size(up), bytes.size())
+assert_eq(FS.read(up), bytes.slice(0, 4096) + page + bytes.slice(4352, bytes.size()))
+// A write after a read lands where the read stopped, not where the handle
+// read ahead to; a read after a write starts past it.
+File.with(up, "r+", fn (f) {
+  assert_eq(f.read(3), bytes.slice(0, 3))
+  f.write("XY")
+  assert_eq(f.read(2), bytes.slice(5, 7))
+  assert_eq(f.tell(), 7)
+  f.seek(-2, "cur")
+  assert_eq(f.read(2), bytes.slice(5, 7))
+})
+assert_eq(FS.read(up).slice(0, 8), bytes.slice(0, 3) + "XY" + bytes.slice(5, 8))
+// Reading to the end leaves the handle there: tell says where, and a write
+// appends.
+File.with(up, "r+", fn (f) {
+  f.read()
+  assert_eq(f.tell(), bytes.size())
+  f.write("!")
+})
+assert_eq(FS.size(up), bytes.size() + 1)
+// A seek the OS refuses leaves the handle where it stood.
+File.with(up, "r+", fn (f) {
+  f.read(3)
+  f.seek(-1)
+  assert_eq(f.tell(), 3)
+})
+// r+ never creates a file
+assert_throws("IOError", || File.open(FS.join(tmp_root, "absent"), "r+"))
+// w+ truncates (or creates) and reads back what it wrote
+File.with(up, "w+", fn (f) {
+  f.write("fresh")
+  f.seek(0)
+  assert_eq(f.read(), "fresh")
+})
+assert_eq(FS.read(up), "fresh")
+// a+ reads anywhere, and every write goes to the end
+File.with(up, "a+", fn (f) {
+  assert_eq(f.tell(), 5)
+  f.seek(0)
+  assert_eq(f.read(2), "fr")
+  f.write("!")
+  assert_eq(f.tell(), 6)
+})
+assert_eq(FS.read(up), "fresh!")
+// sync writes through to the disk, so only a handle that writes has one
+assert_throws("IOError", || File.with(up, "r", fn (f) { f.sync() }),
+              message: "File.sync: file not opened for writing")
+FS.remove(up)
+
 // --- close() is idempotent ---
 let c = File.open(p, "r")
 c.close()
@@ -148,6 +210,10 @@ c.close()  // no-op, no throw
 assert_throws("ValueError", fn () {
   File.open(p, "q")
 })
+for bad_mode in ["+", "rw", "r++", "rb"] {
+  assert_throws("ValueError", || File.open(p, bad_mode),
+                message: "File.open: invalid mode '{bad_mode}' (expected r, w, a, r+, w+ or a+)")
+}
 
 assert_throws("IOError", fn () {
   let rh = File.open(p, "r")

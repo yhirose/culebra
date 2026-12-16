@@ -954,7 +954,7 @@ for line in File.open(cfg).lines() {
 任意の内容が往復します。
 
 ハンドル（以下`f`）は4つのメソッド群を実装します — **Reader**（`read` /
-`lines` / `chunks`）、**Writer**（`write` / `flush`）、**Seekable**
+`lines` / `chunks`）、**Writer**（`write` / `flush` / `sync`）、**Seekable**
 （`seek` / `tell`）、**Closeable**（`close`）。どれが有効かはopen
 モードに依ります。
 
@@ -962,8 +962,17 @@ for line in File.open(cfg).lines() {
 
 #### `File.open(path: String, mode: String = "r") -> File`
 
-`path`を開きます。`mode`は`"r"`（読み）/ `"w"`（切り詰め+書き）/
-`"a"`（追記）です。それ以外は`ValueError`、開けなければ`IOError`です。
+`path`を開きます。`mode`はCの`fopen`と同じで、`"r"`（読み）、`"w"`
+（切り詰めまたは作成して書き）、`"a"`（追記、なければ作成）と、それぞれに
+`+`を付けて逆向きも加えたものです。`"r+"`はファイルを切り詰めずにその場で
+読み書きし、ファイルは存在しなければなりません。`"w+"`は切り詰めて、
+書いたものを読み戻せます。`"a+"`はどこでも読め、書き込みは常に末尾に
+入ります。`"a"`と`"a+"`のハンドルは末尾から始まります。それ以外のモードは
+`ValueError`、開けなければ`IOError`です。
+
+両方向に開いたハンドルは1つの位置で読み書きします。書き込みは直前の読みが
+止まった所に入り、書いた後の読みはその先から始まります。間にseekは要りません
+（Cのstdioでは要ります）。
 
 #### `File.with(path: String, mode: String = "r", fn: Function) -> Any`
 
@@ -976,6 +985,12 @@ for line in File.open(cfg).lines() {
 # doctest: skip
 let head = File.with('big.log', 'r', fn (f) {
   f.read(256)
+})
+# ファイルの4 KBをその場で書き換え、ディスクに載せる
+File.with('pages.db', 'r+', fn (f) {
+  f.seek(4096)
+  f.write(page)
+  f.sync()
 })
 ```
 
@@ -1028,6 +1043,14 @@ for line in File.open('access.log').lines() {
 
 バッファした書き込みをOSにフラッシュします。
 
+#### `f.sync() -> Nil`
+
+バッファした書き込みをフラッシュし、OSにファイルをディスクへ書かせます。
+`sync`が戻った後にマシンが落ちても、書いた内容は残ります（`fsync`。macOSでは
+ドライブ自身のキャッシュも書き出させる`F_FULLFSYNC`で、Rustの`sync_all`と
+同じ）。`flush()`だけではバイトをOSに渡すだけです。書き込み用に開いて
+いないハンドルでは`IOError`です。
+
 ### Seekable メソッド
 
 #### `f.seek(offset: Long, whence: String = "set") -> Nil`
@@ -1037,7 +1060,8 @@ for line in File.open('access.log').lines() {
 
 #### `f.tell() -> Long`
 
-現在のバイトオフセット。
+現在のバイトオフセット。`f.seek(0, "end")`の後の`f.tell()`がファイルの
+サイズです。
 
 ### Closeable
 

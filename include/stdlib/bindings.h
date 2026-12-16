@@ -3028,6 +3028,13 @@ inline void _jit_file_flush(JitValue* __ret, JitClosure*, int8_t self_tag, int64
                        _jit_thread.call_line, _jit_thread.call_col);
   { *__ret = {TAG_NIL, 0}; return; }
 }
+inline void _jit_file_sync(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data,
+                                          int64_t, JitValue*) {
+  JitValue self{self_tag, self_data};
+  culebra::_file_sync(_jit_id_of(self, kFileHandle), _jit_thread.call_line,
+                      _jit_thread.call_col);
+  { *__ret = {TAG_NIL, 0}; return; }
+}
 inline void _jit_file_seek(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data,
                                           int64_t n, JitValue* args) {
   JitValue self{self_tag, self_data};
@@ -3164,6 +3171,7 @@ inline void _jit_file_fill(JitObject* meta) {
   _jit_handle_bind_method(meta, "read", _jit_native<_jit_file_read>, 0, read_meta);
   _jit_handle_bind_method(meta, "write", _jit_native<_jit_file_write>, 1, write_meta);
   _jit_handle_bind_method(meta, "flush", _jit_native<_jit_file_flush>, 0);
+  _jit_handle_bind_method(meta, "sync", _jit_native<_jit_file_sync>, 0);
   _jit_handle_bind_method(meta, "seek", _jit_native<_jit_file_seek>, 1, seek_meta);
   _jit_handle_bind_method(meta, "tell", _jit_native<_jit_file_tell>, 0);
   _jit_handle_bind_method(meta, "lines", _jit_native<_jit_file_lines>, 0);

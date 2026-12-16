@@ -980,7 +980,7 @@ Open one with `File.open` or the scoped `File.with`. All I/O is binary
 content round-trips.
 
 The handle (`f` below) implements four method groups — **Reader** (`read` /
-`lines` / `chunks`), **Writer** (`write` / `flush`), **Seekable**
+`lines` / `chunks`), **Writer** (`write` / `flush` / `sync`), **Seekable**
 (`seek` / `tell`), **Closeable** (`close`). Which are valid depends on
 the open mode.
 
@@ -988,9 +988,18 @@ the open mode.
 
 #### `File.open(path: String, mode: String = "r") -> File`
 
-Open `path`. `mode` is `"r"` (read), `"w"` (truncate + write), or
-`"a"` (append). Throws `ValueError` for any other mode, `IOError` if
-the file can't be opened.
+Open `path`. `mode` is one of C's `fopen` modes: `"r"` (read), `"w"`
+(truncate, or create, and write) or `"a"` (append, creating the file),
+and each of them with `+` after it to add the other direction. `"r+"`
+reads and writes a file in place, without truncating it, and the file
+must exist; `"w+"` truncates and can read back what it wrote; `"a+"`
+reads anywhere while every write goes to the end. A handle opened with
+`"a"` or `"a+"` starts at the end. Throws `ValueError` for any other
+mode, `IOError` if the file can't be opened.
+
+A handle open both ways reads and writes at one position: a write lands
+where the last read stopped, and a read after a write starts past it,
+with no seek needed in between (C's stdio needs one).
 
 #### `File.with(path: String, mode: String = "r", fn: Function) -> Any`
 
@@ -1003,6 +1012,12 @@ choice when the handle's lifetime fits one block.
 # doctest: skip
 let head = File.with('big.log', 'r', fn (f) {
   f.read(256)
+})
+# change 4 KB of a file in place, and have it on the disk
+File.with('pages.db', 'r+', fn (f) {
+  f.seek(4096)
+  f.write(page)
+  f.sync()
 })
 ```
 
@@ -1056,6 +1071,15 @@ translation). Throws `IOError` on a read-only handle.
 
 Flush buffered writes to the OS.
 
+#### `f.sync() -> Nil`
+
+Flush buffered writes, then have the OS put the file on the disk, so
+that a crash of the machine after `sync` returns keeps what was written
+(`fsync`; on macOS `F_FULLFSYNC`, which also has the drive write its
+own cache through, as Rust's `sync_all` does). `flush()` alone only
+hands the bytes to the OS. Throws `IOError` on a handle not opened for
+writing.
+
 ### Seekable methods
 
 #### `f.seek(offset: Long, whence: String = "set") -> Nil`
@@ -1065,7 +1089,8 @@ or `"end"` (from end; use a negative `offset`).
 
 #### `f.tell() -> Long`
 
-Current byte offset.
+Current byte offset. `f.seek(0, "end")` then `f.tell()` is the file's
+size.
 
 ### Closeable
 

@@ -14,18 +14,22 @@
 #include <base/os_compat.h>   // os_strptime (Time), os_* shims
 #include <base/shared.h>      // CulebraError, runtime_substate, kSlot*
 #include <base/io_record.h>  // --record-io
-#include <unicodelib_encodings.h>  // unicode::utf8::decode_codepoint (glob)
 
+#include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <memory>
+#include <streambuf>
+#include <fcntl.h>  // open's O_* (Windows: _O_* for _open_osfhandle)
 #ifdef _WIN32
-#include <ext/stdio_filebuf.h>  // libstdc++: FILE* -> streambuf (see _FileStream)
-#include <fcntl.h>              // _O_BINARY / _O_APPEND for _open_osfhandle
+#include <io.h>  // _read / _write / _lseeki64 / _commit on a CRT fd
 #endif
 #include <string>
 #include <string_view>
@@ -36,7 +40,7 @@
 #include <grp.h>       // getgrnam_r (FS.chown group-name resolution)
 #include <pwd.h>       // getpwnam_r (FS.chown user-name resolution)
 #include <sys/stat.h>  // ::stat for st_uid/st_gid (FS.stat owner fields)
-#include <unistd.h>    // chown (FS.chown)
+#include <unistd.h>    // chown (FS.chown); read / write / lseek / fsync (File)
 #endif
 
 namespace culebra {
@@ -317,25 +321,185 @@ inline std::string _sys_data_dir(std::string_view app, int64_t line,
 // matches the concurrency model. close()/drop erase the entry (idempotent:
 // a missing id is a no-op or "closed file" error depending on the op).
 
-struct _FileStream {
-  // Windows cannot use a plain std::fstream here. That class has no way to
-  // ask for FILE_SHARE_DELETE, and without it Windows refuses to remove a
-  // file while a handle is open, where POSIX unlinks regardless — so a
-  // program that opened a file could not delete it until it closed. Windows
-  // opens the HANDLE itself with the share mode it needs and wraps it;
-  // everywhere else `stream` is a std::fstream. Every operation below sees
-  // only std::iostream, so there is one code path past this point.
-  //
-  // The wrapper is libstdc++'s stdio_filebuf, which is what makes a FILE*
-  // into a streambuf. Windows builds with clang++ but against MinGW's
-  // libstdc++, so it is available; moving that lane to libc++ would need a
-  // streambuf of our own over the same HANDLE, and nothing outside this
-  // struct and _file_open would change.
+// The calls a _FileBuf makes on its descriptor, each OS's spelling. A read
+// or a write that a signal interrupts is tried again.
 #ifdef _WIN32
-  std::unique_ptr<__gnu_cxx::stdio_filebuf<char>> buf;  // outlives `stream`
+inline int64_t _fd_read(int fd, char* p, size_t n) {
+  return _read(fd, p, static_cast<unsigned>(std::min<size_t>(n, 1u << 30)));
+}
+inline int64_t _fd_write(int fd, const char* p, size_t n) {
+  return _write(fd, p, static_cast<unsigned>(std::min<size_t>(n, 1u << 30)));
+}
+inline int64_t _fd_seek(int fd, int64_t off, int whence) {
+  return _lseeki64(fd, off, whence);
+}
+inline void _fd_close(int fd) { _close(fd); }
+// FlushFileBuffers, under the CRT's name.
+inline bool _fd_sync(int fd) { return _commit(fd) == 0; }
+#else
+inline int64_t _fd_read(int fd, char* p, size_t n) {
+  ssize_t r;
+  do r = ::read(fd, p, n); while (r < 0 && errno == EINTR);
+  return r;
+}
+inline int64_t _fd_write(int fd, const char* p, size_t n) {
+  ssize_t r;
+  do r = ::write(fd, p, n); while (r < 0 && errno == EINTR);
+  return r;
+}
+inline int64_t _fd_seek(int fd, int64_t off, int whence) {
+  return ::lseek(fd, static_cast<off_t>(off), whence);
+}
+inline void _fd_close(int fd) { ::close(fd); }
+inline bool _fd_sync(int fd) {
+#ifdef F_FULLFSYNC
+  // macOS's fsync hands the data to the drive, whose cache can still lose
+  // it at a power cut; F_FULLFSYNC asks the drive to write it through, as
+  // Rust's sync_all and Go's File.Sync do there. A file system that cannot
+  // (a network one) refuses it, and gets the plain fsync.
+  if (::fcntl(fd, F_FULLFSYNC) == 0) return true;
 #endif
+  return ::fsync(fd) == 0;
+}
+#endif
+
+// The bytes of a File handle: one buffer over the file's descriptor, read
+// ahead into or written out of. A handle open both ways (`r+`, `w+`, `a+`)
+// reads and writes at the one position the program sees: a write after a
+// read gives back what was read ahead (seeks the descriptor back over it),
+// and a read after a write first writes out what is pending, the moves C's
+// stdio and std::filebuf leave to the program (a seek between the two).
+// Holding the descriptor is also what lets `sync()` reach the disk, which
+// neither std::fstream nor a FILE* wrapper says how to do on every OS.
+//
+// The get area and the put area share `buf_`, and at most one of them is
+// open at a time.
+class _FileBuf final : public std::streambuf {
+ public:
+  _FileBuf(int fd, bool append) : fd_(fd), append_(append) {}
+  ~_FileBuf() override {
+    write_out();
+    _fd_close(fd_);
+  }
+  _FileBuf(const _FileBuf&) = delete;
+  _FileBuf& operator=(const _FileBuf&) = delete;
+
+  // What is pending written out, then the file on the disk.
+  bool sync_to_disk() { return write_out() && _fd_sync(fd_); }
+
+ protected:
+  int_type underflow() override {
+    if (!write_out()) return traits_type::eof();
+    int64_t n = _fd_read(fd_, buf_, sizeof buf_);
+    if (n <= 0) return traits_type::eof();
+    setg(buf_, buf_, buf_ + n);
+    return traits_type::to_int_type(*gptr());
+  }
+
+  int_type overflow(int_type c) override {
+    if (!give_back_read_ahead() || !write_out()) return traits_type::eof();
+    setp(buf_, buf_ + sizeof buf_);
+    if (!traits_type::eq_int_type(c, traits_type::eof())) {
+      *pptr() = traits_type::to_char_type(c);
+      pbump(1);
+    }
+    return traits_type::not_eof(c);
+  }
+
+  // A flush writes out; what was read ahead stays, so flushing a handle on
+  // a pipe never has to seek it.
+  int sync() override { return write_out() ? 0 : -1; }
+
+  pos_type seekoff(off_type off, std::ios::seekdir dir,
+                   std::ios::openmode) override {
+    const pos_type fail(off_type(-1));
+    if (dir == std::ios::cur && off == 0) {  // tell: where the program is
+      // Pending bytes go where the descriptor stands, so tell counts them
+      // without writing them out (as libstdc++'s filebuf does); an
+      // appending descriptor puts them at the end, known only once written.
+      if (append_ && !write_out()) return fail;
+      int64_t at = _fd_seek(fd_, 0, SEEK_CUR);
+      return at < 0 ? fail
+                    : pos_type(at - (egptr() - gptr()) + (pptr() - pbase()));
+    }
+    // The descriptor stands where the program does before it moves, so a
+    // seek the OS refuses leaves the handle where it was.
+    if (!write_out() || !give_back_read_ahead()) return fail;
+    int64_t at = _fd_seek(fd_, off,
+                          dir == std::ios::beg   ? SEEK_SET
+                          : dir == std::ios::cur ? SEEK_CUR
+                                                 : SEEK_END);
+    return at < 0 ? fail : pos_type(at);
+  }
+  pos_type seekpos(pos_type pos, std::ios::openmode which) override {
+    return seekoff(off_type(pos), std::ios::beg, which);
+  }
+
+  // A read or a write of a buffer's worth or more goes straight between the
+  // descriptor and the caller's bytes, not through `buf_`.
+  std::streamsize xsgetn(char* s, std::streamsize n) override {
+    std::streamsize got = 0;
+    while (got < n) {
+      if (gptr() < egptr()) {
+        auto k = std::min<std::streamsize>(n - got, egptr() - gptr());
+        std::memcpy(s + got, gptr(), static_cast<size_t>(k));
+        gbump(static_cast<int>(k));
+        got += k;
+      } else if (n - got >= static_cast<std::streamsize>(sizeof buf_)) {
+        if (!write_out()) break;
+        int64_t r = _fd_read(fd_, s + got, static_cast<size_t>(n - got));
+        if (r <= 0) break;
+        got += r;
+      } else if (traits_type::eq_int_type(underflow(), traits_type::eof())) {
+        break;
+      }
+    }
+    return got;
+  }
+  std::streamsize xsputn(const char* s, std::streamsize n) override {
+    if (n < static_cast<std::streamsize>(sizeof buf_))
+      return std::streambuf::xsputn(s, n);
+    if (!give_back_read_ahead() || !write_out()) return 0;
+    return write_all(s, n) ? n : 0;
+  }
+
+ private:
+  bool write_all(const char* p, std::streamsize n) {
+    while (n > 0) {
+      int64_t w = _fd_write(fd_, p, static_cast<size_t>(n));
+      if (w <= 0) return false;
+      p += w;
+      n -= w;
+    }
+    return true;
+  }
+  // Write what the put area holds and close it.
+  bool write_out() {
+    bool ok = write_all(pbase(), pptr() - pbase());
+    setp(nullptr, nullptr);
+    return ok;
+  }
+  // Seek the descriptor back over what was read and not yet taken, so it
+  // stands where the program does, and close the get area.
+  bool give_back_read_ahead() {
+    off_type ahead = egptr() - gptr();
+    if (ahead > 0 && _fd_seek(fd_, -ahead, SEEK_CUR) < 0) return false;
+    setg(buf_, buf_, buf_);
+    return true;
+  }
+
+  int fd_;
+  bool append_;  // opened O_APPEND: every write goes to the end
+  char buf_[1 << 15];
+};
+
+struct _FileStream {
+  // The stream reads and writes through a _FileBuf over the descriptor the
+  // handle opened. Every operation below sees only std::iostream, so there
+  // is one code path past _file_open. (Windows opens its HANDLE by hand for
+  // the share mode a std::fstream cannot ask for; see _file_open.)
+  std::unique_ptr<_FileBuf> buf;  // outlives `stream`
   std::unique_ptr<std::iostream> stream;
-  char mode;        // 'r' / 'w' / 'a'
   bool readable;
   bool writable;
 
@@ -366,19 +530,23 @@ inline void _file_flush_all() {
   throw CulebraError(std::string(kind), what, line, col);
 }
 
-// Open `path` in `mode` (r/w/a). Returns a fresh handle id. ValueError on
-// bad mode, IOError if the stream can't be opened.
+// Open `path` in `mode`, one of fopen's: `r` reads, `w` truncates (or
+// creates) and writes, `a` appends (creating), and a `+` after any of them
+// adds the other direction, `r+` changing a file in place without
+// truncating it. Returns a fresh handle id. ValueError on a bad mode,
+// IOError if the file can't be opened (`r` and `r+` never create one).
 inline int64_t _file_open(const std::string& path, const std::string& mode,
                           int64_t line, int64_t col) {
-  std::ios::openmode flags = std::ios::binary;
-  bool readable = false, writable = false;
-  if (mode == "r")      { flags |= std::ios::in;  readable = true; }
-  else if (mode == "w") { flags |= std::ios::out | std::ios::trunc; writable = true; }
-  else if (mode == "a") { flags |= std::ios::out | std::ios::app;   writable = true; }
-  else {
-    _file_throw(culebra::format("File.open: invalid mode '{}' (expected r/w/a)",
-                                mode), line, col, "ValueError");
+  const bool plus = mode.size() == 2 && mode[1] == '+';
+  const char how = mode.size() == 1 || plus ? mode[0] : '?';
+  if (how != 'r' && how != 'w' && how != 'a') {
+    _file_throw(culebra::format("File.open: invalid mode '{}' (expected r, w, "
+                                "a, r+, w+ or a+)",
+                                mode),
+                line, col, "ValueError");
   }
+  const bool readable = how == 'r' || plus;
+  const bool writable = how != 'r' || plus;
   // A directory opens as a stream on POSIX (and then reads as nothing); it
   // is no file, in any mode.
   std::error_code ec;
@@ -387,58 +555,51 @@ inline int64_t _file_open(const std::string& path, const std::string& mode,
                                 mode),
                 line, col);
   }
-  io_record(readable ? IoKind::Read : IoKind::Write, path);
+  io_record(writable ? IoKind::Write : IoKind::Read, path);
   arm_exit_hook(_file_flush_all);
-  auto& tbl = _file_table();
-  int64_t id = tbl.next_id++;
-  auto& slot = tbl.entries[id];
-  slot.mode = mode[0];
-  slot.readable = readable;
-  slot.writable = writable;
-  bool opened = false;
 #ifdef _WIN32
-  // FILE_SHARE_DELETE is the point of opening by hand — see _FileStream.
-  // Append asks for FILE_APPEND_DATA rather than GENERIC_WRITE so every
-  // write lands at the end even if something else is extending the file,
-  // which is what the CRT's "ab" means.
-  DWORD access = readable      ? GENERIC_READ
-               : slot.mode == 'a' ? FILE_APPEND_DATA
-                                  : GENERIC_WRITE;
-  DWORD disposition = readable      ? OPEN_EXISTING
-                    : slot.mode == 'w' ? CREATE_ALWAYS
-                                       : OPEN_ALWAYS;
+  // FILE_SHARE_DELETE is why Windows opens by hand: without it Windows
+  // refuses to remove a file while a handle is open, where POSIX unlinks
+  // regardless. Append asks for FILE_APPEND_DATA rather than GENERIC_WRITE
+  // so every write lands at the end even if something else is extending the
+  // file, which is what the CRT's "a" means.
+  DWORD access = (readable ? GENERIC_READ : 0) |
+                 (!writable ? 0 : how == 'a' ? FILE_APPEND_DATA : GENERIC_WRITE);
+  DWORD disposition = how == 'r'   ? OPEN_EXISTING
+                      : how == 'w' ? CREATE_ALWAYS
+                                   : OPEN_ALWAYS;
+  int fd = -1;
   HANDLE h = CreateFileW(
       std::filesystem::path(path).wstring().c_str(), access,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
       disposition, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h != INVALID_HANDLE_VALUE) {
-    int oflags = _O_BINARY | (readable ? _O_RDONLY : _O_WRONLY) |
-                 (slot.mode == 'a' ? _O_APPEND : 0);
-    int fd = _open_osfhandle(reinterpret_cast<intptr_t>(h), oflags);
-    if (fd == -1) {
-      CloseHandle(h);
-    } else {
-      // The FILE* owns the fd, which owns the HANDLE: closing the filebuf
-      // (when this entry is erased) closes all three.
-      const char* fmode = readable ? "rb" : (slot.mode == 'a' ? "ab" : "wb");
-      if (FILE* f = _fdopen(fd, fmode)) {
-        slot.buf = std::make_unique<__gnu_cxx::stdio_filebuf<char>>(f, flags);
-        slot.stream = std::make_unique<std::iostream>(slot.buf.get());
-        opened = true;
-      } else {
-        _close(fd);
-      }
-    }
+    // The fd owns the HANDLE from here: closing it closes both.
+    fd = _open_osfhandle(
+        reinterpret_cast<intptr_t>(h),
+        _O_BINARY | (plus ? _O_RDWR : readable ? _O_RDONLY : _O_WRONLY) |
+            (how == 'a' ? _O_APPEND : 0));
+    if (fd == -1) CloseHandle(h);
   }
 #else
-  auto f = std::make_unique<std::fstream>(path, flags);
-  opened = f->is_open();
-  if (opened) slot.stream = std::move(f);
+  int flags = (plus ? O_RDWR : readable ? O_RDONLY : O_WRONLY) | O_CLOEXEC |
+              (how == 'w' ? O_CREAT | O_TRUNC : 0) |
+              (how == 'a' ? O_CREAT | O_APPEND : 0);
+  int fd;
+  do fd = ::open(path.c_str(), flags, 0666); while (fd < 0 && errno == EINTR);
 #endif
-  if (!opened) {
-    tbl.entries.erase(id);
+  if (fd < 0) {
     _file_throw(culebra::format("File.open('{}', '{}')", path, mode), line, col);
   }
+  // An appending handle starts at the end, where its writes go.
+  if (how == 'a') _fd_seek(fd, 0, SEEK_END);
+  auto& tbl = _file_table();
+  int64_t id = tbl.next_id++;
+  auto& slot = tbl.entries[id];
+  slot.buf = std::make_unique<_FileBuf>(fd, how == 'a');
+  slot.stream = std::make_unique<std::iostream>(slot.buf.get());
+  slot.readable = readable;
+  slot.writable = writable;
   return id;
 }
 
@@ -480,15 +641,32 @@ inline std::string _file_read_n(int64_t id, int64_t n, int64_t line, int64_t col
   return buf;
 }
 
+// A read that reached the end leaves the stream's eof and fail bits set,
+// which would turn the next write, or a tell, into a no-op or a -1; only a
+// failed write (bad) stays.
+inline void _file_clear_eof(_FileStream& s) {
+  s.fs().clear(s.fs().rdstate() & std::ios::badbit);
+}
+
 inline void _file_write(int64_t id, std::string_view data, int64_t line, int64_t col) {
   auto& s = _file_get(id, "write", line, col);
   if (!s.writable) _file_throw("File.write: file not opened for writing", line, col);
+  _file_clear_eof(s);
   s.fs().write(data.data(), static_cast<std::streamsize>(data.size()));
   if (s.fs().bad()) _file_throw("File.write: write failed", line, col);
 }
 
 inline void _file_flush(int64_t id, int64_t line, int64_t col) {
   _file_get(id, "flush", line, col).fs().flush();
+}
+
+// Write out what is pending and have the OS put the file on the disk
+// (fsync; F_FULLFSYNC on macOS), so a crash of the machine after it keeps
+// what was written.
+inline void _file_sync(int64_t id, int64_t line, int64_t col) {
+  auto& s = _file_get(id, "sync", line, col);
+  if (!s.writable) _file_throw("File.sync: file not opened for writing", line, col);
+  if (!s.buf->sync_to_disk()) _file_throw("File.sync: sync failed", line, col);
 }
 
 inline void _file_seek(int64_t id, int64_t off, std::string_view whence,
@@ -507,6 +685,7 @@ inline void _file_seek(int64_t id, int64_t off, std::string_view whence,
 
 inline int64_t _file_tell(int64_t id, int64_t line, int64_t col) {
   auto& s = _file_get(id, "tell", line, col);
+  _file_clear_eof(s);
   return static_cast<int64_t>(s.readable ? s.fs().tellg() : s.fs().tellp());
 }
 
