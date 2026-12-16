@@ -2409,6 +2409,23 @@ let dot_sum = total(16, 16, 0)
 println("a zero-length segment is a dot: {dot_sum > 980 && dot_sum < 1060}")
 dot.hide()
 
+# A dot half a pixel wide in world units is a quarter of a pixel's light (a
+# dot's light goes as its width squared), and one four pixels wide bounded
+# to two is the two-pixel dot's.
+let small = view.add_lines(0.5 * px, world: true)
+small.segment(0.0, 0.0, -10.0, 0.0, 0.0, -10.0).build()
+view.render_to(t1, 0.1, 0.1, 0.0, 0.1, 0.1, -10.0, 0.0, 1.0, 0.0, 90.0)
+shot(t1)
+let small_sum = total(16, 16, 0)
+small.hide()
+let bounded = view.add_lines(4.0 * px, world: true, widest: 2.0)
+bounded.segment(0.0, 0.0, -10.0, 0.0, 0.0, -10.0).build()
+view.render_to(t1, 0.1, 0.1, 0.0, 0.1, 0.1, -10.0, 0.0, 1.0, 0.0, 90.0)
+shot(t1)
+let bounded_sum = total(16, 16, 0)
+bounded.hide()
+println("world dots: a quarter {small_sum > 50 && small_sum < 80} bounded {bounded_sum > 980 && bounded_sum < 1060}")
+
 # Dots 8 pixels apart across a target 1920 pixels wide at 4x (7680 samples),
 # their centres on pixel corners: each 64-pixel window of the row holds 8, the
 # outermost as the centre's. A dot's two ends were projected apart, and a
@@ -2656,6 +2673,8 @@ println("a mesh takes no segment: {mesh.vertex_count()}")
 println(err(fn () { view.add_lines(0.0) }))
 println(err(fn () { view.add_box(1.0, 1.0, 1.0).add_lines(-1.0) }))
 println(err(fn () { view.add_lines(0.0, world: true) }))
+println(err(fn () { view.add_lines(1.0, world: true, widest: -1.0) }))
+println(err(fn () { view.add_lines(1.0, widest: 2.0) }))
 view.drop()
 EOS
 
@@ -2995,6 +3014,7 @@ echo "OK: a surface's picture is the same whichever of the shader's programs dra
 run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "1x: no column is empty: true" "diagonal unbroken: true steady: true" "width 3: true" \
   "line_scale 2: true" "world widths: near true far true thin true" \
+  "world dots: a quarter true bounded true" \
   "half a pixel is half as bright: true" \
   "material times segment colour: true" "hidden behind a box: true" \
   "depth_test(false) shows through: true" "just over the ground, at a grazing angle: true" \
@@ -3014,7 +3034,9 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "render_3d: about one window pixel a column: true" "ends 4 then 4" "a mesh takes no segment: 0" \
   "ValueError: add_lines: width must be a positive number of pixels, got 0" \
   "ValueError: add_lines: width must be a positive number of pixels, got -1" \
-  "ValueError: add_lines: width must be a positive number of world units, got 0"
+  "ValueError: add_lines: width must be a positive number of world units, got 0" \
+  "ValueError: add_lines: widest must be a number of pixels, 0 or more, got -1" \
+  "ValueError: add_lines: widest bounds a width in world units (world: true)"
 echo "OK: 3D lines keep their width in output pixels, steady and unbroken in a 4x target"
 run_pair detail "8 repeats on the water: true" "the land keeps its colour: true" \
   "the water's mean is the texture's: true" "uv() moves the texture, not the detail: true" \

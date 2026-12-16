@@ -6520,7 +6520,7 @@ persistent geometry once and move it each frame.
 | --- | --- |
 | `view.add_box(w, h, d)` / `add_sphere(r)` / `add_cylinder(r, h)` / `add_plane(w, d)` | add a primitive node (a `node` adds the same shapes as a child) |
 | `view.add_mesh()` / `node.add_mesh()` | add an empty custom mesh (below) |
-| `view.add_lines(width = 1.0, world = false)` / `node.add_lines(width = 1.0, world = false)` | add an empty set of 3D lines, `width` pixels wide on screen, or `width` world units wide with `world: true` (below) |
+| `view.add_lines(width = 1.0, world = false, widest = 0.0)` / `node.add_lines(width = 1.0, world = false, widest = 0.0)` | add an empty set of 3D lines, `width` pixels wide on screen, or `width` world units wide with `world: true`, at most `widest` pixels when it is above 0 (below) |
 | `node.move(x, y, z)` | set position |
 | `node.yaw(a)` / `pitch(a)` / `roll(a)` | rotate about one axis (radians) |
 | `node.spin(x, y, z, a)` / `euler(x, y, z)` | axis-angle / Euler rotation |
@@ -6642,12 +6642,17 @@ screen and as bright as in the smaller one.
 
 With `world: true` the width is in world units instead (the node's scale
 does not apply): each end of a segment is as many pixels wide as that width
-spans at its own distance, so a line, or a dot, narrows with distance as a
-surface of that size does, and a part of it thinner than a pixel of the target
-is drawn a pixel wide and as much fainter, at every pixel of the line. The
-light it adds to the picture then falls off with the square of the distance,
-as that of a lit patch of the same size does. A target's `line_scale` does not
-apply to it.
+spans at its own distance, and the width goes between them along it, so a
+line, or a dot, narrows with distance as a surface of that size does. A part
+of it thinner than a pixel of the target is drawn a pixel wide and as much
+fainter, a dot (or a segment shorter than a pixel) fainter again by its
+length, so the light a dot adds to the picture falls off with the square of
+the distance, as that of a lit patch of the same size does, and a long line's
+with the distance. A target's `line_scale` does not apply to the width.
+`widest`, above 0, bounds it to that many pixels, counted as a width in pixels
+is (`line_scale` applies): nearer than where it reaches them, a dot stays that
+size rather than growing. `widest` given without `world: true`, or below 0,
+is a `ValueError`.
 
 A line is never lit and casts no shadow. It takes its colour from its segments
 times the material's colour (or the node's `tint`), and from the material its
