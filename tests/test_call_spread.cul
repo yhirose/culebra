@@ -1,0 +1,80 @@
+// `f(*xs)` spreads what `[...xs]` takes (an Array, a Tuple, a Set) as
+// positional arguments, where it stands among the others, and mixes with
+// keyword arguments and `**` splats.
+
+fn f(x, y = 10, z = 100) {
+  [x, y, z]
+}
+let xs = [1, 2]
+
+// --- Where it stands among the positionals ---
+assert_eq(f(*xs), [1, 2, 100])
+assert_eq(f(0, *[5]), [0, 5, 100])
+assert_eq(f(*[1], 2, *[3]), [1, 2, 3])
+assert_eq(f(*[], *xs), [1, 2, 100])
+assert_eq(f(*(7, 8, 9)), [7, 8, 9])
+assert_eq(f(*[4].to_set()), [4, 10, 100])
+
+// --- With keywords and `**` ---
+assert_eq(f(*xs, z: 3), [1, 2, 3])
+assert_eq(f(*[1], **{z: 5}), [1, 10, 5])
+assert_eq(f(*[1], **{y: 2}, z: 4), [1, 2, 4])
+assert_throws("TypeError", || f(*xs, y: 3))  // y is positional already
+
+// --- A `*rest` parameter collects what the spread passes ---
+fn g(a, *rest) {
+  [a, rest]
+}
+assert_eq(g(*[1, 2, 3]), [1, [2, 3]])
+assert_eq(g(*iota(1000))[1].size(), 999)
+
+// --- Every kind of callee ---
+assert_eq((|a, b| a - b)(*[5, 3]), 2)
+class P {
+  new(@x, @y) {}
+  sum(a, b) { @x + @y + a + b }
+}
+let p = P(*[1, 2])
+assert_eq([p.x, p.y], [1, 2])
+assert_eq(p.sum(*[3, 4]), 10)
+let bound = p.sum
+assert_eq(bound(*[0, 0]), 3)
+fn add(a, b) {
+  a + b
+}
+assert_eq(1.add(*[2]), 3)  // UFCS: the receiver comes first
+enum Shape {
+  Rect(Long, Long)
+}
+match Shape.Rect(*[2, 3]) {
+  Rect(w, h) => assert_eq(w * h, 6)
+}
+assert_eq(Math.max(*xs, *(7, 4)), 7)
+assert_eq(Math.clamp(*[5, 0], hi: 3), 3)
+
+// A `perform`, with its `effect fn` in scope and without.
+effect fn ask(a, b)
+assert_eq(handle { perform ask(*[5, 2]) } with ask(a, b, k) { k(a - b) }, 3)
+assert_eq(handle { perform tell(*[1, 2], 3) } with tell(a, b, c, k) { k(a + b + c) }, 6)
+
+// --- In order, left to right ---
+mut seen = []
+let note = fn (v) {
+  seen.push(v)
+  v
+}
+f(note(1), *note([2]), z: note(3))
+assert_eq(seen, [1, [2], 3])
+
+// --- Errors ---
+fn one(x) {
+  x
+}
+// The errors the same arguments written out raise: `one()`, `one(1, 2)`.
+assert_throws("DispatchError", || one(*[]))
+assert_throws("DispatchError", || one(*[1, 2]))
+assert_throws("ArityError", || (|x| x)(*[]))
+assert_throws("TypeError", || one(*5), message: "cannot spread Long into an array (Array/Tuple/Set only)")
+assert_throws("TypeError", || [1].push(*[2]), message: "built-in method 'push' does not accept a `*` spread argument")
+
+IO.inspect("test_call_spread OK")

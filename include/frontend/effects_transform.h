@@ -484,6 +484,13 @@ class EffectsLowerer {
             err_pos(item).line, err_pos(item).col);
       }
       if (i > 0) out += ", ";
+      // Unbound, the arguments are an Array literal, which spells a spread
+      // `...`; bound, they stay a call's.
+      if (!bound && item.tag == "ARG_SPLAT"_) {
+        out += "...";
+        out += rewrite_locals_to_self(*item.nodes[0], src_, rewrite);
+        continue;
+      }
       out += rewrite_locals_to_self(item, src_, rewrite);
     }
     out += bound ? ")" : "]";
@@ -823,7 +830,8 @@ class EffectsLowerer {
     using namespace peg::udl;
     std::vector<const peg::Ast*> ops;
     for (auto& c : args.nodes) {
-      if (c->tag == "KWARG"_ || c->tag == "KWARG_SPLAT"_) {
+      if (c->tag == "KWARG"_ || c->tag == "KWARG_SPLAT"_ ||
+          c->tag == "ARG_SPLAT"_) {
         throw CulebraError(
             "SyntaxError",
             "keyword / splat arguments are not supported alongside a nested "

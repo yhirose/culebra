@@ -296,8 +296,10 @@
 # trigonometry and a Float `**` return the correctly rounded result,
 # checked against MPFR at inputs where macOS's libm is an ulp away, each
 # called with a constant, a run-time operand and as a value; 0.02 s under
-# --vm, 0.38 s under --jit).
-tests.cul 392
+# --vm, 0.38 s under --jit). 393 since test_call_spread.cul (`f(*xs)`
+# spreads an Array, Tuple or Set as positional arguments, with keywords and
+# `**`, into every kind of callee; 0.04 s under --vm, 0.60 s under --jit).
+tests.cul 393
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
@@ -532,7 +534,9 @@ ctest.entries 48
 # would replace the process.
 # 1286 since a material's edge_fade and rim example (Scene, en and ja), a
 # skipped block, as it needs a window.
-docs.blocks 1286
+# 1288 since the call spread `f(*xs)` (language §11, en and ja), a block that
+# runs.
+docs.blocks 1288
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

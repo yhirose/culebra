@@ -796,6 +796,13 @@ inline std::string builtin_method_kwargs_error_message(std::string_view method) 
                          method);
 }
 
+// A built-in method called with a `*` spread. It binds by position against
+// a shape fixed per arity, which a count known only at run time cannot pick.
+inline std::string builtin_method_spread_error_message(std::string_view method) {
+  return culebra::format(
+      "built-in method '{}' does not accept a `*` spread argument", method);
+}
+
 // Count-based arity error for a built-in *function* (namespace method or
 // bare global) invoked as a value with the wrong number of positional args:
 // "expected N positional argument(s), got M". Deliberately nameless: the

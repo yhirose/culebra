@@ -433,10 +433,11 @@ enum class Op : uint8_t {
                // name the site read (Chunk::call_names).
   CallKw,      // regs[a] = call regs[b] with the keyword-carrying argument
                // list described by kwcalls[d] over the run at c: the
-               // receiver (when the spec says so), then the positionals,
-               // the keyword values and the `**` operands, each kind in its
-               // own stretch. The runtime resolver binds names against the
-               // callee's parameter metadata and consumes every value, so
+               // receiver (when the spec says so), then the positionals
+               // (or, with a `*` spread, one Array of them all), the keyword
+               // values and the `**` operands, each kind in its own stretch.
+               // The runtime resolver binds names against the callee's
+               // parameter metadata and consumes every value, so
                // the whole run is nil'd after — Call's contract, one
                // resolver deeper.
   RaiseErr,    // throw consts[b] (kind) / consts[c] (message) at this
@@ -3407,6 +3408,13 @@ struct Chunk {
     bool has_receiver;
     int32_t n_pos, n_kw, n_splat;
     std::vector<const char*> kw_keys;
+    // `f(a, *xs)`: the positional stretch is one slot, an Array of every
+    // positional, and the resolver is handed kJitSpreadPositionals for its
+    // count.
+    bool spread = false;
+    int64_t resolver_n_pos() const {
+      return spread ? kJitSpreadPositionals : n_pos;
+    }
   };
   std::vector<KwCall> kwcalls;
   // One BArity check: the receivers that resolve the name, and what each owes.
@@ -7119,6 +7127,23 @@ class Compiler {
     }
     forget_temp(r.slot);
     return r.slot;
+  }
+
+  // Append to the Array at `arr` what one element of a list holding a spread
+  // puts there: a `...x` / `*x` spread's elements, or `e` itself. array_extend
+  // borrows its source (no owned_src: a temp's +1 falls to the statement
+  // sweep, a binding stays untouched) and raises the TypeError for one it
+  // refuses at the spread; ArrayPush absorbs the +1 owned_src hands it.
+  void emit_array_element(int32_t arr, const peg::Ast& e) {
+    using namespace peg::udl;
+    if (e.tag == "SPREAD_ELEM"_ || is_arg_splat(e)) {
+      auto v = compile_expr(*e.nodes[0]);
+      StampGuard pos(*this, e);
+      emit(Op::ArrayExtend, arr, v.slot);
+      return;
+    }
+    auto v = compile_expr(e);
+    emit(Op::ArrayPush, arr, owned_src(e, v));
   }
 
   // One `self.name = value` per declared field, declaration order, is_init
@@ -11185,7 +11210,7 @@ class Compiler {
     }
     if (positional < 1 || positional > 2) return std::nullopt;
     for (size_t i = 0; i < positional; ++i)
-      if (is_kwarg(*args[i]) || is_kwarg_splat(*args[i])) return std::nullopt;
+      if (!is_plain_positional(*args[i])) return std::nullopt;
     const peg::Ast* start = positional == 2 ? args[0].get() : nullptr;
     return CountedBounds{start, args[positional - 1].get(), step, false, true};
   }
@@ -11555,8 +11580,7 @@ class Compiler {
   bool is_direct_global_call(const peg::Ast& ast, std::string_view name) {
     if (!calls_stdlib(ast, name) || ast.nodes[1]->nodes.size() != 1)
       return false;
-    const auto& a0 = *ast.nodes[1]->nodes[0];
-    return !is_kwarg(a0) && !is_kwarg_splat(a0);
+    return is_plain_positional(*ast.nodes[1]->nodes[0]);
   }
 
   // `name(...)`, any argument list, whose callee is the stdlib's `name`.
@@ -15044,10 +15068,10 @@ class Compiler {
   }
 
   // The keyword diagnostics a BUILT-IN owes, over the same per-receiver arms
-  // the arity check uses. Two errors live here, in the interp's own order:
-  // a keyword a built-in cannot bind (any name but a keyword-only
-  // parameter's, and every `**` splat), and then the argument list's
-  // structural errors. Both are raised before a single argument runs, and
+  // the arity check uses. Three errors live here, in this order: a `*`
+  // spread (no built-in binds one), a keyword a built-in cannot bind (any
+  // name but a keyword-only parameter's, and every `**` splat), and then the
+  // argument list's structural errors. All are raised before a single argument runs, and
   // only by a receiver that resolves the name in a built-in table — a member
   // of the receiver's own binds the call itself, which the arms' name test
   // leaves alone. Answers whether the call is doomed, so the caller can send
@@ -15059,7 +15083,10 @@ class Compiler {
     std::string kind, msg;
     auto line = static_cast<uint32_t>(args.line);
     auto col = static_cast<uint32_t>(args.column);
-    if (!builtin_method_keywords_bindable(method, args)) {
+    if (has_arg_splat(args)) {
+      kind = "TypeError";
+      msg = culebra::builtin_method_spread_error_message(method);
+    } else if (!builtin_method_keywords_bindable(method, args)) {
       kind = "TypeError";
       msg = culebra::builtin_method_kwargs_error_message(method);
     } else if (auto e = culebra::check_arg_list(args)) {
@@ -15454,13 +15481,27 @@ class Compiler {
     using namespace peg::udl;
     return a.tag == "KWARG_SPLAT"_ || a.original_tag == "KWARG_SPLAT"_;
   }
+  static bool is_arg_splat(const peg::Ast& a) {
+    using namespace peg::udl;
+    return a.tag == "ARG_SPLAT"_ || a.original_tag == "ARG_SPLAT"_;
+  }
+  // An argument that is one positional value, compiled as an expression.
+  static bool is_plain_positional(const peg::Ast& a) {
+    return !is_kwarg(a) && !is_kwarg_splat(a) && !is_arg_splat(a);
+  }
+  static bool has_arg_splat(const peg::Ast& args) {
+    return std::ranges::any_of(args.nodes,
+                               [](const auto& a) { return is_arg_splat(*a); });
+  }
 
   // The call's positional arguments: a keyword binds by name, so it takes no
-  // slot in the run the built-in reads.
+  // slot in the run the built-in reads. A `*` spread is left out too: no
+  // built-in binds one (emit_builtin_kwargs_error), so a call holding one
+  // never reaches a built-in's run.
   static std::vector<const peg::Ast*> positional_args(const peg::Ast& args) {
     std::vector<const peg::Ast*> out;
     for (const auto& a : args.nodes)
-      if (!is_kwarg(*a) && !is_kwarg_splat(*a)) out.push_back(a.get());
+      if (is_plain_positional(*a)) out.push_back(a.get());
     return out;
   }
 
@@ -15473,10 +15514,12 @@ class Compiler {
     return nullptr;
   }
 
-  // Whether this argument list carries keyword content at all.
+  // Whether this argument list carries keyword content, or a `*` spread:
+  // anything the call's own run cannot lay out by position at compile time,
+  // so the runtime resolver binds it (compile_kwargs_call).
   static bool has_kwargs(const peg::Ast& args) {
     for (const auto& a : args.nodes)
-      if (is_kwarg(*a) || is_kwarg_splat(*a)) return true;
+      if (!is_plain_positional(*a)) return true;
     return false;
   }
 
@@ -15488,6 +15531,9 @@ class Compiler {
   // `pos0` is a value that rides as positional[0] with no argument expression
   // of its own — the UFCS receiver, whose parameter errors report at the
   // method name (`pos0_at`), the way the positional UFCS call reports them.
+  // A `*` spread (`f(a, *xs)`) makes the positional stretch one slot: an
+  // Array built here of pos0, each positional and each spread's elements,
+  // in source order, which the resolver spreads (KwCall::spread).
   ExprResult compile_kwargs_call(const peg::Ast& at, const peg::Ast& args,
                                  int32_t callee_slot, ExprResult* recv,
                                  ExprResult* pos0 = nullptr,
@@ -15502,10 +15548,11 @@ class Compiler {
     }
     struct Slotted {
       const peg::Ast* value;
-      int32_t slot;
+      int32_t slot;  // -1: a positional gathered into the spread's Array
     };
     std::vector<Slotted> in_order;
     std::vector<std::string_view> keys;
+    const bool spread = has_arg_splat(args);
     int32_t n_pos = 0, n_kw = 0, n_splat = 0;
     for (const auto& a : args.nodes) {
       if (is_kwarg_splat(*a))
@@ -15517,12 +15564,21 @@ class Compiler {
     }
     int32_t off = recv ? 1 : 0;
     int32_t lead = pos0 ? 1 : 0;  // the UFCS receiver, positional[0]
-    n_pos += lead;
+    n_pos = spread ? 1 : n_pos + lead;
     int32_t base = next_slot_;  // alloc_raw is sequential: a contiguous run
     if (recv) alloc_temp(at);
     for (int32_t i = 0; i < n_pos + n_kw + n_splat; i++) alloc_temp(at);
     if (recv) store_into(base, *recv, /*dst_is_fresh=*/true);
-    if (pos0) store_into(base + off, *pos0, /*dst_is_fresh=*/true);
+    if (spread) {
+      emit(Op::ArrayNew, base + off);
+      if (pos0) {
+        int32_t t0 = alloc_temp(at);
+        store_into(t0, *pos0, /*dst_is_fresh=*/true);
+        emit(Op::ArrayPush, base + off, t0);
+      }
+    } else if (pos0) {
+      store_into(base + off, *pos0, /*dst_is_fresh=*/true);
+    }
     int32_t pi = lead, ki = 0, si = 0;
     for (const auto& a : args.nodes) {
       if (is_kwarg_splat(*a)) {
@@ -15532,14 +15588,19 @@ class Compiler {
         keys.push_back(a->nodes[0]->token);
         in_order.push_back({a->nodes[1].get(), base + off + n_pos + ki++});
       } else {
-        in_order.push_back({a.get(), base + off + pi++});
+        in_order.push_back({a.get(), spread ? -1 : base + off + pi++});
       }
     }
-    for (const auto& s : in_order)
-      store_into(s.slot, compile_expr(*s.value), /*dst_is_fresh=*/true);
+    for (const auto& s : in_order) {
+      if (s.slot >= 0) {
+        store_into(s.slot, compile_expr(*s.value), /*dst_is_fresh=*/true);
+      } else {
+        emit_array_element(base + off, *s.value);
+      }
+    }
     int32_t t = alloc_temp(at);
     auto spec = static_cast<int32_t>(chunk_.kwcalls.size());
-    Chunk::KwCall kc{recv != nullptr, n_pos, n_kw, n_splat, {}};
+    Chunk::KwCall kc{recv != nullptr, n_pos, n_kw, n_splat, {}, spread};
     for (auto k : keys)
       kc.kw_keys.push_back(
           reinterpret_cast<const char*>(chunk_.consts[kconst_str(k)].data));
@@ -15558,11 +15619,14 @@ class Compiler {
     // Only the positionals: they bind to the parameters of the same index,
     // which is what an argument-position table indexes by. A keyword value
     // reports at the call site on every backend, so leaving its parameter
-    // without an entry is the agreement, not a gap.
+    // without an entry is the agreement, not a gap. Past a `*` spread no
+    // index is known, so the table stops at the first.
     std::vector<const peg::Ast*> asts;
     if (pos0_at) asts.push_back(pos0_at);
-    for (const auto& a : args.nodes)
-      if (!is_kwarg(*a) && !is_kwarg_splat(*a)) asts.push_back(a.get());
+    for (const auto& a : args.nodes) {
+      if (is_arg_splat(*a)) break;
+      if (is_plain_positional(*a)) asts.push_back(a.get());
+    }
     record_call_argpos(ix, args, std::move(asts));
     return {t, true};
   }
@@ -16888,18 +16952,11 @@ class Compiler {
           if (e->tag == "SPREAD_ELEM"_) has_spread = true;
         for (size_t i = 0; i < seq.nodes.size(); i++) {
           const auto& e = *seq.nodes[i];
-          if (e.tag == "SPREAD_ELEM"_) {
-            // array_extend borrows the source — no owned_src: a temp's +1
-            // falls to the statement sweep, a binding stays untouched.
-            auto v = compile_expr(*e.nodes[0]);
-            StampGuard pos(*this, e);
-            emit(Op::ArrayExtend, t, v.slot);
-          } else if (has_spread) {
+          if (has_spread) {
             // A spread broke the index alignment: pure append, the JIT's
             // has_spread switch. (A sized literal cannot reach here — the
             // sized+spread mix is a parse-time SyntaxError.)
-            auto v = compile_expr(e);
-            emit(Op::ArrayPush, t, owned_src(e, v));
+            emit_array_element(t, e);
           } else {
             // ArrayAppend absorbs a +1: owned_src retains a borrowed slot
             // into a temp and drops a consumed temp from the sweep list.
@@ -17264,6 +17321,10 @@ class Compiler {
         emit(Op::LoadConst, t, kconst({TAG_NIL, 0}));
         return {t, true};
       }
+      case "ARG_SPLAT"_:
+        // A call's own lowering spreads it (compile_kwargs_call); any path
+        // that compiles an argument as a value has missed that it is one.
+        reject(ast, "a `*` spread compiled as one argument");
       default:
         if (!ast.is_token && ast.nodes.size() == 1)
           return compile_expr(*ast.nodes[0]);
@@ -20150,7 +20211,8 @@ struct Exec {
           try {
             r = culebra_runtime_call_with_kwargs(
                 reinterpret_cast<JitClosure*>(callee.data),
-                static_cast<int8_t>(self.tag), self.data, kc.n_pos, pos_p,
+                static_cast<int8_t>(self.tag), self.data, kc.resolver_n_pos(),
+                pos_p,
                 kc.n_kw, kc.kw_keys.data(), pos_p + kc.n_pos, kc.n_splat,
                 pos_p + kc.n_pos + kc.n_kw, line, col);
           } catch (...) {

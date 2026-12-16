@@ -253,7 +253,8 @@ inspect(fib.name)  # => 'fib'
 
 A block evaluates to its last expression, so `return` is rarely
 needed. `*` makes the rest keyword-only, `**rest` collects unknown
-keywords, `*rest` collects extra positionals:
+keywords, `*rest` collects extra positionals, and a call spreads an
+Array into positionals with `f(*xs)`:
 
 ```culebra
 greet = fn (name, *, greeting = 'hi', **opts) {
@@ -264,6 +265,7 @@ inspect(greet('alice'))                     # => 'hi, alice'
 inspect(greet('bob', greeting: 'yo'))       # => 'yo, bob'
 inspect(greet('cy', loud: true))            # => 'hi, cy!'
 inspect(greet('dee', **{greeting: 'hey'}))  # => 'hey, dee'
+inspect(greet(*['eve'], greeting: 'yo'))    # => 'yo, eve'
 ```
 
 ### 2.5 Strings

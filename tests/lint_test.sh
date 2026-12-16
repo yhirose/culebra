@@ -60,7 +60,7 @@ expect_syntax_message "missing operand"     'y = (1 +' \
 expect_syntax_message "operator as operand" 'x = 1 +* 2' \
   ", unexpected '*', expecting an expression."
 expect_syntax_message "empty argument list" 'foo(' \
-  ", expecting '**', ')' or an expression."
+  ", expecting '**', '*', ')' or an expression."
 expect_syntax_message "dangling else"       'if x { 1 } else' \
   ", expecting 'if' or '{'."
 expect_syntax_message "condition, no block" 'while true 1' \
@@ -1090,6 +1090,11 @@ inspect(k(1, 2))' "k takes 1 argument, 2 given"
 expect_lint_clean "surplus: exact count" \
 'fn two(a, b) { a + b }
 inspect(two(1, 2))'
+# A `*` spread passes a count known only when it runs.
+expect_lint_clean "surplus: a spread is not judged" \
+'fn two(a, b) { a + b }
+let xs = [2]
+inspect(two(1, *xs, 3))'
 expect_lint_clean "surplus: *rest keeps them" \
 'fn v(a, *rest) { a }
 inspect(v(1, 2, 3))'

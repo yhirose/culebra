@@ -1276,6 +1276,8 @@ class Printer {
       return doc_text(std::string(arg.nodes[0]->token) + ":");
     if (arg.name == "KWARG_SPLAT")
       return doc_concat({doc_text("**"), print(*arg.nodes[0])});
+    if (arg.name == "ARG_SPLAT")
+      return doc_concat({doc_text("*"), print(*arg.nodes[0])});
     return print(arg);
   }
 

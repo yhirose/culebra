@@ -1570,7 +1570,7 @@ iterator / `Tensor`) binds its arguments **by position**. The one name a
 keyword argument may carry is a *keyword-only* parameter — one with no
 positional slot at all, like `sorted`'s `reverse:`. A keyword naming an
 ordinary parameter is a `TypeError`, even where that parameter exists,
-and a `**` splat is never accepted:
+and a `*` spread or a `**` splat is never accepted:
 
 ```culebra
 # doctest: skip
@@ -2566,6 +2566,27 @@ an expression).
       h(1)                        # → 'exact'  (fixed-arity wins)
       h(1, 2)                     # → 'variadic'
 
+### Spreading positional arguments: `*`
+
+`*xs` in a call passes the elements of `xs` as positional arguments,
+in order, where it stands among the others. It takes what a `...xs`
+element of an Array literal takes (`Array`, `Tuple`, `Set`; anything
+else is a `TypeError`), may appear more than once, and mixes with
+keyword arguments and `**` splats like any positional argument:
+
+```culebra
+let f = fn (x, y = 10, z = 100) { [x, y, z] }
+let xs = [1, 2]
+inspect(f(*xs))                 # => [1, 2, 100]
+inspect(f(0, *[5]))             # => [0, 5, 100]
+inspect(f(*xs, z: 3))           # => [1, 2, 3]
+inspect(Math.max(*xs, *(7, 4))) # => 7
+```
+
+The methods of the built-in value types bind by a count fixed where
+they are written, so they refuse a `*` spread with a `TypeError` (see
+"Built-in methods bind positionally").
+
 ### Keyword arguments and `**` splat
 
 A call site may pass arguments by name (`name: value`) and/or expand
@@ -2619,7 +2640,8 @@ boundary; parameters after it can only be passed by name.
 
 Rules:
 
-* Positional arguments must come before any kwarg or splat. Mixing
+* Positional arguments (a `*` spread among them) must come before
+  any kwarg or `**` splat. Mixing
   the other way (`f(x: 1, 2)`) is a `SyntaxError`.
 * The same name may not appear twice as an explicit kwarg.
 * A name cannot appear both positionally and as a kwarg.

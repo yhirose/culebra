@@ -405,12 +405,15 @@ inline const CallbackRule* callback_rule(std::string_view method) {
   return nullptr;
 }
 
-// The positional arguments of an ARGUMENTS node, keyword arguments left out.
+// The positional arguments of an ARGUMENTS node, keyword arguments left out,
+// up to the first `*` spread: past it no argument's index is known.
 inline std::vector<const peg::Ast*> positional_args(const peg::Ast& args) {
   using namespace peg::udl;
   std::vector<const peg::Ast*> out;
-  for (const auto& a : args.nodes)
+  for (const auto& a : args.nodes) {
+    if (a->tag == "ARG_SPLAT"_) break;
     if (a->tag != "KWARG"_ && a->tag != "KWARG_SPLAT"_) out.push_back(a.get());
+  }
   return out;
 }
 
@@ -1537,6 +1540,11 @@ class Inference {
         size_t k = ufcs ? 1 : 0;
         for (const auto& a : args.nodes) {
           if (a->tag == "KWARG_SPLAT"_) continue;
+          // Past a `*` spread no positional's parameter is known.
+          if (a->tag == "ARG_SPLAT"_) {
+            k = list.size();
+            continue;
+          }
           if (a->tag == "KWARG"_) {
             if (a->nodes.size() < 2) continue;
             for (size_t p : list)

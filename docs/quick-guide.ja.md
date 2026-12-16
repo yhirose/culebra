@@ -249,7 +249,7 @@ inspect(fib.name)  # => 'fib'
 
 ブロックは最後の式に評価されるので`return`はほとんど不要です。`*`
 以降はキーワード専用、`**rest`は未知のキーワードを、`*rest`は余った
-位置引数を集めます:
+位置引数を集めます。呼び出しの`f(*xs)`は配列を位置引数に展開します:
 
 ```culebra
 greet = fn (name, *, greeting = 'hi', **opts) {
@@ -260,6 +260,7 @@ inspect(greet('alice'))                     # => 'hi, alice'
 inspect(greet('bob', greeting: 'yo'))       # => 'yo, bob'
 inspect(greet('cy', loud: true))            # => 'hi, cy!'
 inspect(greet('dee', **{greeting: 'hey'}))  # => 'hey, dee'
+inspect(greet(*['eve'], greeting: 'yo'))    # => 'yo, eve'
 ```
 
 ### 2.5 文字列

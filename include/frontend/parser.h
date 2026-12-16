@@ -1828,8 +1828,8 @@ struct ArgListError {
 };
 
 // Scan a call's ARG_LIST (children are KWARG / KWARG_SPLAT / a positional
-// expression). positional-after-keyword (SyntaxError) takes priority over a
-// duplicate keyword (TypeError): the former is found during the linear scan,
+// expression or ARG_SPLAT). positional-after-keyword (SyntaxError) takes
+// priority over a duplicate keyword (TypeError): the former is found during the linear scan,
 // duplicates are checked after it.
 inline std::optional<ArgListError> check_arg_list(const peg::Ast& args_ast) {
   using namespace peg::udl;
@@ -1857,11 +1857,14 @@ inline std::optional<ArgListError> check_arg_list(const peg::Ast& args_ast) {
   return std::nullopt;
 }
 
-// An ARG_LIST split into its three buckets.
+// An ARG_LIST split into its four buckets.
 struct ArgScan {
-  std::vector<const peg::Ast*> positional;
+  std::vector<const peg::Ast*> positional;  // `*` spreads left out
   std::vector<std::pair<std::string_view, const peg::Ast*>> explicit_kwargs;
   std::vector<const peg::Ast*> splats;  // `**` operands, in source order
+  // `*` operands: while any is here, how many positionals the call passes is
+  // known only when it runs.
+  std::vector<const peg::Ast*> spreads;
 
   // The value expression given for `name`, or null. First wins, matching
   // the binder. Callers that skipped check_arg_list can be handed a repeat,
@@ -1887,6 +1890,8 @@ inline ArgScan scan_arg_list(const peg::Ast& args_ast) {
   for (auto& child : args_ast.nodes) {
     if (child->tag == "KWARG_SPLAT"_) {
       out.splats.push_back(child->nodes[0].get());
+    } else if (child->tag == "ARG_SPLAT"_) {
+      out.spreads.push_back(child->nodes[0].get());
     } else if (child->tag == "KWARG"_) {
       out.explicit_kwargs.emplace_back(child->nodes[0]->token,
                                        child->nodes[1].get());
@@ -3062,7 +3067,7 @@ inline const std::vector<std::string>& ast_optimizer_keep_rules() {
       "THROW", "YIELD", "YIELD_FROM", "TRY", "DEFER", "FOR",
       "LEXICAL_SCOPE", "TYPE_ANNOTATION", "RETURN_TYPE",
       "DEFAULT_VALUE",
-      "ARG_LIST", "KWARG", "KWARG_SHORT", "KWARG_SPLAT",
+      "ARG_LIST", "KWARG", "KWARG_SHORT", "KWARG_SPLAT", "ARG_SPLAT",
       "CLASS_DECL", "METHOD", "DECORATOR",
       "TRAIT_DECL", "TRAIT_METHOD", "TRAIT_BODY",
       "ENUM_DECL", "VARIANT",

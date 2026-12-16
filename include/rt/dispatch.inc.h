@@ -2286,6 +2286,11 @@ inline std::string _jit_splat_operand_error(JitValue sv) {
   return {};
 }
 
+// The positional count a call passes the resolver for `f(a, *xs)`: its one
+// positional is an Array of them all, gathered at the call site, which the
+// resolver spreads before anything else looks at the call.
+inline constexpr int64_t kJitSpreadPositionals = -1;
+
 // Runtime kwarg resolver: routes a call carrying keyword arguments
 // and/or dynamic `**splat` operands against the parameter names the
 // closure's own JitParamMeta carries. Mirrors the interp's
@@ -2327,6 +2332,20 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_call_with_kwargs(
     // dispatch-failure paths — never before a hand-off — so this is safe.
     _culebra_value_release_impl(self_val.tag, self_val.data);
   };
+
+  // `f(a, *xs)`: spread the gathered Array into the slab every path below
+  // reads. The slab is heap the conservative collector does not scan, so the
+  // Array stays held until the call returns, keeping each element reachable
+  // through it; nothing else holds that Array, so nothing can empty it.
+  if (n_pos == kJitSpreadPositionals) {
+    JitOwnedVal held(positional[0]);
+    auto* arr = reinterpret_cast<JitArray*>(positional[0].data);
+    std::vector<JitValue> spread(arr->items, arr->items + arr->size);
+    for (const auto& v : spread) culebra_runtime_value_retain(v.tag, v.data);
+    return culebra_runtime_call_with_kwargs(
+        cls, self_val_tag, self_val_data, static_cast<int64_t>(spread.size()),
+        spread.data(), n_kw, kw_keys, kw_vals, n_splat, splat_objs, line, col);
+  }
 
   // A bound method value (`obj.m` read as a value) wraps [receiver, method];
   // its trampoline fn_ptr carries no JitParamMeta, so recurse into the

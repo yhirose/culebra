@@ -287,8 +287,14 @@ const auto grammar_ = R"(
   AT_MEMBER                <-  IDENTIFIER  { ast_name: DOT }
   ARGUMENTS                <-  '(' _ ARG_LIST _ ')'
   ARG_LIST                 <-  (ARG_ITEM (_ ',' _ ARG_ITEM)* _ ','?)?
-  ARG_ITEM                 <-  KWARG_SPLAT / KWARG / KWARG_SHORT / EXPRESSION
+  ARG_ITEM                 <-  KWARG_SPLAT / ARG_SPLAT / KWARG / KWARG_SHORT / EXPRESSION
   KWARG_SPLAT              <-  '**' _ EXPRESSION
+  # `f(a, *xs)` spreads what `[...xs]` takes (an Array, a Tuple, a Set) as
+  # positional arguments. A positional argument like any other, it comes
+  # before the keywords. The call site gathers every positional into one
+  # Array and the keyword resolver spreads it (vm::Compiler's
+  # compile_kwargs_call).
+  ARG_SPLAT                <-  '*' !'*' _ EXPRESSION
   KWARG                    <-  IDENTIFIER _ ':' _ EXPRESSION
   # `f(x:)` is `f(x: x)`: a keyword argument named for the variable that holds
   # its value, the way the object `{x}` is `{x: x}`. Only a `:` that closes the

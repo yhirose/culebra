@@ -1788,10 +1788,7 @@ inline void analyze_module(const peg::Ast& authored,
       if (sym != resolve::kNone) {
         const auto& cap = judged(sym);
         auto args = culebra::scan_arg_list(*n.nodes[1]);
-        bool spread = std::ranges::any_of(args.positional, [](const auto* a) {
-          return a->name.find("SPREAD") != std::string::npos;
-        });
-        if (cap && !spread && args.positional.size() > *cap) {
+        if (cap && args.spreads.empty() && args.positional.size() > *cap) {
           const peg::Ast& extra = *args.positional[*cap];
           auto plural = [](size_t k) { return k == 1 ? " argument" : " arguments"; };
           diags.push_back(Diagnostic{
