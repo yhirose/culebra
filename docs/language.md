@@ -1137,11 +1137,18 @@ The `+` operator joins two strings into a new `String`:
     'foo' + 'bar'              # 'foobar'
     'a' + 'b' + 'c'            # 'abc'
 
-`+=` appends in place (strings are immutable, so this rebinds the
-variable / element / field to the joined result):
+`+=` rebinds the variable / element / field to the joined result.
+Strings are immutable and shared without a count of their holders, so
+nothing is appended in place: every `+=` copies the whole left side.
 
     let mut s = 'a'
     s += 'b'                   # s is now 'ab'
+
+A String built by `+=` in a loop therefore costs time quadratic in its
+length: four times the appends take sixteen times as long, where
+CPython and JavaScript engines make the same loop linear. Push the
+pieces to an Array and `join('')` once, or interpolate a fixed number
+of them (`"{a}{b}{c}"`).
 
 Both operands must be a `String` or `StringView`; the result is always
 an owned `String`. Concatenating a string with a non-string (`'n: ' + 1`)

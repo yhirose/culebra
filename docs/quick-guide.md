@@ -689,11 +689,11 @@ produces something else, in Culebra.
 | `s[0]` on a String | `TypeError`. `s.slice(0, 1)`, or `s.byte_at(0)` for a byte: both take byte offsets |
 | `-7 % 3 == 2` (Python) | `-1` — the sign follows the dividend, as in C |
 | `-7 / 2 == -4` (Python) | `-3` — Long division truncates toward zero |
-| `if c { x = 1 } else { x = 2 }` then reading `x` | `NameError` at load: each arm is a scope of its own. Write `x = if c { 1 } else { 2 }` |
+| `if c { x = 1 } else { x = 2 }` then reading `x` | `NameError` at load: each arm is its own scope. Write `x = if c { 1 } else { 2 }` |
 | `if [] { }`, `if '' { }` | `TypeError`. Only `Bool`, `Long` and `Float` are testable |
 | `0 == false` | `false` — there is no cross-type coercion |
-| `.length` / `.count` | `.size()`. A missing property is `nil`, so `.length` reads as `nil` instead of raising |
-| `it.size()` / `it.empty()` on an iterator or a Range | `TypeError`: a lazy sequence has no length until it is walked. `it.count()` walks and consumes it; `it.collect().size()` keeps the elements |
+| `.length` / `.count` | `.size()`. A missing property is `nil`, so `.length` is `nil`, not an error |
+| `it.size()` / `it.empty()` on an iterator or a Range | `TypeError`: a lazy sequence has no length until walked. `it.count()` consumes it; `it.collect().size()` keeps the elements |
 | `.append(x)` | `.push(x)` |
 | `xs.sort(\|a, b\| ...)` — a comparator | `xs.sorted_by(key)` takes a *key*, not a comparator; `reverse: true` descends. A Tuple key orders by several things: `xs.sorted_by(\|x\| (x.a, x.b))`. There is no `<=>` |
 | `xs.take(n)` / `xs[:n]` | `xs.slice(0, n)`. `take` is an Iterator method — `xs.iter().take(n).collect()` |
@@ -751,7 +751,7 @@ single most common transfer mistake.
 | `if` / `else if` chain yielding a value | one value against constants: `match`; unrelated conditions: `cond` |
 | `ClassName.new(...)` | `ClassName(...)` — a `class`-defined type is callable and desugars to its constructor |
 | `new(x, y) { self.x = x; self.y = y }` | `new(@x, @y) {}` — a field parameter stores into its field |
-| `self.count += 1`, `self.items.push(v)` in a method body | `@count += 1`, `@items.push(v)` — `@name` is `self.name`; passing the object itself stays `self` (`f(self)`), and `@name` outside a method is a `NameError` |
+| `self.count += 1` in a method body | `@count += 1`: `@name` is `self.name`. The object itself stays `self` (`f(self)`); outside a method `@name` is a `NameError` |
 | `type_of(x) == "Long"`, `type_of(x) == "String" \|\| type_of(x) == "StringView"` | `x is Long`, `x is String` — `x !is T` for the opposite; a type pattern, so `Long?` allows nil |
 | `f(workers: workers, timeout: timeout)` | `f(workers:, timeout:)` — a keyword named for the variable holding its value drops the value; `{x}` does the same in an object |
 | `"a" + x + "b"` (splicing literal text around a value) | `"a{x}b"` |
@@ -759,6 +759,7 @@ single most common transfer mistake.
 | `x.size() == 0` / `> 0` | `x.empty()` / `!x.empty()` |
 | `mut i = 0` alongside a loop, `i += 1` | `for i, v in xs.enumerate()` |
 | `mut out = []` + `for` + `out.push(f(x))` | `xs.map(f)` — same for `filter` |
+| `s += x` in a loop | push to an Array, then `join('')`; each `+=` copies `s` |
 | `mut t = {}` + `for` + `t[k] = v` | `xs.map(\|x\| (k(x), v(x))).to_object()` |
 | `mut found = false` + `while !found` | `for x in xs { … break }`, or `xs.find(p)` |
 | `mut hit = false` + `for` + `if p(x) { hit = true; break }` | `xs.any(p)` (`xs.all(p)` for the inverse) |

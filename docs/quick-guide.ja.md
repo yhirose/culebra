@@ -681,7 +681,7 @@ inspect(show('hi'))  # => 'hi'
 | `if c { x = 1 } else { x = 2 }`の後で`x`を読む | 読込時の`NameError`。各腕は独自のスコープ。`x = if c { 1 } else { 2 }`と書く |
 | `if [] { }` / `if '' { }` | `TypeError`。判定できるのは`Bool` / `Long` / `Float`のみ |
 | `0 == false` | `false` — 型をまたぐ暗黙変換は無い |
-| `.length` / `.count` | `.size()`。存在しないプロパティは`nil`なので`.length`はエラーにならず`nil`になる |
+| `.length` / `.count` | `.size()`。無いプロパティは`nil`なので`.length`はエラーでなく`nil` |
 | イテレータやRangeへの`it.size()`／`it.empty()` | `TypeError`。遅延評価の列は、たどるまで長さを持たない。`it.count()`はたどって数える（消費する）。`it.collect().size()`は要素を残す |
 | `.append(x)` | `.push(x)` |
 | `xs.sort(\|a, b\| ...)` — 比較関数を渡す | `xs.sorted_by(key)`が取るのは比較関数ではなく**キー関数**。降順は`reverse: true`。Tupleのキーなら複数の項目で並ぶ: `xs.sorted_by(\|x\| (x.a, x.b))`。`<=>`は無い |
@@ -737,7 +737,7 @@ inspect(match 9 {
 | 値を返す`if` / `else if`の連鎖 | 1つの値を定数群と比較するなら`match`、互いに無関係な条件なら`cond` |
 | `ClassName.new(...)` | `ClassName(...)` — `class`定義型は呼び出し可能で、コンストラクタ呼び出しの糖衣になる |
 | `new(x, y) { self.x = x; self.y = y }` | `new(@x, @y) {}` — field parameterはフィールドにも格納する |
-| メソッド本体の`self.count += 1`、`self.items.push(v)` | `@count += 1`、`@items.push(v)` — `@name`は`self.name`。オブジェクト自身を渡すときは`self`のまま（`f(self)`）。メソッドの外の`@name`は`NameError` |
+| メソッド本体の`self.count += 1` | `@count += 1`。`@name`は`self.name`。オブジェクト自身は`self`のまま（`f(self)`）。メソッドの外の`@name`は`NameError` |
 | `type_of(x) == "Long"`、`type_of(x) == "String" \|\| type_of(x) == "StringView"` | `x is Long`、`x is String` — 逆は`x !is T`。型パターンなので、`Long?`はnilも通す |
 | `f(workers: workers, timeout: timeout)` | `f(workers:, timeout:)` — 値を持つ変数と同名のキーワードは値を省略できる。オブジェクトでは`{x}`が同じ働き |
 | `"a" + x + "b"`（値の前後にリテラル文字列を継ぎ足す） | `"a{x}b"` |
@@ -745,6 +745,7 @@ inspect(match 9 {
 | `x.size() == 0` / `> 0` | `x.empty()` / `!x.empty()` |
 | ループの外に`mut i = 0`を置いて`i += 1` | `for i, v in xs.enumerate()` |
 | `mut out = []` + `for` + `out.push(f(x))` | `xs.map(f)`（`filter`も同様） |
+| ループで`s += x` | Arrayに`push`して`join('')`。`+=`は毎回`s`をコピーする |
 | `mut t = {}` + `for` + `t[k] = v` | `xs.map(\|x\| (k(x), v(x))).to_object()` |
 | `mut found = false` + `while !found` | `for x in xs { … break }`か`xs.find(p)` |
 | `mut hit = false` + `for` + `if p(x) { hit = true; break }` | `xs.any(p)`（逆は`xs.all(p)`） |
