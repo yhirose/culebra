@@ -132,18 +132,27 @@ run() {
 }
 # In bash alone: the Windows job's shell has no cmp.
 equal() { [ "$(< "$1")" = "$(< "$2")" ]; }
+# What a run said on stderr, a line as the program wrote it: no blank line,
+# none of the timer's, and no carriage return (a Windows console ends each
+# line with one). Both runs go through it, so they are compared alike.
+said() {
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    [[ -z $line || $line == '[jit-time]'* ]] || printf '%s\n' "$line"
+  done < "$1"
+}
 same() {  # the two runs agree on all three
   local part
   for part in out rc; do
     equal "$TMP/$1.$part" "$TMP/$2.$part" ||
       bad "$2 differs from $1 in $part: $(head -c 400 "$TMP/$2.$part") $(head -c 400 "$TMP/$2.err")"
   done
-  grep -v '^\[jit-time\]' "$TMP/$2.err" | grep -v '^$' > "$TMP/$2.said"
-  equal "$TMP/$1.err" "$TMP/$2.said" ||
-    bad "$2 differs from $1 in err: $(head -c 400 "$TMP/$2.said")
-  where $1 said: $(head -c 400 "$TMP/$1.err")
-  as bytes: $(printf '%q' "$(< "$TMP/$2.said")")
-  against:  $(printf '%q' "$(< "$TMP/$1.err")")"
+  said "$TMP/$1.err" > "$TMP/$1.said"
+  said "$TMP/$2.err" > "$TMP/$2.said"
+  equal "$TMP/$1.said" "$TMP/$2.said" ||
+    bad "$2 differs from $1 in err: $(printf '%q' "$(< "$TMP/$2.said")")
+  where $1 said: $(printf '%q' "$(< "$TMP/$1.said")")"
 }
 # A timed run also prints LLVM's reports: stdout and status are what to compare.
 agrees() {
