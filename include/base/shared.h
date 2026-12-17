@@ -3883,6 +3883,15 @@ inline bool enum_variant_conforms_to_trait(std::string_view trait_name) {
   return trait_name == "Eq" || trait_name == "Hashable";
 }
 
+// A `desc(x)` is `x` turned round (Rust's `Reverse<T>`): it compares, hashes
+// and orders as `x` does, so it conforms to the three traits that say so,
+// whatever `x` is — a `desc` of an Array raises where its hash is asked, as
+// a variant holding one does.
+inline bool desc_conforms_to_trait(std::string_view trait_name) {
+  return trait_name == "Eq" || trait_name == "Hashable" ||
+         trait_name == "Comparable";
+}
+
 // Structural conformance check: `class_methods` maps method name to
 // arity for the class under test. The class conforms when every
 // non-default method on `trait` is matched by name and the class

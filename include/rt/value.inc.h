@@ -1979,6 +1979,20 @@ inline bool _extract_bool_and_release(JitValue v);
 }
 extern "C" inline const char* _culebra_tag_name(int8_t tag);  // defined below
 
+// A `desc(x)` value (_jit_desc_meta), whose meta says so by a flag, and the
+// `x` it holds: its one slot, which culebra_runtime_make_desc wrote and
+// froze, so no store can replace, remove or move it.
+inline bool _jit_is_desc(int8_t tag, int64_t data) {
+  if (tag != TAG_OBJECT) return false;
+  auto* meta = reinterpret_cast<const JitObject*>(data)->proto();
+  return meta && meta->specials && meta->specials->order_reversed;
+}
+inline JitValue _jit_desc_value(int64_t data) {
+  auto* o = reinterpret_cast<const JitObject*>(data);
+  assert(o->frozen && o->prop_size() == 1 && o->prop_name(0) == "value");
+  return o->slots[0].value;
+}
+
 // Hash/eq for JitValue keys in JitObject's non-String key sidecar and Set.
 // Key identity (JitValueEq, below) never crosses types: `1`, `1.0`, and
 // `true` are three distinct keys even though `1 == 1.0` is true. Hash
@@ -1986,8 +2000,8 @@ extern "C" inline const char* _culebra_tag_name(int8_t tag);  // defined below
 // keeps its simple form.
 // Object keys route through the `hash()` / `eq()` a class states when present
 // (Hashable + Eq structural conformance); what matches by its fields — an
-// enum variant, a class deriving Eq — through the field walk; otherwise
-// reference identity.
+// enum variant, a class deriving Eq — through the field walk; a `desc(x)` as
+// its `x` (Rust's `Reverse<T>`); otherwise reference identity.
 //
 // `_jit_try_hash` is the rule, and answers without raising: nullopt, with the
 // value that stops it (the key, or a leaf inside it) in `*unhashable`, for a
@@ -2146,6 +2160,8 @@ struct JitValueEq {
         if (_jit_keys_distinct()) return false;
         auto* oa = reinterpret_cast<JitObject*>(a.data);
         auto* ob = reinterpret_cast<JitObject*>(b.data);
+        if (_jit_is_desc(a.tag, a.data) && _jit_is_desc(b.tag, b.data))
+          return equal<kAsk>(_jit_desc_value(a.data), _jit_desc_value(b.data));
         if (auto e = _jit_object_user_eq(oa, ob)) return *e;
         if (auto e = _jit_eq_by_fields(oa, ob)) return *e;
         return false;

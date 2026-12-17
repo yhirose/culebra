@@ -6975,6 +6975,21 @@ inspect([3, 1, 2].min_by(|x| desc(x)))              # => 3
 inspect(desc('a').value)                            # => 'a'
 ```
 
+A `desc` is hashable as its `x` is: as a `Set` element or an `Object`
+key it hashes and matches by `x` (`hash(desc(x))` is `hash(x)`), so a
+key made of `desc` parts dedups and looks up like the plain one. It
+conforms to `Eq`, `Hashable` and `Comparable` by what it is (as an
+enum variant conforms to `Eq` and `Hashable`), and a `desc` of an
+Array raises the Array's own `unhashable type` where a hash is asked.
+
+```culebra
+inspect(Set(desc(1), desc(2), desc(1)).size())      # => 2
+mut seen = {}
+seen[(desc('b'), 1)] = 'row'
+inspect(seen[(desc('b'), 1)])                       # => 'row'
+inspect([desc(3), desc(3)].distinct().size())       # => 1
+```
+
 ### `type_of(v: Any) -> String`
 
 Return the name of `v`'s type, in the vocabulary type annotations speak:

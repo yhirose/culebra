@@ -315,6 +315,20 @@ assert_throws('ImmutableError', fn () {
 assert_throws('TypeError', || desc(1) < 2)
 assert_throws('TypeError', || 2 < desc(1))
 assert_throws('TypeError', || desc([1]) < desc([2]))
+// Hashable as its value is (Rust's `Reverse<T>`): a Set element and an Object
+// key hash and match by the value, and a desc is still not its value.
+assert_eq(hash(desc('a')), hash('a'))
+assert_eq(Set(desc(1), desc(2), desc(1)).size(), 2)
+assert_eq(Set(desc(1), 1).size(), 2)
+mut by_key = {}
+by_key[(desc('b'), 1)] = 'row'
+assert_eq(by_key[(desc('b'), 1)], 'row')
+assert_eq([desc(3), desc(3), desc(1)].distinct().map(|d| d.value), [3, 1])
+assert_throws('TypeError', || Set(desc([1])), message: "unhashable type: 'Array'")
+fn keyed(k: Hashable) {
+  'keyed'
+}
+assert_eq(keyed(desc(1)), 'keyed')
 // A class of the same name is not one: the meta says so, not the name.
 class Desc {
   new(@value) {}

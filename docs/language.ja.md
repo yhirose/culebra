@@ -6687,6 +6687,21 @@ inspect([3, 1, 2].min_by(|x| desc(x)))              # => 3
 inspect(desc('a').value)                            # => 'a'
 ```
 
+`desc`は`x`がハッシュできればハッシュできます。`Set`の要素や`Object`の
+キーにすると`x`でハッシュし、`x`で一致を判定する（`hash(desc(x))`は
+`hash(x)`）ので、`desc`を含むキーも元のキーと同じように重複を除き、
+引けます。enumのvariantが`Eq`と`Hashable`にそのものとして適合するように、
+`Eq`、`Hashable`、`Comparable`にそのものとして適合し、Arrayの`desc`は
+ハッシュを求められたところでArray自身の`unhashable type`を投げます。
+
+```culebra
+inspect(Set(desc(1), desc(2), desc(1)).size())      # => 2
+mut seen = {}
+seen[(desc('b'), 1)] = 'row'
+inspect(seen[(desc('b'), 1)])                       # => 'row'
+inspect([desc(3), desc(3)].distinct().size())       # => 1
+```
+
 ### `type_of(v: Any) -> String`
 
 `v`の型の名前を、型注釈と同じ語彙で返します。

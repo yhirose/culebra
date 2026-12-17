@@ -708,6 +708,10 @@ inline bool _jit_answers_to(JitObject* obj, std::string_view name) {
 // Tensor, Object without `hash`). Returns a raw int64 (Long payload).
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_hash_any(
     int8_t type, int64_t data, int64_t line, int64_t col) {
+  if (_jit_is_desc(type, data)) {
+    JitValue x = _jit_desc_value(data);
+    return culebra_runtime_hash_any(x.tag, x.data, line, col);
+  }
   if (type == TAG_OBJECT) {
     culebra_runtime_set_op_pos(line, col);  // a `hash()`'s entry site
     auto r = _try_special_unary(type, data, Special::Hash);
@@ -1930,11 +1934,11 @@ inline bool _jit_answers_for_itself(JitObject* obj) {
 
 // Whether a value conforms to the registered trait `name` (false when no
 // trait has that name): a primitive or a bare Object literal by the built-in
-// table, a variant by what its kind fixes, a class instance by the methods
-// it answers a call with (matching arity): its class's, cached on the class,
-// and the functions it holds in its own fields, which come first. What an
-// annotation naming a trait asks, and what a trait's default method asks of
-// its receiver, whatever the trait is called.
+// table, a variant or a `desc` by what its kind fixes, a class instance by
+// the methods it answers a call with (matching arity): its class's, cached on
+// the class, and the functions it holds in its own fields, which come first.
+// What an annotation naming a trait asks, and what a trait's default method
+// asks of its receiver, whatever the trait is called.
 inline bool _jit_conforms_to_trait(int8_t tag, int64_t data,
                                    std::string_view name) {
   auto* trait = culebra::lookup_trait(name);
@@ -1979,6 +1983,9 @@ inline bool _jit_conforms_to_trait(int8_t tag, int64_t data,
   // A variant has no method table; what it conforms to is fixed.
   if (_jit_enum_name(obj))
     return by_trait[trait_name] = culebra::enum_variant_conforms_to_trait(name);
+  // Nor has a `desc(x)`, whatever `x` is.
+  if (_jit_is_desc(tag, data))
+    return by_trait[trait_name] = culebra::desc_conforms_to_trait(name);
   add_methods(obj->proto());
   return by_trait[trait_name] =
              culebra::class_conforms_to_trait(methods, *trait);
@@ -2338,6 +2345,9 @@ inline bool _derived_method(const JitClosure* fn) {
 // caller's op position anchors it).
 inline std::optional<size_t> _jit_try_object_hash(JitObject* obj,
                                                   JitValue* unhashable) {
+  if (_jit_is_desc(TAG_OBJECT, reinterpret_cast<int64_t>(obj)))
+    return _jit_try_hash(_jit_desc_value(reinterpret_cast<int64_t>(obj)),
+                         unhashable);
   auto cls = _lookup_special(TAG_OBJECT, reinterpret_cast<int64_t>(obj),
                             Special::Hash);
   if (cls && !_derived_method(cls)) {
@@ -2829,19 +2839,6 @@ inline bool _culebra_items_equal(int8_t tag, JitArray* a, JitArray* b) {
   return a->size == b->size;
 }
 
-// A `desc(x)` value (_jit_desc_meta), whose meta says so by a flag, and the
-// `x` it holds: its one slot, which culebra_runtime_make_desc wrote and
-// froze, so no store can replace, remove or move it.
-inline bool _jit_is_desc(int8_t tag, int64_t data) {
-  if (tag != TAG_OBJECT) return false;
-  auto* meta = reinterpret_cast<const JitObject*>(data)->proto();
-  return meta && meta->specials && meta->specials->order_reversed;
-}
-inline JitValue _jit_desc_value(int64_t data) {
-  auto* o = reinterpret_cast<const JitObject*>(data);
-  assert(o->frozen && o->prop_size() == 1 && o->prop_name(0) == "value");
-  return o->slots[0].value;
-}
 // Two `desc` values are equal when what they hold is (defined after
 // _culebra_value_equal, which it asks).
 inline bool _culebra_desc_equal(int64_t d1, int64_t d2);
