@@ -2649,6 +2649,16 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_scan(
        _iter_pos_cell(line, col)}, /*n_upstreams=*/1);
 }
 
+// An element a helper keeps using after the callback returns (filter's
+// kept one, find's answer, min_by's running best, the pair assert_close
+// compares, distinct's element across the Set's `__hash__` / `__eq__`), held
+// owned across the call: the callback may pop it from the receiver, whose
+// ref was the only one. The one borrow -> +1 crossing of the Array walks
+// (check_rc_discipline).
+inline JitOwnedVal _held_element(JitArray* arr, size_t i) {
+  return JitOwnedVal::from_borrowed(arr->items[i]);
+}
+
 // distinct: a Set cell records what has been yielded. set_add absorbs the
 // value's +1 on insert and releases it on a duplicate, so a hit needs its
 // own retain for the yield.
@@ -2710,12 +2720,12 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_distinct(
   auto* out = culebra_runtime_array_new();
   JitOwnedVal out_guard{TAG_ARRAY, reinterpret_cast<int64_t>(out)};
   for (size_t i = 0; i < arr->size; i++) {
-    // The set's +1 keeps `v` alive past a `__hash__` / `__eq__` that changes
-    // the Array, and when it is kept, the set still holds it.
-    const JitValue v = arr->items[i];
-    if (!_distinct_admit(seen, v, line, col)) continue;
-    culebra_runtime_value_retain(v.tag, v.data);
-    culebra_runtime_array_push(out, v.tag, v.data);  // absorbs the +1
+    // A count of its own across the set's `__hash__` / `__eq__`, which may
+    // change the Array; a kept element hands it to `out`.
+    JitOwnedVal v = _held_element(arr, i);
+    if (!_distinct_admit(seen, v.borrow(), line, col)) continue;
+    const JitValue kept = v.consume();
+    culebra_runtime_array_push(out, kept.tag, kept.data);  // absorbs the +1
   }
   out_guard.consume();
   return out;
@@ -3309,15 +3319,6 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_map(
   }
   out_guard.consume();
   return out;
-}
-
-// An element a helper keeps using after the callback returns (filter's
-// kept one, find's answer, min_by's running best, the pair assert_close
-// compares), held owned across the call: the callback may pop it from the
-// receiver, whose ref was the only one. The one borrow -> +1 crossing of the
-// Array walks (check_rc_discipline).
-inline JitOwnedVal _held_element(JitArray* arr, size_t i) {
-  return JitOwnedVal::from_borrowed(arr->items[i]);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_filter(
@@ -4176,7 +4177,10 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_index_of(
 // `a.last_index_of(x)`: the last index whose element is `== x`, else -1.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_last_index_of(
     JitArray* arr, int8_t tag, int64_t data) {
-  for (size_t i = arr->size; i-- > 0;) {
+  for (size_t i = arr->size; i > 0;) {
+    // An `__eq__` may have shrunk the Array: go on from its end as it is now.
+    i = std::min(i, arr->size);
+    if (i-- == 0) break;
     if (_culebra_value_equal(arr->items[i].tag, arr->items[i].data, tag, data))
       return static_cast<int64_t>(i);
   }
