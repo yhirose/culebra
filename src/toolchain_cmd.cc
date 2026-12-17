@@ -18,6 +18,7 @@
 #include <stdlib/hash.h>      // culebra::hashing::sha256
 #include <base/confirm.h>    // confirm_on_tty
 #include <stdlib/proc.h>       // run_command (spawn tar by argv, not through a shell)
+#include <base/os_compat.h>     // <windows.h> (guarded) — GetSystemDirectoryW
 
 #ifdef CULEBRA_INPROCESS_LLD
 #include <lld/Common/Driver.h>
@@ -307,15 +308,28 @@ namespace {
 
 #ifdef _WIN32
 
-// Extract with the bsdtar Windows has shipped as tar.exe since 10 1803; it
-// reads a .zip as readily as a tarball. Writing a zip reader here would add a
-// second one to the codebase (init_cmd.cc has the writer) to save a dependency
-// every supported Windows already satisfies.
+// The bsdtar Windows has shipped as tar.exe since 10 1803, in its system
+// folder, or an empty path. Not the first tar on PATH: in Git Bash that is GNU
+// tar, which reads the C: of an archive's path as a host to connect to.
+fs::path system_tar() {
+  wchar_t dir[MAX_PATH];
+  UINT n = GetSystemDirectoryW(dir, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return {};
+  fs::path tar = fs::path(std::wstring(dir, n)) / L"tar.exe";
+  std::error_code ec;
+  return fs::is_regular_file(tar, ec) ? tar : fs::path{};
+}
+
+// Extract with Windows' own tar.exe (system_tar); it reads a .zip as readily
+// as a tarball. Writing a zip reader here would add a second one to the
+// codebase (init_cmd.cc has the writer) to save a dependency every supported
+// Windows already satisfies.
 bool extract_zip(const fs::path& archive, const fs::path& into,
                  std::string& err) {
-  auto tar = culebra::find_on_path("tar");
+  auto tar = system_tar().string();
   if (tar.empty()) {
-    err = "tar.exe was not found on PATH (Windows 10 1803+ ships it)";
+    err = "tar.exe is not in Windows' system folder"
+          " (Windows 10 1803+ ships it)";
     return false;
   }
   std::error_code ec;

@@ -2516,7 +2516,9 @@ jobs:
       # Everything below runs with a PATH built from scratch. A GitHub runner
       # is not a bare Windows box — the image ships a mingw64 at C:\mingw64 and
       # this job installed an MSYS2 — so inheriting PATH would prove nothing.
-      # System32 for tar.exe (the extractor) and the CRT; nothing else.
+      # System32 for tar.exe (the extractor) and the CRT; nothing else, but
+      # for the install itself, which runs with Git Bash's GNU tar first on
+      # PATH, as in a Git Bash: the extractor is System32's whatever PATH says.
       - name: Round trip — install, build every axis, uninstall
         shell: pwsh
         run: |
@@ -2554,8 +2556,15 @@ jobs:
           }
           "OK: a tampered kit is refused by its digest"
 
+          $clean = $env:Path
+          $env:Path = "C:\Program Files\Git\usr\bin;$clean"
+          if ((Get-Command tar).Source -notlike '*\Git\usr\bin\*') {
+            throw "GNU tar is not first on PATH: $((Get-Command tar).Source)"
+          }
           & $exe toolchain install --from $kit
-          if ($LASTEXITCODE -ne 0) { throw "install failed" }
+          if ($LASTEXITCODE -ne 0) { throw "install failed with GNU tar first on PATH" }
+          $env:Path = $clean
+          "OK: installed with GNU tar first on PATH"
           & $exe toolchain status
           if ($LASTEXITCODE -ne 0) { throw "status says the link is not ready" }
 
