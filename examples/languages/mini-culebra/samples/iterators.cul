@@ -94,6 +94,7 @@ show('obj_values', || {a: 1, b: 2}.values().map(|v| v * 2).collect())
 show('obj_keys_iter', || {a: 1}.keys().iter().collect())
 show('range_chain', || range(5).filter(|x| x > 1).step_by(2).collect())
 show('tuple_iter', || (1, 2).iter().map(|x| x + 1).collect())
+show('tuple_walk', || (1, 2, 3).filter(|x| x > 1).collect())
 show('display', || [1].iter())
 show('display_chain', || nums().map(|x| x))
 # dispose forwarding through combinators and terminals

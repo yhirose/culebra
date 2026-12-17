@@ -47,7 +47,8 @@
 # iter/has_next/next/dispose protocol object, and for-in / yield-from
 # disposing their iterator on every exit path. The iterator batch adds:
 # the lazy iterator method set (map .. enumerate, collect .. unzip) over
-# every source that has has_next/next, Sets and non-String Object keys
+# every source that has has_next/next and over a Range, a Set or a Tuple
+# (each walked afresh), Sets and non-String Object keys
 # (one hashable-key spelling under both), `self` inside closure literals
 # (bound by a method call or a dot read, falling back to the enclosing
 # method's receiver), culebra's arity rule for closures (extras dropped,
@@ -2472,9 +2473,16 @@ fn __method(recv, name, pos, kws, apos, line, col) {
   if t == 'object' {
     if __is_tuple(recv) { return __tuple_method(recv, name, args, line, col) }
     if __is_set(recv) { return __set_method(recv, name, args, line, col) }
-    # a range answers iter() with its integers; anything else it is asked
-    # is the plain object underneath (no iterator method set)
-    if name == 'iter' && __is_range(recv) { return __range_iter_of(recv) }
+    # a range answers iter() with its integers, and every other iterator
+    # method by walking them (contains is its own: membership, not a walk);
+    # anything else it is asked is the plain object underneath
+    if __is_range(recv) {
+      if name == 'iter' { return __range_iter_of(recv) }
+      if name != 'contains' {
+        let r = __iter_method(__range_iter_of(recv), name, args, line, col)
+        if !__nomethod(r) { return r }
+      }
+    }
     if __is_instance(recv) {
       let cls = recv["\zc"]
       let ms = cls['methods']
@@ -3397,7 +3405,7 @@ fn __set_method(s, name, args, line, col) {
     if name == 'subset' { return __set_all_in(s, b, line, col) }
     return __set_all_in(b, s, line, col)
   }
-  __method_miss(s, name, line, col)
+  __walk_method(s, __set_items(s), name, args, line, col)
 }
 
 fn __tuple_method(t, name, args, line, col) {
@@ -3432,7 +3440,15 @@ fn __tuple_method(t, name, args, line, col) {
     __nargs(name, args, 0, line, col)
     return __arr_iter(items)
   }
-  __method_miss(t, name, line, col)
+  __walk_method(t, items, name, args, line, col)
+}
+
+# A Set or a Tuple answers each iterator method it has no method of its own
+# for by walking its items afresh, as x.iter().m() would.
+fn __walk_method(recv, items, name, args, line, col) {
+  let r = __iter_method(__arr_iter(items), name, args, line, col)
+  if __nomethod(r) { __method_miss(recv, name, line, col) }
+  r
 }
 
 # --- Iterators -------------------------------------------------------------
