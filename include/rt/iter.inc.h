@@ -1762,10 +1762,12 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_chain(
   // Array. The RECEIVER goes through JitIterWalk like every iterator
   // method's: an iterator Object is driven through the protocol itself —
   // asking it for an `iter()` instead would walk something else entirely when
-  // it defines both. Each upstream reaches the cell at +1.
+  // it defines both. Each upstream reaches the cell at +1. The argument is
+  // coerced before the receiver's +1 is taken: a non-iterable argument
+  // raises, and a +1 taken ahead of it would be left behind by the unwind.
   JitIterWalk w1(it1, id1, line, col);
-  auto iv1 = _iter_receiver_iterator(w1.v);
   auto iv2 = _iter_coerce_iterable(it2, id2, line, col);
+  auto iv1 = _iter_receiver_iterator(w1.v);
   auto* u1 = culebra_runtime_cell_new(iv1.tag, iv1.data);
   auto* u2 = culebra_runtime_cell_new(iv2.tag, iv2.data);
   auto* phase = culebra_runtime_cell_new(TAG_LONG, 0);
@@ -1806,9 +1808,9 @@ inline void _iter_zip_fast_fn(JitClosure* cls, bool* done,
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_zip(
     int8_t it1, int64_t id1, int8_t it2, int64_t id2, int64_t line,
     int64_t col) {
-  JitIterWalk w1(it1, id1, line, col);  // see iter_chain
-  auto iv1 = _iter_receiver_iterator(w1.v);
+  JitIterWalk w1(it1, id1, line, col);  // see iter_chain, for the order
   auto iv2 = _iter_coerce_iterable(it2, id2, line, col);
+  auto iv1 = _iter_receiver_iterator(w1.v);
   auto* u1 = culebra_runtime_cell_new(iv1.tag, iv1.data);
   auto* u2 = culebra_runtime_cell_new(iv2.tag, iv2.data);
   auto c1 = _iter_cache_closure_cells(iv1);
