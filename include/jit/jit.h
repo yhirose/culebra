@@ -63,17 +63,12 @@
 #include "llvm/IR/InstIterator.h"  // split_into_parts
 #include "llvm/Bitcode/BitcodeReader.h"  // a snapshot, read back by Reoptimizer
 #include "llvm/Bitcode/BitcodeWriter.h"  // a snapshot, written
-#include "jit/trace_dwarf.h"  // what the line table of a trace holds
-#include "llvm/DebugInfo/DWARF/DWARFContext.h"  // trace_dwarf
-#include "llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h"  // TracePlugin
-#include "llvm/Object/ObjectFile.h"  // trace_dwarf
-#include "llvm/Object/SymbolSize.h"  // trace_dwarf
+#include "jit/trace_dwarf.h"  // an error's trace through the JIT's code
 
 #ifdef _WIN32
 #include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"  // orc::absoluteSymbols
 #include "llvm/ExecutionEngine/Orc/RTDyldObjectLinkingLayer.h"  // RTDyld layer
 #include "llvm/ExecutionEngine/SectionMemoryManager.h"  // JIT memory manager
-#include "llvm/ExecutionEngine/JITEventListener.h"  // TraceListener
 #include "llvm/Support/Memory.h"  // sys::Memory / MemoryBlock (near-image mapper)
 #include <cxxabi.h>  // __cxa_begin_catch / __cxa_end_catch / __cxa_rethrow
 #include <unwind.h>  // _Unwind_Resume_or_Rethrow (the rethrow relay's exit)
@@ -92,288 +87,70 @@ extern "C" void ___chkstk_ms();
 #endif
 
 // An error's trace through compiled code (TraceCode, rt/runtime.inc.h): the
-// line table the lowering writes (vm::Lowering::TraceDebugInfo), read back out
-// of the object the backend made of it, the way a debugger's backtrace reads
-// a binary. Nothing of it runs while the code does. The JIT keeps each object
-// it links and reads one when an error is first raised through its code
-// (TraceObject, TracePlugin); `culebra build` reads the program's at build
-// time into the table the binary carries (trace_table), since a binary keeps
-// no line table of its own.
+// JIT's objects are read as jit/trace_dwarf.h says; here is where the runtime
+// learns of them.
 
 namespace culebra::trace_dwarf {
 
-// The calls at `at` in the object `dw` reads, innermost first, onto `out`
-// (TraceCode::calls_at's contract).
-inline void calls_at(llvm::DWARFContext& dw, llvm::object::SectionedAddress at,
-                     std::vector<TraceCode::Call>& out) {
-  using namespace llvm;
-  const DIInliningInfo info = dw.getInliningInfoForAddress(
-      at, DILineInfoSpecifier(DILineInfoSpecifier::FileLineInfoKind::RawValue,
-                              DINameKind::ShortName));
-  if (info.getNumberOfFrames() == 0) {
-    out.push_back(TraceCode::kLibraryCall);
-    return;
-  }
-  for (uint32_t i = 0; i < info.getNumberOfFrames(); ++i) {
-    const DILineInfo& f = info.getFrame(i);
-    if (f.FileName == kHiddenFile) continue;
-    const std::string_view name = f.FunctionName;
-    if (name.empty() || (name[0] != '.' && name[0] != '+')) {
-      out.push_back(TraceCode::kLibraryCall);
-      continue;
-    }
-    out.push_back({intern_trace_names(path_of(f.FileName), name.substr(1)),
-                   static_cast<int64_t>(f.Line),
-                   static_cast<int64_t>(f.Column), name[0] == '+'});
-  }
-}
-
-// An object's DWARF and where its symbols are, read once.
-struct ObjectLines {
-  std::unique_ptr<llvm::object::ObjectFile> obj;
-  std::unique_ptr<llvm::DWARFContext> dw;
-  struct Sym {
-    uint64_t addr, section, size;
-  };
-  std::unordered_map<std::string, Sym> syms;  // by name, as the object spells it
-
-  static std::unique_ptr<ObjectLines> read(llvm::MemoryBufferRef buf) {
-    using namespace llvm;
-    auto obj = expectedToOptional(object::ObjectFile::createObjectFile(buf));
-    if (!obj) return nullptr;
-    auto out = std::make_unique<ObjectLines>();
-    out->obj = std::move(*obj);
-    for (const auto& [sym, size] : object::computeSymbolSizes(*out->obj)) {
-      auto name = expectedToOptional(sym.getName());
-      auto addr = expectedToOptional(sym.getAddress());
-      auto sec = expectedToOptional(sym.getSection());
-      if (name && addr && sec && *sec != out->obj->section_end())
-        out->syms.try_emplace(name->str(),
-                              Sym{*addr, (*sec)->getIndex(), size});
-    }
-    auto quiet = [](Error e) { consumeError(std::move(e)); };
-    out->dw = DWARFContext::create(
-        *out->obj, DWARFContext::ProcessDebugRelocations::Process, nullptr,
-        "", quiet, quiet);
-    return out;
-  }
-
-  // The calls `offset` bytes into function `name`.
-  void calls_at(const std::string& name, uint64_t offset,
-                std::vector<TraceCode::Call>& out) const {
-    auto it = syms.find(name);
-    if (it == syms.end()) {
-      out.push_back(TraceCode::kLibraryCall);
-      return;
-    }
-    trace_dwarf::calls_at(*dw, {it->second.addr + offset, it->second.section},
-                          out);
-  }
-};
-
-// One object the JIT linked: its bytes as compiled, and where its functions
-// are. TraceCodeMap's lock serializes every call into it.
+// A linked object as TraceCodeMap reads it: the calls at each return address,
+// interned once. TraceCodeMap's lock serializes every call into it.
 class TraceObject final : public TraceCode {
  public:
-  struct Fn {
-    uintptr_t start, end;
-    std::string name;
-  };
-  TraceObject(std::unique_ptr<llvm::MemoryBuffer> buf, std::vector<Fn> fns)
-      : buf_(std::move(buf)), fns_(std::move(fns)) {
-    std::sort(fns_.begin(), fns_.end(),
-              [](const Fn& a, const Fn& b) { return a.start < b.start; });
-  }
-  uintptr_t start() const { return fns_.front().start; }
-  uintptr_t end() const {
-    uintptr_t e = 0;
-    for (const auto& f : fns_) e = std::max(e, f.end);
-    return e;
-  }
+  explicit TraceObject(LinkedObject& code) : code_(code) {}
 
-  void calls_at(uintptr_t pc, std::vector<Call>& out) override {
+  void calls_at(uintptr_t pc, std::vector<TraceCode::Call>& out) override {
     auto [it, fresh] = cache_.try_emplace(pc);
     if (fresh) {
-      const Fn* fn = trace_range_at(fns_, pc);
-      if (!fn) {
-        it->second.push_back(TraceCode::kLibraryCall);
-      } else {
-        if (!lines_) lines_ = ObjectLines::read(buf_->getMemBufferRef());
-        if (lines_)
-          lines_->calls_at(fn->name, pc - fn->start, it->second);
-        else
-          it->second.push_back(TraceCode::kLibraryCall);
-      }
+      calls_.clear();
+      code_.calls_at(pc, calls_);
+      for (const auto& c : calls_)
+        it->second.push_back(
+            c.library ? TraceCode::kLibraryCall
+                      : TraceCode::Call{intern_trace_names(c.file, c.function),
+                                        c.line, c.col, c.continues});
     }
     out.insert(out.end(), it->second.begin(), it->second.end());
   }
 
  private:
-  std::unique_ptr<llvm::MemoryBuffer> buf_;
-  std::vector<Fn> fns_;  // sorted by start
-  std::unique_ptr<ObjectLines> lines_;
-  std::unordered_map<uintptr_t, std::vector<Call>> cache_;
+  LinkedObject& code_;
+  std::vector<trace_dwarf::Call> calls_;
+  std::unordered_map<uintptr_t, std::vector<TraceCode::Call>> cache_;
 };
 
-// Does the object carry a line table? Only the lowering's objects with user
-// code do.
-inline bool has_line_table(llvm::MemoryBufferRef buf) {
-  auto obj =
-      llvm::expectedToOptional(llvm::object::ObjectFile::createObjectFile(buf));
-  if (!obj) return false;
-  for (const auto& sec : (*obj)->sections()) {
-    auto name = llvm::expectedToOptional(sec.getName());
-    if (name && name->contains("debug_line")) return true;
-  }
-  return false;
-}
-
-#ifndef _WIN32
-// JITLink's side: each object with a line table is kept as it is linked,
-// placed in TraceCodeMap once its code is in memory, and taken out with it.
-class TracePlugin final : public llvm::orc::LinkGraphLinkingLayer::Plugin {
+// What the JIT's linker tells of the code it places and lets go of, put in
+// TraceCodeMap: each placed piece is a range of its own, so the ranges stay
+// disjoint however a linker lays an object out.
+class TraceCodeSink final : public Sink {
  public:
-  void notifyMaterializing(llvm::orc::MaterializationResponsibility& mr,
-                           llvm::jitlink::LinkGraph&,
-                           llvm::jitlink::JITLinkContext&,
-                           llvm::MemoryBufferRef obj) override {
-    if (!has_line_table(obj)) return;
+  static TraceCodeSink& get() {
+    static auto* sink = new TraceCodeSink();  // raises may outlive statics
+    return *sink;
+  }
+  void placed(LinkedObject& code) override {
+    auto reader = std::make_unique<TraceObject>(code);
+    for (const auto& p : code.placed())
+      TraceCodeMap::get().add(reader.get(), static_cast<uintptr_t>(p.start),
+                              static_cast<uintptr_t>(p.end));
     std::lock_guard lock(mu_);
-    pending_[&mr].buf = llvm::MemoryBuffer::getMemBufferCopy(
-        obj.getBuffer(), obj.getBufferIdentifier());
+    readers_[&code] = std::move(reader);
   }
-
-  void modifyPassConfig(llvm::orc::MaterializationResponsibility& mr,
-                        llvm::jitlink::LinkGraph&,
-                        llvm::jitlink::PassConfiguration& config) override {
-    config.PostFixupPasses.push_back(
-        [this, &mr](llvm::jitlink::LinkGraph& g) -> llvm::Error {
-          std::lock_guard lock(mu_);
-          auto it = pending_.find(&mr);
-          if (it == pending_.end()) return llvm::Error::success();
-          for (auto* sym : g.defined_symbols())
-            if (sym->isCallable() && sym->hasName() && sym->getSize() > 0) {
-              const auto at = sym->getAddress().getValue();
-              it->second.fns.push_back(
-                  {static_cast<uintptr_t>(at),
-                   static_cast<uintptr_t>(at + sym->getSize()),
-                   (*sym->getName()).str()});
-            }
-          return llvm::Error::success();
-        });
-  }
-
-  llvm::Error notifyEmitted(
-      llvm::orc::MaterializationResponsibility& mr) override {
-    Pending p;
-    {
-      std::lock_guard lock(mu_);
-      auto it = pending_.find(&mr);
-      if (it == pending_.end()) return llvm::Error::success();
-      p = std::move(it->second);
-      pending_.erase(it);
-    }
-    if (p.fns.empty()) return llvm::Error::success();
-    auto code = std::make_unique<TraceObject>(std::move(p.buf),
-                                              std::move(p.fns));
-    return mr.withResourceKeyDo([&](llvm::orc::ResourceKey k) {
-      TraceCodeMap::get().add(code.get(), code->start(), code->end());
-      std::lock_guard lock(mu_);
-      live_[k].push_back(std::move(code));
-    });
-  }
-
-  llvm::Error notifyFailed(
-      llvm::orc::MaterializationResponsibility& mr) override {
-    std::lock_guard lock(mu_);
-    pending_.erase(&mr);
-    return llvm::Error::success();
-  }
-
-  llvm::Error notifyRemovingResources(llvm::orc::JITDylib&,
-                                      llvm::orc::ResourceKey k) override {
-    std::vector<std::unique_ptr<TraceObject>> gone;
-    {
-      std::lock_guard lock(mu_);
-      auto it = live_.find(k);
-      if (it == live_.end()) return llvm::Error::success();
-      gone = std::move(it->second);
-      live_.erase(it);
-    }
-    for (const auto& code : gone) TraceCodeMap::get().remove(code.get());
-    return llvm::Error::success();
-  }
-
-  void notifyTransferringResources(llvm::orc::JITDylib&,
-                                   llvm::orc::ResourceKey dst,
-                                   llvm::orc::ResourceKey src) override {
-    std::lock_guard lock(mu_);
-    auto it = live_.find(src);
-    if (it == live_.end()) return;
-    auto& to = live_[dst];
-    for (auto& code : it->second) to.push_back(std::move(code));
-    live_.erase(src);
-  }
-
- private:
-  struct Pending {
-    std::unique_ptr<llvm::MemoryBuffer> buf;
-    std::vector<TraceObject::Fn> fns;
-  };
-  std::mutex mu_;
-  std::map<llvm::orc::MaterializationResponsibility*, Pending> pending_;
-  std::map<llvm::orc::ResourceKey,
-           std::vector<std::unique_ptr<TraceObject>>>
-      live_;
-};
-#else
-// RuntimeDyld's side (Windows): the same, told by the layer's event
-// listener, which sees each object with its sections where they were loaded.
-class TraceListener final : public llvm::JITEventListener {
- public:
-  void notifyObjectLoaded(ObjectKey key, const llvm::object::ObjectFile& obj,
-                          const llvm::RuntimeDyld::LoadedObjectInfo& info)
-      override {
-    if (!has_line_table(obj.getMemoryBufferRef())) return;
-    std::vector<TraceObject::Fn> fns;
-    for (const auto& [sym, size] : llvm::object::computeSymbolSizes(obj)) {
-      auto type = llvm::expectedToOptional(sym.getType());
-      auto name = llvm::expectedToOptional(sym.getName());
-      auto addr = llvm::expectedToOptional(sym.getAddress());
-      auto sec = llvm::expectedToOptional(sym.getSection());
-      if (!(type && name && addr && sec &&
-            *type == llvm::object::SymbolRef::ST_Function &&
-            *sec != obj.section_end() && size > 0))
-        continue;
-      const uint64_t at = info.getSectionLoadAddress(**sec) +
-                          (*addr - (*sec)->getAddress());
-      fns.push_back({static_cast<uintptr_t>(at),
-                     static_cast<uintptr_t>(at + size), name->str()});
-    }
-    if (fns.empty()) return;
-    auto code = std::make_unique<TraceObject>(
-        llvm::MemoryBuffer::getMemBufferCopy(obj.getData()), std::move(fns));
-    TraceCodeMap::get().add(code.get(), code->start(), code->end());
-    std::lock_guard lock(mu_);
-    live_[key] = std::move(code);
-  }
-  void notifyFreeingObject(ObjectKey key) override {
+  void removed(LinkedObject& code) override {
     std::unique_ptr<TraceObject> gone;
     {
       std::lock_guard lock(mu_);
-      auto it = live_.find(key);
-      if (it == live_.end()) return;
+      auto it = readers_.find(&code);
+      if (it == readers_.end()) return;
       gone = std::move(it->second);
-      live_.erase(it);
+      readers_.erase(it);
     }
     TraceCodeMap::get().remove(gone.get());
   }
 
  private:
   std::mutex mu_;
-  std::map<ObjectKey, std::unique_ptr<TraceObject>> live_;
+  std::unordered_map<const LinkedObject*, std::unique_ptr<TraceObject>> readers_;
 };
-#endif
 
 // `culebra build`'s side: the table TraceTable spells (rt/runtime.inc.h),
 // read off the program's object. `fns` are the object's functions in the
@@ -389,7 +166,7 @@ inline bool trace_table(llvm::MemoryBufferRef object,
                         const std::vector<std::string>& fns,
                         TraceTableData& out) {
   using namespace llvm;
-  auto lines = ObjectLines::read(object);
+  auto lines = ObjectLines::read(object, /*with_symbols=*/true);
   if (!lines) return false;
   std::unordered_map<std::string, uint32_t> interned;
   auto str = [&](std::string_view s) {
@@ -403,7 +180,7 @@ inline bool trace_table(llvm::MemoryBufferRef object,
   };
   constexpr size_t kRow = TraceTable::kRowWords, kCall = TraceTable::kCallWords;
   std::vector<uint32_t> sizes, row_begin, rows, calls;
-  std::vector<TraceCode::Call> at;
+  std::vector<Call> at;
   for (const auto& name : fns) {
     row_begin.push_back(static_cast<uint32_t>(rows.size() / kRow));
     auto it = lines->syms.find(name);
@@ -422,8 +199,8 @@ inline bool trace_table(llvm::MemoryBufferRef object,
       trace_dwarf::calls_at(*lines->dw, {addr, sym.section}, at);
       std::vector<uint32_t> encoded;
       for (const auto& c : at) {
-        encoded.push_back(c.names ? str(c.names->file) : UINT32_MAX);
-        encoded.push_back(c.names ? str(c.names->function) : UINT32_MAX);
+        encoded.push_back(c.library ? UINT32_MAX : str(c.file));
+        encoded.push_back(c.library ? UINT32_MAX : str(c.function));
         encoded.push_back(static_cast<uint32_t>(c.line));
         encoded.push_back(static_cast<uint32_t>(c.col));
         encoded.push_back(c.continues ? 1 : 0);
@@ -1516,7 +1293,8 @@ struct JIT {
           // the OS and a JIT'd throw crashes instead of unwinding.
           layer->setProcessAllSections(true);
           // Where an error's trace reads this code's calls (trace_dwarf).
-          static trace_dwarf::TraceListener trace_listener;
+          static trace_dwarf::LoadListener trace_listener(
+              trace_dwarf::TraceCodeSink::get());
           layer->registerJITEventListener(trace_listener);
           return layer;
         });
@@ -1525,7 +1303,8 @@ struct JIT {
 #ifndef _WIN32
     // Where an error's trace reads this code's calls (trace_dwarf).
     static_cast<orc::ObjectLinkingLayer&>(jit->getObjLinkingLayer())
-        .addPlugin(std::make_shared<trace_dwarf::TracePlugin>());
+        .addPlugin(std::make_shared<trace_dwarf::LinkPlugin>(
+            trace_dwarf::TraceCodeSink::get()));
 #endif
     auto& jd = jit->getMainJITDylib();
     auto gen = cantFail(

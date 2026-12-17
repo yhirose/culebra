@@ -2057,11 +2057,13 @@ through the line table the lowering wrote (`Lowering::TraceDebugInfo`): a
 function per chunk of user code, named for the trace, each instruction at
 its position.
 Inlining keeps a callee's location under its call's, so a call the
-optimizer folded away still shows. The JIT keeps each object it links and
-reads its DWARF at the first error through its code (`trace_dwarf` in
-`jit/jit.h`, `TraceCodeMap`); `culebra build` reads it into a table linked
-beside the program (`build_trace_object`), since a binary keeps no line
-table to read.
+optimizer folded away still shows. The JIT keeps each object it links, with
+where the linker placed each piece of its code, and reads its DWARF at the
+first error through that code (`jit/trace_dwarf.h`, `TraceCodeMap`): a
+return address maps back to its own byte of the object, never through a
+symbol, which a linker may drop while it keeps the code. `culebra build`
+reads it into a table linked beside the program (`build_trace_object`),
+since a binary keeps no line table to read.
 Both read the same code the same way (`trace_scope_step`): a function's
 frame counts from its `RecEnter` on (a default expression's bracket
 included), so a prologue's checks show no frame of their own, and chunk 0
