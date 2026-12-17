@@ -140,7 +140,10 @@ same() {  # the two runs agree on all three
   done
   grep -v '^\[jit-time\]' "$TMP/$2.err" | grep -v '^$' > "$TMP/$2.said"
   equal "$TMP/$1.err" "$TMP/$2.said" ||
-    bad "$2 differs from $1 in err: $(head -c 400 "$TMP/$2.said")"
+    bad "$2 differs from $1 in err: $(head -c 400 "$TMP/$2.said")
+  where $1 said: $(head -c 400 "$TMP/$1.err")
+  as bytes: $(printf '%q' "$(< "$TMP/$2.said")")
+  against:  $(printf '%q' "$(< "$TMP/$1.err")")"
 }
 # A timed run also prints LLVM's reports: stdout and status are what to compare.
 agrees() {
