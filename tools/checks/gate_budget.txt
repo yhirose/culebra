@@ -389,7 +389,10 @@ vm_cases 192
 # 49 since lint_members_test (`culebra lint` reports a member the receiver
 # plainly lacks, stays silent where the set is open, and agrees with every
 # namespace's keys() and every built-in value's method misses; 4 s).
-ctest.entries 49
+# 50 since jit_trace_dwarf_test (an error's trace through JIT code, on every
+# object format from any host: each function has its subprogram, and reads
+# as itself where the linker put it, with no symbol's help; under 1 s).
+ctest.entries 50
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.

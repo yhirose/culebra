@@ -2401,6 +2401,14 @@ if(CULEBRA_ENABLE_JIT)
   target_include_directories(aot_baked_address_test PRIVATE include)
   target_link_libraries(aot_baked_address_test ${llvm_libs})
   add_test(NAME aot_baked_address_test COMMAND aot_baked_address_test)
+  # An error's trace through JIT code on each object format the JIT emits,
+  # from any host (tests/jit_trace_dwarf_test.cc). jit/trace_dwarf.h needs
+  # LLVM alone, so this too stays a small translation unit.
+  add_executable(jit_trace_dwarf_test tests/jit_trace_dwarf_test.cc)
+  target_compile_features(jit_trace_dwarf_test PRIVATE cxx_std_23)
+  target_include_directories(jit_trace_dwarf_test PRIVATE include)
+  target_link_libraries(jit_trace_dwarf_test ${llvm_libs})
+  add_test(NAME jit_trace_dwarf_test COMMAND jit_trace_dwarf_test)
 endif()
 
 # GC unit tests — the standalone collector (include/rt/gc.h) validated in
