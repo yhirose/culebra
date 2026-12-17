@@ -5000,9 +5000,9 @@ it is written in. The standard library's own calls are left out, as its
 positions are: the call into it is the position of the function that made
 it. `file` is the source path relative to the working directory when the
 file lies below it, and as written otherwise, the same path a syntax error
-names. `trace` is read as `e.trace` and is not one of the error's keys:
-printing the error, `keys()`, `==`, `e['trace']` and a destructuring
-pattern see the four above.
+names; its separators are `/` on every OS, Windows' included. `trace` is
+read as `e.trace` and is not one of the error's keys: printing the error,
+`keys()`, `==`, `e['trace']` and a destructuring pattern see the four above.
 
 ```culebra
 fn inner(x) {

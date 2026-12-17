@@ -24,16 +24,20 @@ namespace culebra {
 // A source path as an error names it — a syntax error and each call of a
 // trace alike: relative to the working directory when the file lies under
 // it, which reads as the name a program run from its own directory typed,
-// and as it is otherwise (an absolute path; `<stdin>` and the like).
+// and as it is otherwise (an absolute path; `<stdin>` and the like). Its
+// separators are `/` on every OS, Windows' included, as an import spells
+// them, so a message reads the same wherever it was printed.
 inline std::string display_path(std::string_view path) {
   std::filesystem::path p(path);
-  std::error_code ec;
-  if (!p.is_absolute()) return std::string(path);
-  auto cwd = std::filesystem::current_path(ec);
-  if (ec) return std::string(path);
-  auto rel = p.lexically_relative(cwd);
-  if (rel.empty() || *rel.begin() == "..") return std::string(path);
-  return rel.string();
+  if (p.is_absolute()) {
+    std::error_code ec;
+    auto cwd = std::filesystem::current_path(ec);
+    if (!ec) {
+      auto rel = p.lexically_relative(cwd);
+      if (!rel.empty() && *rel.begin() != "..") p = std::move(rel);
+    }
+  }
+  return p.generic_string();
 }
 
 // One module after parse: absolute on-disk path, parsed AST, and the
@@ -324,7 +328,7 @@ inline void ModuleLoader::validate_module(const peg::Ast& ast) {
     const std::filesystem::path& p) {
   throw CulebraError(
       "IOError",
-      std::format("can't open module '{}'", p.string()));
+      std::format("can't open module '{}'", p.generic_string()));
 }
 
 }  // namespace culebra
