@@ -1108,9 +1108,16 @@ int run_build(const BuildOptions& opts) {
   // preamble lives in those archives, so the same predicate decides whether
   // the program object may refer to it or has to lower the modules itself.
   bool host_build = opts.rt_lib.empty() && !cross;
+  // The table an error's trace reads the program by, an object linked beside
+  // it (Lowering::build_trace_object).
+  auto trace_obj =
+      (tmpdir / std::format("{}.trace.{}.o", stem,
+                            static_cast<unsigned>(::getpid())))
+          .string();
+  scratch.add(trace_obj);
   int rc = culebra::vm::build_object_from_modules(
       modules, obj, opts.opt_level, opts.emit_llvm, opts.target,
-      /*preamble_from_source=*/!host_build);
+      /*preamble_from_source=*/!host_build, trace_obj);
   if (rc != 0) return rc;
 
   // --- Embedded assets: bake each `Dir.embedded("...")` directory into an object
@@ -1335,6 +1342,7 @@ int run_build(const BuildOptions& opts) {
   // hands them over as they are, where a quote would be part of a filename.
   std::vector<std::string> args;
   args.push_back(obj);
+  args.push_back(trace_obj);
   if (!assets_obj.empty()) args.push_back(assets_obj);
   args.insert(args.end(), core_objs.begin(), core_objs.end());
   args.push_back(lib);

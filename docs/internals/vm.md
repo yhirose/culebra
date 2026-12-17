@@ -724,7 +724,7 @@ of almost every scope.
 | typed arithmetic | `AddF` `SubF` `MulF` `DivF` `ModF` `NegF` `AddL` `SubL` `MulL` `DivL` `ModL` `NegL` | never emitted: §5.2.1's analysis retags `Add` … `Neg` over two Floats or two Longs; the generic op's numeric arm alone |
 | containers | `ArrayNew/Append/Push/Extend/Resize` `TupleNew/Push` `ObjectNew/NewShaped/Set/SetAny/Merge` `SlotInit` `RangeNew` `ChkLong` `ChkNum` | the container absorbs the element's `+1`; `SlotInit` is `ObjectSet` by slot index for a literal whose Shape was pre-built (§5.3.5) |
 | access | `Index` `IndexWr` `IndexCo` `IndexSet` `PropSet` `PropWr` `PropCo` `PropVal` `PropRaw` `HasProp` `UfcsTakes` `NsWrChk` `NilChk` | read / write / coalescing-write forms of subscript and property access; `PropVal` is a plain property read that may invoke a getter |
-| calls | `Call` `CallM` `CallKw` `CallRecv` `Ret` `RecEnter` `RecLeave` `ModuleEnter` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | the JitFn ABI; `ArgTag` records the tag a parameter's entry check just settled (§5.4); `CallM` resolves a method (user or built-in) on its receiver; `RecEnter` counts the frame against the recursion limit after the parameters are bound, and writes its entry in the frame stack (§6.2); `ModuleEnter` names the module whose top level chunk 0 runs next |
+| calls | `Call` `CallM` `CallKw` `CallRecv` `Ret` `RecEnter` `RecLeave` `ModuleEnter` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | the JitFn ABI; `ArgTag` records the tag a parameter's entry check just settled (§5.4); `CallM` resolves a method (user or built-in) on its receiver; `RecEnter` counts the frame against the recursion limit after the parameters are bound, and starts the frame an error's trace shows (§6.2); `ModuleEnter` names the module whose top level chunk 0 runs next, for the trace, and runs no code |
 | built-in methods | `MethGate` `ChkParam` `BMeth` `BArity` `CbType` `ArityChk` `BareMethChk` | §5.4 |
 | closures and names | `MakeClosure` `CellNew` `CellGet` `CellSet` `CellRelease` `BindCapture` `ImmutErr` `UnboundErr` `NsGet` `LazyNsReg` `FnHandle` `ModReg` `ModGet` | §4.1, §4.2; `ModReg`/`ModGet` publish and read a module's export object |
 | functions and classes | `MultifnReg` `MfSelf` `ClsSelf` `ClassMeta` `ClassObj` `MakeInst` `FieldsInit` `FieldInit` `BindStatic` `SelfMerge` `DeriveFn` `RegPack` `EnumVariant` `TraitReg` `TraitDefault` `TraitReset` `ClsParamsChk` `ClsParamsWalk` `WkErr` | `MultifnReg` registers a body into the runtime's arity-dispatch registry; class declarations build a meta and register members |
@@ -2043,27 +2043,37 @@ A defer body or a `__drop__` lends no site: the library frame around it
 re-anchors.
 
 An error's trace (`e.trace`, the lines under an uncaught report) is read
-off a frame stack kept beside the recursion count: `JitThreadState::frames`,
-one `JitFrameEntry` per open frame, indexed by the depth the frame counts
-at. `RecEnter` writes it with the count, so every engine fills it on the
-path it already takes: the frame's `JitFrameDesc` (its file and function,
-from `Chunk::trace_file`/`trace_function`, null for library code) and the
-call site that entered it, the one the caller published — or, for a frame
-that runs code before it counts (a default, a destructured parameter), the
-snapshot its prologue took first. `frames[0]` is the module whose top level
-chunk 0 is running, which `ModuleEnter` writes at each module's start. The
-buffer grows in the cold recursion check, which keeps the gate below its
-capacity, so the hot path writes without a bounds check. Nothing reads it
-until an error is made: a `CulebraError`'s constructor and a user `throw`
-snapshot it (`capture_error_trace`): one pointer per frame, to the frame's
-names interned for the process (`TraceNames`, cached on the descriptor), so
-a trace outlives the program or isolate that made it. It rides the pending
-carrier to the `catch` (`JitErrorTrace`, materialized as the Array
-on the first `e.trace` read) or to the boundary that prints it. Each frame's
-position is its callee's entry site, the innermost one's the error's own; a
-library frame is skipped, and a `defer` body's (`JitFrameDesc::continues`)
-stands in for the frame it runs on top of. A rethrow keeps the trace it was
-raised with: `Rethrow` reuses the pending one when the tag, value and
+off the stack when the error is made, and nothing is kept for it while code
+runs: a call writes no record of who it is. A `CulebraError`'s constructor
+and a user `throw` take it (`capture_error_trace`, rt's `_trace_capture`).
+The executor's frames are on the heap with their pcs: each dispatch loop is
+on its Runtime's list (`VmRun`, linked by `run_frame` and a generator's
+resume), and `Exec::trace_runs` walks every loop's frames, innermost first,
+each at its pc. Compiled code's frames are on the machine stack: the
+unwinder lists the return addresses, and each names its calls through the
+line table the lowering wrote (`Lowering::TraceDebugInfo`): a function per
+chunk of user code, named for the trace, each instruction at its position.
+Inlining keeps a callee's location under its call's, so a call the
+optimizer folded away still shows. The JIT keeps each object it links and
+reads its DWARF at the first error through its code (`trace_dwarf` in
+`jit/jit.h`, `TraceCodeMap`); `culebra build` reads it into a table linked
+beside the program (`build_trace_object`), since a binary keeps no line
+table to read.
+Both read the same code the same way (`trace_scope_step`): a function's
+frame counts from its `RecEnter` on (a default expression's bracket
+included), so a prologue's checks show no frame of their own, and chunk 0
+belongs to the module whose `ModuleEnter` came last, an op that runs no
+code. A raise pays for the walk instead, which grows with the depth; the
+first one through a JIT object's code also reads its line table. Each frame
+names its file and function (`Chunk::trace_file`, `trace_function`, none for
+library code), interned for the process (`TraceNames`), so a trace outlives
+the program or isolate that made it. It rides the pending carrier to the
+`catch` (`JitErrorTrace`, materialized as the Array on the first `e.trace`
+read) or to the boundary that prints it. Each frame's position is where it
+is (the call it is making), the innermost one's the error's own; a library
+frame is skipped, and a `defer` body's (`Chunk::trace_continues`) stands in
+for the frame it runs on top of (`TraceBuilder`). A rethrow keeps the trace
+it was raised with: `Rethrow` reuses the pending one when the tag, value and
 position are the thrown one's (a guard that threw and caught a value of its
 own since has overwritten it, and the value goes on with no trace rather
 than a wrong one), and an engine error's Object carries its trace back into

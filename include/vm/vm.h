@@ -659,15 +659,13 @@ enum class Op : uint8_t {
                // prologue's order); it also stashes the depth the frame's
                // handlers restore to. a=0 brackets a default expression,
                // which runs before the frame is counted and would otherwise
-               // recurse uncounted — paired with RecLeave. Either writes the
-               // frame's entry on the frame stack, at the call site regs[b]
-               // (PosSnap's, taken before the prologue ran code of its own)
-               // or, with b < 0, the one the caller published.
+               // recurse uncounted — paired with RecLeave. An error's trace
+               // shows the frame from here on (trace_scope_step).
   RecLeave,    // uncount the default expression's frame. Skipped by a throw,
                // like the JIT's; the enclosing frame's restore corrects it.
   ModuleEnter, // the module whose top level runs from here, for an error's
-               // trace (culebra_runtime_trace_module): the path consts[a], or
-               // none (a < 0) where the top level ends. Chunk 0 only.
+               // trace (trace_scope_step): the path consts[a], or none (a < 0)
+               // where the top level ends. Chunk 0 only; runs no code.
   NsGet,       // regs[a] = stdlib global consts[b] (+1), resolved through
                // culebra_runtime_namespace_get — the per-Runtime cached
                // closure the JIT's emit_builtin_var_get slow path returns,
@@ -1091,7 +1089,7 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::JumpIfFilled,     OpFlow::Branch,  OpOut::None,      kReadsA, 0},
     {Op::ArgsRest,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::KwRest,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::RecEnter,         OpFlow::Fall,    OpOut::None,      kReadsB, 0},
+    {Op::RecEnter,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
     {Op::RecLeave,         OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
     {Op::ModuleEnter,      OpFlow::Fall,    OpOut::None,      kReadsNone, 0},
     {Op::NsGet,            OpFlow::Fall,    OpOut::Clobber,   kReadsNone, kWritesA | kDestOnly},
@@ -3283,17 +3281,15 @@ struct Chunk {
   // and the drift was observable: one `C.new()` left the counter at -1, so
   // a method chain after it got one frame more than the other backends.
   bool counts_frame = false;
-  // Who this chunk's frames are in an error's trace (JitFrameDesc), which
-  // RecEnter writes with the count: the file as a trace prints it — empty for
-  // library code, whose frames a trace leaves out — and the function's name
-  // (MemberOpts::trace_name). `trace_continues`: a `defer` body's, run in the
-  // frame it is written in, which a trace shows as that one frame.
-  // `frame_desc` points at `frame_desc_parts` over them, or is null for
-  // library code, once compile_unit has settled the chunks.
+  // Who this chunk's frames are in an error's trace, once counted
+  // (trace_scope_step): the file as a trace prints it — empty for library
+  // code, whose frames a trace leaves out — and the function's name
+  // (MemberOpts::trace_name); `trace_names`, the two interned once
+  // compile_unit has settled the chunks. `trace_continues`: a `defer` body's,
+  // run in the frame it is written in, which a trace shows as that one frame.
   std::string trace_file, trace_function;
   bool trace_continues = false;
-  JitFrameDesc frame_desc_parts{};
-  const JitFrameDesc* frame_desc = nullptr;
+  const culebra::TraceNames* trace_names = nullptr;
   // A generator fn compiled as written (Op::GenStart / Op::Yield).
   bool is_generator = false;
   // Its stack map, by suspension point (chunk_gen_owned_table): what a
@@ -4047,6 +4043,42 @@ inline std::pair<int64_t, int64_t> chunk_pos_at(const Chunk& c, size_t pc) {
     return {e.line, e.col};
   }
   return chunk_pos_search(c, pc);
+}
+
+// Whose frame an instruction runs in, for an error's trace (ErrorTrace) —
+// what the code says, read when an error is raised and never on the way:
+// the executor's walk (Exec::trace_runs) and the line table the lowering
+// writes (Lowering::TraceDebugInfo) step through a chunk's code with this.
+// A function's frame is a call of the trace from its RecEnter on, a default
+// expression's bracket included (RecEnter 0 .. RecLeave): the prologue's
+// checks before it run in no frame of the trace, as they ran in none of the
+// recursion count. A module's top level (chunk 0) is the module's whose
+// ModuleEnter came last, the path consts[module], or no one's (-1).
+struct TraceScope {
+  bool counted = false;
+  int32_t module = -1;
+};
+inline void trace_scope_step(TraceScope& s, const Insn& in) {
+  switch (in.op) {
+    case Op::RecEnter: s.counted = true; break;
+    case Op::RecLeave: s.counted = false; break;
+    case Op::ModuleEnter: s.module = in.a; break;
+    default: break;
+  }
+}
+// The scope at `pc`: what the instructions before it left.
+inline TraceScope trace_scope_at(const Chunk& c, size_t pc) {
+  TraceScope s;
+  for (size_t i = 0; i < pc && i < c.code.size(); ++i)
+    trace_scope_step(s, c.code[i]);
+  return s;
+}
+// The path of the module whose top level chunk 0 runs under `s`, or null:
+// no call of the trace.
+inline const char* trace_scope_module(const Chunk& c, const TraceScope& s) {
+  return s.module < 0 ? nullptr
+                      : reinterpret_cast<const char*>(
+                            c.consts[static_cast<size_t>(s.module)].data);
 }
 
 // A property read the way emit_property_get's IR makes it, for the executor
@@ -5534,13 +5566,10 @@ class Compiler {
       for (Chunk& c : prog.chunks) shape_elide_chunk(c);
       // Last, because every pass above moves pcs.
       for (Chunk& c : prog.chunks) build_pos_index(c);
-      // The chunks are where they stay: their descriptors can point at them.
-      for (Chunk& c : prog.chunks) {
-        if (c.trace_file.empty()) continue;
-        c.frame_desc_parts = {c.trace_file.c_str(), c.trace_function.c_str(),
-                              c.trace_continues};
-        c.frame_desc = &c.frame_desc_parts;
-      }
+      for (Chunk& c : prog.chunks)
+        if (!c.trace_file.empty())
+          c.trace_names =
+              culebra::intern_trace_names(c.trace_file, c.trace_function);
       // And what a pass left owning a register is what a suspended frame
       // owns: a generator chunk's stack map is read off the final tables.
       for (Chunk& c : prog.chunks)
@@ -10123,20 +10152,12 @@ class Compiler {
     fc.establish_frame_owned_mark(ast);
     // A library function keeps its entering call site (vm.md §6.2), taken
     // before a default expression's own calls clobber it. The slot reads nil
-    // until then, which the frame step skips. So does a frame whose prologue
-    // runs code before it is counted (a default, a destructured parameter):
-    // its RecEnter writes the frame's entry at that site, where every other
-    // reads the call site the caller published.
+    // until then, which the frame step skips.
     int32_t site = -1;
-    const bool runs_code_first =
-        !pat_params.empty() ||
-        std::ranges::any_of(plans, [](const ParamPlan& pl) {
-          return pl.default_expr != nullptr;
-        });
-    if (fc.library_ || runs_code_first) {
+    if (fc.library_) {
       site = fc.alloc_slot(ast, "(site)");
       fc.emit(Op::PosSnap, site, fc.def_pos_const(ast), -1);
-      if (fc.library_) fc.scopes_.front().site_slot = site;
+      fc.scopes_.front().site_slot = site;
     }
     // Where a return-value type error reports: resolved once here, as the
     // JIT's prologue snapshot does (see PosSnap).
@@ -10373,7 +10394,7 @@ class Compiler {
         size_t filled = fc.emit(Op::JumpIfFilled, pl.slot);
         {
           StampGuard pos(fc, *pl.default_expr);
-          fc.emit(Op::RecEnter, 0, site);
+          fc.emit(Op::RecEnter, 0);
           fc.compile_scoped_expr_into(*pl.default_expr, pl.slot);
           fc.emit(Op::RecLeave);
         }
@@ -10470,7 +10491,7 @@ class Compiler {
     // (a TypeError there outranks RecursionError — the interp checks
     // caller-side, before entering the body closure) and before any user
     // code the body runs.
-    fc.emit(Op::RecEnter, 1, site);
+    fc.emit(Op::RecEnter, 1);
     fc.chunk_.counts_frame = true;
     // The field parameters, now bound: what this `new` supplies to the
     // field stores below, wherever they are emitted.
@@ -17783,6 +17804,8 @@ struct Exec {
   static void prepare(VmProgram& p) {
     build_param_metas(p);
     _jit_vm_stack_roots_hook = &vm_stack_roots;
+    _trace_vm_walk.store(&trace_runs, std::memory_order_relaxed);
+    _trace_install();
     for (size_t i = 0; i < p.param_metas.size(); ++i)
       p.param_metas[i]->ref.desc = {&p, static_cast<int32_t>(i)};
   }
@@ -17805,7 +17828,6 @@ struct Exec {
   // echo calls a `__str__`). `carry`: see run_carrying.
   template <bool carry = false, class Body>
   static void at_boundary(Body&& body) {
-    JitTopLevelScope top_level;
     try {
       body();
     } catch (const CulebraException& e) {
@@ -17931,16 +17953,14 @@ struct Exec {
     int64_t marks[c.owned_depths > 0 ? c.owned_depths : 1];
     // The depth first: a RecursionError here leaves the frame suspended
     // and whole, nothing of it having moved.
-    int64_t depth = c.counts_frame
-                        ? culebra_runtime_recursion_enter(
-                              c.frame_desc, _jit_published_call_site(_jit_thread))
-                        : -1;
+    int64_t depth = c.counts_frame ? culebra_runtime_recursion_enter() : -1;
     JitGenActive active(g);  // a throw out of the body leaves the frame Done
     const bool tracking = dbg_state().tracking;
     VmFrame base = gen_restore(g, c, regs, marks, closing, depth, tracking);
     // The window is a frame of the call stack again, on top of its resumer.
     DbgFrameGuard dbg_frame{tracking, p, c, regs};
     VmFrame* top = &base;
+    VmRunLink run{base.stack ? *base.stack : vm_stack(), &top};
     JitValue rv;
     for (;;) {
       try {
@@ -17964,6 +17984,15 @@ struct Exec {
     return true;
   }
 
+  // A dispatch loop running on this Runtime, for an error's trace: where
+  // its innermost frame is (run_frame's `top`, which dispatch keeps), and
+  // the loop it was entered from. Read only when an error is raised
+  // (trace_runs).
+  struct VmRun {
+    VmFrame* const* top;
+    const VmRun* outer;
+  };
+
   // The register windows of inline frames, per Runtime — the frames belong
   // to the heap that holds their values, and a Runtime's teardown finds its
   // stack empty or revived empty (kSlotVmStack). Segments never move, so a
@@ -17974,7 +18003,40 @@ struct Exec {
     static constexpr size_t kSegment = size_t{1} << 15;  // JitValues
     std::vector<std::unique_ptr<JitValue[]>> segs;
     size_t seg = 0, used = 0;
+    const VmRun* runs = nullptr;  // the innermost
   };
+  // A dispatch loop's place on its Runtime's list, for as long as it runs.
+  struct VmRunLink {
+    VmStack& vs;
+    VmRun run;
+    VmRunLink(VmStack& s, VmFrame* const* top) : vs(s), run{top, s.runs} {
+      vs.runs = &run;
+    }
+    ~VmRunLink() { vs.runs = run.outer; }
+  };
+
+  // The calls open on this thread, innermost first, read off the loops'
+  // frames: each frame at its pc, the call it is making or the instruction
+  // that raised (TraceBuilder). False when no loop runs here.
+  static bool trace_runs(TraceBuilder& tb) {
+    auto* vs = static_cast<const VmStack*>(
+        culebra::current_runtime().substate[culebra::kSlotVmStack]);
+    if (!vs || !vs->runs) return false;
+    for (const VmRun* r = vs->runs; r; r = r->outer)
+      for (const VmFrame* f = *r->top; f; f = f->parent) {
+        const Chunk& c = *f->c;
+        const size_t pc = static_cast<size_t>(f->ip - c.code.data());
+        const TraceScope s = trace_scope_at(c, pc);
+        auto [line, col] = chunk_pos_at(c, pc);
+        if (f->chunk_idx == 0) {
+          if (const char* module = trace_scope_module(c, s))
+            tb.call(culebra::intern_trace_names(module, ""), line, col, false);
+        } else if (s.counted) {
+          tb.call(c.trace_names, line, col, c.trace_continues);
+        }
+      }
+    return true;
+  }
   static VmStack& vm_stack() {
     return culebra::runtime_substate<VmStack>(culebra::kSlotVmStack);
   }
@@ -18216,6 +18278,7 @@ struct Exec {
                  .parent = nullptr,
                  .stack = tracking ? nullptr : &vm_stack()};
     VmFrame* top = &base;
+    VmRunLink run{base.stack ? *base.stack : vm_stack(), &top};
     // Dispatch, re-entering at a try scope's handler when a throw lands
     // inside one. Classification shares the JIT landingpad's carrier
     // machinery: try_translate materializes a CulebraError as an error
@@ -21043,9 +21106,7 @@ struct Exec {
       L_RecEnter:
         do {
           [[maybe_unused]] const Insn& in = *ip;
-          int64_t d = culebra_runtime_recursion_enter(
-              c.frame_desc,
-              in.b >= 0 ? regs[in.b].data : _jit_published_call_site(_jit_thread));
+          int64_t d = culebra_runtime_recursion_enter();
           if (in.a) f->frame_depth = d;
           ++ip;
           break;
@@ -21062,10 +21123,7 @@ struct Exec {
       L_ModuleEnter:
         do {
           [[maybe_unused]] const Insn& in = *ip;
-          culebra_runtime_trace_module(
-              in.a >= 0 ? reinterpret_cast<const char*>(c.consts[in.a].data)
-                        : nullptr);
-          ++ip;
+          ++ip;  // the trace reads it off the code (trace_scope_at)
           break;
         } while (0);
         VM_NEXT();

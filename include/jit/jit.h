@@ -19,8 +19,10 @@
 #include <condition_variable>  // Reoptimizer's queue
 #include <deque>
 #include <filesystem>  // the object cache's directory
+#include <map>  // trace_dwarf
 #include <mutex>
 #include <thread>  // Reoptimizer's compiler
+#include <unordered_map>  // trace_dwarf
 
 #include "llvm/ExecutionEngine/ObjectCache.h"
 #include "llvm/ExecutionEngine/Orc/CompileUtils.h"
@@ -61,11 +63,16 @@
 #include "llvm/IR/InstIterator.h"  // split_into_parts
 #include "llvm/Bitcode/BitcodeReader.h"  // a snapshot, read back by Reoptimizer
 #include "llvm/Bitcode/BitcodeWriter.h"  // a snapshot, written
+#include "llvm/DebugInfo/DWARF/DWARFContext.h"  // trace_dwarf
+#include "llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h"  // TracePlugin
+#include "llvm/Object/ObjectFile.h"  // trace_dwarf
+#include "llvm/Object/SymbolSize.h"  // trace_dwarf
 
 #ifdef _WIN32
 #include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"  // orc::absoluteSymbols
 #include "llvm/ExecutionEngine/Orc/RTDyldObjectLinkingLayer.h"  // RTDyld layer
 #include "llvm/ExecutionEngine/SectionMemoryManager.h"  // JIT memory manager
+#include "llvm/ExecutionEngine/JITEventListener.h"  // TraceListener
 #include "llvm/Support/Memory.h"  // sys::Memory / MemoryBlock (near-image mapper)
 #include <cxxabi.h>  // __cxa_begin_catch / __cxa_end_catch / __cxa_rethrow
 #include <unwind.h>  // _Unwind_Resume_or_Rethrow (the rethrow relay's exit)
@@ -82,6 +89,396 @@ extern "C" int __gxx_personality_seh0(...);
 // all regs); this signature exists only to name the symbol for &-taking.
 extern "C" void ___chkstk_ms();
 #endif
+
+// An error's trace through compiled code (TraceCode, rt/runtime.inc.h): the
+// line table the lowering writes (vm::Lowering::TraceDebugInfo), read back out
+// of the object the backend made of it, the way a debugger's backtrace reads
+// a binary. Nothing of it runs while the code does. The JIT keeps each object
+// it links and reads one when an error is first raised through its code
+// (TraceObject, TracePlugin); `culebra build` reads the program's at build
+// time into the table the binary carries (trace_table), since a binary keeps
+// no line table of its own.
+
+namespace culebra::trace_dwarf {
+
+// What the line table says beyond positions, in names a source can't make.
+// The file of code that runs in no frame of the trace (a prologue's checks):
+// a path never holds this byte.
+inline constexpr std::string_view kHiddenFile = "\x01";
+// A file's name, its separators spelled with bytes no path holds: the
+// backend splits a name at them into a directory and a file, which the
+// reader joins again in the host's own style, and a trace prints the path as
+// display_path spelled it.
+inline constexpr std::string_view kPathBytes = "/\\:";
+inline std::string file_name(std::string_view path) {
+  std::string out(path);
+  for (char& ch : out)
+    if (auto k = kPathBytes.find(ch); k != std::string_view::npos)
+      ch = static_cast<char>(2 + k);
+  return out;
+}
+inline std::string path_of(std::string_view name) {
+  std::string out(name);
+  for (char& ch : out)
+    if (ch >= 2 && static_cast<size_t>(ch - 2) < kPathBytes.size())
+      ch = kPathBytes[static_cast<size_t>(ch - 2)];
+  return out;
+}
+
+// A function's name, tagged '+' for a `defer` body (TraceCode::Call::continues)
+// and '.' for any other; a module's top level is "." alone. Untagged: no
+// function of a trace's.
+inline std::string function_name(std::string_view name, bool continues) {
+  std::string out(1, continues ? '+' : '.');
+  out.append(name);
+  return out;
+}
+
+// The calls at `at` in the object `dw` reads, innermost first, onto `out`
+// (TraceCode::calls_at's contract).
+inline void calls_at(llvm::DWARFContext& dw, llvm::object::SectionedAddress at,
+                     std::vector<TraceCode::Call>& out) {
+  using namespace llvm;
+  const DIInliningInfo info = dw.getInliningInfoForAddress(
+      at, DILineInfoSpecifier(DILineInfoSpecifier::FileLineInfoKind::RawValue,
+                              DINameKind::ShortName));
+  if (info.getNumberOfFrames() == 0) {
+    out.push_back(TraceCode::kLibraryCall);
+    return;
+  }
+  for (uint32_t i = 0; i < info.getNumberOfFrames(); ++i) {
+    const DILineInfo& f = info.getFrame(i);
+    if (f.FileName == kHiddenFile) continue;
+    const std::string_view name = f.FunctionName;
+    if (name.empty() || (name[0] != '.' && name[0] != '+')) {
+      out.push_back(TraceCode::kLibraryCall);
+      continue;
+    }
+    out.push_back({intern_trace_names(path_of(f.FileName), name.substr(1)),
+                   static_cast<int64_t>(f.Line),
+                   static_cast<int64_t>(f.Column), name[0] == '+'});
+  }
+}
+
+// An object's DWARF and where its symbols are, read once.
+struct ObjectLines {
+  std::unique_ptr<llvm::object::ObjectFile> obj;
+  std::unique_ptr<llvm::DWARFContext> dw;
+  struct Sym {
+    uint64_t addr, section, size;
+  };
+  std::unordered_map<std::string, Sym> syms;  // by name, as the object spells it
+
+  static std::unique_ptr<ObjectLines> read(llvm::MemoryBufferRef buf) {
+    using namespace llvm;
+    auto obj = expectedToOptional(object::ObjectFile::createObjectFile(buf));
+    if (!obj) return nullptr;
+    auto out = std::make_unique<ObjectLines>();
+    out->obj = std::move(*obj);
+    for (const auto& [sym, size] : object::computeSymbolSizes(*out->obj)) {
+      auto name = expectedToOptional(sym.getName());
+      auto addr = expectedToOptional(sym.getAddress());
+      auto sec = expectedToOptional(sym.getSection());
+      if (name && addr && sec && *sec != out->obj->section_end())
+        out->syms.try_emplace(name->str(),
+                              Sym{*addr, (*sec)->getIndex(), size});
+    }
+    auto quiet = [](Error e) { consumeError(std::move(e)); };
+    out->dw = DWARFContext::create(
+        *out->obj, DWARFContext::ProcessDebugRelocations::Process, nullptr,
+        "", quiet, quiet);
+    return out;
+  }
+
+  // The calls `offset` bytes into function `name`.
+  void calls_at(const std::string& name, uint64_t offset,
+                std::vector<TraceCode::Call>& out) const {
+    auto it = syms.find(name);
+    if (it == syms.end()) {
+      out.push_back(TraceCode::kLibraryCall);
+      return;
+    }
+    trace_dwarf::calls_at(*dw, {it->second.addr + offset, it->second.section},
+                          out);
+  }
+};
+
+// One object the JIT linked: its bytes as compiled, and where its functions
+// are. TraceCodeMap's lock serializes every call into it.
+class TraceObject final : public TraceCode {
+ public:
+  struct Fn {
+    uintptr_t start, end;
+    std::string name;
+  };
+  TraceObject(std::unique_ptr<llvm::MemoryBuffer> buf, std::vector<Fn> fns)
+      : buf_(std::move(buf)), fns_(std::move(fns)) {
+    std::sort(fns_.begin(), fns_.end(),
+              [](const Fn& a, const Fn& b) { return a.start < b.start; });
+  }
+  uintptr_t start() const { return fns_.front().start; }
+  uintptr_t end() const {
+    uintptr_t e = 0;
+    for (const auto& f : fns_) e = std::max(e, f.end);
+    return e;
+  }
+
+  void calls_at(uintptr_t pc, std::vector<Call>& out) override {
+    auto [it, fresh] = cache_.try_emplace(pc);
+    if (fresh) {
+      const Fn* fn = trace_range_at(fns_, pc);
+      if (!fn) {
+        it->second.push_back(TraceCode::kLibraryCall);
+      } else {
+        if (!lines_) lines_ = ObjectLines::read(buf_->getMemBufferRef());
+        if (lines_)
+          lines_->calls_at(fn->name, pc - fn->start, it->second);
+        else
+          it->second.push_back(TraceCode::kLibraryCall);
+      }
+    }
+    out.insert(out.end(), it->second.begin(), it->second.end());
+  }
+
+ private:
+  std::unique_ptr<llvm::MemoryBuffer> buf_;
+  std::vector<Fn> fns_;  // sorted by start
+  std::unique_ptr<ObjectLines> lines_;
+  std::unordered_map<uintptr_t, std::vector<Call>> cache_;
+};
+
+// Does the object carry a line table? Only the lowering's objects with user
+// code do.
+inline bool has_line_table(llvm::MemoryBufferRef buf) {
+  auto obj =
+      llvm::expectedToOptional(llvm::object::ObjectFile::createObjectFile(buf));
+  if (!obj) return false;
+  for (const auto& sec : (*obj)->sections()) {
+    auto name = llvm::expectedToOptional(sec.getName());
+    if (name && name->contains("debug_line")) return true;
+  }
+  return false;
+}
+
+#ifndef _WIN32
+// JITLink's side: each object with a line table is kept as it is linked,
+// placed in TraceCodeMap once its code is in memory, and taken out with it.
+class TracePlugin final : public llvm::orc::LinkGraphLinkingLayer::Plugin {
+ public:
+  void notifyMaterializing(llvm::orc::MaterializationResponsibility& mr,
+                           llvm::jitlink::LinkGraph&,
+                           llvm::jitlink::JITLinkContext&,
+                           llvm::MemoryBufferRef obj) override {
+    if (!has_line_table(obj)) return;
+    std::lock_guard lock(mu_);
+    pending_[&mr].buf = llvm::MemoryBuffer::getMemBufferCopy(
+        obj.getBuffer(), obj.getBufferIdentifier());
+  }
+
+  void modifyPassConfig(llvm::orc::MaterializationResponsibility& mr,
+                        llvm::jitlink::LinkGraph&,
+                        llvm::jitlink::PassConfiguration& config) override {
+    config.PostFixupPasses.push_back(
+        [this, &mr](llvm::jitlink::LinkGraph& g) -> llvm::Error {
+          std::lock_guard lock(mu_);
+          auto it = pending_.find(&mr);
+          if (it == pending_.end()) return llvm::Error::success();
+          for (auto* sym : g.defined_symbols())
+            if (sym->isCallable() && sym->hasName() && sym->getSize() > 0) {
+              const auto at = sym->getAddress().getValue();
+              it->second.fns.push_back(
+                  {static_cast<uintptr_t>(at),
+                   static_cast<uintptr_t>(at + sym->getSize()),
+                   (*sym->getName()).str()});
+            }
+          return llvm::Error::success();
+        });
+  }
+
+  llvm::Error notifyEmitted(
+      llvm::orc::MaterializationResponsibility& mr) override {
+    Pending p;
+    {
+      std::lock_guard lock(mu_);
+      auto it = pending_.find(&mr);
+      if (it == pending_.end()) return llvm::Error::success();
+      p = std::move(it->second);
+      pending_.erase(it);
+    }
+    if (p.fns.empty()) return llvm::Error::success();
+    auto code = std::make_unique<TraceObject>(std::move(p.buf),
+                                              std::move(p.fns));
+    return mr.withResourceKeyDo([&](llvm::orc::ResourceKey k) {
+      TraceCodeMap::get().add(code.get(), code->start(), code->end());
+      std::lock_guard lock(mu_);
+      live_[k].push_back(std::move(code));
+    });
+  }
+
+  llvm::Error notifyFailed(
+      llvm::orc::MaterializationResponsibility& mr) override {
+    std::lock_guard lock(mu_);
+    pending_.erase(&mr);
+    return llvm::Error::success();
+  }
+
+  llvm::Error notifyRemovingResources(llvm::orc::JITDylib&,
+                                      llvm::orc::ResourceKey k) override {
+    std::vector<std::unique_ptr<TraceObject>> gone;
+    {
+      std::lock_guard lock(mu_);
+      auto it = live_.find(k);
+      if (it == live_.end()) return llvm::Error::success();
+      gone = std::move(it->second);
+      live_.erase(it);
+    }
+    for (const auto& code : gone) TraceCodeMap::get().remove(code.get());
+    return llvm::Error::success();
+  }
+
+  void notifyTransferringResources(llvm::orc::JITDylib&,
+                                   llvm::orc::ResourceKey dst,
+                                   llvm::orc::ResourceKey src) override {
+    std::lock_guard lock(mu_);
+    auto it = live_.find(src);
+    if (it == live_.end()) return;
+    auto& to = live_[dst];
+    for (auto& code : it->second) to.push_back(std::move(code));
+    live_.erase(src);
+  }
+
+ private:
+  struct Pending {
+    std::unique_ptr<llvm::MemoryBuffer> buf;
+    std::vector<TraceObject::Fn> fns;
+  };
+  std::mutex mu_;
+  std::map<llvm::orc::MaterializationResponsibility*, Pending> pending_;
+  std::map<llvm::orc::ResourceKey,
+           std::vector<std::unique_ptr<TraceObject>>>
+      live_;
+};
+#else
+// RuntimeDyld's side (Windows): the same, told by the layer's event
+// listener, which sees each object with its sections where they were loaded.
+class TraceListener final : public llvm::JITEventListener {
+ public:
+  void notifyObjectLoaded(ObjectKey key, const llvm::object::ObjectFile& obj,
+                          const llvm::RuntimeDyld::LoadedObjectInfo& info)
+      override {
+    if (!has_line_table(obj.getMemoryBufferRef())) return;
+    std::vector<TraceObject::Fn> fns;
+    for (const auto& [sym, size] : llvm::object::computeSymbolSizes(obj)) {
+      auto type = llvm::expectedToOptional(sym.getType());
+      auto name = llvm::expectedToOptional(sym.getName());
+      auto addr = llvm::expectedToOptional(sym.getAddress());
+      auto sec = llvm::expectedToOptional(sym.getSection());
+      if (!(type && name && addr && sec &&
+            *type == llvm::object::SymbolRef::ST_Function &&
+            *sec != obj.section_end() && size > 0))
+        continue;
+      const uint64_t at = info.getSectionLoadAddress(**sec) +
+                          (*addr - (*sec)->getAddress());
+      fns.push_back({static_cast<uintptr_t>(at),
+                     static_cast<uintptr_t>(at + size), name->str()});
+    }
+    if (fns.empty()) return;
+    auto code = std::make_unique<TraceObject>(
+        llvm::MemoryBuffer::getMemBufferCopy(obj.getData()), std::move(fns));
+    TraceCodeMap::get().add(code.get(), code->start(), code->end());
+    std::lock_guard lock(mu_);
+    live_[key] = std::move(code);
+  }
+  void notifyFreeingObject(ObjectKey key) override {
+    std::unique_ptr<TraceObject> gone;
+    {
+      std::lock_guard lock(mu_);
+      auto it = live_.find(key);
+      if (it == live_.end()) return;
+      gone = std::move(it->second);
+      live_.erase(it);
+    }
+    TraceCodeMap::get().remove(gone.get());
+  }
+
+ private:
+  std::mutex mu_;
+  std::map<ObjectKey, std::unique_ptr<TraceObject>> live_;
+};
+#endif
+
+// `culebra build`'s side: the table TraceTable spells (rt/runtime.inc.h),
+// read off the program's object. `fns` are the object's functions in the
+// order of the program's `__culebra_trace_fns`, by the names the object
+// spells them with. Each function's rows are where its line table changes
+// what a return address stands for, by offset; a function with no line table
+// has none.
+struct TraceTableData {
+  std::vector<uint32_t> words;
+  std::string strings;
+};
+inline bool trace_table(llvm::MemoryBufferRef object,
+                        const std::vector<std::string>& fns,
+                        TraceTableData& out) {
+  using namespace llvm;
+  auto lines = ObjectLines::read(object);
+  if (!lines) return false;
+  std::unordered_map<std::string, uint32_t> interned;
+  auto str = [&](std::string_view s) {
+    auto [it, fresh] = interned.try_emplace(std::string(s),
+                                           static_cast<uint32_t>(out.strings.size()));
+    if (fresh) {
+      out.strings.append(s);
+      out.strings.push_back('\0');
+    }
+    return it->second;
+  };
+  constexpr size_t kRow = TraceTable::kRowWords, kCall = TraceTable::kCallWords;
+  std::vector<uint32_t> sizes, row_begin, rows, calls;
+  std::vector<TraceCode::Call> at;
+  for (const auto& name : fns) {
+    row_begin.push_back(static_cast<uint32_t>(rows.size() / kRow));
+    auto it = lines->syms.find(name);
+    if (it == lines->syms.end()) {
+      sizes.push_back(0);
+      continue;
+    }
+    const auto& sym = it->second;
+    sizes.push_back(static_cast<uint32_t>(sym.size));
+    const auto table = lines->dw->getLineInfoForAddressRange(
+        {sym.addr, sym.section}, sym.size);
+    std::vector<uint32_t> last;
+    bool any = false;
+    for (const auto& [addr, info] : table) {
+      at.clear();
+      trace_dwarf::calls_at(*lines->dw, {addr, sym.section}, at);
+      std::vector<uint32_t> encoded;
+      for (const auto& c : at) {
+        encoded.push_back(c.names ? str(c.names->file) : UINT32_MAX);
+        encoded.push_back(c.names ? str(c.names->function) : UINT32_MAX);
+        encoded.push_back(static_cast<uint32_t>(c.line));
+        encoded.push_back(static_cast<uint32_t>(c.col));
+        encoded.push_back(c.continues ? 1 : 0);
+      }
+      if (any && encoded == last) continue;  // the row before says the same
+      any = true;
+      rows.push_back(static_cast<uint32_t>(addr - sym.addr));
+      rows.push_back(static_cast<uint32_t>(calls.size() / kCall));
+      rows.push_back(static_cast<uint32_t>(at.size()));
+      calls.insert(calls.end(), encoded.begin(), encoded.end());
+      last = std::move(encoded);
+    }
+  }
+  row_begin.push_back(static_cast<uint32_t>(rows.size() / kRow));
+  out.words = {static_cast<uint32_t>(fns.size()),
+               static_cast<uint32_t>(rows.size() / kRow),
+               static_cast<uint32_t>(calls.size() / kCall)};
+  for (auto* part : {&sizes, &row_begin, &rows, &calls})
+    out.words.insert(out.words.end(), part->begin(), part->end());
+  return true;
+}
+
+}  // namespace culebra::trace_dwarf
 
 namespace culebra {
 
@@ -1150,10 +1547,18 @@ struct JIT {
           // hand our memory manager. Without this the unwind tables never reach
           // the OS and a JIT'd throw crashes instead of unwinding.
           layer->setProcessAllSections(true);
+          // Where an error's trace reads this code's calls (trace_dwarf).
+          static trace_dwarf::TraceListener trace_listener;
+          layer->registerJITEventListener(trace_listener);
           return layer;
         });
 #endif
     auto jit = cantFail(lb.create());
+#ifndef _WIN32
+    // Where an error's trace reads this code's calls (trace_dwarf).
+    static_cast<orc::ObjectLinkingLayer&>(jit->getObjLinkingLayer())
+        .addPlugin(std::make_shared<trace_dwarf::TracePlugin>());
+#endif
     auto& jd = jit->getMainJITDylib();
     auto gen = cantFail(
         orc::DynamicLibrarySearchGenerator::GetForCurrentProcess(
@@ -2051,11 +2456,14 @@ struct JIT {
                           int opt_level = 2, bool fast_codegen = false);
   // The object gains a C `int main(int, char**)` that calls
   // `culebra_aot_bootstrap` (libculebra_rt.a) with `__culebra_main` as the
-  // user-main pointer. `target_triple` empty means the host. 0 on success.
+  // user-main pointer. `target_triple` empty means the host. `trace_path`,
+  // when given, also writes there the object an error's trace reads the
+  // program by, to link beside it. 0 on success.
   static int build_object(const std::vector<LoadedModule>& modules,
                           const std::string& out_path, int opt_level = 2,
                           bool emit_llvm = false,
-                          const std::string& target_triple = "");
+                          const std::string& target_triple = "",
+                          const std::string& trace_path = "");
 
  private:
   // Friend declared so extension implementations (e.g. JitExtension in
@@ -2194,37 +2602,14 @@ struct JIT {
     return current_owned_hot_;
   }
 
-  // The call site the caller published, packed as a frame entry keeps it
-  // (_jit_published_call_site).
-  llvm::Value* emit_published_call_site() {
-    auto i64Ty = builder_.getInt64Ty();
-    auto i8Ty = builder_.getInt8Ty();
-    auto ts = thread_state_ptr();
-    auto line = builder_.CreateLoad(
-        i64Ty, builder_.CreateConstInBoundsGEP1_64(
-                   i8Ty, ts, offsetof(JitThreadState, call_line)),
-        "call.line");
-    auto col = builder_.CreateLoad(
-        i64Ty, builder_.CreateConstInBoundsGEP1_64(
-                   i8Ty, ts, offsetof(JitThreadState, call_col)),
-        "call.col");
-    return builder_.CreateOr(
-        builder_.CreateShl(line, 32),
-        builder_.CreateAnd(col, builder_.getInt64(0xffffffff)), "call.site");
-  }
-
   // The recursion guard's two halves as loads and stores on the thread state:
-  // enter tests the counter against the thread's gate and bumps it, and
-  // writes the frame's entry on the frame stack (`desc`, and `site` or the
-  // published call site when null); at or past the gate the helper does all
-  // three, with the checks that may throw (the limit, the native stack), so
-  // the RecursionError is the executor's to the byte. Leave decrements.
-  // Enter returns the new depth for the cleanup pads.
-  llvm::Value* emit_recursion_enter(llvm::Value* desc, llvm::Value* site) {
+  // enter tests the counter against the thread's gate and bumps it; at or
+  // past the gate the helper does both, with the checks that may throw (the
+  // limit, the native stack), so the RecursionError is the executor's to the
+  // byte. Leave decrements. Enter returns the new depth for the cleanup pads.
+  llvm::Value* emit_recursion_enter() {
     auto i64Ty = builder_.getInt64Ty();
-    auto ptrTy = llvm::PointerType::get(ctx_, 0);
     auto ts = thread_state_ptr();
-    if (!site) site = emit_published_call_site();
     auto depthP = builder_.CreateConstInBoundsGEP1_64(
         builder_.getInt8Ty(), ts, offsetof(JitThreadState, depth), "rec.p");
     auto gateP = builder_.CreateConstInBoundsGEP1_64(
@@ -2242,26 +2627,12 @@ struct JIT {
                           mdb.createBranchWeights(1, 1u << 20));
     builder_.SetInsertPoint(overBB);
     auto checked = emit_call(
-        module_->getOrInsertFunction(rt::recursion_enter, i64Ty, ptrTy, i64Ty),
-        {desc, site});
+        module_->getOrInsertFunction(rt::recursion_enter, i64Ty), {});
     auto checkedBB = builder_.GetInsertBlock();
     builder_.CreateBr(doneBB);
     builder_.SetInsertPoint(okBB);
     auto next = builder_.CreateAdd(depth, builder_.getInt64(1), "rec.depth");
     builder_.CreateStore(next, depthP);
-    auto frames = builder_.CreateLoad(
-        ptrTy,
-        builder_.CreateConstInBoundsGEP1_64(builder_.getInt8Ty(), ts,
-                                            offsetof(JitThreadState, frames)),
-        "rec.frames");
-    auto entry = builder_.CreateInBoundsGEP(
-        builder_.getInt8Ty(), frames,
-        builder_.CreateShl(next, 4, "rec.off"), "rec.entry");
-    static_assert(sizeof(JitFrameEntry) == 16 &&
-                  offsetof(JitFrameEntry, site) == 8);
-    builder_.CreateStore(desc, entry);
-    builder_.CreateStore(site, builder_.CreateConstInBoundsGEP1_64(
-                                   builder_.getInt8Ty(), entry, 8));
     builder_.CreateBr(doneBB);
     builder_.SetInsertPoint(doneBB);
     auto phi = builder_.CreatePHI(i64Ty, 2, "rec.entered");
@@ -6671,7 +7042,6 @@ struct JIT {
         _jit_drop_suppressed() = saved;
       }
     } collect_guard;
-    JitTopLevelScope top_level;
     try {
       mainFn();
       time_phase("run", phase_t);

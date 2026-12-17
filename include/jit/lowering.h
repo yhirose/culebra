@@ -15,6 +15,7 @@
 #include <stdlib/vfs.h>         // AssetEntry — the baked assets' table rows
 #include <vm/vm.h>
 #include <llvm/IR/ValueMap.h>  // BlockStats (CULEBRA_JIT_BLOCK_STATS)
+#include <llvm/IR/DIBuilder.h>  // TraceDebugInfo
 
 #include <algorithm>
 #include <cstdlib>
@@ -284,12 +285,16 @@ struct Lowering {
   // each is an undefined symbol the link resolves from the archive — one
   // member per named module, none for the rest. An empty `target_triple`
   // means the host. Returns 0 on success.
-  // JIT::build_object's tail, over bytecode.
+  // JIT::build_object's tail, over bytecode. `trace_path`, when given, is
+  // where the table an error's trace reads the program by goes: an object of
+  // its own (build_trace_object), linked beside the program's. Without it the
+  // binary's errors name no calls.
   static int build_object(const VmProgram& p, const std::string& out_path,
                           int opt_level, bool emit_llvm,
                           const std::string& target_triple,
                           const AotNames& names,
-                          std::span<const BakedPreamble* const> baked = {}) {
+                          std::span<const BakedPreamble* const> baked = {},
+                          const std::string& trace_path = {}) {
     using namespace llvm;
     if (target_triple.empty()) {
       JIT::ensure_native_target_init();
@@ -311,7 +316,8 @@ struct Lowering {
 
     IRBuilder<> builder(*ctx);
     JIT jit(ctx.get(), mod.get(), builder);
-    auto* mainFn = lower_program(jit, p, opt_level > 0, "__culebra_main", baked);
+    auto* mainFn = lower_program(jit, p, opt_level > 0, "__culebra_main", baked,
+                                 /*trace_lines=*/!trace_path.empty());
 
     auto i32 = builder.getInt32Ty();
     auto ptrTy = PointerType::get(*ctx, 0);
@@ -375,9 +381,97 @@ struct Lowering {
     }
 
     if (opt_level > 0) JIT::optimize_module(*mod, opt_level);
+    // The functions the optimizer left, each by its address in the binary
+    // and its name in the object, for the trace's table: taken after the
+    // pipeline, which an address taken would hold back from a function.
+    std::vector<std::string> trace_fns;
+    if (!trace_path.empty()) {
+      std::vector<Constant*> fns;
+      const char prefix = mod->getDataLayout().getGlobalPrefix();
+      for (Function& f : *mod) {
+        if (f.isDeclaration()) continue;
+        fns.push_back(&f);
+        trace_fns.push_back((prefix ? std::string(1, prefix) : std::string()) +
+                            f.getName().str());
+      }
+      auto* arrTy = ArrayType::get(ptrTy, fns.size());
+      auto* g = new GlobalVariable(*mod, arrTy, true,
+                                   GlobalValue::ExternalLinkage,
+                                   ConstantArray::get(arrTy, fns),
+                                   "__culebra_trace_fns");
+      g->setVisibility(GlobalValue::HiddenVisibility);
+    }
     if (emit_llvm) mod->print(outs(), nullptr);
 
-    return emit_object_file(p, *tm, *mod, out_path, "culebra build");
+    if (int rc = emit_object_file(p, *tm, *mod, out_path, "culebra build"))
+      return rc;
+    if (trace_path.empty()) return 0;
+    return build_trace_object(out_path, trace_fns, target_triple, trace_path);
+  }
+
+  // AOT: the table an error's trace reads the program by (TraceTable), as an
+  // object of its own, read off the program's object once it is written
+  // (trace_dwarf::trace_table): a binary keeps no line table to read at run
+  // time. A constructor hands it to culebra_runtime_register_trace_table
+  // before main, as build_assets_object's does its tables.
+  static int build_trace_object(const std::string& program_path,
+                                const std::vector<std::string>& fns,
+                                const std::string& target_triple,
+                                const std::string& out_path) {
+    using namespace llvm;
+    static constexpr const char* kWho = "culebra build";
+    auto buf = MemoryBuffer::getFile(program_path);
+    trace_dwarf::TraceTableData data;
+    if (!buf || !trace_dwarf::trace_table((*buf)->getMemBufferRef(), fns, data)) {
+      std::fprintf(stderr, "%s: cannot read the line table of %s\n", kWho,
+                   program_path.c_str());
+      return 1;
+    }
+    LLVMContext ctx;
+    Module mod("culebra.trace", ctx);
+    std::string err;
+    auto tm = JIT::apply_target(
+        mod,
+        Triple(target_triple.empty() ? sys::getDefaultTargetTriple()
+                                     : target_triple),
+        &err);
+    if (!tm) {
+      std::fprintf(stderr, "%s: %s\n", kWho, err.c_str());
+      return 1;
+    }
+    tm->Options.UseInitArray = true;  // as build_assets_object's
+    auto* ptrTy = PointerType::get(ctx, 0);
+    auto constant = [&](Constant* init, const char* name) {
+      return new GlobalVariable(mod, init->getType(), true,
+                                GlobalValue::PrivateLinkage, init, name);
+    };
+    auto* fnsRef = mod.getOrInsertGlobal("__culebra_trace_fns", ptrTy);
+    static_assert(sizeof(TraceTable) == 3 * sizeof(void*));
+    auto* tableTy = StructType::get(ctx, {ptrTy, ptrTy, ptrTy});
+    auto* table = constant(
+        ConstantStruct::get(
+            tableTy,
+            {fnsRef,
+             constant(ConstantDataArray::get(ctx, ArrayRef<uint32_t>(data.words)),
+                      ".trace.words"),
+             constant(ConstantDataArray::getRaw(data.strings,
+                                                data.strings.size(),
+                                                Type::getInt8Ty(ctx)),
+                      ".trace.strings")}),
+        ".trace.table");
+    auto* registerFn = Function::Create(
+        FunctionType::get(Type::getVoidTy(ctx), {ptrTy}, false),
+        GlobalValue::ExternalLinkage, "culebra_runtime_register_trace_table",
+        mod);
+    auto* ctor = Function::Create(
+        FunctionType::get(Type::getVoidTy(ctx), false),
+        GlobalValue::InternalLinkage, "culebra.trace.register", mod);
+    IRBuilder<> b(BasicBlock::Create(ctx, "entry", ctor));
+    b.CreateCall(registerFn, {table});
+    b.CreateRetVoid();
+    verifyFunction(*ctor);
+    appendToGlobalCtors(mod, ctor, 65535);
+    return write_object_file(*tm, mod, out_path, kWho);
   }
 
   // One directory a program bakes in: the name `Dir.embedded` is passed (as
@@ -502,6 +596,132 @@ struct Lowering {
     return write_object_file(*tm, mod, out_path, kWho);
   }
 
+  // The line table an error's trace reads compiled code by, through each
+  // return address on the machine stack (trace_dwarf, jit/jit.h): what the
+  // executor reads off its frames' pcs (Exec::trace_runs), kept by the
+  // compiler instead of by the code. A chunk of user code is a function with
+  // a DISubprogram (trace_dwarf::function_name), each of its instructions at
+  // its position (chunk_pos_at), in the scope trace_scope_step gives it: the
+  // function itself where its frame is counted, its module's file for a top
+  // level, and trace_dwarf::kHiddenFile where it runs in no frame of the
+  // trace. Inlining keeps a callee's scope under the call's location, which
+  // is how a call the optimizer folded away still shows. Library code has no
+  // subprogram, so no line table, and no module without user code gets a
+  // compile unit. Costs the compile; the code it describes is the same.
+  class TraceDebugInfo {
+   public:
+    // `on`: false writes no line table (an object whose trace no one reads).
+    TraceDebugInfo(JIT& j, const VmProgram& p, bool on)
+        : j_(j), p_(p), on_(on) {}
+
+    // Lowering chunk `i` into `fn` starts here.
+    void begin(llvm::Function* fn, size_t i) {
+      using namespace llvm;
+      const Chunk& c = p_.chunks[i];
+      scopes_.clear();
+      own_ = nullptr;
+      bool traced = on_ && !c.trace_file.empty();
+      if (on_ && i == 0)
+        traced = std::ranges::any_of(c.code, [](const Insn& in) {
+          return in.op == Op::ModuleEnter && in.a >= 0;
+        });
+      if (!traced) {
+        j_.builder_.SetCurrentDebugLocation(DebugLoc());
+        return;
+      }
+      if (!di_) {
+        di_ = std::make_unique<DIBuilder>(*j_.module_);
+        di_->createCompileUnit(
+            dwarf::DW_LANG_C, file(trace_dwarf::kHiddenFile),
+            "culebra", /*isOptimized=*/true, "", 0, "",
+            DICompileUnit::LineTablesOnly);
+        fn_type_ = di_->createSubroutineType(di_->getOrCreateTypeArray({}));
+      }
+      auto* own_file =
+          file(i == 0 ? trace_dwarf::kHiddenFile : std::string_view(c.trace_file));
+      auto* sp = di_->createFunction(
+          own_file,
+          trace_dwarf::function_name(i == 0 ? "" : c.trace_function,
+                                     c.trace_continues),
+          "", own_file, 0, fn_type_, 0, DINode::FlagZero,
+          DISubprogram::SPFlagDefinition | DISubprogram::SPFlagOptimized);
+      fn->setSubprogram(sp);
+      auto* hidden = di_->createLexicalBlockFile(sp, file(trace_dwarf::kHiddenFile));
+      std::unordered_map<int32_t, DIScope*> modules;
+      TraceScope s;
+      scopes_.reserve(c.code.size());
+      for (const Insn& in : c.code) {
+        DIScope* scope = hidden;
+        if (i != 0) {
+          if (s.counted) scope = own_ = sp;
+        } else if (const char* path = trace_scope_module(c, s)) {
+          auto& m = modules[s.module];
+          if (!m) m = di_->createLexicalBlockFile(sp, file(path));
+          scope = own_ = m;
+        }
+        scopes_.push_back(scope);
+        trace_scope_step(s, in);
+      }
+      if (!own_) own_ = hidden;
+      j_.builder_.SetCurrentDebugLocation(DILocation::get(
+          j_.ctx_, kNoLine, 0, scopes_.empty() ? own_ : scopes_[0]));
+    }
+
+    // The instructions lowered from here on are instruction `pc`'s.
+    void at(size_t pc, int64_t line, int64_t col) {
+      if (scopes_.empty()) return;
+      j_.builder_.SetCurrentDebugLocation(llvm::DILocation::get(
+          j_.ctx_, line > 0 ? static_cast<unsigned>(line) : kNoLine,
+          static_cast<unsigned>(col), scopes_[pc]));
+    }
+
+    // The unwind pads, lowered after every instruction: the frame's own,
+    // at no position.
+    void pads() {
+      if (own_)
+        j_.builder_.SetCurrentDebugLocation(
+            llvm::DILocation::get(j_.ctx_, kNoLine, 0, own_));
+    }
+
+    void end() {
+      j_.builder_.SetCurrentDebugLocation(llvm::DebugLoc());
+      scopes_.clear();
+      own_ = nullptr;
+    }
+
+    // After the last chunk: what makes the module's metadata a line table.
+    void finish() {
+      if (!di_) return;
+      di_->finalize();
+      auto& m = *j_.module_;
+      m.addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                      llvm::DEBUG_METADATA_VERSION);
+      // DWARF on every target, COFF's included: it is what the trace reads.
+      m.addModuleFlag(llvm::Module::Warning, "Dwarf Version", 4);
+    }
+
+   private:
+    // No position: a line a trace shows as none (is_user_line). Not 0, which
+    // the backend writes no row for after another 0, so the code would read
+    // as the row before it, another scope's.
+    static constexpr unsigned kNoLine = culebra::kLibraryLineBit;
+
+    llvm::DIFile* file(std::string_view name) {
+      auto& f = files_[std::string(name)];
+      if (!f) f = di_->createFile(trace_dwarf::file_name(name), "");
+      return f;
+    }
+
+    JIT& j_;
+    const VmProgram& p_;
+    bool on_;
+    std::unique_ptr<llvm::DIBuilder> di_;
+    llvm::DISubroutineType* fn_type_ = nullptr;
+    std::unordered_map<std::string, llvm::DIFile*> files_;
+    std::vector<llvm::DIScope*> scopes_;  // by pc, the chunk's lowering
+    llvm::DIScope* own_ = nullptr;
+  };
+
   // Lower the whole program into `j`'s module and return its top-level
   // function, named `entry`. Shared by everything a lowered program can
   // become: code in this process (run_program), a program object
@@ -516,7 +736,8 @@ struct Lowering {
   static llvm::Function* lower_program(
       JIT& j, const VmProgram& p, bool optimized,
       const char* entry = "__culebra_main",
-      std::span<const BakedPreamble* const> baked = {}) {
+      std::span<const BakedPreamble* const> baked = {},
+      bool trace_lines = true) {
     using namespace llvm;
     j.declare_runtime_functions();
 
@@ -534,6 +755,7 @@ struct Lowering {
     }
     // Filled on first use, per chunk (see param_meta_global).
     std::vector<llvm::Constant*> metas(p.chunks.size(), nullptr);
+    TraceDebugInfo di(j, p, trace_lines);
     // A generator chunk is two functions. The JitFn its closure names is a
     // ramp into the runtime (culebra_runtime_gen_ramp), which puts the frame
     // on the heap and calls the body; the body is the chunk, its registers
@@ -541,7 +763,7 @@ struct Lowering {
     for (size_t i = 0; i < p.chunks.size(); ++i) {
       const Chunk& ch = p.chunks[i];
       if (!ch.is_generator) {
-        lower_chunk(j, p, i, fns, metas, optimized);
+        lower_chunk(j, p, i, fns, metas, di, optimized);
         // A generator's body is entered again at each resume, so it keeps
         // the code it started with.
         if (i > 0)
@@ -556,7 +778,8 @@ struct Lowering {
       auto* body = Function::Create(
           FunctionType::get(b.getVoidTy(), params, false),
           Function::InternalLinkage, std::format("__vm_gen_{}", i), j.module_);
-      int64_t n_scratch = lower_chunk(j, p, i, fns, metas, optimized, body);
+      int64_t n_scratch =
+          lower_chunk(j, p, i, fns, metas, di, optimized, body);
       b.SetInsertPoint(BasicBlock::Create(j.ctx_, "entry", fns[i]));
       std::vector<llvm::Value*> args;
       for (auto& a : fns[i]->args()) args.push_back(&a);
@@ -572,10 +795,10 @@ struct Lowering {
       args.insert(args.end(),
                   {body, b.getInt64(ch.num_slots), b.getInt64(ch.owned_depths),
                    b.getInt64(n_scratch), b.getInt64(ch.counts_frame),
-                   tableGV, frame_desc_global(j, p, i)});
+                   tableGV});
       auto rampParams = jitFnTy->params().vec();
       rampParams.insert(rampParams.end(),
-                        {ptrTy, i64Ty, i64Ty, i64Ty, i64Ty, ptrTy, ptrTy});
+                        {ptrTy, i64Ty, i64Ty, i64Ty, i64Ty, ptrTy});
       b.CreateCall(j.module_->getOrInsertFunction(
                        rt::gen_ramp,
                        FunctionType::get(b.getVoidTy(), rampParams, false)),
@@ -586,6 +809,7 @@ struct Lowering {
       if (verifyFunction(*body, &os))
         throw std::runtime_error("vm: lowered IR failed verification: " + err);
     }
+    di.finish();
     if (!baked.empty()) {
       auto& entryBB = fns[0]->getEntryBlock();
       IRBuilder<> b(&entryBB, entryBB.begin());
@@ -800,42 +1024,13 @@ struct Lowering {
     return runs;
   }
 
-  // Chunk `i`'s frame descriptor (JitFrameDesc) as a constant of the module,
-  // or null for library code, whose frames a trace leaves out.
-  static llvm::Constant* frame_desc_global(JIT& j, const VmProgram& p,
-                                           size_t i) {
-    const Chunk& c = p.chunks[i];
-    auto ptrTy = llvm::PointerType::get(j.ctx_, 0);
-    if (c.trace_file.empty()) return llvm::ConstantPointerNull::get(ptrTy);
-    auto name = std::format("__vm_frame_{}", i);
-    if (auto* gv = j.module_->getNamedGlobal(name)) return gv;
-    auto str = [&](const std::string& v) {
-      return j.get_or_create_global_str(v, ".frame.s");
-    };
-    auto* i8Ty = j.builder_.getInt8Ty();
-    auto* ty = llvm::StructType::get(j.ctx_, {ptrTy, ptrTy, i8Ty, ptrTy});
-    static_assert(sizeof(bool) == 1 &&
-                  offsetof(JitFrameDesc, continues) == 2 * sizeof(void*) &&
-                  offsetof(JitFrameDesc, names) == 3 * sizeof(void*) &&
-                  sizeof(JitFrameDesc) == 4 * sizeof(void*));
-    // Not constant: the first capture leaves the interned names in it.
-    return new llvm::GlobalVariable(
-        *j.module_, ty, /*isConstant=*/false,
-        llvm::GlobalValue::PrivateLinkage,
-        llvm::ConstantStruct::get(
-            ty, {str(c.trace_file), str(c.trace_function),
-                 llvm::ConstantInt::get(i8Ty, c.trace_continues),
-                 llvm::ConstantPointerNull::get(ptrTy)}),
-        name);
-  }
-
   // `gen_body` is a generator chunk's body function (lower_program): the
   // chunk is lowered into it rather than into the JitFn. Returns how many
   // words of native scratch its frame needs.
   static int64_t lower_chunk(JIT& j, const VmProgram& p, size_t chunk_idx,
                              const std::vector<llvm::Function*>& fns,
                              std::vector<llvm::Constant*>& metas,
-                             bool optimized,
+                             TraceDebugInfo& di, bool optimized,
                              llvm::Function* gen_body = nullptr) {
     using namespace llvm;
     const Chunk& c = p.chunks[chunk_idx];
@@ -848,6 +1043,11 @@ struct Lowering {
     // scope's slots on the way out), so it always needs a personality.
     if (!c.cleanups.empty()) fn->setPersonalityFn(j.get_personality_fn());
     b.SetInsertPoint(BasicBlock::Create(j.ctx_, "entry", fn));
+    di.begin(fn, chunk_idx);
+    struct EndTrace {
+      TraceDebugInfo& di;
+      ~EndTrace() { di.end(); }
+    } end_trace{di};
     std::optional<BlockStats> stats;
     if (BlockStats::min_blocks()) stats.emplace(fn);
     // Per-LLVM-function JIT state: one chunk is one function, and a cleanup
@@ -1702,6 +1902,7 @@ struct Lowering {
         auto [line, col] = chunk_pos_at(c, i);
         j.current_line_ = static_cast<size_t>(line);
         j.current_column_ = static_cast<size_t>(col);
+        di.at(i, line, col);
       }
       j.current_lpad_ = lpad_for(i);
       const auto& in = c.code[i];
@@ -5371,12 +5572,23 @@ struct Lowering {
           int64_t def = c.consts[in.b].data;
           if (in.c < 0) {
             // param_pos without an argument index, inlined: every library
-            // function's prologue runs it (Cleanup::site_slot). A packed
-            // site's line is its high half, so a site is one with a line.
-            auto site = j.emit_published_call_site();
+            // function's prologue runs it (Cleanup::site_slot).
+            auto i8Ty = b.getInt8Ty();
+            auto ts = j.thread_state_ptr();
+            auto line = b.CreateLoad(
+                i64Ty, b.CreateConstInBoundsGEP1_64(
+                           i8Ty, ts, offsetof(JitThreadState, call_line)),
+                "call.line");
+            auto col = b.CreateLoad(
+                i64Ty, b.CreateConstInBoundsGEP1_64(
+                           i8Ty, ts, offsetof(JitThreadState, call_col)),
+                "call.col");
+            auto site = b.CreateOr(
+                b.CreateShl(line, 32),
+                b.CreateAnd(col, b.getInt64(0xffffffff)), "call.site");
             auto packed = b.CreateSelect(
-                b.CreateICmpUGE(site, b.getInt64(int64_t{1} << 32)), site,
-                b.getInt64(def), "vm.errpos");
+                b.CreateICmpNE(line, b.getInt64(0)), site, b.getInt64(def),
+                "vm.errpos");
             b.CreateStore(j.make_value(b.getInt8(TAG_LONG), packed),
                           slots[in.a]);
             break;
@@ -5492,9 +5704,7 @@ struct Lowering {
           break;
         }
         case Op::RecEnter: {
-          auto d = j.emit_recursion_enter(
-              frame_desc_global(j, p, chunk_idx),
-              in.b >= 0 ? j.extract_data(load_slot(in.b)) : nullptr);
+          auto d = j.emit_recursion_enter();
           if (in.a && depthSlot) b.CreateStore(d, depthSlot);
           break;
         }
@@ -5502,12 +5712,7 @@ struct Lowering {
           j.emit_recursion_leave();
           break;
         case Op::ModuleEnter:
-          j.emit_call(
-              j.module_->getOrInsertFunction(rt::trace_module, b.getVoidTy(),
-                                             ptrTy),
-              {in.a >= 0 ? vm_str_const(in.a, ".module")
-                         : llvm::ConstantPointerNull::get(ptrTy)});
-          break;
+          break;  // no code: it moves the line table to another file
         case Op::NsGet: {
           // The JIT's own bare-builtin slow path; nothrow for allowlisted
           // names, so a plain call even inside a region.
@@ -5853,6 +6058,7 @@ struct Lowering {
       }
     }
     j.current_lpad_ = nullptr;
+    di.pads();
     if (stats) stats->at("[unwind]");
     auto release_slot_ir = [&](int32_t s, bool as_cell) {
       if (s < 0 || s >= c.num_slots) return;
@@ -6277,7 +6483,8 @@ inline void run_modules_via_llvm(const std::vector<LoadedModule>& modules,
 inline int build_object_from_modules(
     const std::vector<LoadedModule>& modules, const std::string& out_path,
     int opt_level = 2, bool emit_llvm = false,
-    const std::string& target_triple = "", bool preamble_from_source = false) {
+    const std::string& target_triple = "", bool preamble_from_source = false,
+    const std::string& trace_path = "") {
   if (modules.empty()) {
     std::fprintf(stderr, "culebra build: empty module list\n");
     return 1;
@@ -6305,7 +6512,7 @@ inline int build_object_from_modules(
   return Lowering::build_object(prog, out_path, opt_level, emit_llvm,
                                 target_triple,
                                 aot_collect_program_names(spliced),
-                                entries.all);
+                                entries.all, trace_path);
 }
 
 }  // namespace culebra::vm
@@ -6328,9 +6535,12 @@ inline void JIT::run_modules(const std::vector<LoadedModule>& modules,
 inline int JIT::build_object(const std::vector<LoadedModule>& modules,
                              const std::string& out_path, int opt_level,
                              bool emit_llvm,
-                             const std::string& target_triple) {
+                             const std::string& target_triple,
+                             const std::string& trace_path) {
   return vm::build_object_from_modules(modules, out_path, opt_level, emit_llvm,
-                                       target_triple);
+                                       target_triple,
+                                       /*preamble_from_source=*/false,
+                                       trace_path);
 }
 
 }  // namespace culebra

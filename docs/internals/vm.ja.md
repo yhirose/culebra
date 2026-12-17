@@ -675,7 +675,7 @@ testsと言語front endを合わせたコーパス全体では、4つのpassが
 | 型付きの算術 | `AddF` `SubF` `MulF` `DivF` `ModF` `NegF` `AddL` `SubL` `MulL` `DivL` `ModL` `NegL` | コンパイラは出さない。§5.2.1の解析が、Float同士かLong同士の`Add` … `Neg`を付け替える。汎用のopの数値の腕だけ |
 | コンテナ | `ArrayNew/Append/Push/Extend/Resize` `TupleNew/Push` `ObjectNew/NewShaped/Set/SetAny/Merge` `SlotInit` `RangeNew` `ChkLong` `ChkNum` | コンテナは要素の`+1`を吸収する。`SlotInit`はShapeを事前構築したリテラル向けの、スロット番号による`ObjectSet`（§5.3.5） |
 | アクセス | `Index` `IndexWr` `IndexCo` `IndexSet` `PropSet` `PropWr` `PropCo` `PropVal` `PropRaw` `HasProp` `UfcsTakes` `NsWrChk` `NilChk` | 添字とプロパティアクセスの読み/書き/coalescing-write形。`PropVal`はgetterを呼ぶこともある素のプロパティ読み取り |
-| 呼び出し | `Call` `CallM` `CallKw` `CallRecv` `Ret` `RecEnter` `RecLeave` `ModuleEnter` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | JitFn ABI。`ArgTag`はパラメータのentry checkが確定させたtagを記録する（§5.4）。`CallM`はreceiver上のメソッド（ユーザー定義または組み込み）を解決する。`RecEnter`はパラメータが束縛された後、フレームを再帰上限に対してカウントし、フレームスタックに自分の要素を書く（§6.2）。`ModuleEnter`はchunk 0がこの後トップレベルを走らせるモジュールを示す |
+| 呼び出し | `Call` `CallM` `CallKw` `CallRecv` `Ret` `RecEnter` `RecLeave` `ModuleEnter` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | JitFn ABI。`ArgTag`はパラメータのentry checkが確定させたtagを記録する（§5.4）。`CallM`はreceiver上のメソッド（ユーザー定義または組み込み）を解決する。`RecEnter`はパラメータが束縛された後、フレームを再帰上限に対してカウントし、エラーのtraceが見せるフレームを始める（§6.2）。`ModuleEnter`はchunk 0がこの後トップレベルを走らせるモジュールをtraceのために示し、コードを走らせない |
 | 組み込みメソッド | `MethGate` `ChkParam` `BMeth` `BArity` `CbType` `ArityChk` `BareMethChk` | §5.4 |
 | クロージャと名前 | `MakeClosure` `CellNew` `CellGet` `CellSet` `CellRelease` `BindCapture` `ImmutErr` `UnboundErr` `NsGet` `LazyNsReg` `FnHandle` `ModReg` `ModGet` | §4.1、§4.2。`ModReg`/`ModGet`はモジュールのexportオブジェクトを公開/読み取る |
 | 関数とクラス | `MultifnReg` `MfSelf` `ClsSelf` `ClassMeta` `ClassObj` `MakeInst` `FieldsInit` `FieldInit` `BindStatic` `SelfMerge` `DeriveFn` `RegPack` `EnumVariant` `TraitReg` `TraitDefault` `TraitReset` `ClsParamsChk` `ClsParamsWalk` `WkErr` | `MultifnReg`はランタイムのarity-dispatchレジストリに本体を登録する。クラス宣言はmetaを構築しメンバを登録する |
@@ -1908,29 +1908,37 @@ trampolineと組み込みメソッドの腕は呼び出しから、`Disp`・gett
 `ForNext`は命令から。deferの本体と`__drop__`は位置を貸さない: それを囲む
 ライブラリのフレームが付け替える。
 
-エラーのtrace（`e.trace`、未捕捉の報告の下に並ぶ行）は、再帰カウントの
-隣に置いたフレームスタックから読む: `JitThreadState::frames`は、開いている
-フレームごとに1つの`JitFrameEntry`を、そのフレームが数えられる深さを添字に
-持つ。`RecEnter`がカウントと一緒に書くので、どのエンジンも既に通る経路で
-埋まる。書くのはフレームの`JitFrameDesc`（ファイルと関数。
-`Chunk::trace_file`/`trace_function`から作り、ライブラリのコードはnull）と、
-そのフレームに入った呼び出し位置で、呼び出し側が公開したもの、または
-カウントの前にコードを走らせるフレーム（既定値、分解するパラメータ）では
-プロローグが先に取ったスナップショット。`frames[0]`はchunk 0がトップレベルを
-走らせているモジュールで、`ModuleEnter`が各モジュールの始まりで書く。
-バッファは冷たい再帰チェックの中で伸び、ゲートを容量より下に保つので、
-熱い経路は境界チェックなしで書く。エラーが作られるまで誰も読まない:
-`CulebraError`のコンストラクタとユーザの`throw`がそれを写し
-（`capture_error_trace`）、フレームごとに、プロセスの間ずっと生きるよう
-internした名前（`TraceNames`。記述子にキャッシュする）へのポインタを1つ
-持つので、traceはそれを作ったプログラムやisolateより長く生きられる。
-それを保留中のキャリアに載せて`catch`
-（`JitErrorTrace`。最初に`e.trace`を読んだときにArrayにする）か、それを
-表示する境界まで運ぶ。各フレームの位置は呼んだ先のフレームに入った位置で、
-最も内側はエラー自身の位置。ライブラリのフレームは飛ばし、`defer`本体の
-フレーム（`JitFrameDesc::continues`）は、その下で走っているフレームの
-代わりになる。再送出は起きたときのtraceを保つ: `Rethrow`はタグ・値・位置が
-投げられたものと同じなら保留中のtraceを使い（ガードがその後に自分の値を
+エラーのtrace（`e.trace`、未捕捉の報告の下に並ぶ行）は、エラーが作られる
+ときにスタックから読み、コードが走る間はそのために何も残さない: 呼び出しは
+自分が誰かを書かない。`CulebraError`のコンストラクタとユーザの`throw`が
+それを取る（`capture_error_trace`、rtの`_trace_capture`）。executorの
+フレームはpcと一緒にヒープにある: dispatchのループはそれぞれRuntimeの
+リストに載り（`VmRun`。`run_frame`とジェネレータの再開がつなぐ）、
+`Exec::trace_runs`が各ループのフレームを内側から、それぞれのpcで辿る。
+コンパイル済みコードのフレームは機械スタックにある: unwinderが戻り番地を
+並べ、それぞれがloweringの書いた行テーブル（`Lowering::TraceDebugInfo`）を
+通して自分の呼び出しを名指す。ユーザコードのchunkごとにtrace用の名前を
+付けた関数が1つあり、各命令はその位置にある。インライン化は呼ばれた側の
+位置を呼び出しの位置の下に残すので、最適化が畳んだ呼び出しも見える。JITは
+リンクする各オブジェクトを取っておき、そのコードを通る最初のエラーで
+DWARFを読む（`jit/jit.h`の`trace_dwarf`、`TraceCodeMap`）。`culebra build`は
+バイナリが読む行テーブルを持たないので、それを表に読んでプログラムの隣に
+リンクする（`build_trace_object`）。どちらも同じコードを同じように読む
+（`trace_scope_step`）: 関数のフレームは`RecEnter`から数え（既定値の式の
+括弧を含む）、プロローグのチェックは自分のフレームを見せない。chunk 0は
+最後に来た`ModuleEnter`のモジュールのもので、このopはコードを走らせない。
+代わりにraiseが辿る分を払い、それは深さとともに伸びる。JITのオブジェクトの
+コードを通る最初のraiseは、その行テーブルも読む。各フレームはファイルと
+関数（`Chunk::trace_file`、`trace_function`。ライブラリのコードはなし）を
+名指し、それはプロセスの間ずっと生きるようinternする（`TraceNames`）ので、
+traceはそれを作ったプログラムやisolateより長く生きられる。それを保留中の
+キャリアに載せて`catch`（`JitErrorTrace`。最初に`e.trace`を読んだときに
+Arrayにする）か、それを表示する境界まで運ぶ。各フレームの位置はその
+フレームが今いるところ（している呼び出し）で、最も内側はエラー自身の
+位置。ライブラリのフレームは飛ばし、`defer`本体のフレーム
+（`Chunk::trace_continues`）は、その下で走っているフレームの代わりになる
+（`TraceBuilder`）。再送出は起きたときのtraceを保つ: `Rethrow`はタグ・
+値・位置が投げられたものと同じなら保留中のtraceを使い（ガードがその後に自分の値を
 投げて捕まえていれば上書きされているので、誤ったtraceではなくtraceなしで
 先へ渡す）、エンジンのエラーのObjectは作り直す`CulebraError`にtraceを
 持ち帰る。

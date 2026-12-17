@@ -218,7 +218,8 @@ struct sv_equal {
 // Who a frame is, interned for the process (intern_trace_names): a capture
 // copies one pointer per frame however long the names, and a trace outlives
 // the program, module or isolate that made it without naming freed memory.
-// There is one per distinct pair a run's code has met an error under.
+// There is one per distinct pair: each user function's (Chunk::trace_names),
+// and each one a raise has read off compiled code or a module's top level.
 struct TraceNames {
   std::string file;      // as display_path spells it
   std::string function;  // empty at a module's top level
@@ -248,9 +249,10 @@ struct ErrorTrace {
 using ErrorTracePtr = std::shared_ptr<const ErrorTrace>;
 
 // The calls open on this thread right now, or null where no culebra code
-// runs. Installed by the runtime layer (rt/runtime.inc.h), which keeps them,
-// when a thread first enters a culebra frame; null before that, and in a
-// binary without that layer, where an error carries no trace.
+// runs. Installed by the runtime layer (rt/runtime.inc.h, _trace_install),
+// which reads them off the stack, once the executor prepares a program or
+// compiled code is first placed; null before that, and in a binary without
+// that layer, where an error carries no trace.
 inline constinit std::atomic<ErrorTracePtr (*)()> culebra_trace_capture_hook{
     nullptr};
 inline ErrorTracePtr capture_error_trace() {

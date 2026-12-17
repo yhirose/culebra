@@ -62,6 +62,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#ifndef __EMSCRIPTEN__
+#include <unwind.h>  // _Unwind_Backtrace: an error's trace (TraceCodeMap)
+#endif
 
 #include <rt/value.inc.h>
 #include <rt/owned.inc.h>

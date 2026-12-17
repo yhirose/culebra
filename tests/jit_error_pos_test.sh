@@ -9,8 +9,12 @@
 # recurring "JIT forgot the position" divergence. Usage: <path-to-culebra>
 set -u
 CULEBRA="${1:?usage: jit_error_pos_test.sh <culebra-binary>}"
+CULEBRA="$(cd "$(dirname "$CULEBRA")" && pwd)/$(basename "$CULEBRA")"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+# From the programs' own directory, so an uncaught error's trace names
+# them by the same short path on every run (`  at t.cul:L:C`).
+cd "$TMP" || exit 1
 fail=0
 
 # Each case must print byte-identical diagnostics (kind + message +
@@ -113,7 +117,9 @@ effect fn e(k) {
   perform ask()
   fn(1, 2)
 }
-handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\` at 4:3."
+handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\` at 4:3.
+  at t.cul:4:3 in e
+  at t.cul:6:3"
 # A handler clause takes what its operation's declaration passes; one that
 # cannot see a declaration takes positional arguments only.
 check_eq "handler clause arity" 'effect fn ask(a)
@@ -124,7 +130,9 @@ effect fn e(k) {
   perform ask()
   e(1, 2)
 }
-handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\` at 4:3."
+handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\` at 4:3.
+  at t.cul:4:3 in e
+  at t.cul:6:3"
 # A field initializer has no `fn`.
 check_eq "fn in field initializer" 'class P {
   x: Any = fn
@@ -494,7 +502,8 @@ class S {
 let buf = SharedBuffer.new(1, S)
 let a = buf[0].a
 a.push(1)
-a.push(2)' 'IndexError: BoundedArray is full (capacity 1) at 8:1.'
+a.push(2)' 'IndexError: BoundedArray is full (capacity 1) at 8:1.
+  at t.cul:8:1'
 # Set(...)'s unhashable throw is positionless in the runtime; every lane
 # reports it at the call.
 check_same "Set(...) unhashable" 'let s = Set([1], 2)'
@@ -974,25 +983,31 @@ A.new(1, '"'"'nope'"'"').y"
 export CULEBRA_AUDIO=off CULEBRA_CANVAS_HEADLESS=1
 check_eq "stdlib native, uncaught" 'let ok = 1
 let s = Audio.Sound("not audio")' \
-  'ValueError: not a valid WAV, MP3 or Ogg audio stream at 2:9.'
+  'ValueError: not a valid WAV, MP3 or Ogg audio stream at 2:9.
+  at t.cul:2:9'
 check_eq "stdlib native, two modules" 'Canvas.init(4, 4)
 let s = Audio.Sound("not audio")' \
-  'ValueError: not a valid WAV, MP3 or Ogg audio stream at 2:9.'
+  'ValueError: not a valid WAV, MP3 or Ogg audio stream at 2:9.
+  at t.cul:2:9'
 check_eq "stdlib throw, uncaught" 'let ok = 1
 let m = StateMachine.new({initial: "a", states: {a: 1}})' \
-  "TypeError: type error: expected Object for state 'initial', got String at 2:9."
+  "TypeError: type error: expected Object for state 'initial', got String at 2:9.
+  at t.cul:2:9"
 
 check_eq "stdlib dunder, uncaught" 'let d = Time.seconds(1)
 let n = "x".size()
 let e = d + 5' \
-  "TypeError: type error: expected Duration, got Long at 3:9."
+  "TypeError: type error: expected Duration, got Long at 3:9.
+  at t.cul:3:9"
 
 # An exception no `catch` clause takes goes on as it was raised: the report
 # is the one the program gives with the `try` taken away, on both lanes. The
 # body keeps its line and column in both spellings (a blank first line where
-# the `try {` was), so the two reports are compared byte for byte.
+# the `try {` was), so the two reports are compared byte for byte. With a
+# fourth argument `untraced`, the first line only: the value goes on with no
+# trace (docs/internals/vm.md §6.2).
 check_passthrough() {
-  local name="$1" body="$2" clauses="$3"
+  local name="$1" body="$2" clauses="$3" untraced="${4-}"
   printf '\n%s\n' "$body" > "$TMP/bare.cul"
   printf 'try {\n%s\n} %s\n' "$body" "$clauses" > "$TMP/t.cul"
   local want out_i out_j rc_want rc_i rc_j
@@ -1000,6 +1015,7 @@ check_passthrough() {
   out_i=$("$CULEBRA" --vm "$TMP/t.cul" 2>&1); rc_i=$?
   out_j=$("$CULEBRA" --jit "$TMP/t.cul" 2>&1); rc_j=$?
   want=${want//bare.cul/t.cul}
+  [[ -n "$untraced" ]] && want=${want%%$'\n'*}
   if [[ "$out_i" != "$want" || $rc_i -ne $rc_want ]]; then
     echo "FAIL passthrough [$name vm]: want (rc $rc_want) $want"
     echo "  got (rc $rc_i): $out_i"
@@ -1017,9 +1033,11 @@ check_passthrough "runtime error"   '  nil.missing()'           'catch {kind: "V
 check_passthrough "rejecting guard" '  throw 7'                 'catch n: Long if n > 9 { 1 }'
 check_passthrough "from a callee"   '  (fn () { [1][5] })()'    'catch NoSuchType { 1 }'
 # A guard that throws and catches on its own must not move the position:
-# its throw is the carrier's latest by the time the value is passed on.
+# its throw is the carrier's latest by the time the value is passed on. It
+# took the trace with it, which the value goes on without rather than with
+# the guard's.
 check_passthrough "guard catches"   '  throw "boom"' \
-  'catch e if (try { throw "inner" } catch _ { false }) { 1 }'
+  'catch e if (try { throw "inner" } catch _ { false }) { 1 }' untraced
 
 if [[ $fail -eq 0 ]]; then echo "jit_error_pos_test OK"; exit 0; fi
 exit 1

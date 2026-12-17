@@ -93,3 +93,16 @@ fn twice_deferred() {
 }
 assert_eq(calls(caught(fn () { twice_deferred() }))[0..2],
           ['twice_deferred@91:19', '<lambda>@94:32'])
+
+# A `defer` that throws while its function unwinds stands in for that
+# function's frame, and the caller's is still there under it.
+fn unwinding() {
+  defer { [][1] }
+  1 / 0
+}
+fn calls_unwinding() {
+  let v = unwinding()
+  v
+}
+assert_eq(calls(caught(fn () { calls_unwinding() }))[0..3],
+          ['unwinding@100:11', 'calls_unwinding@104:11', '<lambda>@107:32'])

@@ -1001,6 +1001,13 @@ Mach-Oなら`-Wl,-force_load,<archive>`、ELFなら`-Wl,--whole-archive <archive
 単にappendしても効きません。base archiveの弱シンボルスタブが既にシンボルを満たしてしまい、
 メンバがloadされないためです（この条件は[§4](#4-共有-runtime-archive-レイアウト)にあります）。
 
+未捕捉のエラーの報告がそこに至った呼び出し（`  at`の行と`e.trace`）を
+並べるのは、それを読む表をバイナリが持っているときだけです。`build_object`に
+6番目の引数として、その表のオブジェクトを書く先のパスを渡し
+（`build_object(modules, "prog.o", 2, false, "", "prog.trace.o")`）、
+そのオブジェクトを`prog.o`の隣にリンクします。`culebra build`はどちらも
+行います。それなしで作ったバイナリは、各エラーを最初の1行だけで報告します。
+
 これらの規則を書き写すより、ドライバを一度`CULEBRA_VERBOSE=1 culebra build prog.cul -o prog`で走らせるほうが早いです。
 実際に使った`link:`コマンドラインが機能archive込みでそのまま表示され、embedderに必要なのも同じ形です。
 （`--rt-lib=<path>`はCLI側の上書き用オプションで、crossビルドしたarchiveなどを指すのに使います。）

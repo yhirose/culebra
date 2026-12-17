@@ -1064,6 +1064,14 @@ libraries. A plain append does *not* work: the base archive's weak stub
 already satisfies the symbol, so the member would never be pulled in
 ([§4](#4-shared-runtime-archive-layout) covers the gating).
 
+An uncaught error's report lists the calls that led to it (the `  at`
+lines, and `e.trace`) only if the binary carries the table they are read
+from: pass `build_object` a sixth argument, a path for it to write that
+table's object to (`build_object(modules, "prog.o", 2, false, "",
+"prog.trace.o")`), and link the object beside `prog.o`. `culebra build`
+does both. A binary built without it reports each error by its first line
+alone.
+
 Rather than transcribing these rules, run the driver once with
 `CULEBRA_VERBOSE=1 culebra build prog.cul -o prog` — it prints the exact
 `link:` command line it used, feature archives and all, which is the

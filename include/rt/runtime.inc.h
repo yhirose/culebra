@@ -331,30 +331,6 @@ inline auto _jit_at_pos(int64_t line, int64_t col, F&& op) -> decltype(op()) {
 // which has no cap — see the typed-param position notes).
 inline constexpr int _JIT_ARGPOS_MAX = 64;
 
-// What an error's trace says of one call (culebra::ErrorTrace): the file the
-// function is in, as the trace prints it, and its name — empty at a module's
-// top level. The compiler makes one per chunk of user source; library code
-// has none, and its frames are left out of a trace. `continues`: a `defer`
-// body's, which runs as a frame of its own on top of the frame it is written
-// in, and which a trace shows in that frame's place (_jit_capture_trace).
-// Lives as long as the code that names it: the program's (the executor), the
-// lowered module's global (the JIT, AOT), or the process's (a module's top
-// level, culebra_runtime_trace_module); a trace holds `names` instead, the
-// same two interned for the process (culebra::TraceNames), which the first
-// capture that meets the frame looks up and leaves here for the next.
-struct JitFrameDesc {
-  const char* file = nullptr;
-  const char* function = nullptr;
-  bool continues = false;
-  const culebra::TraceNames* names = nullptr;  // atomic_ref: any thread fills
-};
-// One open call: who it is, and the call site that entered it, packed
-// line<<32|col — a position in the frame below it.
-struct JitFrameEntry {
-  const JitFrameDesc* desc;
-  int64_t site;
-};
-
 // What a call frame publishes and counts, in ONE thread-local object rather
 // than one variable each.
 //
@@ -388,13 +364,6 @@ struct JitThreadState {
   // native stack (_jit_recursion_check). Zero until the first frame on this
   // thread, and again after every Runtime switch, so that frame computes it.
   int64_t depth_gate = 0;
-  // The calls open on this thread, `frames[1..depth]`, each written by its
-  // frame's entry with the recursion count it shares (_jit_recursion_enter);
-  // `frames[0]` is the module whose top level runs below them. Never
-  // shrinks: what lies above `depth` is stale and never read. The gate stays
-  // below `frames_cap`, so an entry under it writes without a bounds check.
-  JitFrameEntry* frames = nullptr;
-  int64_t frames_cap = 0;
 
   // The operation currently executing, published by the JIT right before a
   // fallible runtime call whose helper raises a *positionless* CulebraError
@@ -1025,92 +994,285 @@ struct JitBorrowedCallSite {
   }
 };
 
-// The calls open on this thread, innermost first, as an error's trace keeps
-// them (culebra::ErrorTrace): each frame of `frames[0..depth]` that has a
-// descriptor, at the call site of the frame above it — the innermost at the
-// error's own position, which the trace leaves for the error to say.
-// A descriptor's interned names (JitFrameDesc::names), looked up once. Two
-// threads that race store the same pointer.
-inline const culebra::TraceNames* _jit_frame_names(const JitFrameDesc& d) {
-  std::atomic_ref<const culebra::TraceNames*> cached(
-      const_cast<JitFrameDesc&>(d).names);
-  auto* names = cached.load(std::memory_order_acquire);
-  if (!names) {
-    names = culebra::intern_trace_names(d.file, d.function);
-    cached.store(names, std::memory_order_release);
+// --- An error's trace, read off the stack (culebra::ErrorTrace) ---
+//
+// No call writes down who it is on its way in: the calls open where an error
+// is raised are read, then, off what the engines keep anyway. The executor's
+// frames are on the heap with their pcs (Exec::trace_runs, vm.h). Compiled
+// code's are on the machine stack, where a return address names its calls
+// through the line table the code was compiled with (TraceCode), the way a
+// debugger's backtrace does. A call costs nothing for it; a raise pays the
+// walk (docs/internals/vm.md §6.2).
+
+// The calls of a trace in the order a walk meets them, innermost first, and
+// what the trace shows of each. `names` null: library code, which the trace
+// leaves out but which is still a call, so the frame below it shows where it
+// called it from. The innermost call shows the error's own position
+// (ErrorTrace::Frame). `continues`: a `defer` body's, which runs on top of the
+// frame it is written in and stands in that frame's place: that one is passed
+// over, and the frame below it shows where it called it from. One nested in
+// another body stands in for that body's frame as well.
+class TraceBuilder {
+ public:
+  void call(const culebra::TraceNames* names, int64_t line, int64_t col,
+            bool continues) {
+    const bool innermost = !any_;
+    any_ = true;
+    if (skipping_) {
+      skipping_ = names && continues;
+      return;
+    }
+    if (!names) return;
+    if (innermost || !culebra::is_user_line(line)) line = col = 0;
+    frames_.push_back({names, line, col});
+    skipping_ = continues;
   }
-  return names;
+  culebra::ErrorTracePtr finish() {
+    if (frames_.empty()) return nullptr;
+    auto out = std::make_shared<culebra::ErrorTrace>();
+    out->frames = std::move(frames_);
+    return out;
+  }
+
+ private:
+  std::vector<culebra::ErrorTrace::Frame> frames_;
+  bool any_ = false, skipping_ = false;
+};
+
+// The entry of `v` (sorted by start, disjoint) whose [start, end) holds
+// `pc`, or null.
+template <class T>
+inline T* trace_range_at(std::vector<T>& v, uintptr_t pc) {
+  auto it = std::upper_bound(
+      v.begin(), v.end(), pc,
+      [](uintptr_t p, const T& e) { return p < e.start; });
+  if (it == v.begin() || pc >= (--it)->end) return nullptr;
+  return &*it;
 }
 
-inline culebra::ErrorTracePtr _jit_capture_trace() {
-  auto& t = _jit_thread;
-  const int64_t top = std::min(t.depth, t.frames_cap - 1);
-  if (top < 0) return nullptr;
-  auto out = std::make_shared<culebra::ErrorTrace>();
-  out->frames.reserve(static_cast<size_t>(top) + 1);
-  for (int64_t k = top; k >= 0; k--) {
-    const JitFrameDesc* d = t.frames[k].desc;
-    if (!d) continue;
-    int64_t line = 0, col = 0;
-    if (k < top) {
-      auto at = _jit_unpack_pos(t.frames[k + 1].site);
-      if (culebra::is_user_line(at.line)) {
-        line = at.line;
-        col = at.col;
+// Compiled code that names the calls at its return addresses: a JIT run's
+// objects (trace_dwarf::TraceObject), an AOT binary's program
+// (TraceTableCode). Read only when an error is raised.
+struct TraceCode {
+  struct Call {
+    const culebra::TraceNames* names;  // null: library code
+    int64_t line, col;
+    bool continues;
+  };
+  // A call in code with no line table: library code.
+  static constexpr Call kLibraryCall{nullptr, 0, 0, false};
+  virtual ~TraceCode() = default;
+  // The calls the instruction at `pc` runs in, innermost first, onto `out`:
+  // more than one where the compiler inlined calls, one with no names in
+  // code that has no line table (library code), none in code that runs
+  // before its function counts as a call (a prologue's parameter checks).
+  virtual void calls_at(uintptr_t pc, std::vector<Call>& out) = 0;
+  // Where the code is, for code placed with TraceCodeMap::add_later.
+  virtual std::vector<std::pair<uintptr_t, uintptr_t>> ranges() { return {}; }
+};
+
+// Where compiled code is, for the machine stack's walk: ranges of addresses,
+// each with the code that names its calls. Process-wide, as code addresses
+// are; a code's ranges come and go with its memory.
+class TraceCodeMap {
+ public:
+  static TraceCodeMap& get() {
+    static auto* map = new TraceCodeMap();  // raises may outlive statics
+    return *map;
+  }
+  void add(TraceCode* code, uintptr_t start, uintptr_t end);
+  // Code whose ranges are worked out at the first walk (TraceCode::ranges):
+  // an AOT binary's, placed before main by a program that may never raise.
+  void add_later(TraceCode* code);
+  void remove(const TraceCode* code) {
+    std::lock_guard lock(mu_);
+    std::erase_if(ranges_, [&](const Range& r) { return r.code == code; });
+    any_.store(!ranges_.empty(), std::memory_order_relaxed);
+  }
+  // The calls the machine stack's return addresses stand for, innermost
+  // first: one call with no names for an address in code with no line table,
+  // none for one outside compiled code. No walk while none is placed.
+  void walk_stack(TraceBuilder& tb) {
+#ifndef __EMSCRIPTEN__
+    if (!any_.load(std::memory_order_relaxed)) return;
+    // The return addresses, from the unwinder: compiled code keeps no frame
+    // pointer chain.
+    std::vector<uintptr_t> ras;
+    _Unwind_Backtrace(
+        [](_Unwind_Context* ctx, void* arg) {
+          static_cast<std::vector<uintptr_t>*>(arg)->push_back(
+              static_cast<uintptr_t>(_Unwind_GetIP(ctx)));
+          return _URC_NO_REASON;
+        },
+        &ras);
+    walk(ras, tb);
+#else
+    (void)tb;
+#endif
+  }
+
+ private:
+  // Each return address of `ras` looked up, as walk_stack says.
+  void walk(const std::vector<uintptr_t>& ras, TraceBuilder& tb) {
+    std::vector<TraceCode::Call> calls;
+    std::lock_guard lock(mu_);
+    for (TraceCode* code : later_)
+      for (auto [start, end] : code->ranges()) insert({start, end, code});
+    later_.clear();
+    for (uintptr_t ra : ras) {
+      // The call's own instruction: a return address may be the first of
+      // the next line, or past the function's end.
+      const uintptr_t pc = ra - 1;
+      const Range* r = trace_range_at(ranges_, pc);
+      if (!r) continue;
+      calls.clear();
+      r->code->calls_at(pc, calls);
+      for (const auto& c : calls) tb.call(c.names, c.line, c.col, c.continues);
+    }
+  }
+  struct Range {
+    uintptr_t start, end;
+    TraceCode* code;
+  };
+  void insert(const Range& r) {
+    ranges_.insert(std::upper_bound(ranges_.begin(), ranges_.end(), r,
+                                    [](const Range& a, const Range& b) {
+                                      return a.start < b.start;
+                                    }),
+                   r);
+  }
+  std::mutex mu_;
+  std::vector<Range> ranges_;  // sorted by start, disjoint
+  std::vector<TraceCode*> later_;
+  std::atomic<bool> any_{false};
+};
+
+// The executor's part of a trace, installed by it (Exec::prepare): false when
+// no frame of it is open on this thread.
+inline constinit std::atomic<bool (*)(TraceBuilder&)> _trace_vm_walk{nullptr};
+
+inline culebra::ErrorTracePtr _trace_capture() {
+  TraceBuilder tb;
+  auto* vm = _trace_vm_walk.load(std::memory_order_relaxed);
+  if (!(vm && vm(tb))) TraceCodeMap::get().walk_stack(tb);
+  return tb.finish();
+}
+
+// Every error from here on takes its trace from the stack.
+inline void _trace_install() {
+  culebra::culebra_trace_capture_hook.store(&_trace_capture,
+                                            std::memory_order_relaxed);
+}
+
+inline void TraceCodeMap::add(TraceCode* code, uintptr_t start,
+                              uintptr_t end) {
+  _trace_install();
+  std::lock_guard lock(mu_);
+  insert({start, end, code});
+  any_.store(true, std::memory_order_relaxed);
+}
+inline void TraceCodeMap::add_later(TraceCode* code) {
+  _trace_install();
+  std::lock_guard lock(mu_);
+  later_.push_back(code);
+  any_.store(true, std::memory_order_relaxed);
+}
+
+// An AOT binary's program, as `culebra build` read its line table
+// (trace_dwarf::trace_table, jit/jit.h): `fns`, the program object's
+// functions (`__culebra_trace_fns`); `words`, the counts of functions, rows
+// and calls, then each function's size, where each one's rows begin (one past
+// the last too), the rows as {offset, first call, calls}, and the calls as
+// {file, function, line, column, continues}, the names offsets into
+// `strings` (~0u: library code).
+struct TraceTable {
+  static constexpr size_t kRowWords = 3;   // {offset, first call, calls}
+  static constexpr size_t kCallWords = 5;  // {file, function, line, column,
+                                           //  continues}
+  const void* const* fns;
+  const uint32_t* words;
+  const char* strings;
+};
+class TraceTableCode final : public TraceCode {
+ public:
+  explicit TraceTableCode(const TraceTable& t)
+      : t_(t),
+        n_fns_(t.words[0]),
+        sizes_(t.words + 3),
+        row_begin_(sizes_ + n_fns_),
+        rows_(row_begin_ + n_fns_ + 1),
+        calls_(rows_ + TraceTable::kRowWords * size_t{t.words[1]}) {}
+
+  std::vector<std::pair<uintptr_t, uintptr_t>> ranges() override {
+    uintptr_t lo = UINTPTR_MAX, hi = 0;
+    for (uint32_t i = 0; i < n_fns_; ++i) {
+      auto at = reinterpret_cast<uintptr_t>(t_.fns[i]);
+      by_addr_.push_back({at, at + sizes_[i], i});
+      lo = std::min(lo, at);
+      hi = std::max(hi, at + sizes_[i]);
+    }
+    std::sort(by_addr_.begin(), by_addr_.end(),
+              [](const Fn& a, const Fn& b) { return a.start < b.start; });
+    if (lo >= hi) return {};
+    return {{lo, hi}};
+  }
+
+  void calls_at(uintptr_t pc, std::vector<Call>& out) override {
+    constexpr size_t kRow = TraceTable::kRowWords;
+    const Fn* f = trace_range_at(by_addr_, pc);
+    const uint32_t* first = f ? rows_ + kRow * size_t{row_begin_[f->fn]} : nullptr;
+    const uint32_t* last = f ? rows_ + kRow * size_t{row_begin_[f->fn + 1]} : nullptr;
+    if (first == last) {
+      out.push_back(kLibraryCall);  // no line table
+      return;
+    }
+    const uint64_t offset = pc - f->start;
+    // The last row at or before the offset.
+    const uint32_t* row = nullptr;
+    for (size_t lo = 0, hi = static_cast<size_t>(last - first) / kRow; lo < hi;) {
+      size_t mid = (lo + hi) / 2;
+      if (first[kRow * mid] <= offset) {
+        row = first + kRow * mid;
+        lo = mid + 1;
+      } else {
+        hi = mid;
       }
     }
-    out->frames.push_back({_jit_frame_names(*d), line, col});
-    // A `defer` body stands in for the frame it runs on top of, the one it
-    // is written in: that one is passed over, and the next one down reads
-    // its position where it called that frame, as it would without the body.
-    // One nested in another body stands in for that body's frame as well.
-    for (const JitFrameDesc* below = d; below && below->continues && k > 0;)
-      below = t.frames[--k].desc;
+    if (!row) return;
+    for (uint32_t k = 0; k < row[2]; ++k) {
+      const uint32_t* c = calls_ + TraceTable::kCallWords * (size_t{row[1]} + k);
+      const culebra::TraceNames* names = nullptr;
+      if (c[0] != UINT32_MAX) {
+        auto [cached, fresh] = names_.try_emplace(uint64_t{c[0]} << 32 | c[1]);
+        if (fresh)
+          cached->second =
+              culebra::intern_trace_names(t_.strings + c[0], t_.strings + c[1]);
+        names = cached->second;
+      }
+      out.push_back({names, c[2], c[3], c[4] != 0});
+    }
   }
-  if (out->frames.empty()) return nullptr;
-  return out;
-}
 
-// Room for `frames[0..need-1]`, what is there kept. The buffer is the thread's
-// for good; the first one on a thread arms its release at the thread's exit,
-// and installs the capture every error takes its trace from.
-struct _JitFramesRelease {
-  ~_JitFramesRelease() {
-    std::free(_jit_thread.frames);
-    _jit_thread.frames = nullptr;
-    _jit_thread.frames_cap = 0;
-    _jit_thread.depth_gate = 0;
-  }
+ private:
+  TraceTable t_;
+  uint32_t n_fns_;
+  const uint32_t *sizes_, *row_begin_, *rows_, *calls_;
+  struct Fn {
+    uintptr_t start, end;
+    uint32_t fn;
+  };
+  std::vector<Fn> by_addr_;  // sorted by start
+  std::unordered_map<uint64_t, const culebra::TraceNames*> names_;
 };
-[[gnu::cold]] inline void _jit_frames_reserve(JitThreadState& t,
-                                              int64_t need) {
-  if (need <= t.frames_cap) return;
-  if (!t.frames) {
-    static thread_local _JitFramesRelease release;
-    (void)release;
-    culebra::culebra_trace_capture_hook.store(&_jit_capture_trace,
-                                              std::memory_order_relaxed);
-  }
-  int64_t cap = std::max({need, t.frames_cap * 2, int64_t{64}});
-  auto* p = static_cast<JitFrameEntry*>(
-      std::realloc(t.frames, static_cast<size_t>(cap) * sizeof(JitFrameEntry)));
-  if (!p) throw std::bad_alloc();
-  std::fill(p + t.frames_cap, p + cap, JitFrameEntry{nullptr, 0});
-  t.frames = p;
-  t.frames_cap = cap;
-}
 
 // A frame's entry at or past the gate: refresh the gate from the current
-// Runtime and make room for the frame's entry, then check the limit and,
-// past the default, the native stack (shared.h's kCulebraRecursionLimit says
-// why). Reports at the call site the caller published. The gate stays below
-// the frame stack's end, so an entry under it has room for its own.
+// Runtime, then check the limit and, past the default, the native stack
+// (shared.h's kCulebraRecursionLimit says why). Reports at the call site the
+// caller published.
 [[gnu::cold]] inline void _jit_recursion_check(JitThreadState& t) {
   culebra::_culebra_rt.on_switch = &_jit_thread_forget_runtime;
   const int64_t limit = culebra::current_runtime().recursion_limit;
-  _jit_frames_reserve(t, t.depth + 2);
-  t.depth_gate =
-      std::min({limit, culebra::kCulebraRecursionLimit, t.frames_cap - 1});
+  t.depth_gate = std::min(limit, culebra::kCulebraRecursionLimit);
   if (t.depth < t.depth_gate) return;
   if (t.depth >= limit)
     culebra::throw_recursion_limit(limit, t.call_line, t.call_col);
@@ -1121,19 +1283,10 @@ struct _JitFramesRelease {
 
 // The recursion guard on a thread state already in hand, for a runtime entry
 // that makes several of these steps (a generator's resume). The extern "C"
-// pair below is these on `_jit_thread`. Counting a frame is also writing its
-// entry on the frame stack: who it is, and the call site that entered it.
-inline int64_t _jit_recursion_enter(JitThreadState& t, const JitFrameDesc* desc,
-                                    int64_t site) {
+// pair below is these on `_jit_thread`.
+inline int64_t _jit_recursion_enter(JitThreadState& t) {
   if (t.depth >= t.depth_gate) _jit_recursion_check(t);
-  int64_t d = ++t.depth;
-  t.frames[d] = {desc, site};
-  return d;
-}
-
-// The call site the caller published, packed as a frame entry keeps it.
-inline int64_t _jit_published_call_site(const JitThreadState& t) {
-  return _jit_pack_pos(t.call_line, t.call_col);
+  return ++t.depth;
 }
 
 extern "C" {
@@ -1145,35 +1298,11 @@ extern "C" {
 // Unwinding skips the leaves, so cleanup pads and catch entries `restore` to
 // an absolute depth snapshot instead — by the time a catch body (or an
 // unwinding frame's defers) runs, the count agrees with the frame's own.
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_recursion_enter(
-    const JitFrameDesc* desc, int64_t site) {
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_recursion_enter() {
   // Reports at the call site the caller published (set_call_site), which is
   // what the interp reads back out of `__LINE__`/`__COLUMN__`. Returns the
-  // new depth so the prologue can stash it for its cleanup pads. `site` is
-  // that call site, which a prologue that runs code of its own first
-  // (a default argument's) snapshots before it is overwritten.
-  return _jit_recursion_enter(_jit_thread, desc, site);
-}
-// The module whose top level runs at this depth, by its path as a trace
-// prints it — `frames[depth]`, below every call it makes; null when it ends.
-// Interned for the process, so a frame stack a run left behind never names
-// freed memory.
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_trace_module(
-    const char* file) {
-  auto& t = _jit_thread;
-  if (!file && !t.frames) return;
-  _jit_frames_reserve(t, t.depth + 1);
-  const JitFrameDesc* desc = nullptr;
-  if (file) {
-    static std::mutex mu;
-    static std::unordered_map<std::string, JitFrameDesc>* interned =
-        new std::unordered_map<std::string, JitFrameDesc>();
-    std::lock_guard lock(mu);
-    auto [it, fresh] = interned->try_emplace(file, JitFrameDesc{});
-    if (fresh) it->second = {it->first.c_str(), ""};
-    desc = &it->second;
-  }
-  t.frames[t.depth] = {desc, 0};
+  // new depth so the prologue can stash it for its cleanup pads.
+  return _jit_recursion_enter(_jit_thread);
 }
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_recursion_leave() {
   --_jit_thread.depth;
@@ -1190,24 +1319,12 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_recursion_restore(
   if (depth >= 0) _jit_thread.depth = depth;
 }
 
-}  // extern "C" (resumed below)
-
-// An engine boundary's hold on the frame stack's top-level entry: a run's
-// chunk 0 writes the module it is in there (culebra_runtime_trace_module), and
-// what it leaves — an uncaught error ends it before its own last word — goes
-// with the run, back to what the code around the boundary had there.
-struct JitTopLevelScope {
-  int64_t depth = _jit_thread.depth;
-  JitFrameEntry saved = depth < _jit_thread.frames_cap
-                            ? _jit_thread.frames[depth]
-                            : JitFrameEntry{nullptr, 0};
-  ~JitTopLevelScope() {
-    auto& t = _jit_thread;
-    if (depth < t.frames_cap) t.frames[depth] = saved;
-  }
-};
-
-extern "C" {
+// The constructor `culebra build` emits beside the program
+// (Lowering::build_trace_object) hands its table here, before main.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_register_trace_table(
+    const TraceTable* table) {
+  TraceCodeMap::get().add_later(new TraceTableCode(*table));
+}
 
 // Name-aware arity error: callee passes its declared parameter name
 // table (a const char* array, NUL-terminated entries) and the runtime
