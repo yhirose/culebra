@@ -6244,12 +6244,12 @@ inspect(seen)  # => [1, 2]
 | `a.distinct() -> Array`                     | A fresh Array of each element's first occurrence (what other languages call `unique`); elements must be hashable. |
 | `a.flatten() -> Array`                      | A fresh Array with one level of nesting removed; each element must be iterable, as for `flat_map`. |
 | `a.map(f: Function) -> Array`               | New array of `f(x)` for each element. `f` must take one parameter. |
-| `a.filter(f: Function) -> Array`            | New array of elements for which `f(x)` is truthy. `f` must take one parameter. |
+| `a.filter(p: Function) -> Array`            | New array of elements for which `p(x)` is truthy. `p` must take one parameter. |
 | `a.for_each(f: Function) -> Nil`            | Call `f(x)` for each element for side effects. `f` must take one parameter. |
 | `a.reduce(init: Any, f: Function) -> Any`   | Fold: start with `init`, apply `acc = f(acc, x)` for each element, return final `acc`. `f` must take two parameters. |
-| `a.find(f: Function) -> Any`                | First element for which `f(x)` is truthy, else `nil`. `f` must take one parameter. |
-| `a.any(f: Function) -> Bool`                | `true` if `f(x)` is truthy for any element, else `false`. `f` must take one parameter. |
-| `a.all(f: Function) -> Bool`                | `true` if `f(x)` is truthy for every element (or if empty), else `false`. `f` must take one parameter. |
+| `a.find(p: Function) -> Any`                | First element for which `p(x)` is truthy, else `nil`. `p` must take one parameter. |
+| `a.any(p: Function) -> Bool`                | `true` if `p(x)` is truthy for any element, else `false`. `p` must take one parameter. |
+| `a.all(p: Function) -> Bool`                | `true` if `p(x)` is truthy for every element (or if empty), else `false`. `p` must take one parameter. |
 | `a.flat_map(f: Function) -> Array`          | Concatenate `f(x)` for each element; each `f(x)` must be an `Array`. `f` must take one parameter. |
 | `a.sum() -> Long \| Float`                  | Sum of all elements, each `Long` or `Float`. Stays `Long` while every element is a `Long`, becomes `Float` once any element is one. Empty → `0`. |
 | `a.product() -> Long \| Float`              | Product of all elements, promoting like `sum`. Empty → `1`. |
@@ -6267,8 +6267,8 @@ inspect(seen)  # => [1, 2]
 | `a.unzip() -> Tuple`                        | Split `(a, b)` pairs into `(Array, Array)` — the inverse of `zip`. Each element must be a 2-element `Tuple` or a `{first, second}` Object (either pair spelling is accepted); anything else raises `TypeError`. Destructures: `let (xs, ys) = pairs.unzip()`. |
 | `a.sort(reverse: Bool = false) -> Nil` *(mutating)* | Stable-sort in place in natural order — elements compare by the same rule as `<`, so an Object's `__lt__` / `cmp` is honored (a `Path` array sorts) and incomparable elements throw (leaving the array as it was). Keyword-only `reverse: true` sorts descending (still stable). |
 | `a.sorted(reverse: Bool = false) -> Array` | Like `sort` but returns a new sorted Array, leaving the receiver unchanged — so it chains (`xs.sorted().join(",")`). `reverse: true` for stable descending. |
-| `a.sort_by(key: Function, reverse: Bool = false) -> Nil` *(mutating)* | Stable-sort in place using `key(x)` as the comparison key (ascending). `key` must take one parameter; the keys compare by the same rule as `<`, so a key can be a number, a String, a Tuple (to order by several things at once: `\|n\| (n.bar, n.beat)`) or an Object with `cmp` / `__lt__`; `desc(k)` (§19) turns one part of a Tuple key round. Keyword-only `reverse: true` sorts descending (still stable). |
-| `a.sorted_by(key: Function, reverse: Bool = false) -> Array` | Like `sort_by` but returns a new sorted Array, leaving the receiver unchanged — so it chains (`xs.sorted_by(f).join(",")`). `reverse: true` for stable descending. |
+| `a.sort_by(f: Function, reverse: Bool = false) -> Nil` *(mutating)* | Stable-sort in place using `f(x)` as the comparison key (ascending). `f` must take one parameter; the keys compare by the same rule as `<`, so a key can be a number, a String, a Tuple (to order by several things at once: `\|n\| (n.bar, n.beat)`) or an Object with `cmp` / `__lt__`; `desc(k)` (§19) turns one part of a Tuple key round. Keyword-only `reverse: true` sorts descending (still stable). |
+| `a.sorted_by(f: Function, reverse: Bool = false) -> Array` | Like `sort_by` but returns a new sorted Array, leaving the receiver unchanged — so it chains (`xs.sorted_by(f).join(",")`). `reverse: true` for stable descending. |
 
 ```culebra
 mut a = [1, 2, 3]

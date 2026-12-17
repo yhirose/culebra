@@ -1592,7 +1592,7 @@ inline std::span<const BMethSpec> bmeth_specs() {
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"all", 1, All, kRecvArrayIter, 1, nullptr, {Any}, {"p"}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
-      {"find", 1, Find, kRecvArrayIter, 1, nullptr, {Any}, {"f"}, {},
+      {"find", 1, Find, kRecvArrayIter, 1, nullptr, {Any}, {"p"}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},
       {"flat_map", 1, FlatMap, kRecvArrayIter, 1, nullptr, {Any}, {"f"}, {},
        /*subsumes_global=*/false, /*obj_iter_shaped=*/true},

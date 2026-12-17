@@ -74,12 +74,12 @@ a.reversed() -> Array
 a.distinct() -> Array
 a.flatten() -> Array
 a.map(f: Function) -> Array
-a.filter(f: Function) -> Array
+a.filter(p: Function) -> Array
 a.for_each(f: Function) -> Nil
 a.reduce(init: Any, f: Function) -> Any
-a.find(f: Function) -> Any
-a.any(f: Function) -> Bool
-a.all(f: Function) -> Bool
+a.find(p: Function) -> Any
+a.any(p: Function) -> Bool
+a.all(p: Function) -> Bool
 a.flat_map(f: Function) -> Array
 a.sum() -> Long | Float
 a.product() -> Long | Float
@@ -98,8 +98,8 @@ a.partition_point(p: Function) -> Long
 a.unzip() -> Tuple
 a.sort(reverse: Bool = false) -> Nil (mutating)
 a.sorted(reverse: Bool = false) -> Array
-a.sort_by(key: Function, reverse: Bool = false) -> Nil (mutating)
-a.sorted_by(key: Function, reverse: Bool = false) -> Array
+a.sort_by(f: Function, reverse: Bool = false) -> Nil (mutating)
+a.sorted_by(f: Function, reverse: Bool = false) -> Array
 o.size() -> Long
 o.empty() -> Bool
 o.presence() -> Object | Nil

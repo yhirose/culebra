@@ -3323,7 +3323,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_map(
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_filter(
     JitArray* arr, int8_t fn_tag, int64_t fn_data, int64_t line, int64_t col) {
-  JitHofCallback fn(fn_tag, fn_data, 1,"filter", "f", line, col);
+  JitHofCallback fn(fn_tag, fn_data, 1, "filter", "p", line, col);
   auto* out = culebra_runtime_array_new();
   JitOwnedVal out_guard(JitValue{TAG_ARRAY, reinterpret_cast<int64_t>(out)});
   for (size_t i = 0; i < arr->size; i++) {
@@ -3356,7 +3356,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_for_each(
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_find(
     JitArray* arr, int8_t fn_tag, int64_t fn_data, int64_t line, int64_t col,
     int8_t* out_tag, int64_t* out_data) {
-  JitHofCallback fn(fn_tag, fn_data, 1,"find", "f", line, col);
+  JitHofCallback fn(fn_tag, fn_data, 1, "find", "p", line, col);
   for (size_t i = 0; i < arr->size; i++) {
     auto e = _held_element(arr, i);
     culebra_runtime_value_retain(e.v.tag, e.v.data);  // the call consumes one
@@ -3528,7 +3528,7 @@ inline void _jit_range_fill(JitObject* meta) {
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_any(
     JitArray* arr, int8_t fn_tag, int64_t fn_data, int64_t line, int64_t col) {
-  JitHofCallback fn(fn_tag, fn_data, 1,"any", "f", line, col);
+  JitHofCallback fn(fn_tag, fn_data, 1, "any", "p", line, col);
   for (size_t i = 0; i < arr->size; i++) {
     auto e = arr->items[i];
     culebra_runtime_value_retain(e.tag, e.data);
@@ -3542,7 +3542,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_any(
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_array_all(
     JitArray* arr, int8_t fn_tag, int64_t fn_data, int64_t line, int64_t col) {
-  JitHofCallback fn(fn_tag, fn_data, 1,"all", "f", line, col);
+  JitHofCallback fn(fn_tag, fn_data, 1, "all", "p", line, col);
   for (size_t i = 0; i < arr->size; i++) {
     auto e = arr->items[i];
     culebra_runtime_value_retain(e.tag, e.data);

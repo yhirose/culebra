@@ -2821,11 +2821,11 @@ inline constexpr CanonSig kCanonObjectSigs[] = {
 };
 
 inline constexpr CanonParam kCanonParams_ArrayMethod_all[] = {
-  {"f", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
+  {"p", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
 };
 
 inline constexpr CanonParam kCanonParams_ArrayMethod_any[] = {
-  {"f", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
+  {"p", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
 };
 
 inline constexpr CanonParam kCanonParams_ArrayMethod_contains[] = {
@@ -2837,11 +2837,11 @@ inline constexpr CanonParam kCanonParams_ArrayMethod_extend[] = {
 };
 
 inline constexpr CanonParam kCanonParams_ArrayMethod_filter[] = {
-  {"f", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
+  {"p", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
 };
 
 inline constexpr CanonParam kCanonParams_ArrayMethod_find[] = {
-  {"f", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
+  {"p", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
 };
 
 inline constexpr CanonParam kCanonParams_ArrayMethod_flat_map[] = {

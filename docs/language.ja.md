@@ -5969,12 +5969,12 @@ inspect(seen)  # => [1, 2]
 | `a.distinct() -> Array`                     | 各要素の最初の出現だけを持つ新しいArray（ほかの言語の`unique`）。要素はハッシュ可能であること |
 | `a.flatten() -> Array`                      | 入れ子を1段外した新しいArray。各要素は`flat_map`と同じく反復可能であること |
 | `a.map(f: Function) -> Array`               | 各要素に`f(x)`を適用した新配列。`f`は1引数を受け取る |
-| `a.filter(f: Function) -> Array`            | `f(x)`が真となる要素だけの新配列。`f`は1引数を受け取る |
+| `a.filter(p: Function) -> Array`            | `p(x)`が真となる要素だけの新配列。`p`は1引数を受け取る |
 | `a.for_each(f: Function) -> Nil`            | 各要素に`f(x)`を適用（副作用目的）。`f`は1引数を受け取る |
 | `a.reduce(init: Any, f: Function) -> Any`   | 畳み込み: `init`から始めて`acc = f(acc, x)`を適用し最終`acc`を返す。`f`は2引数を受け取る |
-| `a.find(f: Function) -> Any`                | `f(x)`が真となる最初の要素。なければ`nil`。`f`は1引数を受け取る |
-| `a.any(f: Function) -> Bool`                | いずれかの要素で`f(x)`が真なら`true`、そうでなければ`false`。`f`は1引数を受け取る |
-| `a.all(f: Function) -> Bool`                | すべての要素で`f(x)`が真なら`true`（空配列でも`true`）、そうでなければ`false`。`f`は1引数を受け取る |
+| `a.find(p: Function) -> Any`                | `p(x)`が真となる最初の要素。なければ`nil`。`p`は1引数を受け取る |
+| `a.any(p: Function) -> Bool`                | いずれかの要素で`p(x)`が真なら`true`、そうでなければ`false`。`p`は1引数を受け取る |
+| `a.all(p: Function) -> Bool`                | すべての要素で`p(x)`が真なら`true`（空配列でも`true`）、そうでなければ`false`。`p`は1引数を受け取る |
 | `a.flat_map(f: Function) -> Array`          | 各要素に`f(x)`を適用し、その結果配列を連結。各`f(x)`は`Array`を返す必要あり。`f`は1引数を受け取る |
 | `a.sum() -> Long \| Float`                  | 全要素（`Long`または`Float`）の合計。全要素が`Long`の間は`Long`、一つでも`Float`があれば`Float`になる。空 → `0` |
 | `a.product() -> Long \| Float`              | 全要素の積。昇格規則は`sum`と同じ。空 → `1` |
@@ -5992,8 +5992,8 @@ inspect(seen)  # => [1, 2]
 | `a.unzip() -> Tuple`                        | `(a, b)`ペアを`(Array, Array)`に分割する — `zip`の逆。各要素は2要素タプルか`{first, second}`形のObjectのどちらかを受け付け、それ以外は`TypeError`。分配束縛できる: `let (xs, ys) = pairs.unzip()` |
 | `a.sort(reverse: Bool = false) -> Nil` *(破壊的)* | 自然順でin-place安定ソート。要素は`<`と同じ規則で比較し、Objectの`__lt__` / `cmp`を尊重する（`Path`配列もソート可）。比較不能な要素はthrow（このとき配列は元のまま）。キーワード専用`reverse: true`で降順（安定のまま） |
 | `a.sorted(reverse: Bool = false) -> Array` | `sort`の非破壊版。新しいソート済みArrayを返し、受け手は不変＝チェーン可（`xs.sorted().join(",")`）。`reverse: true`で安定降順 |
-| `a.sort_by(key: Function, reverse: Bool = false) -> Nil` *(破壊的)* | `key(x)`を比較キーとして昇順にin-placeで安定ソート。`key`は1引数を受け取る。キーは`<`と同じ規則で比較するので、数値・String・Tuple（複数の項目で一度に並べる: `\|n\| (n.bar, n.beat)`）・`cmp` / `__lt__`を持つObjectのどれでもよい。Tupleのキーの一部だけを逆順にするには`desc(k)`（§19）。キーワード専用`reverse: true`で降順（安定のまま） |
-| `a.sorted_by(key: Function, reverse: Bool = false) -> Array` | `sort_by`の非破壊版。新しいソート済みArrayを返し、受け手は不変＝チェーン可（`xs.sorted_by(f).join(",")`）。`reverse: true`で安定降順 |
+| `a.sort_by(f: Function, reverse: Bool = false) -> Nil` *(破壊的)* | `f(x)`を比較キーとして昇順にin-placeで安定ソート。`f`は1引数を受け取る。キーは`<`と同じ規則で比較するので、数値・String・Tuple（複数の項目で一度に並べる: `\|n\| (n.bar, n.beat)`）・`cmp` / `__lt__`を持つObjectのどれでもよい。Tupleのキーの一部だけを逆順にするには`desc(k)`（§19）。キーワード専用`reverse: true`で降順（安定のまま） |
+| `a.sorted_by(f: Function, reverse: Bool = false) -> Array` | `sort_by`の非破壊版。新しいソート済みArrayを返し、受け手は不変＝チェーン可（`xs.sorted_by(f).join(",")`）。`reverse: true`で安定降順 |
 
 ```culebra
 mut a = [1, 2, 3]
