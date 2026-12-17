@@ -1215,8 +1215,14 @@ class TraceTableCode final : public TraceCode {
       lo = std::min(lo, at);
       hi = std::max(hi, at + sizes_[i]);
     }
-    std::sort(by_addr_.begin(), by_addr_.end(),
-              [](const Fn& a, const Fn& b) { return a.start < b.start; });
+    // qsort, not std::sort: every AOT binary carries this, and std::sort's
+    // instances for one call cost 6 KB of it (check_aot_feature_axes).
+    std::qsort(by_addr_.data(), by_addr_.size(), sizeof(Fn),
+               [](const void* a, const void* b) {
+                 const uintptr_t x = static_cast<const Fn*>(a)->start;
+                 const uintptr_t y = static_cast<const Fn*>(b)->start;
+                 return (x > y) - (x < y);
+               });
     if (lo >= hi) return {};
     return {{lo, hi}};
   }
@@ -1247,11 +1253,14 @@ class TraceTableCode final : public TraceCode {
       const uint32_t* c = calls_ + TraceTable::kCallWords * (size_t{row[1]} + k);
       const culebra::TraceNames* names = nullptr;
       if (c[0] != UINT32_MAX) {
-        auto [cached, fresh] = names_.try_emplace(uint64_t{c[0]} << 32 | c[1]);
-        if (fresh)
-          cached->second =
+        // Each call of the table its names, interned at its first raise.
+        if (!names_)
+          names_ = std::make_unique<const culebra::TraceNames*[]>(t_.words[2]);
+        const culebra::TraceNames*& cached = names_[size_t{row[1]} + k];
+        if (!cached)
+          cached =
               culebra::intern_trace_names(t_.strings + c[0], t_.strings + c[1]);
-        names = cached->second;
+        names = cached;
       }
       out.push_back({names, c[2], c[3], c[4] != 0});
     }
@@ -1266,7 +1275,9 @@ class TraceTableCode final : public TraceCode {
     uint32_t fn;
   };
   std::vector<Fn> by_addr_;  // sorted by start
-  std::unordered_map<uint64_t, const culebra::TraceNames*> names_;
+  // By call, once read (null till then): an array, not a map or a vector,
+  // since every AOT binary carries this (check_aot_feature_axes).
+  std::unique_ptr<const culebra::TraceNames*[]> names_;
 };
 
 // A frame's entry at or past the gate: refresh the gate from the current

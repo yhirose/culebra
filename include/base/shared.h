@@ -442,16 +442,17 @@ inline std::string format_error_trace(const ErrorTrace* t, int64_t line,
   std::string out, last;
   size_t repeats = 0;
   auto flush = [&] {
+    // to_string, not culebra::format: every AOT binary prints traces, and
+    // each format instance costs it a kilobyte (check_aot_feature_axes).
     if (repeats > kShown)
-      out += culebra::format("\n  [previous line repeated {} more time{}]",
-                             repeats - kShown,
-                             repeats - kShown == 1 ? "" : "s");
+      out += "\n  [previous line repeated " + std::to_string(repeats - kShown) +
+             (repeats - kShown == 1 ? " more time]" : " more times]");
   };
   for (size_t i = 0; i < t->frames.size(); i++) {
     const auto& f = t->frames[i];
     auto [l, c] = trace_frame_pos(f, i, line, col);
     std::string at = f.names->file;
-    if (l > 0) at += culebra::format(":{}:{}", l, c);
+    if (l > 0) at += ":" + std::to_string(l) + ":" + std::to_string(c);
     if (!f.names->function.empty()) at += " in " + f.names->function;
     if (at == last) {
       if (++repeats <= kShown) out += "\n  at " + at;
