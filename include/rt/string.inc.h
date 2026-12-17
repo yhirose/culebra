@@ -62,25 +62,24 @@ inline bool _jit_shared_val_dropped(const JitObject* view) {
   return view->slots[kSvHoldSlot].value.data == 0;
 }
 
-// The interned name every Range value's meta carries — the identity the
-// check below and _jit_range_meta (rt_runtime.inc.h) agree on.
+// The interned name every Range value's meta carries: what `type_of` and a
+// type annotation read, and the key of its entry in the native meta table
+// (_jit_range_meta, rt_runtime.inc.h).
 inline const char* _jit_range_name() {
   static const char* kRange = _intern_str("Range");
   return kRange;
 }
 
 // A value is a Range when it was built as one: `a..b` and `Range(...)` share
-// a single meta per Runtime, so this is a pointer compare against that meta's
-// interned name. It used to re-derive the answer from the shape — a
-// class:"Range" tag plus four slots of the right types — because the tag
-// alone could be written by hand, and then a dict wearing all five keys was
-// a range for slicing, display and for-in alike. Identity settles it instead,
-// so the dict is an ordinary Object however it is spelled. Shared by every
-// range gate so the rule cannot drift.
+// a single meta per Runtime, which carries the flag. Not the shape (a class:
+// "Range" tag and four slots, which a dict could wear) and not the meta's
+// name (which a program's own `class Range` interns to the same pointer):
+// either made such an Object a range for slicing, display and for-in alike.
+// Shared by every range gate so the rule cannot drift.
 inline bool _jit_is_range_shaped(const JitObject* obj) {
   auto* meta = obj->proto();
   return meta && meta->is_class_meta && meta->specials &&
-         meta->specials->name == _jit_range_name();
+         meta->specials->is_range;
 }
 
 namespace culebra {

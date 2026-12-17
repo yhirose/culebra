@@ -4438,12 +4438,14 @@ inline JitObject* _jit_desc_meta() {
   });
 }
 
-// The one meta every Range value shares (its interned name, which
-// _jit_is_range_shaped compares against, lives in rt_string.inc.h beside
-// that check — this file is included after it).
+// The one meta every Range value shares, flagged as the Range's
+// (_jit_is_range_shaped, rt_string.inc.h, beside its interned name).
 inline void _jit_range_fill(JitObject* meta);  // rt/iter.inc.h
 inline JitObject* _jit_range_meta() {
-  return _jit_native_meta(_jit_range_name(), nullptr, _jit_range_fill);
+  return _jit_native_meta(_jit_range_name(), nullptr, [](JitObject* meta) {
+    meta->specials->is_range = true;
+    _jit_range_fill(meta);
+  });
 }
 
 // The per-callsite Shape cache every static-key-list construction site

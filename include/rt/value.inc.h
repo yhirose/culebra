@@ -689,6 +689,10 @@ struct JitSpecialTable {
   // order as their `value`s do, the other way round (_culebra_object_order).
   // A flag, not the name, so a program's own class called Desc is not one.
   bool order_reversed = false;
+  // The meta every Range value shares (_jit_range_meta), which is what makes
+  // a value a Range (_jit_is_range_shaped). A flag for the reason
+  // order_reversed is one: a program's own class called Range is not one.
+  bool is_range = false;
 };
 
 // All refcounted heap types share the same first field: i64 refcount.
