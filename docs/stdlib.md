@@ -4744,6 +4744,14 @@ sets the pool size:
 - `workers: N` — a fixed pool of N. Requests are handled in **true
   parallel**: no global interpreter lock stands between them.
 
+A worker serves one connection at a time, and a kept-alive connection keeps
+it between requests until the client closes it or it sits idle for the
+keep-alive timeout (5 seconds). So with `workers: 1`, a persistent client
+([`Http.client`](#httpclientbase_url-headersnil-timeout0-follow_redirectstrue---object))
+that stays open holds the only worker, and a request on any other connection
+waits until that client is closed (`client.close()`) or times out. Send the
+requests through the one client, or give the server more workers.
+
 Each worker has its own runtime, so handlers must be **Sendable**: they can't
 capture mutable variables or non-Sendable values. A worker receives all of the
 server's handlers as one message, so the routes share the worker's copy of what

@@ -4597,6 +4597,14 @@ WebSocket接続はその寿命の間workerを占有するので、`workers: N`�
 - `workers: N` — N固定のプール。リクエストは**真の並列**で処理されます:
   あいだにグローバルなインタプリタロックは挟まりません。
 
+workerは一度に1つの接続を受け持ち、keep-aliveの接続はリクエストの合間も、
+クライアントが閉じるかkeep-aliveのタイムアウト（5秒）まで何も来ないままになるまで
+そのworkerを占めます。そのため`workers: 1`では、開いたままの永続クライアント
+（[`Http.client`](#httpclientbase_url-headersnil-timeout0-follow_redirectstrue---object)）が
+ただ1つのworkerを占め、ほかの接続からのリクエストはそのクライアントが閉じられる
+（`client.close()`）かタイムアウトするまで待ちます。リクエストをその1つの
+クライアントから送るか、workerを増やしてください。
+
 各workerは専用ランタイムを持つため、ハンドラは**Sendable**でなければなりません（可変変数や
 非Sendableな値はキャプチャできません）。workerはサーバーのハンドラ全部を1つのメッセージで
 受け取るため、ルートどうしはキャプチャしたもののworker内のコピーを共有します。巨大なread-onlyデータは [`Shared.new`](#12-isolate) で
