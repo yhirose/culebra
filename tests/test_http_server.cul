@@ -856,8 +856,10 @@ for bad in ["", "GE T", " GET", "GE\tT", "GÉT"] {
 assert_eq(error_message(fn () {
   mapi.request("GET\r\nX: y", "/")
 }), "ValueError: client.request: method must be an HTTP token, got \"GET\\r\\nX: y\"")
+# Through mapi's connection: the server has one worker, which mapi's kept-alive
+# connection holds, so a new connection would wait out its keep-alive (5 s).
 assert_eq(error_kind(fn () {
-  Http.request("get", MURL + "/")
+  mapi.request("get", "/")
 }), "none")
 
 # A response header goes out verbatim too: httplib used to accept it and
