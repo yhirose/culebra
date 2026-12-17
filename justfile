@@ -638,40 +638,30 @@ asan *LDFLAGS:
 [private]
 _asan *LDFLAGS:
     #!/usr/bin/env bash
-    set -euo pipefail
-    export ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0:allow_user_poisoning=0
-    export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
-    san="-fsanitize=address,undefined"
-    mkdir -p build-asan
-    ( cd build-asan && cmake -DCMAKE_BUILD_TYPE=Release -DCULEBRA_ENABLE_JIT=ON \
+    # valgrind probe (throwaway): the failing gc-stress item under memcheck,
+    # on a plain build.
+    set -uo pipefail
+    sudo apt-get install -y -qq valgrind > /dev/null 2>&1 || sudo apt-get install -y valgrind
+    valgrind --version
+    mkdir -p build-vg
+    ( cd build-vg && cmake -DCMAKE_BUILD_TYPE=Release -DCULEBRA_ENABLE_JIT=ON \
         -DCULEBRA_LTO=OFF -DCULEBRA_DEV_NO_RT=ON \
-        -DCMAKE_CXX_FLAGS="$san -fno-omit-frame-pointer" \
-        -DCMAKE_EXE_LINKER_FLAGS="$san {{LDFLAGS}}" .. > /dev/null \
-      && {{nice_cmd}} make -j{{build_jobs}} culebra smoke_suite )
-    # Without this the recipe goes green while proving nothing.
-    for sym in __asan_report_load8 __ubsan_handle_; do
-        grep -qa "$sym" build-asan/culebra \
-            || { echo "asan: build-asan/culebra is not instrumented ($sym missing)" >&2; exit 1; }
-    done
-    if [[ "$(uname -s)" == Linux ]]; then ulimit -s 65536; fi
-    export CULEBRA_SLAB_PASSTHROUGH=1
-    # It asks for sizes no machine has and expects bad_alloc; ASan's operator
-    # new reports the allocation and stops instead of throwing.
-    export CULEBRA_SWEEP_SKIP=tests/test_size_too_large.cul
-    # The usual per-file limits times what ASan costs each sweep: on CI the
-    # vm/jit sweep took 2.5x its ci-gc time and gc-stress 5.5x (2026-11-16).
-    export CULEBRA_TEST_TIMEOUT="${CULEBRA_TEST_TIMEOUT:-1800}"
-    export CULEBRA_JIT_FILE_BUDGET_MS="${CULEBRA_JIT_FILE_BUDGET_MS:-180000}"
-    export CULEBRA_GC_STRESS_FILE_BUDGET_MS="${CULEBRA_GC_STRESS_FILE_BUDGET_MS:-720000}"
-    jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)}"
-    fail=0
-    ( cd build-asan && {{nice_cmd}} ctest -R '_smoke$' --output-on-failure \
-        --timeout "$CULEBRA_TEST_TIMEOUT" -j "$jobs" ) || fail=1
-    # "full|vm/jit" spans a row's function and label: the every-file sweep alone.
-    BIN=./build-asan/culebra just _run-tests "only:full|vm/jit run_gc_stress" || fail=1
-    [[ "$fail" == 0 ]] || { echo "asan FAIL" >&2; exit 1; }
-    echo "asan OK (smokes, vm/jit sweep and gc-stress clean under ASan+UBSan, slab passthrough)"
-
+        -DCMAKE_CXX_FLAGS="-g -fno-omit-frame-pointer" \
+        -DCMAKE_EXE_LINKER_FLAGS="{{LDFLAGS}}" .. > /dev/null \
+      && make -j{{build_jobs}} culebra ) || exit 1
+    git log --oneline -1
+    printf '%s\n' '{' ' gc-scan-cond' ' Memcheck:Cond' ' ...' ' fun:*scan_range*' '}' \
+      '{' ' gc-scan-value' ' Memcheck:Value8' ' ...' ' fun:*scan_range*' '}' > /tmp/gc.supp
+    f=tests/test_object_dictionary_mode.cul; B=./build-vg/culebra; C=$(mktemp -d)
+    export CULEBRA_SLAB_PASSTHROUGH=1 CULEBRA_GC_STRESS=1
+    vg() { timeout 2400 valgrind --smc-check=all-non-file --track-origins=yes --error-limit=no \
+             --suppressions=/tmp/gc.supp --num-callers=30 --log-file="$1" "${@:2}"; }
+    CULEBRA_JIT_CACHE="$C" "$B" --jit "$f" > /dev/null 2>&1; echo "plain conservative (fills cache) rc=$?"
+    CULEBRA_JIT_CACHE="$C" CULEBRA_GC_REFS=1 "$B" --jit "$f" > /dev/null 2>/tmp/plain.err; echo "plain refs-jit cached rc=$? $(head -1 /tmp/plain.err)"
+    CULEBRA_JIT_CACHE="$C" CULEBRA_GC_REFS=1 vg /tmp/vg-refs-jit.log "$B" --jit "$f" > /dev/null 2>/tmp/vg.err; echo "valgrind refs-jit cached rc=$? $(head -1 /tmp/vg.err)"
+    grep -E 'ERROR SUMMARY|in use at exit' /tmp/vg-refs-jit.log
+    echo "--- first errors ---"; grep -v '^==[0-9]*== *$' /tmp/vg-refs-jit.log | sed -n '/Conditional jump\|Use of uninitialised\|Invalid read\|Invalid write\|Syscall param/,+32p' | head -400
+    exit 1
 # Remove every temporary file: the build directories, an instrument's work folder,
 # scratch, editor config and caches (all regenerable). What .gitignore leaves out
 # that a person put there (local settings, private notes) stays: it is listed, with
