@@ -63,6 +63,7 @@
 #include "llvm/IR/InstIterator.h"  // split_into_parts
 #include "llvm/Bitcode/BitcodeReader.h"  // a snapshot, read back by Reoptimizer
 #include "llvm/Bitcode/BitcodeWriter.h"  // a snapshot, written
+#include "jit/trace_dwarf.h"  // what the line table of a trace holds
 #include "llvm/DebugInfo/DWARF/DWARFContext.h"  // trace_dwarf
 #include "llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h"  // TracePlugin
 #include "llvm/Object/ObjectFile.h"  // trace_dwarf
@@ -100,39 +101,6 @@ extern "C" void ___chkstk_ms();
 // no line table of its own.
 
 namespace culebra::trace_dwarf {
-
-// What the line table says beyond positions, in names a source can't make.
-// The file of code that runs in no frame of the trace (a prologue's checks):
-// a path never holds this byte.
-inline constexpr std::string_view kHiddenFile = "\x01";
-// A file's name, its separators spelled with bytes no path holds: the
-// backend splits a name at them into a directory and a file, which the
-// reader joins again in the host's own style, and a trace prints the path as
-// display_path spelled it.
-inline constexpr std::string_view kPathBytes = "/\\:";
-inline std::string file_name(std::string_view path) {
-  std::string out(path);
-  for (char& ch : out)
-    if (auto k = kPathBytes.find(ch); k != std::string_view::npos)
-      ch = static_cast<char>(2 + k);
-  return out;
-}
-inline std::string path_of(std::string_view name) {
-  std::string out(name);
-  for (char& ch : out)
-    if (ch >= 2 && static_cast<size_t>(ch - 2) < kPathBytes.size())
-      ch = kPathBytes[static_cast<size_t>(ch - 2)];
-  return out;
-}
-
-// A function's name, tagged '+' for a `defer` body (TraceCode::Call::continues)
-// and '.' for any other; a module's top level is "." alone. Untagged: no
-// function of a trace's.
-inline std::string function_name(std::string_view name, bool continues) {
-  std::string out(1, continues ? '+' : '.');
-  out.append(name);
-  return out;
-}
 
 // The calls at `at` in the object `dw` reads, innermost first, onto `out`
 // (TraceCode::calls_at's contract).

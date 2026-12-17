@@ -72,9 +72,12 @@ hits=$(src_grep -Il -E 'grammar_blob\.h([^a-z]|$)' -- . "${EXCEPT[@]}")
 # about what an object file may contain, split into a header of its own so a
 # test can reach it without the compiler lowering.h pulls in. Included from
 # lowering.h alone, inside its CULEBRA_JIT_ENABLED guard, so a no-JIT build
-# never sees it.
+# never sees it. trace_dwarf.h is the same case: jit.h's own reading and
+# writing of an error's trace through compiled code, split out so
+# jit_trace_dwarf_test compiles it without the runtime, and included from
+# jit.h alone.
 LLVM_OK=(include/jit/jit.h include/jit/lowering.h include/jit/baked_address.h
-         include/stdlib/bindings.h)
+         include/jit/trace_dwarf.h include/stdlib/bindings.h)
 mapfile -t llvm_users < <(
   src_grep -Il -E '(#include *<llvm/)|llvm::' -- include | sort)
 for f in "${llvm_users[@]}"; do

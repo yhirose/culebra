@@ -631,26 +631,14 @@ struct Lowering {
       }
       if (!di_) {
         di_ = std::make_unique<DIBuilder>(*j_.module_);
-        // DebugInfoForProfiling: every function keeps its subprogram, which
-        // names it in the trace. Without it, a line-tables-only unit writes
-        // the subprogram of a function with no inlined call only on Mach-O
-        // (DwarfDebug::endFunctionImpl); ELF and COFF write the rows alone,
-        // and every frame read as library code.
-        di_->createCompileUnit(
-            dwarf::DW_LANG_C, file(trace_dwarf::kHiddenFile),
-            "culebra", /*isOptimized=*/true, "", 0, "",
-            DICompileUnit::LineTablesOnly, /*DWOId=*/0,
-            /*SplitDebugInlining=*/true, /*DebugInfoForProfiling=*/true);
+        trace_dwarf::compile_unit(*di_, file(trace_dwarf::kHiddenFile));
         fn_type_ = di_->createSubroutineType(di_->getOrCreateTypeArray({}));
       }
       auto* own_file =
           file(i == 0 ? trace_dwarf::kHiddenFile : std::string_view(c.trace_file));
-      auto* sp = di_->createFunction(
-          own_file,
-          trace_dwarf::function_name(i == 0 ? "" : c.trace_function,
-                                     c.trace_continues),
-          "", own_file, 0, fn_type_, 0, DINode::FlagZero,
-          DISubprogram::SPFlagDefinition | DISubprogram::SPFlagOptimized);
+      auto* sp = trace_dwarf::function(
+          *di_, own_file, i == 0 ? "" : c.trace_function, c.trace_continues,
+          fn_type_);
       fn->setSubprogram(sp);
       auto* hidden = di_->createLexicalBlockFile(sp, file(trace_dwarf::kHiddenFile));
       std::unordered_map<int32_t, DIScope*> modules;
@@ -698,12 +686,7 @@ struct Lowering {
     // After the last chunk: what makes the module's metadata a line table.
     void finish() {
       if (!di_) return;
-      di_->finalize();
-      auto& m = *j_.module_;
-      m.addModuleFlag(llvm::Module::Warning, "Debug Info Version",
-                      llvm::DEBUG_METADATA_VERSION);
-      // DWARF on every target, COFF's included: it is what the trace reads.
-      m.addModuleFlag(llvm::Module::Warning, "Dwarf Version", 4);
+      trace_dwarf::finish_module(*di_, *j_.module_);
     }
 
    private:
