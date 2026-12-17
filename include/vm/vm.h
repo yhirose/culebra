@@ -10663,11 +10663,11 @@ class Compiler {
           break;
       }
       struct Sites {
-        decltype(bound)& bound;
+        decltype(bound)& on_bound;
         void site(const peg::Ast& n, bool conditional) {
           if (conditional) return;
           culebra::for_each_site_declaration(
-              n, [&](const peg::Ast& id, bool, bool) { bound(id.token); });
+              n, [&](const peg::Ast& id, bool, bool) { on_bound(id.token); });
         }
         void scope(const peg::Ast&) {}
       } sites{bound};
