@@ -677,8 +677,12 @@ _asan *LDFLAGS:
     args=(--vm); run "refs-vm" env CULEBRA_GC_REFS=1
     args=(--jit); run "refs-jit no stress" env -u CULEBRA_GC_STRESS CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
     args=(--jit); run "refs-jit no passthrough" env -u CULEBRA_SLAB_PASSTHROUGH CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
-    CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1 CULEBRA_GC_REFS_DIAG=1 "$B" --jit "$f" > /dev/null 2> /tmp/diag.err || true
-    echo "--- diag (refs-jit no cache) ---"; grep -v '^$' /tmp/diag.err | tail -60
+    cp tests/probe_split.cul.txt tests/probe_split.cul
+    for i in 1 2 3; do
+      echo "split $i refs-jit cached: $(CULEBRA_JIT_CACHE="$C" CULEBRA_GC_REFS=1 "$B" --jit tests/probe_split.cul 2>&1 | grep -E '^base|Error' | head -2 | tr '\n' ' ')"
+    done
+    echo "split refs-jit no cache: $(CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1 "$B" --jit tests/probe_split.cul 2>&1 | grep -E '^base|Error' | head -2 | tr '\n' ' ')"
+    echo "split refs-vm: $(CULEBRA_GC_REFS=1 "$B" --vm tests/probe_split.cul 2>&1 | grep -E '^base|Error' | head -2 | tr '\n' ' ')"
     [[ "$fail" == 0 ]] || { echo "asan FAIL" >&2; exit 1; }
     echo "asan OK (smokes, vm/jit sweep and gc-stress clean under ASan+UBSan, slab passthrough)"
 
