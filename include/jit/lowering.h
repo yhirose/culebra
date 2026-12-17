@@ -631,10 +631,16 @@ struct Lowering {
       }
       if (!di_) {
         di_ = std::make_unique<DIBuilder>(*j_.module_);
+        // DebugInfoForProfiling: every function keeps its subprogram, which
+        // names it in the trace. Without it, a line-tables-only unit writes
+        // the subprogram of a function with no inlined call only on Mach-O
+        // (DwarfDebug::endFunctionImpl); ELF and COFF write the rows alone,
+        // and every frame read as library code.
         di_->createCompileUnit(
             dwarf::DW_LANG_C, file(trace_dwarf::kHiddenFile),
             "culebra", /*isOptimized=*/true, "", 0, "",
-            DICompileUnit::LineTablesOnly);
+            DICompileUnit::LineTablesOnly, /*DWOId=*/0,
+            /*SplitDebugInlining=*/true, /*DebugInfoForProfiling=*/true);
         fn_type_ = di_->createSubroutineType(di_->getOrCreateTypeArray({}));
       }
       auto* own_file =
