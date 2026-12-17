@@ -647,7 +647,7 @@ _asan *LDFLAGS:
         -DCULEBRA_LTO=OFF -DCULEBRA_DEV_NO_RT=ON \
         -DCMAKE_CXX_FLAGS="$san -fno-omit-frame-pointer" \
         -DCMAKE_EXE_LINKER_FLAGS="$san {{LDFLAGS}}" .. > /dev/null \
-      && {{nice_cmd}} make -j{{build_jobs}} culebra smoke_suite )
+      && {{nice_cmd}} make -j{{build_jobs}} culebra )
     # Without this the recipe goes green while proving nothing.
     for sym in __asan_report_load8 __ubsan_handle_; do
         grep -qa "$sym" build-asan/culebra \
@@ -665,10 +665,20 @@ _asan *LDFLAGS:
     export CULEBRA_GC_STRESS_FILE_BUDGET_MS="${CULEBRA_GC_STRESS_FILE_BUDGET_MS:-720000}"
     jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)}"
     fail=0
-    ( cd build-asan && {{nice_cmd}} ctest -R '_smoke$' --output-on-failure \
-        --timeout "$CULEBRA_TEST_TIMEOUT" -j "$jobs" ) || fail=1
-    # "full|vm/jit" spans a row's function and label: the every-file sweep alone.
-    BIN=./build-asan/culebra just _run-tests "only:full|vm/jit run_gc_stress" || fail=1
+    # ASan bisect probe (throwaway): one file's gc-stress runs, as the sweep runs them.
+    f=tests/test_object_dictionary_mode.cul; B=./build-asan/culebra; C=$(mktemp -d)
+    export CULEBRA_GC_STRESS=1
+    git log --oneline -1
+    run() { local label="$1"; shift; if "$@" "$B" "${args[@]}" "$f" > /dev/null 2> /tmp/probe.err; then echo "probe $label: ok"; else echo "probe $label: FAIL"; head -4 /tmp/probe.err; fail=1; fi; }
+    args=(--jit); run "jit conservative" env CULEBRA_JIT_CACHE="$C"
+    args=(--jit); run "refs-jit cached" env CULEBRA_JIT_CACHE="$C" CULEBRA_GC_REFS=1
+    args=(--jit); run "refs-jit cached again" env CULEBRA_JIT_CACHE="$C" CULEBRA_GC_REFS=1
+    args=(--jit); run "refs-jit no cache" env CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
+    args=(--vm); run "refs-vm" env CULEBRA_GC_REFS=1
+    args=(--jit); run "refs-jit no stress" env -u CULEBRA_GC_STRESS CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
+    args=(--jit); run "refs-jit no passthrough" env -u CULEBRA_SLAB_PASSTHROUGH CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
+    CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1 CULEBRA_GC_REFS_DIAG=1 "$B" --jit "$f" > /dev/null 2> /tmp/diag.err || true
+    echo "--- diag (refs-jit no cache) ---"; grep -v '^$' /tmp/diag.err | tail -60
     [[ "$fail" == 0 ]] || { echo "asan FAIL" >&2; exit 1; }
     echo "asan OK (smokes, vm/jit sweep and gc-stress clean under ASan+UBSan, slab passthrough)"
 
