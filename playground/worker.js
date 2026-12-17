@@ -232,6 +232,11 @@ let running = false;
 // what lets an example's source be byte-identical here and natively:
 // `FS.dirname(Sys.script) + "/assets/x.png"` resolves either way.
 const MEMFS_ROOT = "/work";
+// And a program runs from there, as from a checkout's root: a path it opens
+// relative to that resolves the same, and an error's trace names its file as
+// `examples/x.cul` would be named there, not `work/examples/x.cul`.
+mod.FS.mkdirTree(MEMFS_ROOT);
+mod.FS.chdir(MEMFS_ROOT);
 
 function mkdirp(dir) {
   let cur = "";

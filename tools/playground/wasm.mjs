@@ -9,6 +9,13 @@ import path from "node:path";
 
 export const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
 
+// Where worker.js stages a program and runs it from, read out of the shipped
+// worker rather than restated here.
+export const workRoot = fs.readFileSync(
+    path.join(root, "site/playground/worker.js"), "utf8")
+  .match(/^const MEMFS_ROOT = "([^"]+)";$/m)?.[1];
+if (!workRoot) throw new Error("no MEMFS_ROOT in site/playground/worker.js");
+
 // The page's own scope: the glue posts output as messages and asks for a
 // worker-ish global. Nothing here fetches — the wasm arrives as bytes.
 export async function loadPlayground(variant = "basic") {
@@ -34,7 +41,11 @@ export async function loadPlayground(variant = "basic") {
     },
   });
 
-  // `file` is where the program is, as worker.js stages it (under /work).
+  // The working directory worker.js gives every run.
+  Module.FS.mkdirTree(workRoot);
+  Module.FS.chdir(workRoot);
+
+  // `file` is where the program is, as worker.js stages it (under workRoot).
   async function run(file, src) {
     Module.FS.mkdirTree(path.dirname(file));
     Module.FS.writeFile(file, src);
