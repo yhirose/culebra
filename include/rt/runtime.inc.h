@@ -4654,8 +4654,9 @@ inline void _jit_overwrite_slot(JitObjectEntry& entry, JitKeyName key,
                                 bool check_wk = false) {
   if (!is_init && !entry.mut) {
     _culebra_value_release_impl(tag, data);
-    throw culebra::CulebraError("ImmutableError", culebra::format(
-        "immutable property '{}'", key.view()), line, col);
+    throw culebra::CulebraError(
+        "ImmutableError", culebra::immutable_property_message(key.view()),
+        line, col);
   }
   if (check_wk) _culebra_check_well_known_prop(key, tag, data);
   if (is_init) entry.mut = mut;
@@ -4671,6 +4672,8 @@ inline void _jit_overwrite_slot(JitObjectEntry& entry, JitKeyName key,
 // What a refused write calls a closed object.
 inline const char* _jit_closed_noun(const JitObject* obj) {
   if (obj->is_module) return "a module";
+  if (_jit_meta_enum_name(const_cast<JitObject*>(obj)))
+    return culebra::kEnumVariantNoun.data();
   return _jit_is_desc(TAG_OBJECT, reinterpret_cast<int64_t>(obj))
              ? "a desc value"
              : "a @value instance";
@@ -4681,8 +4684,8 @@ inline const char* _jit_closed_noun(const JitObject* obj) {
     int64_t col) {
   throw culebra::CulebraError(
       "ImmutableError",
-      key ? culebra::format("cannot add property '{}' to {}", key->view(),
-                            _jit_closed_noun(obj))
+      key ? culebra::closed_add_property_message(key->view(),
+                                                 _jit_closed_noun(obj))
           : culebra::format("cannot add an entry to {}",
                             _jit_closed_noun(obj)),
       line, col);
@@ -5267,6 +5270,11 @@ inline void _jit_shared_val_drop(JitObject* view) {
 }  // namespace culebra
 }
 
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_build_variant(
+    JitObject* meta, const char* variant_name, const char* enum_name,
+    int64_t n_args, JitValue* args, int64_t arity, int64_t line,
+    int64_t col);  // rt/dispatch.inc.h
+
 // Decode field `f` from a record's raw bytes into a primitive JitValue.
 inline JitValue _jit_packable_read_field(const uint8_t* base,
                                          const culebra::PackableField& f) {
@@ -5293,25 +5301,29 @@ inline JitValue _jit_packable_read_field(const uint8_t* base,
   if (f.layout.is_enum) {
     // `[tag:i32][payload]` -> the variant instance: its meta names the
     // variant and its enum, and the positional `_0.._n` fields follow,
-    // matching culebra_runtime_build_variant.
+    // built by culebra_runtime_build_variant as every variant is.
     const auto& el = *f.layout.tagged_union;
     int32_t tag; std::memcpy(&tag, p, 4);
     if (tag < 0 || tag >= static_cast<int32_t>(el.variants.size()))
       return {TAG_NIL, 0};
     const auto& var = el.variants[tag];
-    auto* inst = culebra_runtime_object_new();
-    inst->set_proto(culebra_runtime_make_variant_meta(  // transferred
-        _intern_str(var.name), _intern_str(f.layout.elem_type)));
     const uint8_t* payload = p + el.payload_offset;
-    for (size_t fi = 0; fi < var.fields.size(); fi++) {
-      JitValue fv = _jit_packable_read_field(
-          payload + var.fields[fi].offset,
-          culebra::PackableField::scalar(var.fields[fi].type));
-      auto fn = culebra::positional_field_name(fi);
-      _jit_object_set_named(inst, fn, false, fv.tag, fv.data, 0, 0);
-    }
-    for (auto& entry : inst->slots) entry.mut = true;
-    return {TAG_OBJECT, reinterpret_cast<int64_t>(inst)};
+    // Scalars: nothing to release on a throw. On the stack, as a read of an
+    // element is: only a payload wider than the buffer takes the heap.
+    const size_t n = var.fields.size();
+    JitValue narrow[8];
+    std::vector<JitValue> wide(n > std::size(narrow) ? n : 0);
+    JitValue* fields = wide.empty() ? narrow : wide.data();
+    for (size_t i = 0; i < n; i++)
+      fields[i] = _jit_packable_read_field(
+          payload + var.fields[i].offset,
+          culebra::PackableField::scalar(var.fields[i].type));
+    const char* variant = _intern_str(var.name);
+    const char* enum_name = _intern_str(f.layout.elem_type);
+    const auto arity = static_cast<int64_t>(n);
+    return culebra_runtime_build_variant(
+        culebra_runtime_make_variant_meta(variant, enum_name),  // transferred
+        variant, enum_name, arity, fields, arity, 0, 0);
   }
   if (f.type == "Float32") {
     float v; std::memcpy(&v, p, 4);

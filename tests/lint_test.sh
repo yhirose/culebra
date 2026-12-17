@@ -222,6 +222,31 @@ expect_reject "mut after the write"     'let a = 1
 a = 2
 mut a = 3'
 
+# Rejected: a write to an enum variant, where the source shows the target is
+# one (a variant reached through its enum, or a name bound once to one).
+expect_reject "nullary variant field"   'enum Color { Red, }
+Color.Red.x = 1'
+expect_reject "let-held variant payload" 'enum S { C(Float), }
+let c = S.C(1.0)
+c._0 = 2.0'
+expect_reject "bare-held variant member" 'enum S { C(Float), Z, }
+c = S.Z
+f = fn () { c.y = 2.0 }'
+expect_reject "mut-held variant, never written" 'enum S { C(Float), }
+mut c = S.C(1.0)
+c._0 = 2.0'
+expect_accept "write before the binding" 'enum S { Z, }
+g = fn () { c.x = 1 }
+c = S.Z'
+expect_accept "reassigned name, a variant no more" 'enum S { C(Float), }
+mut c = S.C(1.0)
+c = {mut _0: 1.0}
+c._0 = 2.0'
+expect_accept "variant read, not written" 'enum S { C(Float), }
+let c = S.C(1.0)
+x = {mut _0: 0}
+x._0 = c._0'
+
 # Accepted (sound-negative — must NOT be flagged):
 expect_accept "let mut reassign"        'let mut a = 1
 a = 2'
@@ -825,6 +850,12 @@ expect_lint_error() {  # $1=label $2=source
   fi
 }
 
+# Where the run would report it: the statement.
+printf 'enum S { C(Float), }\nlet c = S.C(1.0)\nmut y = 0\n  (c._0, y) = (1.0, 2)\n' > "$TMP/l.cul"
+out=$("$CULEBRA" lint "$TMP/l.cul" 2>&1); rc=$?
+if [[ $rc -ne 2 || "$out" != *"l.cul:4:3: error: immutable property '_0'"* ]]; then
+  echo "FAIL lint-error [enum variant write]: rc=$rc out=$out"; fail=1
+fi
 expect_lint_warns "unused let" 'fn f() { let a = 1; 2 }'        "unused variable 'a'"
 expect_lint_warns "unused mut" 'fn f() { mut a = 1; a = 2; 3 }' "unused variable 'a'"
 # Sound-negatives — must NOT warn:

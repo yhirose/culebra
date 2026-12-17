@@ -1071,6 +1071,146 @@ inline void reserved_declarations(const resolve::Resolution& res,
   sort_by_position(diags, first);
 }
 
+// A write to a member of what the source shows is an enum variant: `E.V.x =
+// v` for a nullary `V`, or `c.x = v` after a `c` bound once (`let`, `mut` or
+// a bare `c = ...`) to `E.V` or `E.V(...)` and written nowhere else. A
+// variant is frozen (culebra_runtime_build_variant), so such a write raises
+// wherever it runs; this says so before anything runs, in the words the
+// runtime uses. Only a plain `=` is judged: a compound one reads the member
+// first, and what that read leads to (`nil + 1`) is the run's to report, as
+// is a write written before the binding (a closure the run may call first).
+class EnumWriteRule {
+ public:
+  EnumWriteRule(const resolve::Resolution& res, std::vector<Diagnostic>& diags)
+      : res_(res), diags_(diags) {
+    // The names something writes to after declaring them, read off every
+    // name node the walk looked up, as surplus_args does: an occurrence whose
+    // text the parse synthesized is not kept per symbol.
+    for (const auto& [node, use] : res.uses)
+      if (use.role == resolve::Role::Write && use.symbol != resolve::kNone)
+        written_.insert(use.symbol);
+  }
+
+  void run(const peg::Ast& ast) { walk(ast); }
+
+ private:
+  const resolve::Resolution& res_;
+  std::vector<Diagnostic>& diags_;
+  std::set<size_t> written_;
+
+  void walk(const peg::Ast& node) {
+    using namespace peg::udl;
+    if (node.tag == "ASSIGNMENT"_) {
+      auto av = culebra::view_assignment(node);
+      if (!av.compound) check(node, av, node);
+    } else if (node.tag == "PLACE_ASSIGN"_) {
+      culebra::for_each_place_target(
+          node,
+          [&](const peg::Ast& t) {
+            check(t, culebra::view_place_as_assignment(t), node);
+          },
+          [](const peg::Ast&) {});
+    }
+    for (const auto& c : node.nodes) walk(*c);
+  }
+
+  // The variant a declared enum's `E.V` names, when `head` is `E` and `name`
+  // is `V`; nothing for anything else.
+  std::optional<culebra::VariantView> variant(const peg::Ast& head,
+                                              const peg::Ast& name) const {
+    using namespace peg::udl;
+    if (head.tag != "IDENTIFIER"_ || name.original_tag != "DOT"_)
+      return std::nullopt;
+    size_t sym = res_.symbol_of(head);
+    if (sym == resolve::kNone) return std::nullopt;
+    const auto& s = res_.symbols[sym];
+    if (s.kind != resolve::SymbolKind::Enum || s.declarations != 1 ||
+        !s.declared_at)
+      return std::nullopt;
+    auto decl = s.declared_at->parent.lock();
+    if (!decl || decl->tag != "ENUM_DECL"_) return std::nullopt;
+    for (const auto& v : decl->nodes)
+      if (v->tag == "VARIANT"_ && !v->nodes.empty())
+        if (auto vv = culebra::view_variant(*v); vv.name == name.token)
+          return vv;
+    return std::nullopt;
+  }
+
+  // The variant `e` makes when it is evaluated: `E.V` for a nullary `V`,
+  // `E.V(...)` for one with a payload. Nothing for anything else (`E.V` of a
+  // payload variant is its constructor).
+  std::optional<culebra::VariantView> made_variant(const peg::Ast& e) const {
+    using namespace peg::udl;
+    if (e.tag != "CALL"_ || e.nodes.size() < 2 || e.nodes.size() > 3)
+      return std::nullopt;
+    auto v = variant(*e.nodes[0], *e.nodes[1]);
+    if (!v) return std::nullopt;
+    bool called = e.nodes.size() == 3;
+    if (called && e.nodes[2]->original_tag != "ARGUMENTS"_) return std::nullopt;
+    if (called != (v->arity > 0)) return std::nullopt;
+    return v;
+  }
+
+  // The variant a name holds wherever it is read: bound once to one, and
+  // never written.
+  std::optional<culebra::VariantView> held_variant(const peg::Ast& name,
+                                                  const peg::Ast& at) const {
+    using namespace peg::udl;
+    if (name.tag != "IDENTIFIER"_ || !name.is_token) return std::nullopt;
+    size_t sym = res_.symbol_of(name);
+    if (sym == resolve::kNone || written_.count(sym)) return std::nullopt;
+    const auto& s = res_.symbols[sym];
+    constexpr uint16_t kOnce =
+        uint16_t{1} << static_cast<int>(resolve::Form::Let) |
+        uint16_t{1} << static_cast<int>(resolve::Form::Mut) |
+        uint16_t{1} << static_cast<int>(resolve::Form::Bare);
+    if (s.kind != resolve::SymbolKind::Variable || s.declarations != 1 ||
+        !s.declared_at || (s.forms & ~kOnce) != 0)
+      return std::nullopt;
+    auto site = s.declared_at->parent.lock();
+    if (!site || site->tag != "ASSIGNMENT"_) return std::nullopt;
+    if (std::pair(at.line, at.column) < std::pair(site->line, site->column))
+      return std::nullopt;
+    auto av = culebra::view_assignment(*site);
+    if (av.compound || culebra::assign_name_target(*site, av) != s.declared_at)
+      return std::nullopt;
+    return made_variant(*av.rhs);
+  }
+
+  // `at`: the statement, where the run reports the write it refuses.
+  void check(const peg::Ast& owner, const culebra::AssignmentView& av,
+             const peg::Ast& at) {
+    using namespace peg::udl;
+    if (av.lvalcnt < 2) return;
+    const peg::Ast& head = *owner.nodes[av.lvaloff];
+    std::optional<culebra::VariantView> v;
+    int consumed = 0;
+    if (av.lvalcnt == 3) {
+      v = variant(head, *owner.nodes[av.lvaloff + 1]);
+      if (v && v->arity > 0) v.reset();  // a constructor, not a value
+      consumed = 2;
+    } else if (av.lvalcnt == 2) {
+      v = held_variant(head, at);
+      consumed = 1;
+    }
+    if (!v) return;
+    const peg::Ast& member = *owner.nodes[av.lvaloff + consumed];
+    if (member.original_tag != "DOT"_) return;
+    // A payload field (`_0`, ...) is there to be refused; any other name
+    // would be added.
+    bool field = false;
+    for (size_t i = 0; i < v->arity; i++)
+      if (member.token == culebra::positional_field_name(i)) field = true;
+    diags_.push_back(Diagnostic{
+        "ImmutableError",
+        field ? culebra::immutable_property_message(member.token)
+              : culebra::closed_add_property_message(member.token,
+                                                     culebra::kEnumVariantNoun),
+        static_cast<long>(at.line), static_cast<long>(at.column),
+        Severity::Error});
+  }
+};
+
 // `x = v` where the walk has passed a `let` of that variable and nothing
 // that leaves it reassignable (a `mut`, a declaring pattern): certain to
 // raise ImmutableError when it runs. A binding the callee or the construct
@@ -2057,6 +2197,7 @@ inline std::vector<Diagnostic> scope_diagnostics(const peg::Ast& authored) {
   // declaration is the error to report, ahead of the NameError it leads to.
   _detail::reserved_declarations(res, diags);
   _detail::LetRule(res, diags).run(authored);
+  _detail::EnumWriteRule(res, diags).run(authored);
   // Run only when the builtin-name provider is installed: without it every
   // stdlib name would read as undefined.
   if (const auto* globals = builtin_names())

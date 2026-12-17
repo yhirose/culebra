@@ -4047,6 +4047,38 @@ variant名だけを書くと、それはvariantの名前であってenumの名�
 payloadは位置で決まり、`_0`、`_1`、…(`r._0`)で参照できますが、
 通常はコンストラクタパターンで取り出します。
 
+variantは値で、何も書き込めません。payloadのフィールドへの代入は
+`immutable property '_0'`、それ以外のメンバーを足す代入は
+`cannot add property 'x' to an enum variant`、メンバーの削除も、
+どれも`ImmutableError`になります。nullaryのvariantはすべての使用箇所が
+共有する1つの値なので、書き込めたなら読む場所すべてに現れてしまいます。
+代入先がvariantだとソースから分かるとき（`Color.Red.x = 1`、または
+`E.V`か`E.V(...)`で一度だけ束縛し、再代入しない名前）は実行前に
+拒否され、`culebra lint`も報告します。それ以外は実行したときに例外になります。
+
+```culebra
+enum Shape {
+  Circle(Float),
+  Origin,
+}
+grow = fn (s) {
+  s._0 = 2.0
+}
+println(try {
+  grow(Shape.Circle(1.0))
+} catch e {
+  e.message
+})  # => immutable property '_0'
+```
+
+```culebra
+# !! cannot add property 'x' to an enum variant
+enum Color {
+  Red,
+}
+Color.Red.x = 1
+```
+
 variantは書いたとおりの形で表示されます。補間・`println`・`to_string()`・
 `inspect`のどれでも同じです。`type_of`はvariant名を返し、`class_of`は
 enumオブジェクトそのものを返すので、`class_of(v) == Shape`で

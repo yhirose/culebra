@@ -4304,6 +4304,39 @@ any of its variants.
 Payload is positional and reachable as `_0`, `_1`, … (`r._0`), though
 constructor patterns are the idiomatic accessor.
 
+A variant is a value, and nothing writes to one: assigning a payload
+field raises `immutable property '_0'`, giving it any other member
+`cannot add property 'x' to an enum variant`, and removing one raises
+too, each an `ImmutableError`. A nullary variant is a single value
+shared by every use, so a write would show wherever it is read. Where
+the source shows the target is a variant (`Color.Red.x = 1`, or a name
+bound once to `E.V` or `E.V(...)` and never reassigned), the program is
+refused before it runs, and `culebra lint` reports it; anywhere else the
+write raises when it runs.
+
+```culebra
+enum Shape {
+  Circle(Float),
+  Origin,
+}
+grow = fn (s) {
+  s._0 = 2.0
+}
+println(try {
+  grow(Shape.Circle(1.0))
+} catch e {
+  e.message
+})  # => immutable property '_0'
+```
+
+```culebra
+# !! cannot add property 'x' to an enum variant
+enum Color {
+  Red,
+}
+Color.Red.x = 1
+```
+
 A variant prints the way it is written — in interpolation, `println`,
 `to_string()` and `inspect` alike. `type_of` names the variant, and
 `class_of` answers with the enum object itself, so `class_of(v) == Shape`

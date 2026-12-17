@@ -142,4 +142,12 @@ assert_throws('TypeError', fn () {
 })
 assert_eq("{routes[0].r}", 'WideRoute.Hops(1, 2, 3, 4, 5, 6, 7, 8, 9)')
 
+// A variant read from the bytes is a value like a constructed one.
+fn set_radius(s) {
+  s._0 = 9.0
+}
+buf[3].shape = Shape.Circle(1.0)
+assert_throws('ImmutableError', || set_radius(buf[3].shape),
+  message: "immutable property '_0'")
+
 IO.inspect("test_packable_enum OK")

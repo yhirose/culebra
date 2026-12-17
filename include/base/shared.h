@@ -541,6 +541,19 @@ inline std::string missing_required_arg_message(std::string_view name) {
   return culebra::format("missing required argument '{}'", name);
 }
 
+// What a write raises on a property that is there and immutable, and on a
+// closed object (a `@value` instance, an enum variant, a module) that it
+// would give one more: one wording for the runtime that refuses the write and
+// the load-time check that sees it in the source (lint's EnumWriteRule).
+inline std::string immutable_property_message(std::string_view name) {
+  return culebra::format("immutable property '{}'", name);
+}
+inline std::string closed_add_property_message(std::string_view name,
+                                               std::string_view noun) {
+  return culebra::format("cannot add property '{}' to {}", name, noun);
+}
+inline constexpr std::string_view kEnumVariantNoun = "an enum variant";
+
 // "unknown keyword argument 'name'" — a kwarg the callee doesn't accept.
 inline std::string unknown_kwarg_message(std::string_view name) {
   return culebra::format("unknown keyword argument '{}'", name);

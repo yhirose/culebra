@@ -406,4 +406,22 @@ assert_eq("{[Shape.Origin, Result.Ok(Color.Blue)]}",
 let circle = Shape.Circle
 assert_eq("{circle(1.5)}", "Shape.Circle(1.5)")
 
+// --- A variant is a value: nothing writes to one ---
+// A write the load can't see coming (through a parameter) raises when it
+// runs; a nullary variant is shared by every use, so it stays as it is.
+fn set_first(s) {
+  s._0 = 2.0
+}
+fn set_x(s) {
+  s.x = 1
+}
+assert_throws('ImmutableError', || set_first(Shape.Circle(1.0)),
+  message: "immutable property '_0'")
+assert_throws('ImmutableError', || set_x(Shape.Circle(1.0)),
+  message: "cannot add property 'x' to an enum variant")
+assert_throws('ImmutableError', || set_x(Color.Red),
+  message: "cannot add property 'x' to an enum variant")
+assert_throws('ImmutableError', || Shape.Rect(1.0, 2.0).remove('_1'),
+  message: "cannot remove property '_1' from an enum variant")
+
 IO.inspect("test_enum OK")

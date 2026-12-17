@@ -566,7 +566,9 @@ ctest.entries 50
 # 1306 since Range.reversed (language §12) and Math.log2 (stdlib), en and ja,
 # one block each that runs.
 # 1308 since `e.trace` (language §15, en and ja), one block each that runs.
-docs.blocks 1308
+# 1312 since a variant refuses writes (language's Sum types, en and ja): a
+# block that runs and one the load refuses, each.
+docs.blocks 1312
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

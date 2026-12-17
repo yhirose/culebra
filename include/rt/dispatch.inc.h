@@ -46,12 +46,16 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitCell* culebra_runtime_cell_new(
 // the caller's +1) and is where the variant and enum names live, with the
 // `arity` declared payload fields
 // `_0.._{arity-1}` taking ownership of the caller's args (object_set
-// transfers the +1, mirroring the default-ctor path). `n_args` is what the
-// caller actually passed: too few raises "missing required argument '_k'"
-// and too many drops (and releases) the extras — matching the interpreter's
-// ctor binding, which binds `_0.._{arity-1}` positionally. `line`/`col`
-// locate the arity error (the direct-call emit passes the call site; the
-// ctor-as-value thunk passes the recorded call site).
+// transfers the +1, mirroring the default-ctor path). A variant is a value:
+// its fields are immutable and it is frozen, so no write replaces, adds or
+// removes one (_jit_closed_noun names it in the refusal). Every variant the
+// runtime makes, declared, native or read from bytes, is built here.
+// `n_args` is what the caller actually passed: too few raises "missing
+// required argument '_k'" and too many drops (and releases) the extras —
+// matching the interpreter's ctor binding, which binds `_0.._{arity-1}`
+// positionally. `line`/`col` locate the arity error (the direct-call emit
+// passes the call site; the ctor-as-value thunk passes the recorded call
+// site).
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_build_variant(
     JitObject* meta, const char* variant_name, const char* enum_name,
     int64_t n_args, JitValue* args, int64_t arity, int64_t line, int64_t col) {
@@ -79,7 +83,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_build_variant(
   for (int64_t i = arity; i < n_args; i++) {
     _culebra_value_release_impl(args[i].tag, args[i].data);
   }
-  for (auto& entry : inst->slots) entry.mut = true;
+  inst->frozen = true;
   return {TAG_OBJECT, reinterpret_cast<int64_t>(inst)};
 }
 
