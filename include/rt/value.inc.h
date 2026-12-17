@@ -1386,6 +1386,9 @@ inline void _jit_handle_each_value(JitObject* obj, F&& f) {
 inline constexpr int64_t kClassMetaLoweredState = 1;
 inline constexpr int64_t kClassMetaNamesClass = 2;
 inline constexpr int64_t kClassMetaValue = 4;
+// Never compiled: what a message or a Shared tree carries for the `desc`
+// meta's JitSpecialTable::order_reversed, so a rebuilt `desc` is one.
+inline constexpr int64_t kClassMetaOrderReversed = 8;
 
 // One inline-cache entry is one word: a Shape* in the low 48 bits, the slot
 // recorded with it in the 15 above, and in the top bit whether a write site

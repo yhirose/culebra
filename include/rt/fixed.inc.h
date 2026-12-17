@@ -1938,7 +1938,10 @@ inline void _jit_fill_specials(JitObject* meta) {
 inline int64_t _jit_class_meta_flags(const JitObject* meta) {
   return (meta->is_lowered_state ? kClassMetaLoweredState : 0) |
          (meta->names_class ? kClassMetaNamesClass : 0) |
-         (meta->is_value ? kClassMetaValue : 0);
+         (meta->is_value ? kClassMetaValue : 0) |
+         (meta->specials && meta->specials->order_reversed
+              ? kClassMetaOrderReversed
+              : 0);
 }
 
 // The id of the class declaration whose id slot is `slot`: a counter's next
@@ -1986,6 +1989,7 @@ inline void _jit_seal_class_meta(JitObject* meta, std::string_view name,
   meta->names_class = (flags & kClassMetaNamesClass) != 0;
   meta->is_value = (flags & kClassMetaValue) != 0;
   _jit_name_class_meta(meta, name, enum_name);
+  meta->specials->order_reversed = (flags & kClassMetaOrderReversed) != 0;
   meta->specials->dir_kind = dir_kind;
   meta->specials->class_decl = class_decl;
   // The method set is fixed from here on, so the questions every

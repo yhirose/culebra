@@ -377,12 +377,14 @@ inline std::string _jit_class_meta_names(const JitObject* o) {
 //   dropped           carried: a drop that ran does not run again
 //   is_error          carried: a re-throw still reports the error it was
 //   is_match          carried: a Regex match reads its groups by `m[i]`
-//   frozen            carried: a @value instance's fields stay as they are
+//   frozen            carried: a @value instance's, a variant's or a desc's
+//                     fields stay as they are
 //   is_module         carried: a module's members too, and its errors say so
 //   fields_closed     carried: and none is added
 //   proto_            restored: an instance's class meta, the node after it
 //   is_class_meta     restored: a meta is sealed as declared
-//   specials          restored: by the seal
+//   specials          restored: by the seal (a desc meta's order_reversed
+//                     with the meta's flags)
 //   is_lowered_state  restored: with the meta's flags (meta_flags)
 //   names_class       restored: with the meta's flags
 //   is_value          restored: with the meta's flags

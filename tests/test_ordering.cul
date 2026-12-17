@@ -329,6 +329,13 @@ fn keyed(k: Hashable) {
   'keyed'
 }
 assert_eq(keyed(desc(1)), 'keyed')
+// Sent, or frozen and thawed, it is still one.
+let (desc_tx, desc_rx) = Channel.new(1)
+desc_tx.send([desc(1), desc(2)])
+let got = desc_rx.recv()
+assert_true(got[0] > got[1])
+let thawed = Shared.new([desc(1), desc(2)]).copy()
+assert_true(thawed[0] > thawed[1])
 // A class of the same name is not one: the meta says so, not the name.
 class Desc {
   new(@value) {}
