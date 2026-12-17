@@ -2046,13 +2046,16 @@ An error's trace (`e.trace`, the lines under an uncaught report) is read
 off the stack when the error is made, and nothing is kept for it while code
 runs: a call writes no record of who it is. A `CulebraError`'s constructor
 and a user `throw` take it (`capture_error_trace`, rt's `_trace_capture`).
-The executor's frames are on the heap with their pcs: each dispatch loop is
-on its Runtime's list (`VmRun`, linked by `run_frame` and a generator's
-resume), and `Exec::trace_runs` walks every loop's frames, innermost first,
-each at its pc. Compiled code's frames are on the machine stack: the
-unwinder lists the return addresses, and each names its calls through the
-line table the lowering wrote (`Lowering::TraceDebugInfo`): a function per
-chunk of user code, named for the trace, each instruction at its position.
+The executor's frames are on the heap with their pcs, and the innermost is
+its Runtime's `VmStack::top`, which dispatch keeps as its `top`: each loop
+(`run_frame`, a generator's resume) starts it at its base frame, which
+holds the frame it replaced (`VmFrame::outer`, null for the outermost).
+`Exec::trace_runs` walks from there, each frame at its pc, through `parent`
+and, at a loop's base, `outer`. Compiled code's frames are on the machine
+stack: the unwinder lists the return addresses, and each names its calls
+through the line table the lowering wrote (`Lowering::TraceDebugInfo`): a
+function per chunk of user code, named for the trace, each instruction at
+its position.
 Inlining keeps a callee's location under its call's, so a call the
 optimizer folded away still shows. The JIT keeps each object it links and
 reads its DWARF at the first error through its code (`trace_dwarf` in

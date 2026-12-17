@@ -17887,8 +17887,17 @@ struct Exec {
     // registers the callee consumed (nil'd when it returns or throws, as
     // run_resolved's Drain does).
     int32_t ret_reg, run_base, run_n;
-    size_t mark_seg, mark_used;  // the VmStack position to pop back to
-    bool yielded = false;        // dispatch left through Op::Yield
+    union {
+      // An inline frame's: with mark_used, the VmStack position to pop
+      // back to.
+      size_t mark_seg;
+      // A base frame's (`parent` null), which pops nothing: the innermost
+      // frame its loop was entered under (VmStack::top), or null, for an
+      // error's trace and for the loop to put back when it leaves.
+      VmFrame* outer;
+    };
+    size_t mark_used;
+    bool yielded = false;  // dispatch left through Op::Yield
   };
 
   // A debug session keeps the frame stack: the entry goes up as soon as the
@@ -17959,15 +17968,14 @@ struct Exec {
     VmFrame base = gen_restore(g, c, regs, marks, closing, depth, tracking);
     // The window is a frame of the call stack again, on top of its resumer.
     DbgFrameGuard dbg_frame{tracking, p, c, regs};
-    VmFrame* top = &base;
-    VmRunLink run{base.stack ? *base.stack : vm_stack(), &top};
+    VmLoopEntry loop{base};
     JitValue rv;
     for (;;) {
       try {
-        rv = dispatch(p, top);
+        rv = dispatch(p, loop.vs.top);
         break;
       } catch (...) {
-        if (!unwind_frames(top, &base)) throw;
+        if (!unwind_frames(loop.vs.top, &base)) throw;
       }
     }
     if (!base.yielded) {
@@ -17984,15 +17992,6 @@ struct Exec {
     return true;
   }
 
-  // A dispatch loop running on this Runtime, for an error's trace: where
-  // its innermost frame is (run_frame's `top`, which dispatch keeps), and
-  // the loop it was entered from. Read only when an error is raised
-  // (trace_runs).
-  struct VmRun {
-    VmFrame* const* top;
-    const VmRun* outer;
-  };
-
   // The register windows of inline frames, per Runtime — the frames belong
   // to the heap that holds their values, and a Runtime's teardown finds its
   // stack empty or revived empty (kSlotVmStack). Segments never move, so a
@@ -18003,16 +18002,24 @@ struct Exec {
     static constexpr size_t kSegment = size_t{1} << 15;  // JitValues
     std::vector<std::unique_ptr<JitValue[]>> segs;
     size_t seg = 0, used = 0;
-    const VmRun* runs = nullptr;  // the innermost
+    // The innermost frame running on this Runtime, or null: the `top` its
+    // innermost dispatch loop keeps (VmLoopEntry), so a raise reads the
+    // calls off it (trace_runs) and a call costs nothing for a trace.
+    VmFrame* top = nullptr;
   };
-  // A dispatch loop's place on its Runtime's list, for as long as it runs.
-  struct VmRunLink {
+  // A dispatch loop's base frame as the innermost of its Runtime for as long
+  // as the loop runs, throw included. The frame it was entered under stays
+  // in `base`, which is all a loop adds to its entry for an error's trace.
+  struct VmLoopEntry {
     VmStack& vs;
-    VmRun run;
-    VmRunLink(VmStack& s, VmFrame* const* top) : vs(s), run{top, s.runs} {
-      vs.runs = &run;
+    VmFrame& base;
+    // A frame of a debug session names no stack: it runs on its Runtime's.
+    explicit VmLoopEntry(VmFrame& b)
+        : vs(b.stack ? *b.stack : vm_stack()), base(b) {
+      base.outer = vs.top;
+      vs.top = &base;
     }
-    ~VmRunLink() { vs.runs = run.outer; }
+    ~VmLoopEntry() { vs.top = base.outer; }
   };
 
   // The calls open on this thread, innermost first, read off the loops'
@@ -18021,20 +18028,19 @@ struct Exec {
   static bool trace_runs(TraceBuilder& tb) {
     auto* vs = static_cast<const VmStack*>(
         culebra::current_runtime().substate[culebra::kSlotVmStack]);
-    if (!vs || !vs->runs) return false;
-    for (const VmRun* r = vs->runs; r; r = r->outer)
-      for (const VmFrame* f = *r->top; f; f = f->parent) {
-        const Chunk& c = *f->c;
-        const size_t pc = static_cast<size_t>(f->ip - c.code.data());
-        const TraceScope s = trace_scope_at(c, pc);
-        auto [line, col] = chunk_pos_at(c, pc);
-        if (f->chunk_idx == 0) {
-          if (const char* module = trace_scope_module(c, s))
-            tb.call(culebra::intern_trace_names(module, ""), line, col, false);
-        } else if (s.counted) {
-          tb.call(c.trace_names, line, col, c.trace_continues);
-        }
+    if (!vs || !vs->top) return false;
+    for (const VmFrame* f = vs->top; f; f = f->parent ? f->parent : f->outer) {
+      const Chunk& c = *f->c;
+      const size_t pc = static_cast<size_t>(f->ip - c.code.data());
+      const TraceScope s = trace_scope_at(c, pc);
+      auto [line, col] = chunk_pos_at(c, pc);
+      if (f->chunk_idx == 0) {
+        if (const char* module = trace_scope_module(c, s))
+          tb.call(culebra::intern_trace_names(module, ""), line, col, false);
+      } else if (s.counted) {
+        tb.call(c.trace_names, line, col, c.trace_continues);
       }
+    }
     return true;
   }
   static VmStack& vm_stack() {
@@ -18277,8 +18283,7 @@ struct Exec {
                  .frame_depth = frame_depth,
                  .parent = nullptr,
                  .stack = tracking ? nullptr : &vm_stack()};
-    VmFrame* top = &base;
-    VmRunLink run{base.stack ? *base.stack : vm_stack(), &top};
+    VmLoopEntry loop{base};
     // Dispatch, re-entering at a try scope's handler when a throw lands
     // inside one. Classification shares the JIT landingpad's carrier
     // machinery: try_translate materializes a CulebraError as an error
@@ -18288,9 +18293,9 @@ struct Exec {
     // first (unwind_frames), each as run_frame's own catch used to.
     for (;;) {
       try {
-        return dispatch(p, top);
+        return dispatch(p, loop.vs.top);
       } catch (...) {
-        if (!unwind_frames(top, &base)) throw;
+        if (!unwind_frames(loop.vs.top, &base)) throw;
       }
     }
   }

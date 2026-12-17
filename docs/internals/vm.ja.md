@@ -1912,9 +1912,12 @@ trampolineと組み込みメソッドの腕は呼び出しから、`Disp`・gett
 ときにスタックから読み、コードが走る間はそのために何も残さない: 呼び出しは
 自分が誰かを書かない。`CulebraError`のコンストラクタとユーザの`throw`が
 それを取る（`capture_error_trace`、rtの`_trace_capture`）。executorの
-フレームはpcと一緒にヒープにある: dispatchのループはそれぞれRuntimeの
-リストに載り（`VmRun`。`run_frame`とジェネレータの再開がつなぐ）、
-`Exec::trace_runs`が各ループのフレームを内側から、それぞれのpcで辿る。
+フレームはpcと一緒にヒープにあり、いちばん内側のフレームはRuntimeの
+`VmStack::top`で、dispatchがそれを自分の`top`として保つ。どのループも
+（`run_frame`、ジェネレータの再開）それを自分のベースフレームにし、
+置き換えたフレームをそのベースフレームに持たせる（`VmFrame::outer`。
+いちばん外側のループではnull）。`Exec::trace_runs`はそこから、各フレームをそのpcで、
+`parent`を、ループのベースでは`outer`をたどって歩く。
 コンパイル済みコードのフレームは機械スタックにある: unwinderが戻り番地を
 並べ、それぞれがloweringの書いた行テーブル（`Lowering::TraceDebugInfo`）を
 通して自分の呼び出しを名指す。ユーザコードのchunkごとにtrace用の名前を
