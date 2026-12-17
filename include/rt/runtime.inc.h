@@ -353,17 +353,20 @@ struct JitThreadState {
   // beside the limit because the prologue that increments it has just
   // published the call site above, and one object is one lookup.
   int64_t depth = 0;
+  // The depth below which a frame's entry needs no other check: the current
+  // Runtime's limit, capped at the default, past which a frame also asks the
+  // native stack (_jit_recursion_check). Zero until the first frame on this
+  // thread, and again after every Runtime switch, so that frame computes it.
+  // Right after `depth`, so the prologue reads the two with one load pair
+  // (AArch64 ldp; x86 folds the load into the compare) and the check costs
+  // the instructions a constant limit did.
+  int64_t depth_gate = 0;
   // The current Runtime's owned-resource stack (rt_owned.inc.h), cached so a
   // frame's scope entry and exit read it through this object rather than
   // through the Runtime's own thread-local. Null until the first frame on
   // this thread asks, and again after every Runtime switch
   // (culebra_runtime_thread_state below re-resolves it).
   JitOwnedStack* owned = nullptr;
-  // The depth below which a frame's entry needs no other check: the current
-  // Runtime's limit, capped at the default, past which a frame also asks the
-  // native stack (_jit_recursion_check). Zero until the first frame on this
-  // thread, and again after every Runtime switch, so that frame computes it.
-  int64_t depth_gate = 0;
 
   // The operation currently executing, published by the JIT right before a
   // fallible runtime call whose helper raises a *positionless* CulebraError
@@ -439,9 +442,10 @@ inline constinit thread_local JitThreadState _jit_thread;
 
 inline bool _jit_keys_distinct() { return _jit_thread.keys_distinct > 0; }
 static_assert(offsetof(JitThreadState, depth) == 0 &&
-                  offsetof(JitThreadState, owned) == 8 &&
-                  offsetof(JitThreadState, depth_gate) == 16,
-              "compiled code GEPs these three fields directly");
+                  offsetof(JitThreadState, depth_gate) == 8 &&
+                  offsetof(JitThreadState, owned) == 16,
+              "compiled code GEPs these three fields directly; the "
+              "prologue's depth check reads the first two as one pair");
 
 extern "C" {
 // The frame's one thread-local lookup. A compiled function fetches this
