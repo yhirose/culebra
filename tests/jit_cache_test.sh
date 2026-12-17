@@ -124,5 +124,45 @@ cmp -s "$TMP/o0.out" "$TMP/cold.out" && cmp -s "$TMP/fast.out" "$TMP/cold.out" \
 run emit "$TMP/c" --jit --emit-llvm "$TMP/a.cul"
 grep -q '^define ' "$TMP/emit.out" || bad "--emit-llvm printed no IR against a warm cache"
 
+# --- the cache is bounded, and walked at most once in a while ---------------
+# A miss trims the directory: a source key's entry (.ref, good for one binary)
+# unread for days goes, and the rest stays under CULEBRA_JIT_CACHE_MAX_MB, the
+# longest unread first. The walk is stamped (`trimmed`), and a miss within
+# minutes of the stamp does not walk.
+G="$TMP/g"
+mkdir -p "$G"
+miss() {  # miss <n> [env...]: a program no earlier run compiled
+  printf 'println(%d)\n' "$1" > "$TMP/m$1.cul"
+  run "m$1" "$G" --jit "$TMP/m$1.cul"
+  [ "$(cat "$TMP/m$1.out")" = "$1" ] || bad "miss $1 printed: $(cat "$TMP/m$1.out")"
+}
+mb() { head -c $(($1 * 1048576)) /dev/zero; }
+long_ago=200001010000
+stale() { for f; do : > "$G/$f"; touch -t "$long_ago" "$G/$f"; done; }  # unread for years
+stale 'culebra#unread.ref' 'culebra#unread.o'
+: > "$G/culebra#recent.ref"
+miss 1
+[ -e "$G/culebra#unread.ref" ] && bad "an entry unread for years outlived a trim under the cap"
+[ -e "$G/culebra#recent.ref" ] || bad "a trim took an entry read today"
+[ -e "$G/culebra#unread.o" ] || bad "a trim under the cap took an object, which holds across builds"
+[ -e "$G/trimmed" ] || bad "a trim left no stamp"
+
+mb 2 > "$G/culebra#big.o"
+stale 'culebra#unread.ref'
+CULEBRA_JIT_CACHE_MAX_MB=1 miss 2
+[ -e "$G/culebra#big.o" ] && [ -e "$G/culebra#unread.ref" ] \
+  || bad "a miss just after a trim walked the directory again"
+
+touch -t "$long_ago" "$G/trimmed"
+CULEBRA_JIT_CACHE_MAX_MB=1 miss 3
+[ -e "$G/culebra#big.o" ] && bad "a trim left the cache over its cap"
+[ -e "$G/culebra#unread.ref" ] && bad "a trim kept an entry unread for years"
+[ "$(entries "$G")" -ge 1 ] || bad "a trim over the cap took the object just stored"
+
+stale 'culebra#unread.ref'
+touch -t 209901010000 "$G/trimmed"
+miss 4
+[ -e "$G/culebra#unread.ref" ] && bad "a stamp from the future put the trim off"
+
 [ "$fail" = 0 ] && echo "jit_cache_test OK"
 exit "$fail"

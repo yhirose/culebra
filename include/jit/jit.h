@@ -724,7 +724,7 @@ struct JIT {
     void notifyObjectCompiled(const llvm::Module* m,
                               llvm::MemoryBufferRef obj) override {
       store(m->getModuleIdentifier(), obj.getBuffer());
-      evict_if_over_cap();
+      trim_if_due();
     }
     void store(llvm::StringRef object_key, llvm::StringRef object) {
       if (!is_key(object_key)) return;
@@ -738,13 +738,13 @@ struct JIT {
     std::unique_ptr<llvm::MemoryBuffer> object(llvm::StringRef object_key) {
       return entry(object_key, ".o");
     }
-    // What was kept under `key` (an object key, or program_key) with
-    // `ext`, or null. A hit is touched: eviction goes by age, and an entry
-    // every run reads is not the oldest.
-    std::unique_ptr<llvm::MemoryBuffer> entry(llvm::StringRef object_key,
+    // What was kept under `key` (an object key, a source key, or
+    // program_key) with `ext`, or null. A hit is touched: eviction goes by
+    // age, and an entry every run reads is not the oldest.
+    std::unique_ptr<llvm::MemoryBuffer> entry(llvm::StringRef key,
                                               const char* ext) {
-      if (!is_key(object_key)) return nullptr;
-      auto p = path(object_key, ext);
+      if (!is_key(key)) return nullptr;
+      auto p = path(key, ext);
       auto buf = llvm::MemoryBuffer::getFile(p, /*IsText=*/false);
       if (!buf) return nullptr;
       std::error_code ec;
@@ -758,12 +758,12 @@ struct JIT {
     }
     // The object keys `source_key` last came to, one per part of the program,
     // or none.
-    std::vector<std::string> object_keys_of(llvm::StringRef source_key) const {
+    std::vector<std::string> object_keys_of(llvm::StringRef source_key) {
       std::vector<std::string> keys;
-      auto buf = llvm::MemoryBuffer::getFile(path(source_key, ".ref"));
+      auto buf = entry(source_key, kRefExt);
       if (!buf) return keys;
       llvm::SmallVector<llvm::StringRef, 32> lines;
-      (*buf)->getBuffer().trim().split(lines, '\n');
+      buf->getBuffer().trim().split(lines, '\n');
       for (auto line : lines) {
         if (!is_key(line)) return {};
         keys.push_back(line.str());
@@ -774,29 +774,60 @@ struct JIT {
                   const std::vector<std::string>& object_keys) {
       std::string lines;
       for (const auto& k : object_keys) lines += k + '\n';
-      write(path(source_key, ".ref"), lines);
+      keep(source_key, kRefExt, lines);
     }
+    // A source key's entry: the object keys it came to.
+    static constexpr const char* kRefExt = ".ref";
 
-    // Keep the cache under a soft byte cap by evicting the entries longest
-    // unread. Runs only after a miss wrote objects, so the directory walk is
-    // amortized against a full backend compile.
-    void evict_if_over_cap() {
+    // Bound the cache. A source key's entry, good for one binary and too
+    // small for the byte cap to reach, goes when unread for kUnreadLimit (Go's
+    // build cache drops what went unused for five days); the rest stays under
+    // a soft byte cap, longest unread first. The walk stats every entry, so it
+    // runs at most once per kTrimInterval among all the processes sharing the
+    // directory (Go's trim.txt).
+    static constexpr auto kTrimInterval = std::chrono::minutes(10);
+    static constexpr auto kUnreadLimit = std::chrono::days(5);
+    void trim_if_due() {
       namespace fs = std::filesystem;
       std::error_code ec;
-      std::vector<std::pair<fs::file_time_type, fs::path>> entries;
+      const auto now = fs::file_time_type::clock::now();
+      // The stamp is when the last walk began. One from the future (a copied
+      // directory, a clock set back) does not put the next walk off.
+      const auto stamp = dir_ + "/trimmed";
+      const auto last = fs::last_write_time(stamp, ec);
+      if (!ec && last <= now && now - last < kTrimInterval) return;
+      // Claimed before the walk, so a process storing alongside finds the
+      // stamp fresh; two that look in the same instant both walk, and an
+      // entry the other removed counts as freed, so neither evicts more.
+      write(stamp, "");
+      struct Entry {
+        fs::file_time_type read;
+        uintmax_t size;
+        fs::path path;
+      };
+      std::vector<Entry> entries;
       uintmax_t total = 0;
       for (auto& e : fs::directory_iterator(dir_, ec)) {
-        if (!e.is_regular_file(ec)) continue;
-        total += e.file_size(ec);
-        entries.push_back({e.last_write_time(ec), e.path()});
+        if (!is_key(e.path().filename().string()) || !e.is_regular_file(ec))
+          continue;
+        auto read = e.last_write_time(ec);
+        if (ec) continue;
+        if (e.path().extension() == kRefExt && now - read > kUnreadLimit) {
+          fs::remove(e.path(), ec);
+          continue;
+        }
+        auto size = e.file_size(ec);
+        if (ec) continue;
+        total += size;
+        entries.push_back({read, size, e.path()});
       }
       if (total <= max_bytes_) return;
       std::sort(entries.begin(), entries.end(),
-                [](const auto& a, const auto& b) { return a.first < b.first; });
-      for (auto& [mtime, path] : entries) {
+                [](const auto& a, const auto& b) { return a.read < b.read; });
+      for (const auto& e : entries) {
         if (total <= max_bytes_) break;
-        auto sz = fs::file_size(path, ec);
-        if (fs::remove(path, ec)) total -= sz;
+        fs::remove(e.path, ec);  // false, with no error, if already gone
+        if (!ec) total -= e.size;
       }
     }
 
@@ -6500,7 +6531,7 @@ struct JIT {
       objects.push_back(std::move(p.object));
     }
     if (cache) {
-      if (compiled) cache->evict_if_over_cap();
+      if (compiled) cache->trim_if_due();
       keep_snapshots(program_key(keys), snapshots);
       cache->remember(source_key, keys);
     }

@@ -2182,7 +2182,16 @@ the LLVM by CMake's stamp of the libraries it linked
 version string), and the backend's settings by the same table
 `tune_backend` applies them from. An entry is written beside its name
 and renamed into place, and a hit touches it, so eviction takes the
-entries longest unread. `tests/jit_cache_test.sh` holds a hit by either
+entries longest unread: after a miss, the cache is trimmed to
+`CULEBRA_JIT_CACHE_MAX_MB`. A source key's entry is read no more once
+its binary is rebuilt, and is tiny, so a byte cap never reaches it: one
+unread for five days goes regardless, as Go's build cache drops what no
+build used for five days (the gate's directory held 123k of them). The
+trim stats every entry, so, again as Go's cache does, a stamp in the
+directory lets it run at most once in ten minutes among all the
+processes sharing it; the gate's, walking 135k entries after each
+compile, spent more time there than compiling.
+`tests/jit_cache_test.sh` holds a hit by either
 key to the run a cold start gives, across two binaries. Neither
 faststart nor the cache is what makes a cold `--jit` start-up cheap:
 the stdlib modules a program names, and the built-in traits every
