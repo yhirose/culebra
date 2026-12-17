@@ -27,10 +27,12 @@ let xs = [1, 2, 3].map(|x| x + 1)
 println("b: {xs}")
 EOF
 
+# Throws from inside a compiled function, so the report reads the trace off
+# the object's own frames.
 cat > "$TMP/throws.cul" <<'EOF'
 println("before")
 let f = fn (n) {
-  throw ValueError("bad {n}") if n > 1
+  throw {kind: 'ValueError', message: "bad {n}"} if n > 1
   n
 }
 f(1)
@@ -108,7 +110,12 @@ same other_throw first_throw || bad "an uncaught throw reports differently off a
 run throw_cold "$TMP/x" --jit "$TMP/throws.cul"
 run throw_warm "$TMP/x" --jit "$TMP/throws.cul"
 [ "$(cat "$TMP/throw_cold.rc")" != 0 ] || bad "the throwing program exited 0"
-grep -q 'ValueError' "$TMP/throw_cold.err" || bad "the cold throw named no ValueError"
+[ "$(cat "$TMP/throw_cold.out")" = before ] \
+  || bad "the throwing program did not run up to its throw: $(cat "$TMP/throw_cold.out")"
+grep -q "^uncaught: {kind: 'ValueError'" "$TMP/throw_cold.err" \
+  || bad "the cold throw reported no ValueError: $(cat "$TMP/throw_cold.err")"
+grep -q 'in <lambda>$' "$TMP/throw_cold.err" \
+  || bad "the cold throw's trace named no compiled frame: $(cat "$TMP/throw_cold.err")"
 same throw_cold throw_warm || bad "an uncaught throw reports differently on a hit"
 run throw_vm "" --vm "$TMP/throws.cul"
 same throw_vm throw_warm || bad "a hit's uncaught throw differs from the executor's"
