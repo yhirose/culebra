@@ -1503,7 +1503,18 @@ iterator / `Tensor`）は引数を**位置で**バインドします。キーワ
 'hello world'.truncate(8)           # → 'hello...'
 'hello world'.truncate(max: 8)      # TypeError: built-in method 'truncate'
                                     # does not accept keyword arguments
-[3, 1].sorted(**{'reverse': true})  # 同じ TypeError
+```
+
+キーワード専用パラメータを持つメソッドでは、エラーがその名前を挙げます。
+キーワードを書き間違えたときや、通常のパラメータをキーワードで書いたときにも、
+そのメソッドが受け取るキーワードが分かります:
+
+```culebra
+# doctest: skip
+[2, 1].sorted_by(key: |x| x)  # TypeError: built-in method 'sorted_by' does not accept
+                              # keyword argument 'key' (its keyword argument is 'reverse')
+[3, 1].sorted(**{'reverse': true})  # TypeError: built-in method 'sorted' does not accept
+                                    # a `**` splat (its keyword argument is 'reverse')
 ```
 
 この規則は名前ではなく*呼ばれる実体*についてのものです。同名の

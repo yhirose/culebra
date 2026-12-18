@@ -63,11 +63,19 @@ fn kw_error(f: Function) -> String {
 let kw_msg = "does not accept keyword arguments"
 assert_true(kw_error(fn () { "hello world".truncate(max: 8) }).contains(kw_msg))
 assert_true(kw_error(fn () { "xa".trim_start(chars: "x") }).contains(kw_msg))
-assert_true(kw_error(fn () { [3, 1].sorted_by(f: |x| x) }).contains(kw_msg))
+# A method that has a keyword-only parameter names the keyword it refuses and
+# the one it takes: `sorted_by` does take a keyword, just not this one.
+assert_eq(kw_error(fn () { [3, 1].sorted_by(f: |x| x) }),
+  "TypeError: built-in method 'sorted_by' does not accept keyword argument 'f' (its keyword argument is 'reverse')")
+assert_eq(kw_error(fn () { [2, 1].sorted_by(key: |x| x) }),
+  "TypeError: built-in method 'sorted_by' does not accept keyword argument 'key' (its keyword argument is 'reverse')")
+assert_eq(kw_error(fn () { [2, 1].iter().sorted_by(key: |x| x) }),
+  "TypeError: built-in method 'sorted_by' does not accept keyword argument 'key' (its keyword argument is 'reverse')")
 
 # ...and `**` splat names nothing statically, so no built-in takes one.
 let opts = {"reverse": true}
-assert_true(kw_error(fn () { [3, 1].sorted(**opts) }).contains(kw_msg))
+assert_eq(kw_error(fn () { [3, 1].sorted(**opts) }),
+  "TypeError: built-in method 'sorted' does not accept a `**` splat (its keyword argument is 'reverse')")
 
 # The keyword error belongs to a receiver that RESOLVES the name. One that
 # doesn't gets its ordinary miss (the property is read before any binding):

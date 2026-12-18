@@ -157,4 +157,25 @@ inline bool builtin_method_keywords_bindable(const std::string& method,
   return true;
 }
 
+// The TypeError text for a call to `method`, resolved through `sig`, whose
+// keywords builtin_method_keywords_bindable refused: the first keyword this
+// signature cannot take (a `**` splat when every named one fits), and the
+// keyword-only parameters it does take.
+inline std::string builtin_method_kwargs_rejection(const std::string& method,
+                                                   const CanonSig& sig,
+                                                   const peg::Ast& args_ast) {
+  std::span<const CanonParam> params(sig.params,
+                                     static_cast<size_t>(sig.n_params));
+  std::vector<std::string_view> accepted;
+  for (const auto& p : params)
+    if (p.kw_only) accepted.push_back(p.name);
+  std::string_view rejected;
+  for (const auto& [kw, _val] : scan_arg_list(args_ast).explicit_kwargs)
+    if (!builtin_method_accepts_keyword(params, kw)) {
+      rejected = kw;
+      break;
+    }
+  return builtin_method_kwargs_error_message(method, rejected, accepted);
+}
+
 }  // namespace culebra

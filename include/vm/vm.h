@@ -15348,12 +15348,15 @@ class Compiler {
     std::string kind, msg;
     auto line = static_cast<uint32_t>(args.line);
     auto col = static_cast<uint32_t>(args.column);
+    // A keyword fault names what the receiver's own signature takes, so its
+    // text is per table; the others read the same on every receiver.
+    bool keyword_fault = false;
     if (has_arg_splat(args)) {
       kind = "TypeError";
       msg = culebra::builtin_method_spread_error_message(method);
     } else if (!builtin_method_keywords_bindable(method, args)) {
       kind = "TypeError";
-      msg = culebra::builtin_method_kwargs_error_message(method);
+      keyword_fault = true;
     } else if (auto e = culebra::check_arg_list(args)) {
       kind = e->kind;
       msg = e->message;
@@ -15363,21 +15366,23 @@ class Compiler {
       return false;
     }
     std::vector<Chunk::ArityArm> arms;
-    auto add = [&](int8_t tag) {
-      arms.push_back({tag, kconst_str(kind), kconst_str(msg),
+    // Adds the arm for a table that resolves the name; answers whether it did.
+    auto add = [&](const auto& tbl, int8_t tag) {
+      auto sig = builtin_method_sig(tbl, method);
+      if (!sig) return false;
+      auto text = keyword_fault
+                      ? culebra::builtin_method_kwargs_rejection(method, *sig,
+                                                                 args)
+                      : msg;
+      arms.push_back({tag, kconst_str(kind), kconst_str(text),
                       kconst_str(method), line, col});
+      return true;
     };
-    auto has_name = [&](const auto& tbl) {
-      return builtin_method_sig(tbl, method) != nullptr;
-    };
-    for (auto& [t, tbl] : builtin_value_tables())
-      if (has_name(*tbl)) add(t);
+    for (auto& [t, tbl] : builtin_value_tables()) add(*tbl, t);
     // eval_property's order: any Object resolves the dict table, and only an
     // iterator-shaped one reaches the iterator table.
-    if (has_name(*dict_builtin_table()))
-      add(Chunk::kArityObj);
-    else if (has_name(culebra::canon_iterator_sigs()))
-      add(Chunk::kArityIter);
+    if (!add(*dict_builtin_table(), Chunk::kArityObj))
+      add(culebra::canon_iterator_sigs(), Chunk::kArityIter);
     if (arms.empty()) return false;
     StampGuard pos(*this, args);
     emit(Op::BArity, recv.slot,

@@ -570,7 +570,9 @@ ctest.entries 50
 # block that runs and one the load refuses, each.
 # 1314 since a desc hashes as its value (language §19, en and ja), one block
 # each that runs.
-docs.blocks 1314
+# 1316 since a built-in's keyword error names the keywords it takes (language
+# §10, en and ja), one skipped block each: the error ends the program.
+docs.blocks 1316
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

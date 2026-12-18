@@ -452,3 +452,10 @@ bareread|*|flatten
 # a Tuple's, a Set's and an iterator's already did: a non-Function argument
 # now reports "parameter 'p' expects Function" where the baseline said 'f'.
 ~ parameter 'f' expects Function => parameter 'p' expects Function
+
+# A built-in method that has keyword-only parameters names, in its keyword
+# TypeError, the keyword it refuses (or the `**` splat) and the ones it takes:
+# "does not accept keyword argument 'bad' (its keyword argument is
+# 'reverse')". The baseline said "does not accept keyword arguments", which
+# read as if `sorted` took none. A method with none says what it said.
+~ (?<=does not accept )keyword arguments => (keyword argument '\w+'|a `\*\*` splat) \(its keyword arguments? (is|are) '[^)]*'\)

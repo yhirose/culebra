@@ -946,12 +946,27 @@ inline std::string builtin_arity_error_message(std::string_view method,
                          max, got);
 }
 
-// A built-in method called with keyword arguments. Built-ins bind their args
-// positionally, so any keyword is a TypeError; shared so interp and both
-// backends emit byte-identical text.
-inline std::string builtin_method_kwargs_error_message(std::string_view method) {
-  return culebra::format("built-in method '{}' does not accept keyword arguments",
-                         method);
+// A built-in method called with a keyword it cannot bind. Built-ins bind by
+// position; the only keywords one takes are its keyword-only parameters
+// (`sorted`'s `reverse:`). A method with none rejects keywords as such; one
+// with some names the keyword it rejects (`rejected`, empty for a `**`
+// splat, which names nothing) and the ones it takes, so `sorted_by(key: f)`
+// does not read as if `sorted_by` took no keyword at all.
+inline std::string builtin_method_kwargs_error_message(
+    std::string_view method, std::string_view rejected = {},
+    const std::vector<std::string_view>& accepted = {}) {
+  if (accepted.empty())
+    return culebra::format(
+        "built-in method '{}' does not accept keyword arguments", method);
+  std::string names;
+  for (size_t i = 0; i < accepted.size(); i++)
+    names += culebra::format("{}'{}'", i == 0 ? "" : ", ", accepted[i]);
+  return culebra::format(
+      "built-in method '{}' does not accept {} (its keyword argument{} {})",
+      method,
+      rejected.empty() ? std::string("a `**` splat")
+                       : culebra::format("keyword argument '{}'", rejected),
+      accepted.size() == 1 ? " is" : "s are", names);
 }
 
 // A built-in method called with a `*` spread. It binds by position against

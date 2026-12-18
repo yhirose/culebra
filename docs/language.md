@@ -1591,7 +1591,18 @@ and a `*` spread or a `**` splat is never accepted:
 'hello world'.truncate(8)           # → 'hello...'
 'hello world'.truncate(max: 8)      # TypeError: built-in method 'truncate'
                                     # does not accept keyword arguments
-[3, 1].sorted(**{'reverse': true})  # the same TypeError
+```
+
+A method that does have keyword-only parameters names them in the error,
+so a misspelled keyword, or an ordinary parameter written as one, is told
+which keywords the method takes:
+
+```culebra
+# doctest: skip
+[2, 1].sorted_by(key: |x| x)  # TypeError: built-in method 'sorted_by' does not accept
+                              # keyword argument 'key' (its keyword argument is 'reverse')
+[3, 1].sorted(**{'reverse': true})  # TypeError: built-in method 'sorted' does not accept
+                                    # a `**` splat (its keyword argument is 'reverse')
 ```
 
 The rule is about the *callee*, not the name: a user-defined method of
