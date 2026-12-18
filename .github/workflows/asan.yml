@@ -34,6 +34,8 @@ concurrency:
 env:
   CULEBRA_REQUIRE_EXPLICIT_ENGINE: "1"
   # As in ci.yml: an unbounded lineage crowds master's caches out of the quota.
+  # A dispatch on a branch restores master's and saves nothing
+  # (.github/actions/cache).
   CCACHE_MAXSIZE: 300M
 
 jobs:
@@ -79,17 +81,14 @@ jobs:
       - name: Install toolchain
         uses: ./.github/actions/setup-linux-toolchain
 
-      # Restored and saved in two steps, so that a run that fails or hits the
-      # bound still keeps what it compiled and its rerun builds warm
-      # (actions/cache saves only after a job that succeeded).
+      # Saved last with always(), so that a master run that fails or hits the
+      # bound still keeps what it compiled and its rerun builds warm.
       - name: Restore ccache
-        id: ccache
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: linux-asan-ccache
           path: ${{ github.workspace }}/.ccache
-          key: linux-asan-ccache-${{ github.sha }}
-          restore-keys: |
-            linux-asan-ccache-
 
       # Borrowed from ci.yml's ci-gc, read-only: an object is keyed by its IR
       # and the backend (CPU, LLVM), not by the binary, so the instrumented
@@ -101,23 +100,23 @@ jobs:
           lane: ci-gc
 
       - name: Restore JIT object cache
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ steps.jitkey.outputs.prefix }}
           path: ${{ github.workspace }}/.gate-jit
-          key: ${{ steps.jitkey.outputs.prefix }}${{ github.sha }}
-          restore-keys: |
-            ${{ steps.jitkey.outputs.prefix }}
 
       - name: ASan+UBSan build and sweeps
         run: just asan -fuse-ld=mold
 
-      - name: Save ccache
-        if: always() && steps.ccache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ github.workspace }}/.ccache
-          key: linux-asan-ccache-${{ github.sha }}
-
       - name: Report ccache stats
         if: always()
         run: ccache -s || true
+
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: linux-asan-ccache
+          path: ${{ github.workspace }}/.ccache

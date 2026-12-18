@@ -48,14 +48,13 @@ concurrency:
 env:
   CULEBRA_REQUIRE_EXPLICIT_ENGINE: "1"
   # Every ccache lineage below (one per lane and OS, a dozen in all) is saved
-  # whole by actions/cache after each run, so without a bound it keeps every
-  # object it ever compiled — ccache's own default is 5 GB — and a lineage
-  # was measured at 1.4 GB after a few weeks. The repository's cache quota
-  # is 10 GB across every branch, and a `ci/**` branch push saves a copy of
-  # every lineage; at that point master's own entries are what gets evicted,
-  # and its next run rebuilds from nothing (81 s -> 506 s on build-ubuntu,
-  # 319 s -> 870 s on macOS). One full build is ~0.1 GB; a lineage never
-  # needs more than a few of those.
+  # whole after each master run (.github/actions/cache; other refs restore
+  # master's and save nothing), so without a bound it keeps every object it
+  # ever compiled — ccache's own default is 5 GB — and a lineage was measured
+  # at 1.4 GB after a few weeks. The repository's cache quota is 10 GB, and
+  # once master's entries are evicted its next run rebuilds from nothing
+  # (81 s -> 506 s on build-ubuntu, 319 s -> 870 s on macOS). One full build
+  # is ~0.1 GB; a lineage never needs more than a few of those.
   CCACHE_MAXSIZE: 300M
 
 # Every Linux job, here and in release.yml, names its Ubuntu. When the
@@ -182,15 +181,14 @@ jobs:
       # push re-compiles culebra from scratch (~7 min, dominated by
       # LLVM-header-heavy jit.h translation units). LLVM
       # static link itself is not cached. CCACHE_DIR is pinned under the
-      # workspace so the path is identical between actions/cache and
+      # workspace so the path is identical between the cache action and
       # ccache itself.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ runner.os }}-ccache
           path: ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-ccache-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-ccache-
 
       # Every generated file and source ratchet (grammar sync, stdlib
       # preambles, the grammar blob, the Playground copies, the CodeGen IR
@@ -231,6 +229,27 @@ jobs:
 
       - name: Smoke test microgpt (5 steps, both backends)
         run: just smoke-microgpt
+
+      # test-ubuntu's wrap lane rebuilds this tree with these flags, from this
+      # ccache. An artifact rather than the cache: the lane needs this run's
+      # objects, and a ci/ branch saves no cache. ccache compresses its own.
+      - name: Upload the ccache for the wrap lane
+        if: needs.scope.outputs.scope == 'full'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ccache-ubuntu
+          path: ${{ github.workspace }}/.ccache
+          include-hidden-files: true
+          retention-days: 1
+          compression-level: 0
+
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: ${{ runner.os }}-ccache
+          path: ${{ github.workspace }}/.ccache
 
   # The heavy test phases, fanned out one lane per free Ubuntu job.
   # Every lane needs only the binary build-ubuntu uploaded (LLVM is statically
@@ -280,9 +299,9 @@ jobs:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       # The JIT object cache the gate shares within a run (justfile, jit_cache),
-      # pinned under the workspace like ccache so actions/cache can carry it to
-      # the next run. The corpus is ~72 MB of objects; the cap keeps the saved
-      # copy (one per lane per run, against the repository's 10 GB quota) small.
+      # pinned under the workspace like ccache so the cache action can carry it
+      # to the next run. The corpus is ~72 MB of objects; the cap keeps the saved
+      # copy (one per master run, against the repository's 10 GB quota) small.
       CULEBRA_GATE_JIT_CACHE: ${{ github.workspace }}/.gate-jit
       CULEBRA_JIT_CACHE_MAX_MB: "300"
     steps:
@@ -311,17 +330,14 @@ jobs:
         if: matrix.lane != 'wrap'
         uses: ./.github/actions/install-just
 
-      # actions/cache/restore, not actions/cache: build-ubuntu owns the save,
-      # and wrap's rebuild is a pure consumer (same tree, same flags — near
-      # 100% hits against the cache the Build step just populated).
-      - name: Restore ccache
+      # build-ubuntu's ccache as its Build step left it: wrap's rebuild is the
+      # same tree with the same flags, so nearly every object hits.
+      - name: Download build-ubuntu's ccache
         if: matrix.lane == 'wrap'
-        uses: actions/cache/restore@v4
+        uses: actions/download-artifact@v4
         with:
+          name: ccache-ubuntu
           path: ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-ccache-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-ccache-
 
       # An object is keyed by the optimized module and the backend (vm.md §7),
       # not by this build, so a run that changed no lowering finds the last
@@ -330,9 +346,9 @@ jobs:
       # object made on another model is never read, and restoring it only
       # doubled the directory (190 MB, 1360 files, on a rerun that hit nothing).
       # So the cache is one per CPU: its key names the model and the flags the
-      # JIT reads, the newest entry of that CPU is restored (restore-keys), and
-      # this run's is saved under its sha. Only ci-gc compiles the corpus (340
-      # files, 95 MB of objects, 20 MB saved).
+      # JIT reads, the newest entry of that CPU is restored, and a master run
+      # saves its own under its sha, after a green run only. Only ci-gc
+      # compiles the corpus (340 files, 95 MB of objects, 20 MB saved).
       - name: Name the runner's CPU
         if: matrix.lane == 'ci-gc'
         id: jitkey
@@ -342,12 +358,11 @@ jobs:
 
       - name: Restore JIT object cache
         if: matrix.lane == 'ci-gc'
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ steps.jitkey.outputs.prefix }}
           path: ${{ github.workspace }}/.gate-jit
-          key: ${{ steps.jitkey.outputs.prefix }}${{ github.sha }}
-          restore-keys: |
-            ${{ steps.jitkey.outputs.prefix }}
 
       - name: Download the built culebra
         uses: ./.github/actions/download-culebra
@@ -366,6 +381,14 @@ jobs:
         run: |
           du -sh .gate-jit 2>/dev/null
           ls .gate-jit 2>/dev/null | wc -l
+
+      - name: Save JIT object cache
+        if: matrix.lane == 'ci-gc'
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: ${{ steps.jitkey.outputs.prefix }}
+          path: ${{ github.workspace }}/.gate-jit
 
   # test-ubuntu's JIT and AOT lanes on Linux aarch64, against the arm64
   # download's own build (linux-canvas-window's arm64 entry uploads it). Linux
@@ -409,12 +432,11 @@ jobs:
 
       - name: Restore JIT object cache
         if: matrix.lane == 'ci-gc'
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ steps.jitkey.outputs.prefix }}
           path: ${{ github.workspace }}/.gate-jit
-          key: ${{ steps.jitkey.outputs.prefix }}${{ github.sha }}
-          restore-keys: |
-            ${{ steps.jitkey.outputs.prefix }}
 
       - name: Download the arm64 culebra
         uses: ./.github/actions/download-culebra
@@ -423,6 +445,14 @@ jobs:
 
       - name: Test (${{ matrix.lane }})
         run: BIN=./build/culebra just _run-tests ${{ matrix.lane }}
+
+      - name: Save JIT object cache
+        if: matrix.lane == 'ci-gc'
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: ${{ steps.jitkey.outputs.prefix }}
+          path: ${{ github.workspace }}/.gate-jit
 
   # Both halves of `just doctest`: the ```culebra examples in docs/ and the
   # ```cpp blocks a host author copies. Neither needs build-ubuntu's build
@@ -507,18 +537,25 @@ jobs:
       # (canvas/webview/assert), so build-ubuntu's fallback restore can never
       # land on this cache and miss on every TU. One lineage per architecture.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ matrix.cache }}-slim-ccache
           path: ${{ github.workspace }}/.ccache
-          key: ${{ matrix.cache }}-slim-ccache-${{ github.sha }}
-          restore-keys: |
-            ${{ matrix.cache }}-slim-ccache-
 
       - name: Build, check and dry-run the packaging (the slim driver)
         run: misc/release_slim.sh linux ${{ matrix.arch }}
 
       - name: Report ccache stats
         run: ccache -s
+
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: ${{ matrix.cache }}-slim-ccache
+          path: ${{ github.workspace }}/.ccache
 
   # linux-slim on macOS: the macOS slim download, as released.
   macos-slim:
@@ -538,15 +575,22 @@ jobs:
       - run: brew install ccache bash
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: macos-slim-ccache
           path: ${{ github.workspace }}/.ccache
-          key: macos-slim-ccache-${{ github.sha }}
-          restore-keys: |
-            macos-slim-ccache-
 
       - name: Build, check and dry-run the packaging (the slim driver)
         run: misc/release_slim.sh macos arm64
+
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: macos-slim-ccache
+          path: ${{ github.workspace }}/.ccache
 
   # linux-slim on Windows. No LLVM is needed.
   windows-slim:
@@ -566,6 +610,7 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
+          cache: false  # no faster than the mirrors: tools/checks/check_workflow_caches.sh
           msystem: UCRT64
           update: true
           install: >-
@@ -581,18 +626,25 @@ jobs:
             zip
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: windows-slim-ccache
           path: ${{ github.workspace }}/.ccache
-          key: windows-slim-ccache-${{ github.sha }}
-          restore-keys: |
-            windows-slim-ccache-
 
       - name: Build, check and dry-run the packaging (the slim driver)
         run: misc/release_slim.sh windows x64
 
       - name: Report ccache stats
         run: ccache -s || true
+
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: windows-slim-ccache
+          path: ${{ github.workspace }}/.ccache
 
   # Llama's tests (the download lanes only build it): tests/llama on both
   # engines against a 1.2 MB model, the one llama.cpp's own CI uses, whose
@@ -632,12 +684,11 @@ jobs:
       # Its own ccache, outside the shared prefix: CULEBRA_ENABLE_LLAMA is a
       # target-wide define, so no other job's objects would hit.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: linux-llama-ccache
           path: ${{ github.workspace }}/.ccache
-          key: linux-llama-ccache-${{ github.sha }}
-          restore-keys: |
-            linux-llama-ccache-
 
       - name: Fetch the test model
         run: misc/aot_axes/fetch_llama_test_model.sh
@@ -691,6 +742,14 @@ jobs:
           bash tools/checks/check_aot_feature_axes.sh build-gate
           bash tools/checks/check_aot_link_portability.sh build-gate
           misc/aot_axes/probe_llama_aot.sh build-gate/culebra
+
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: linux-llama-ccache
+          path: ${{ github.workspace }}/.ccache
 
   # Release-to-release differential (tools/difftest/release_diff.sh): the
   # generated corpus under the latest published binary and under this commit,
@@ -812,7 +871,7 @@ jobs:
       # ccache as the compiler launcher via env (job-wide), so the `just
       # build` prereq `just smoke-microgpt` re-runs configures identically.
       # CCACHE_DIR is pinned under the workspace so the path is identical
-      # between actions/cache and ccache itself (brew ccache defaults to
+      # between the cache action and ccache itself (brew ccache defaults to
       # ~/Library/Caches/ccache otherwise).
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -834,12 +893,11 @@ jobs:
       # LLVM-header-heavy jit.h translation units). The LLVM
       # static link itself is not cached.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ runner.os }}-ccache
           path: ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-ccache-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-ccache-
 
       - name: Build (interpreter + JIT)
         run: just build
@@ -909,6 +967,14 @@ jobs:
       - name: Baked preamble through every lane (modules in parts via ld64)
         run: tools/checks/check_baked_preamble.sh build
 
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: ${{ runner.os }}-ccache
+          path: ${{ github.workspace }}/.ccache
+
   # The macOS half of what doctest-ubuntu does, and here for the same reason it
   # is there: the step was ~340s of test-macos, the longest job in the run, so
   # everything waiting on the run waited on it. The headers a host includes
@@ -950,18 +1016,25 @@ jobs:
       # Its own key: the dev build's flags (-O1, no LTO, DEV_NO_RT) hash
       # differently from test-macos's, so sharing that cache would hit nothing.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ runner.os }}-ccache-docscpp
           path: ${{ github.workspace }}/.ccache
-          key: ${{ runner.os }}-ccache-docscpp-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-ccache-docscpp-
 
       - name: Build a driver (dev — no LTO, -O1)
         run: just dev
 
       - name: Doctest (embedding examples compile)
         run: just check-docs-cpp
+
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: ${{ runner.os }}-ccache-docscpp
+          path: ${{ github.workspace }}/.ccache
 
   # The Canvas desktop window backend is the one part of the tree no other job
   # builds: the build/test jobs above pin CULEBRA_CANVAS_WINDOW_DEFAULT=OFF, and
@@ -1013,8 +1086,8 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      # Keep the vendored-statics cache inside the workspace so actions/cache
-      # can carry it between runs (it defaults to ~/.cache/culebra/deps).
+      # Keep the vendored-statics cache inside the workspace so the cache
+      # action can carry it between runs (it defaults to ~/.cache/culebra/deps).
       CULEBRA_DEPS_CACHE: ${{ github.workspace }}/.deps-cache
       # Empty for x64: the justfile then sizes the jobs itself.
       CULEBRA_BUILD_JOBS: ${{ matrix.build-jobs }}
@@ -1048,12 +1121,11 @@ jobs:
       # window-OFF jobs' on every TU that matters (main.cc among them). A
       # restore from theirs would hit ~0% and merge back as bloat.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ matrix.cache }}-canvas-ccache
           path: ${{ github.workspace }}/.ccache
-          key: ${{ matrix.cache }}-canvas-ccache-${{ github.sha }}
-          restore-keys: |
-            ${{ matrix.cache }}-canvas-ccache-
 
       # Full `just build`, not the DEV_NO_RT inner-loop build: the window knob
       # also splits culebra_rt's Canvas ops into weak headless stubs and adds
@@ -1174,6 +1246,14 @@ jobs:
       - name: Dry-run the release packaging
         run: misc/package_release.sh ./build/culebra - linux ${{ matrix.arch }}
 
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: ${{ matrix.cache }}-canvas-ccache
+          path: ${{ github.workspace }}/.ccache
+
   # The macOS half of the job above: test-macos pins the window OFF, so this is
   # the macOS download's configuration and nothing but a `v*` tag used to build
   # it. Two of the Linux job's steps are absent — a macOS runner has no display
@@ -1214,12 +1294,11 @@ jobs:
       # test-macos on the TUs that cost anything (main.cc among them). A restore
       # from theirs would hit ~0% and merge back as bloat.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: macos-canvas-ccache
           path: ${{ github.workspace }}/.ccache
-          key: macos-canvas-ccache-${{ github.sha }}
-          restore-keys: |
-            macos-canvas-ccache-
 
       - name: Build (window backend ON, LTO on — the macOS download's config)
         run: just build -C "$PWD/cmake/release_full.cmake"
@@ -1287,6 +1366,14 @@ jobs:
       - name: Dry-run the release packaging
         run: misc/package_release.sh ./build/culebra - macos arm64
 
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: macos-canvas-ccache
+          path: ${{ github.workspace }}/.ccache
+
   # Scene builds wherever the Canvas window does (CMake ties the two defaults),
   # so the release lanes carry it and assert it with verify_scene_axis.sh. What
   # only this job does is run it: Scene has no headless mode — View.new opens a
@@ -1330,12 +1417,11 @@ jobs:
       # so every culebra TU's command line differs from the Scene-OFF jobs' and
       # a restore from theirs would hit ~0% and merge back as bloat.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: linux-scene-ccache
           path: ${{ github.workspace }}/.ccache
-          key: linux-scene-ccache-${{ github.sha }}
-          restore-keys: |
-            linux-scene-ccache-
 
       # `just build-scene` is where this lane's configuration lives, so a
       # contributor gets the same build with one word. LTO off (the render
@@ -1382,6 +1468,14 @@ jobs:
       - name: Runtime archive discipline (with the Scene archive present)
         run: tools/checks/check_rt_archive_tls.sh build-scene
 
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: linux-scene-ccache
+          path: ${{ github.workspace }}/.ccache
+
   # Linux is the only platform where culebra has to find the WebView engine
   # itself (macOS links a system framework; Windows lets webview.h's own loader
   # locate the Edge runtime), and the Ubuntu test jobs above install no gtk4 or
@@ -1413,13 +1507,12 @@ jobs:
           extra-packages: xvfb
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: linux-webview-ccache
           path: ${{ github.workspace }}/.ccache
-          key: linux-webview-ccache-${{ github.sha }}
-          restore-keys: |
-            linux-webview-ccache-
-            ${{ runner.os }}-ccache-
+          restore-keys: ${{ runner.os }}-ccache-
 
       # Full `just build`, not the inner-loop one: the AOT steps below need the
       # feature archive, which DEV_NO_RT skips. LTO off — this job proves links
@@ -1538,6 +1631,14 @@ jobs:
             *) echo "::error::expected the create-window failure, got: [$out]" >&2; exit 1 ;;
           esac
 
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: linux-webview-ccache
+          path: ${{ github.workspace }}/.ccache
+
   # The only lane that runs with asserts live. Every other job — and every local
   # `just` build — is CMAKE_BUILD_TYPE=Release, i.e. -DNDEBUG, so the tree's
   # asserts never execute: rt_slab.h's cross-allocator-free guard sat dead
@@ -1566,12 +1667,11 @@ jobs:
       # No cross-job fallback key: this lane shares no compile command with any
       # other, so a restore from theirs would hit ~0% and merge back as bloat.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: linux-assert-ccache
           path: ${{ github.workspace }}/.ccache
-          key: linux-assert-ccache-${{ github.sha }}
-          restore-keys: |
-            linux-assert-ccache-
 
       - name: Build (asserts enabled)
         run: just build-assert -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold
@@ -1598,6 +1698,14 @@ jobs:
 
       - name: Report ccache stats
         run: ccache -s || true
+
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: linux-assert-ccache
+          path: ${{ github.workspace }}/.ccache
 
   # Windows port — the no-LLVM driver (no JIT/AOT) with the OS-heavy
   # optional features off, proving the core language + stdlib + SQLite compile
@@ -1641,6 +1749,7 @@ jobs:
       # exist, its ucrt counterpart does.
       - uses: msys2/setup-msys2@v2
         with:
+          cache: false  # no faster than the mirrors: tools/checks/check_workflow_caches.sh
           msystem: UCRT64
           update: true
           install: >-
@@ -1850,6 +1959,7 @@ jobs:
       # the same toolchain.
       - uses: msys2/setup-msys2@v2
         with:
+          cache: false  # no faster than the mirrors: tools/checks/check_workflow_caches.sh
           msystem: UCRT64
           update: true
           install: >-
@@ -1871,12 +1981,11 @@ jobs:
           echo "llvm-config: $(llvm-config --version)"
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: windows-jit-ucrt-ccache
           path: ${{ github.workspace }}/.ccache
-          key: windows-jit-ucrt-ccache-${{ github.sha }}
-          restore-keys: |
-            windows-jit-ucrt-ccache-
 
       - name: Configure (JIT ON, mingw LLVM, static, no AOT runtime)
         env:
@@ -2060,6 +2169,14 @@ jobs:
       - name: Syntax-check for 64-bit values landing in 32-bit types
         run: misc/windows_toolchain/check_llp64_width.sh build-width
 
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: windows-jit-ucrt-ccache
+          path: ${{ github.workspace }}/.ccache
+
   # Windows AOT (`culebra build`): stand up native single-.exe generation on
   # Win64. Unlike the JIT job this builds WITH the runtime archives embedded
   # (DEV_NO_RT=OFF) so `culebra build` can link them, and exercises the link
@@ -2095,6 +2212,7 @@ jobs:
       # to read them the key is empty and every run rebuilds both from scratch.
       - uses: msys2/setup-msys2@v2
         with:
+          cache: false  # no faster than the mirrors: tools/checks/check_workflow_caches.sh
           msystem: UCRT64
           update: true
           install: >-
@@ -2124,12 +2242,11 @@ jobs:
           g++ --version | sed -n 1p
           echo "llvm-config $(llvm-config --version)"
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: windows-aot-ucrt-ccache
           path: ${{ github.workspace }}/.ccache
-          key: windows-aot-ucrt-ccache-${{ github.sha }}
-          restore-keys: |
-            windows-aot-ucrt-ccache-
       # ccache does not cover the ExternalProject build of SDL3 + raylib end to
       # end (its install and publish steps are not compiles), so cache the
       # published tree. CULEBRA_DEPS_CACHE also keeps the tree off $HOME, which
@@ -2599,6 +2716,14 @@ jobs:
           "OK: uninstall is complete, and what was built keeps running"
           exit 0
 
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: windows-aot-ucrt-ccache
+          path: ${{ github.workspace }}/.ccache
+
   # The Windows half of linux-scene, and the reason Scene's link fragment
   # carries --allow-multiple-definition: PE has no weak external, so the
   # `culebra_runtime_*` helpers the Scene archive leaves un-inlined meet the
@@ -2628,6 +2753,7 @@ jobs:
       # gcc whose libstdc++ they use, and git for the deps cache key.
       - uses: msys2/setup-msys2@v2
         with:
+          cache: false  # no faster than the mirrors: tools/checks/check_workflow_caches.sh
           msystem: UCRT64
           update: true
           install: >-
@@ -2643,12 +2769,11 @@ jobs:
             git
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: windows-scene-ccache
           path: ${{ github.workspace }}/.ccache
-          key: windows-scene-ccache-${{ github.sha }}
-          restore-keys: |
-            windows-scene-ccache-
 
       # windows-aot-build's prefix, restore only, for linux-scene's reason.
       - name: Restore SDL3 + raylib deps cache
@@ -2684,6 +2809,14 @@ jobs:
           CULEBRA_VERBOSE: "1"
         run: misc/aot_axes/probe_scene_aot_link.sh ./build-win-scene/culebra.exe
 
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: windows-scene-ccache
+          path: ${{ github.workspace }}/.ccache
+
   # Regression for issue #13: Arch's `llvm` package ships only the combined
   # libLLVM.so (no per-component .a archives), which the plain
   # `llvm_map_components_to_libnames()` -lLLVMCore/-lLLVMSupport/... list
@@ -2714,12 +2847,11 @@ jobs:
           llvm-config --version
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: arch-jit-ccache
           path: ${{ github.workspace }}/.ccache
-          key: arch-jit-ccache-${{ github.sha }}
-          restore-keys: |
-            arch-jit-ccache-
 
       # Fails loudly (not just an informative smoke) if the shared-libLLVM
       # fallback didn't engage: that would mean Arch started shipping
@@ -2771,3 +2903,11 @@ jobs:
           run ARITH 'print(20 + 22)' '42'
           run CATCHVAL 'try { throw "x" } catch e { print(e) }' 'x'
           exit $fail
+
+      - name: Save ccache
+        if: always()
+        uses: ./.github/actions/cache
+        with:
+          step: save
+          prefix: arch-jit-ccache
+          path: ${{ github.workspace }}/.ccache

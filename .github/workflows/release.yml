@@ -31,9 +31,6 @@ env:
   # the engine it means (`--jit` / `--vm`) instead of taking the
   # build's default (docs/internals/vm.md §2).
   CULEBRA_REQUIRE_EXPLICIT_ENGINE: "1"
-  # The cache quota is per repository, so the two release lineages are bounded
-  # like ci.yml's (see the note there).
-  CCACHE_MAXSIZE: 300M
   # Note there is deliberately no CULEBRA_CANVAS_WINDOW_DEFAULT here, unlike
   # ci.yml which pins it OFF for the jobs that do not want it. Each platform
   # gets CMake's own default, which is ON everywhere now — so every download
@@ -103,20 +100,17 @@ jobs:
           submodules: recursive
           ref: ${{ env.TAG }}
       - run: brew install llvm just ccache bash
+      # The cache ci.yml's macos-canvas-window keeps warm on master: same `just
+      # build` flags, env and runner image, so most objects hit. Restore only,
+      # like every cache a release reads: a tag ref reads the default branch's
+      # caches but not another tag's, so nothing a tag saved would be read
+      # again (.github/actions/cache saves on master only).
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: macos-canvas-ccache
           path: ${{ github.workspace }}/.ccache
-          key: release-macos-ccache-${{ github.sha }}
-          # Fall back to the cache ci.yml's macos-canvas-window keeps warm on
-          # master. A tag ref can read the default branch's caches but not
-          # another tag's, so without this second key every release would be a
-          # cold build — the release-* entries this run writes are unreadable
-          # from the next tag. Same `just build` flags, env and runner image
-          # there, so most objects hit.
-          restore-keys: |
-            release-macos-ccache-
-            macos-canvas-ccache-
       # The vendored statics (SDL3, raylib, llama.cpp) as ci.yml's
       # macos-canvas-window publishes them. Restore only: that job keeps it current.
       - name: Restore the vendored statics
@@ -207,17 +201,15 @@ jobs:
           # Llama's Vulkan backend (cmake/release_full.cmake): headers, glslc,
           # the SPIR-V headers. The loader is opened at run time, not linked.
           extra-packages: libvulkan-dev glslc spirv-headers
-      # Falls back to the cache ci.yml's linux-canvas-window keeps warm on
-      # master for this architecture: the same configuration, flags and
-      # runner image (see macos-arm64's restore for why a tag needs it).
+      # The cache ci.yml's linux-canvas-window keeps warm on master for this
+      # architecture: the same configuration, flags and runner image (restore
+      # only, for macos-arm64's reason).
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ matrix.cache }}-canvas-ccache
           path: ${{ github.workspace }}/.ccache
-          key: release-${{ matrix.cache }}-ccache-${{ github.sha }}
-          restore-keys: |
-            release-${{ matrix.cache }}-ccache-
-            ${{ matrix.cache }}-canvas-ccache-
       # The vendored statics as ci.yml's linux-canvas-window publishes them.
       - name: Restore the vendored statics
         uses: ./.github/actions/deps-cache
@@ -295,6 +287,7 @@ jobs:
       # submodule revisions and setup-msys2's PATH has no git to read them with.
       - uses: msys2/setup-msys2@v2
         with:
+          cache: false  # no faster than the mirrors: tools/checks/check_workflow_caches.sh
           msystem: UCRT64
           update: true
           install: >-
@@ -313,17 +306,16 @@ jobs:
             mingw-w64-ucrt-x86_64-spirv-headers
             zip
             git
+      # ci.yml's windows-aot-build is the closest warm cache: same configure
+      # line apart from LTO, which only changes the `culebra` target's own two
+      # TUs — the runtime archives that dominate the build still hit. Restore
+      # only, for macos-arm64's reason.
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: windows-aot-ucrt-ccache
           path: ${{ github.workspace }}/.ccache
-          key: release-windows-ucrt-ccache-${{ github.sha }}
-          # windows-aot-ucrt-ccache-* is the closest warm cache: same configure line
-          # apart from LTO, which only changes the `culebra` target's own two
-          # TUs — the runtime archives that dominate the build still hit.
-          restore-keys: |
-            release-windows-ucrt-ccache-
-            windows-aot-ucrt-ccache-
       # SDL3 + raylib, under the prefix ci.yml's windows-aot-build publishes
       # with — a warm cache skips their ~4 min ExternalProject build. Restore
       # only: the CI job is what keeps it current.
@@ -469,14 +461,13 @@ jobs:
           ref: ${{ env.TAG }}
       - name: Install toolchain
         uses: ./.github/actions/setup-linux-toolchain
+      # ci.yml's linux-slim lineage, restore only (macos-arm64's reason).
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: ${{ matrix.cache }}-slim-ccache
           path: ${{ github.workspace }}/.ccache
-          key: release-${{ matrix.cache }}-slim-ccache-${{ github.sha }}
-          restore-keys: |
-            release-${{ matrix.cache }}-slim-ccache-
-            ${{ matrix.cache }}-slim-ccache-
       - name: Build, check, package and upload
         env:
           GH_TOKEN: ${{ github.token }}
@@ -500,14 +491,13 @@ jobs:
           submodules: recursive
           ref: ${{ env.TAG }}
       - run: brew install ccache bash
+      # ci.yml's macos-slim lineage, restore only (macos-arm64's reason).
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: macos-slim-ccache
           path: ${{ github.workspace }}/.ccache
-          key: release-macos-slim-ccache-${{ github.sha }}
-          restore-keys: |
-            release-macos-slim-ccache-
-            macos-slim-ccache-
       - name: Build, check, package and upload
         env:
           GH_TOKEN: ${{ github.token }}
@@ -536,6 +526,7 @@ jobs:
           ref: ${{ env.TAG }}
       - uses: msys2/setup-msys2@v2
         with:
+          cache: false  # no faster than the mirrors: tools/checks/check_workflow_caches.sh
           msystem: UCRT64
           update: true
           install: >-
@@ -549,14 +540,13 @@ jobs:
             mingw-w64-ucrt-x86_64-lld
             diffutils
             zip
+      # ci.yml's windows-slim lineage, restore only (macos-arm64's reason).
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache
         with:
+          step: restore
+          prefix: windows-slim-ccache
           path: ${{ github.workspace }}/.ccache
-          key: release-windows-slim-ccache-${{ github.sha }}
-          restore-keys: |
-            release-windows-slim-ccache-
-            windows-slim-ccache-
       # Build under the `minimal` PATH, upload under `inherit`: windows-x64's
       # "Package and upload" says why gh needs the latter.
       - name: Build, check and package
