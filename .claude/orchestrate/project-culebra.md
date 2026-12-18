@@ -6,7 +6,7 @@ SKILL.mdの原則と手順をculebraに当てはめるための事実。今のma
 
 | 資源 | culebraでの容量と調停 |
 |---|---|
-| マシンのコンパイル（このマシンは16 GB、20スレッド。ほかのマシンでは最初の大きな仕事で測り直す） | **同時に1本**。main.ccの翻訳単位だけで6.9 GB、全ツリーで11 GBを使い、2本重ねるとスワップに入る。ロック（`misc/one_at_a_time.sh`）が1本ずつにするのは`build`・`build-gate`・`test`などだけで、それも同じ`TMPDIR`の中だけ（サンドボックスの中は`/tmp/claude-501`、外は`/var/folders/…`）。`just dev`と、その前にdevを回す`check`・`phase`・`doctest`・`test-dev`・`land`はロックの外。だから、この1本は自分で守る |
+| マシンのコンパイル（このマシンは16 GB、20スレッド。ほかのマシンでは最初の大きな仕事で測り直す） | **同時に1本**。main.ccの翻訳単位だけで6.9 GB、全ツリーで11 GBを使い、2本重ねるとスワップに入る。ロック（`misc/one_at_a_time.sh`）が1本ずつにするのは`build`・`build-gate`・`test`などだけで、それも同じ`TMPDIR`の中だけ（サンドボックスの中は`/tmp/claude-501`、外は`/var/folders/…`）。`just dev`と、その前にdevを回す`check`・`phase`・`doctest`・`test-dev`・`land`はロックの外。だから、この1本は自分で守る。ビルドする担当を2人出すときも、担当どうしの`ps`の確認に任せず、親がビルドの開始を順に指示する（2026-12-18、任せたら重なってスワップが16 GBに達した）。ノートPCは、userが離れている間に眠る。長い手元の処理（着地、test-dev、待ちのラッパ）は`caffeinate -i`で包む（2026-12-18、眠った2回で、走っていたctestが一斉に時間切れになった） |
 | CI（GitHub Actions、Freeプラン） | 同時20ジョブ、macOSは5。1 runがmacOSを4本使う |
 | 着地 | `just land`（`/ff-merge`）が専用のロック（`.git`の下の`culebra-land.lock`）で1本ずつ |
 
@@ -99,6 +99,7 @@ Project rules (culebra):
 - Expected times: a dev build after a header change takes about 4.5 min, a release build about 7 min. If something takes more than 1.5× that, find out what it waits on before retrying: `lsof "$TMPDIR/culebra-heavy-lane.lock"`, and `ps` outside the sandbox.
 - `just phase <word>` runs every gate row whose function or label contains the word; pick one that hits only the rows you want, and read the `>>> [Ns] <label>` lines to see what ran. Never hand-write a sweep loop.
 - Run only the checks listed under "Checks for this subtask"; the coordinator runs the rest.
+- Long local runs (test-dev, a build you wait on): wrap them in `caffeinate -i`. If the laptop sleeps mid-run, every running ctest fails on its wall-clock timeout.
 - Bash: keep commands simple. The harness's worktree guard rejects complex shell around git (variables, loops and pipes mixed with git).
 - Commits: English, no Claude-derived trailers. Do not push, do not land, do not touch master.
 ```
@@ -121,6 +122,8 @@ Project rules (culebra):
 | linux-asan（`just asan`） | 70分（ccacheが冷えた状態：ビルド39分、smoke数秒、vm/jit 3.4分、gc-stress 27分）。温まった後は35分で、test-macosが25分だったrunではクリティカルパスになった | 2026-11-16、ci/asan-watch |
 | linux-asanの内訳（冷えた状態） | ビルド38〜51分（preamble_cc 9分、焼き込み4分、main.cc 20分、smoke_suite 17分はculebraの後に直列）、vm/jit 3〜7分、gc-stress 27〜35分。90分の上限で2回打ち切り。`ci.yml`から`asan.yml`（masterへのpushごと、誰も待たない、上限120分）へ移した | 2026-11-17、直近10回のログ |
 | macos-canvas-window | 温まって9〜18分、冷えて56〜60分（ジョブの上限は60分。冷えたLTOビルドだけで51〜56分） | 2026-12-18、run 50201205085（ci/fu-2、55.8分で通った）と50210064095（ci/fu-3、60分で打ち切り）。どちらもccacheが空だった |
+| asan.ymlの1 run | 34〜106分（ジョブの上限は120分）。ランナーの順番待ちが最長82分あった | 2026-12-17〜18、直近25回 |
+| macOSのランナー待ちの取り消し | ランナーが割り当てられないまま15〜18分で取り消されることがある（走った段は0）。`gh run rerun <id> --failed`で通る | 2026-12-18、ci/bug6とmasterで4ジョブ |
 | 同時実行の上限 | 20ジョブ、macOS 5 | GitHub Docs。3本重ねたとき、3本目のmacOSジョブは11〜19分待った（2026-11-08） |
 | 安定性 | 直近100回：成功70、失敗10、取り消し18 | 2026-11-08。失敗の原因はばらばら |
 
