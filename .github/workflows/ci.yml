@@ -2138,7 +2138,11 @@ jobs:
           worker()
           println("after")
           EOF
-          # abort() exits 3 on Windows; the CRT may add a line of its own.
+          # The status seen through MSYS2's timeout is 127 here (cause
+          # unconfirmed), so the step asks only for a non-zero one that is not
+          # timeout's 124. The check is the lines: the defers in order on
+          # stdout, then the root's line naming CulebraEffAbort on stderr,
+          # where the CRT may add one of its own.
           for lane in --vm --jit; do
             echo "=== culebra $lane jit_abort.cul ==="
             rc=0
