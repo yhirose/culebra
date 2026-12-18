@@ -1391,9 +1391,14 @@ fi
 # --- 2 + 3. Corpus safety + idempotency (parallel) ------------------------
 # Format every corpus file twice — once to check the re-parse/comment safety
 # net doesn't refuse (exit 2), once more to assert idempotency. The files are
-# independent and each run is a fresh CPU-bound culebra startup, so this fans
-# out near-linearly. Per-file scratch keeps workers from clobbering a shared
-# temp; refused/not-idempotent verdicts land as marker files collected below.
+# independent, so this fans out near-linearly. A worker takes 40 files and
+# asks both questions of all of them in two processes, where a process per
+# file per question spent more on starting up than on formatting: `fmt -i` on
+# copies exits 2 if the safety net refused any, and `fmt -l` on what it wrote
+# exits 1 if a second pass would change any. A batch that fails either is run
+# again one file at a time, so a failure names its file in the same words.
+# Per-file scratch keeps workers from clobbering a shared temp;
+# refused/not-idempotent verdicts land as marker files collected below.
 CORPUS="$TMP/corpus"; mkdir -p "$CORPUS"
 JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 8)"
 export CULEBRA CORPUS
@@ -1402,14 +1407,23 @@ export CULEBRA CORPUS
 find "$ROOT/tests" "$ROOT/examples" "$ROOT/tools/bench/vm_cases" -name '*.cul' \
   -print0 > "$CORPUS/files.z"
 n=$(tr -dc '\0' < "$CORPUS/files.z" | wc -c | tr -d ' ')
-xargs -0 -n1 -P "$JOBS" bash -c '
-      f="$1"
-      slug=$(printf "%s" "$f" | tr -c "[:alnum:]" "_")
-      o1="$CORPUS/$slug.o1"; o2="$CORPUS/$slug.o2"
-      "$CULEBRA" fmt "$f" > "$o1" 2>"$CORPUS/$slug.err"
-      if [[ $? -eq 2 ]]; then printf "%s" "$f" > "$CORPUS/$slug.refused"; exit 0; fi
-      "$CULEBRA" fmt "$o1" > "$o2" 2>/dev/null
-      cmp -s "$o1" "$o2" || printf "%s" "$f" > "$CORPUS/$slug.notidem"
+xargs -0 -n40 -P "$JOBS" bash -c '
+      one() {
+        f="$1"
+        slug=$(printf "%s" "$f" | tr -c "[:alnum:]" "_")
+        o1="$CORPUS/$slug.o1"; o2="$CORPUS/$slug.o2"
+        "$CULEBRA" fmt "$f" > "$o1" 2>"$CORPUS/$slug.err"
+        if [[ $? -eq 2 ]]; then printf "%s" "$f" > "$CORPUS/$slug.refused"; return; fi
+        "$CULEBRA" fmt "$o1" > "$o2" 2>/dev/null
+        cmp -s "$o1" "$o2" || printf "%s" "$f" > "$CORPUS/$slug.notidem"
+      }
+      b="$CORPUS/batch.$$"; mkdir "$b"
+      rel=(); copies=()
+      for f in "$@"; do rel+=("${f#/}"); copies+=("$b$f"); done
+      tar -cf - -C / "${rel[@]}" | tar -xf - -C "$b"
+      "$CULEBRA" fmt -i "${copies[@]}" > /dev/null 2>&1 &&
+        "$CULEBRA" fmt -l "${copies[@]}" > /dev/null 2>&1 && exit 0
+      for f in "$@"; do one "$f"; done
     ' _ < "$CORPUS/files.z"
 refused=0; notidem=0
 for m in "$CORPUS"/*.refused; do
