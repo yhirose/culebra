@@ -41,6 +41,23 @@ static inline char** backtrace_symbols(void* const*, int) { return nullptr; }
 
 #include <base/monotonic.h>  // CULEBRA_GC_TRACE timestamps
 
+// PROBE (throwaway): stack-scan attribution.
+#include <dlfcn.h>
+#include <unwind.h>
+#if defined(__SANITIZE_ADDRESS__)
+#define CULEBRA_GC_PROBE_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define CULEBRA_GC_PROBE_ASAN 1
+#endif
+#endif
+#ifndef CULEBRA_GC_PROBE_ASAN
+#define CULEBRA_GC_PROBE_ASAN 0
+#endif
+#if CULEBRA_GC_PROBE_ASAN
+#include <sanitizer/asan_interface.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -648,6 +665,12 @@ class Heap {
   // thread's stack, and so does the traced-only seed of the refcount mode).
   // Non-moving.
   size_t collect(Roots roots = Roots::kConservative) {
+    // PROBE (throwaway): an explicit refcount-seeded collect reports where
+    // its stack scan finds each String no non-stack seed reaches.
+    if (roots == Roots::kRefcounts && scan_where()) {
+      where_on_ = true;
+      where_entry_sp_ = stack_pointer();
+    }
     if (!trace()) return collect_untraced(roots);
     const char* trigger = trace_trigger_ ? trace_trigger_ : "explicit";
     trace_trigger_ = nullptr;
@@ -1313,6 +1336,10 @@ class Heap {
     // the current frame (this bit at -O2 in Phase 0). Read SP directly.
     void* sp = stack_pointer();
     void* base = stack_base();
+    if (where_on_) {
+      where_on_ = false;
+      report_scan_where(sp, base);
+    }
     scan_range(sp, base, cb);
     // Conservative = the machine-stack walk above PLUS the non-stack roots.
     // Sharing seed_nonstack_roots keeps the conservative and precise seeds
@@ -1338,6 +1365,131 @@ class Heap {
     for (auto w = a; w + sizeof(void*) <= b; w += sizeof(void*)) {
       void* candidate = *reinterpret_cast<void**>(w);
       if (is_object(candidate)) cb(candidate);
+    }
+  }
+
+  // ---- PROBE (throwaway): where the scan finds stack-only Strings ----
+  static bool scan_where() {
+    static const bool s = std::getenv("CULEBRA_GC_SCAN_WHERE") != nullptr;
+    return s;
+  }
+  bool where_on_ = false;
+  void* where_entry_sp_ = nullptr;
+  int where_seq_ = 0;
+  struct WhereFrame {
+    uintptr_t ip, cfa;
+  };
+  static _Unwind_Reason_Code where_unwind_cb(_Unwind_Context* ctx, void* arg) {
+    auto* v = static_cast<std::vector<WhereFrame>*>(arg);
+    if (v->size() >= 80) return _URC_END_OF_STACK;
+    v->push_back({static_cast<uintptr_t>(_Unwind_GetIP(ctx)),
+                  static_cast<uintptr_t>(_Unwind_GetCFA(ctx))});
+    return _URC_NO_REASON;
+  }
+  __attribute__((noinline, no_sanitize("address"))) void report_scan_where(
+      void* lo, void* hi) {
+    const int seq = ++where_seq_;
+    // Everything a seed other than the machine stack reaches.
+    std::unordered_set<void*> reach;
+    std::vector<void*> work, kids;
+    auto add = [&](void* o) {
+      if (objects_.find(o) && reach.insert(o).second) work.push_back(o);
+    };
+    objects_.for_each([&](void* k, GcHeader& h) {
+      if (h.flags & kRootFlags) add(k);
+    });
+    if (refs_residue_.size() == objects_.capacity())
+      objects_.for_each_slot([&](size_t i, void* o, GcHeader&) {
+        if (refs_residue_[i] > 0) add(o);
+      });
+    seed_nonstack_roots(add);
+    while (!work.empty()) {
+      void* o = work.back();
+      work.pop_back();
+      if (!children_fn_) continue;
+      kids.clear();
+      children_fn_(o, objects_.find(o)->type_tag, kids);
+      for (void* c : kids) add(c);
+    }
+    std::vector<WhereFrame> frames;
+    _Unwind_Backtrace(&where_unwind_cb, &frames);
+    auto frame_of = [&](uintptr_t w) -> int {
+      for (size_t i = 0; i < frames.size(); i++)
+        if (w < frames[i].cfa) return static_cast<int>(i);
+      return -1;
+    };
+    auto a = (reinterpret_cast<uintptr_t>(lo) + 7) & ~uintptr_t(7);
+    auto b = reinterpret_cast<uintptr_t>(hi);
+    auto entry = reinterpret_cast<uintptr_t>(where_entry_sp_);
+    std::unordered_set<void*> on_stack, only, only_from_entry;
+    std::fprintf(stderr,
+                 "[scan-where] seq=%d lo=%p hi=%p entry_sp=%p span=%zu "
+                 "entry_span=%zu live=%zu\n",
+                 seq, lo, hi, where_entry_sp_, size_t(b - a), size_t(b - entry),
+                 objects_.size());
+    for (uintptr_t w = a; w + 8 <= b; w += 8) {
+      void* c = *reinterpret_cast<void**>(w);
+      GcHeader* h = objects_.find(c);
+      if (!h || counted(h->type_tag)) continue;
+      on_stack.insert(c);
+      if (reach.count(c)) continue;
+      bool first = only.insert(c).second;
+      if (w >= entry) only_from_entry.insert(c);
+      int f = frame_of(w);
+      uintptr_t fbot = f > 0 ? frames[f - 1].cfa : a;
+      char txt[40];
+      size_t n = 0;
+      const char* s = static_cast<const char*>(c);
+      uint64_t len;
+      std::memcpy(&len, s - 8, 8);
+      for (; n < len && n < 32; n++)
+        txt[n] = (s[n] >= 32 && s[n] < 127) ? s[n] : '?';
+      txt[n] = 0;
+      bool poisoned = false;
+#if CULEBRA_GC_PROBE_ASAN
+      poisoned = __asan_address_is_poisoned(reinterpret_cast<void*>(w));
+#endif
+      std::fprintf(stderr,
+                   "[scan-where]  seq=%d hit w=%p sp+%zu frame=#%d "
+                   "frame+%zu cfa-%zu %s%s obj=%p len=%llu \"%s\"\n",
+                   seq, reinterpret_cast<void*>(w), size_t(w - a), f,
+                   size_t(w - fbot), f >= 0 ? size_t(frames[f].cfa - w) : 0,
+                   w >= entry ? "above-entry" : "below-entry",
+                   poisoned ? " POISONED" : "", c, (unsigned long long)len,
+                   txt);
+#if CULEBRA_GC_PROBE_ASAN
+      if (first) __asan_describe_address(reinterpret_cast<void*>(w));
+#endif
+      (void)first;
+    }
+    std::fprintf(stderr,
+                 "[scan-where] seq=%d strings_on_stack=%zu stack_only=%zu "
+                 "stack_only_from_entry=%zu\n",
+                 seq, on_stack.size(), only.size(), only_from_entry.size());
+    for (size_t i = 0; i < frames.size(); i++) {
+      Dl_info di{};
+      uintptr_t ip = frames[i].ip;
+      const char* mod = "?";
+      const char* sym = "?";
+      uintptr_t off = ip;
+      if (ip && dladdr(reinterpret_cast<void*>(ip - 1), &di) && di.dli_fname) {
+        mod = std::strrchr(di.dli_fname, '/') ? std::strrchr(di.dli_fname, '/') + 1
+                                              : di.dli_fname;
+        off = ip - reinterpret_cast<uintptr_t>(di.dli_fbase);
+        if (di.dli_sname) sym = di.dli_sname;
+      } else {
+        mod = "(jit)";
+      }
+      std::fprintf(stderr,
+                   "[scan-where]  seq=%d frame #%zu ip=%p cfa=%p size=%zu "
+                   "%s+0x%zx %s%s\n",
+                   seq, i, reinterpret_cast<void*>(ip),
+                   reinterpret_cast<void*>(frames[i].cfa),
+                   i ? size_t(frames[i].cfa - frames[i - 1].cfa) : 0, mod,
+                   size_t(off), sym,
+                   entry >= (i ? frames[i - 1].cfa : 0) && entry < frames[i].cfa
+                       ? "  <-- collect() entry sp"
+                       : "");
     }
   }
 
