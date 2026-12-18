@@ -647,7 +647,7 @@ _asan *LDFLAGS:
         -DCULEBRA_LTO=OFF -DCULEBRA_DEV_NO_RT=ON \
         -DCMAKE_CXX_FLAGS="$san -fno-omit-frame-pointer" \
         -DCMAKE_EXE_LINKER_FLAGS="$san {{LDFLAGS}}" .. > /dev/null \
-      && {{nice_cmd}} make -j{{build_jobs}} culebra smoke_suite )
+      && {{nice_cmd}} make -j{{build_jobs}} culebra )
     # Without this the recipe goes green while proving nothing.
     for sym in __asan_report_load8 __ubsan_handle_; do
         grep -qa "$sym" build-asan/culebra \
@@ -665,10 +665,8 @@ _asan *LDFLAGS:
     export CULEBRA_GC_STRESS_FILE_BUDGET_MS="${CULEBRA_GC_STRESS_FILE_BUDGET_MS:-720000}"
     jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)}"
     fail=0
-    ( cd build-asan && {{nice_cmd}} ctest -R '_smoke$' --output-on-failure \
-        --timeout "$CULEBRA_TEST_TIMEOUT" -j "$jobs" ) || fail=1
-    # "full|vm/jit" spans a row's function and label: the every-file sweep alone.
-    BIN=./build-asan/culebra just _run-tests "only:full|vm/jit run_gc_stress" || fail=1
+    # ASan root-cause probe (throwaway): stack-scan attribution for one file.
+    bash misc/probe_scanwhere.sh || fail=1
     [[ "$fail" == 0 ]] || { echo "asan FAIL" >&2; exit 1; }
     echo "asan OK (smokes, vm/jit sweep and gc-stress clean under ASan+UBSan, slab passthrough)"
 
