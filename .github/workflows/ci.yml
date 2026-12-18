@@ -2103,18 +2103,56 @@ jobs:
 
       # EH JIT smoke — a throw must unwind through a defer and reach a catch,
       # exercising the seh0 personality end to end in-process (SEH unwind-table
-      # registration + near-image JIT memory + personality RVA fix-up). Informative.
+      # registration + near-image JIT memory + personality RVA fix-up). And an
+      # exception that is not culebra's, passing a try, must run the defers on
+      # its way and end the process at the root with its one line
+      # (include/base/root_guard.h), on both engines. The one place Windows
+      # runs either, so it fails the job.
       - name: Smoke — JIT exceptions (seh0 personality)
         run: |
+          fail=0
           cat > jit_eh.cul <<'EOF'
           fn boom() { throw "kaboom" }
-          fn worker() { defer { print("deferred ran") }; boom() }
-          try { worker() } catch e { print("caught: " + e) }
-          print("done")
+          fn worker() { defer { println("deferred ran") }; boom() }
+          try { worker() } catch e { println("caught: " + e) }
+          println("done")
           EOF
           echo "=== culebra --jit jit_eh.cul ==="
-          timeout 60 ./build-win-jit/culebra.exe --jit jit_eh.cul \
-            && echo "JIT_EH_PASS" || echo "JIT_EH_FAIL rc=$?"
+          rc=0
+          timeout 60 ./build-win-jit/culebra.exe --jit jit_eh.cul > eh.out || rc=$?
+          cat eh.out
+          if (( rc != 0 )) || [[ "$(tr -d '\r' < eh.out)" != $'deferred ran\ncaught: kaboom\ndone' ]]; then
+            echo "JIT_EH_FAIL rc=$rc"; fail=1
+          else
+            echo "JIT_EH_PASS"
+          fi
+          cat > jit_abort.cul <<'EOF'
+          fn worker() {
+            defer { println("defer worker") }
+            try {
+              defer { println("defer try") }
+              __eff_abort(1)
+            } catch e { println("caught") }
+          }
+          defer { println("defer main") }
+          worker()
+          println("after")
+          EOF
+          # abort() exits 3 on Windows; the CRT may add a line of its own.
+          for lane in --vm --jit; do
+            echo "=== culebra $lane jit_abort.cul ==="
+            rc=0
+            timeout 60 ./build-win-jit/culebra.exe $lane jit_abort.cul > abort.out 2> abort.err || rc=$?
+            cat abort.out abort.err
+            if (( rc == 0 || rc == 124 )) \
+               || [[ "$(tr -d '\r' < abort.out)" != $'defer try\ndefer worker\ndefer main' ]] \
+               || ! grep -q '^uncaught foreign exception: CulebraEffAbort' abort.err; then
+              echo "ABORT_${lane#--}_FAIL rc=$rc"; fail=1
+            else
+              echo "ABORT_${lane#--}_PASS rc=$rc"
+            fi
+          done
+          exit $fail
 
       # A function past the JIT's block cut, optimized again while it runs: a
       # second object reaching the program's own symbols through RTDyld
