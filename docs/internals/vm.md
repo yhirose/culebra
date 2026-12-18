@@ -2536,13 +2536,22 @@ verifies that over the emitted IR.
 
 The lowering mirrors the executor's tables (§5.5) block for block: one
 cleanup pad per scope (`vm.scope.k`, the function frame included), each
-continuing into its enclosing scope's pad. A throw lands on the innermost
+continuing into its enclosing scope's. A throw lands on the innermost
 scope's pad, which releases the scope's unwind run (§5.5) in reverse
-declaration order. Slots start out nil, so releasing a binding that was
-never initialised does nothing, and the pad needs no entry per binding.
+declaration order. A pad is two blocks, its landing and its body
+(`vm.scope.k.body`): the landing is where a throw from the scope's own
+range arrives, and a scope nested in it goes on into the body by a
+branch. A throw lands in a frame once, however deeply its scopes nest
+(a `try` passing on an exception that is not culebra's adds one, the
+rethrow that closes its classification), and leaves by one re-raise at
+the frame's pad; a re-raise between the scopes of one frame would be a
+fresh two-phase unwind each, stopping again in the same frame
+(`check_eh_balance.sh` refuses one). Slots
+start out nil, so releasing a binding that was never initialised does
+nothing, and the pad needs no entry per binding.
 The statement temporaries abandoned by a throw are the one place with a
 shared descent chain: one pad per distinct set, sharing rungs
-(`vm.temps.rel{N}`) by prefix, with a single re-raise at the foot
+(`vm.temps.rel{N}`) by prefix, with a single branch at the foot
 (`vm.temps.done`) into the scope's pad. A `try` scope's pad classifies
 the exception after its releases (`emit_classify_tail`), the order the
 executor uses.
