@@ -123,17 +123,6 @@ if(CMAKE_CXX_FLAGS MATCHES "sanitize")
 else()
   set(_culebra_sanitized FALSE)
 endif()
-# ASan's use-after-return mode moves a frame's locals to a fake stack of its
-# own, which the collector's scan of the machine stack never reads: what they
-# hold would be freed. So it is compiled out, whatever ASAN_OPTIONS asks for at
-# run time, and `just asan` checks the binary for it.
-if(CMAKE_CXX_FLAGS MATCHES "sanitize=[^ ]*address")
-  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    string(APPEND CMAKE_CXX_FLAGS " -fsanitize-address-use-after-return=never")
-  else()
-    string(APPEND CMAKE_CXX_FLAGS " --param=asan-use-after-return=0")
-  endif()
-endif()
 # Sanitized and coverage builds want the same two things a shipped driver does
 # not: no whole-program transform, and every symbol kept. Deriving it once
 # means a third instrumented mode adds one name here rather than three guards.
