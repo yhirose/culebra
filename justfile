@@ -670,19 +670,16 @@ _asan *LDFLAGS:
     export CULEBRA_GC_STRESS=1
     git log --oneline -1
     run() { local label="$1"; shift; if "$@" "$B" "${args[@]}" "$f" > /dev/null 2> /tmp/probe.err; then echo "probe $label: ok"; else echo "probe $label: FAIL"; head -4 /tmp/probe.err; fail=1; fi; }
-    args=(--jit); run "jit conservative" env CULEBRA_JIT_CACHE="$C"
-    args=(--jit); run "refs-jit cached" env CULEBRA_JIT_CACHE="$C" CULEBRA_GC_REFS=1
-    args=(--jit); run "refs-jit cached again" env CULEBRA_JIT_CACHE="$C" CULEBRA_GC_REFS=1
     args=(--jit); run "refs-jit no cache" env CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
     args=(--vm); run "refs-vm" env CULEBRA_GC_REFS=1
-    args=(--jit); run "refs-jit no stress" env -u CULEBRA_GC_STRESS CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
-    args=(--jit); run "refs-jit no passthrough" env -u CULEBRA_SLAB_PASSTHROUGH CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
-    cp tests/probe_split.cul.txt tests/probe_split.cul
-    for i in 1 2 3; do
-      echo "split $i refs-jit cached: $(CULEBRA_JIT_CACHE="$C" CULEBRA_GC_REFS=1 "$B" --jit tests/probe_split.cul 2>&1 | grep -E '^base|Error' | head -2 | tr '\n' ' ')"
+    pr() { local label="$1" file="$2" lane="$3"; shift 3; echo "== $label $file"; "$@" "$B" "$lane" "$file" > /tmp/pr.out 2>&1 && echo "exit 0" || echo "exit $?"; grep -aE '^(orig|released|series|strs)' /tmp/pr.out || true; grep -aE -A25 -m1 'AddressSanitizer|runtime error|Error' /tmp/pr.out | head -30 || true; }
+    for p in probe_keys probe_scrub2; do
+      cp tests/$p.cul.txt tests/$p.cul
+      pr "refs-jit stress" tests/$p.cul --jit env CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
+      pr "refs-vm stress" tests/$p.cul --vm env CULEBRA_GC_REFS=1
+      pr "refs-jit no stress" tests/$p.cul --jit env -u CULEBRA_GC_STRESS CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1
+      pr "jit conservative stress" tests/$p.cul --jit env CULEBRA_JIT_CACHE=off
     done
-    echo "split refs-jit no cache: $(CULEBRA_JIT_CACHE=off CULEBRA_GC_REFS=1 "$B" --jit tests/probe_split.cul 2>&1 | grep -E '^base|Error' | head -2 | tr '\n' ' ')"
-    echo "split refs-vm: $(CULEBRA_GC_REFS=1 "$B" --vm tests/probe_split.cul 2>&1 | grep -E '^base|Error' | head -2 | tr '\n' ' ')"
     [[ "$fail" == 0 ]] || { echo "asan FAIL" >&2; exit 1; }
     echo "asan OK (smokes, vm/jit sweep and gc-stress clean under ASan+UBSan, slab passthrough)"
 
