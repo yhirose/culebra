@@ -164,28 +164,40 @@ assert_eq(GC.stat().shapes - send_base, 0)
 
 // A dictionary holds each key as a String of its own, reclaimed with it. Keys
 // that never repeat (ids, timestamps) used to be interned for the life of the
-// process instead, one copy per distinct key, under a lock every isolate shared.
+// process instead, one copy per distinct key, under a lock every isolate shared
+// (e28ced62). An interned key lives outside the heap, so the heap's bytes tell
+// the two apart. Bytes, and long keys: the keys' 100 KB dwarf the few Strings
+// a conservative stack scan may keep, which a count of objects cannot tell
+// from a key.
+fn fresh_key(i) { "{i:01000}" }
+let key_size = fresh_key(0).size()
+
 fn fresh_dict(n) {
   mut d = {}
   d['flip'] = 0
   d.remove('flip')  // a dictionary from here on
   for i in 0..n {
-    d["fresh{i}"] = i
+    d[fresh_key(i)] = i
   }
   d
 }
 
-fn live_with_dict(n) {
+// The heap's bytes while a dictionary of n fresh keys is alive. The collection
+// that measures them must leave every key whole.
+fn heap_with_dict(n) {
   let d = fresh_dict(n)
-  let live = GC.stat().live_objects
-  assert_eq(d.keys()[n - 1], "fresh{n - 1}")
-  live
+  let bytes = GC.stat().heap_bytes
+  assert_eq(d.size(), n)
+  for i, k in d.keys().enumerate() {
+    assert_eq(k, fresh_key(i))
+    assert_eq(d[fresh_key(i)], i)
+  }
+  bytes
 }
 
-GC.stat()
-let keys_base = GC.stat().live_objects
-assert_true(live_with_dict(100) - keys_base >= 100)  // the keys, alive with it
-assert_true(GC.stat().live_objects - keys_base < 50)  // and gone with it
+let keys_base = heap_with_dict(0)
+assert_ge(heap_with_dict(100) - keys_base, 100 * key_size)  // the keys, alive with it
+assert_lt(GC.stat().heap_bytes - keys_base, 50 * key_size)  // and gone with it
 
 // --- keys from data make a bounded number of layouts ---------------------------
 
