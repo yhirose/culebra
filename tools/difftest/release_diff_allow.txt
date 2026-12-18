@@ -447,3 +447,8 @@ bareread|*|clear
 bareread|*|last_index_of
 bareread|*|distinct
 bareread|*|flatten
+
+# The Array's `any`, `all`, `filter` and `find` name their callback `p`, as
+# a Tuple's, a Set's and an iterator's already did: a non-Function argument
+# now reports "parameter 'p' expects Function" where the baseline said 'f'.
+~ parameter 'f' expects Function => parameter 'p' expects Function
