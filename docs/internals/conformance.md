@@ -188,12 +188,12 @@ module and the backend ([vm.md](vm.md) §7), a rebuild that changes
 neither finds it, and what it skips is the backend — 53% of the corpus's
 compile, the IR pipeline being run every time to arrive at the key.
 CI runs start cold, so the ci-gc lane of `test-ubuntu`, the one that
-compiles the corpus, carries the directory between runs with `actions/cache`
-(a copy saved per run, the newest one restored, capped at 300 MB by
-`CULEBRA_JIT_CACHE_MAX_MB`; 95 MB of objects, 20 MB saved). The backend is
-also the host CPU, and the runners are of at least two models (an Intel
-and an AMD model): an object made on one is never read on the
-other, and restoring them together doubled the directory. So there is one
+compiles the corpus, carries the directory between runs in the Actions cache
+(a copy saved by each master run, the newest one restored on every branch,
+capped at 300 MB by `CULEBRA_JIT_CACHE_MAX_MB`; 95 MB of objects, 20 MB
+saved). The backend is also the host CPU, and the runners are of at least
+two models (an Intel and an AMD model): an object made on one is never read
+on the other, and restoring them together doubled the directory. So there is one
 cache per CPU, its key naming the model and the flags the JIT reads. Measured
 on one commit, rerun: a cold run's full vm/jit sweep took 392 to 403 s, and
 one that found its CPU's cache 188 s, the lane 878 and 799 s cold against

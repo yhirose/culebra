@@ -1,0 +1,85 @@
+# Every cache the workflows keep goes through here (the check is
+# tools/checks/check_workflow_caches.sh): restored on any ref, saved on master
+# only.
+#
+# A run restores only its own branch's caches and the default branch's
+# (docs.github.com, "Dependency caching reference"), so what a ci/ branch saved
+# served no other branch, yet counted against the repository's 10 GB, which
+# evicts the least recently used first. Each ci/ push saved ~3 GB; on
+# 2026-12-18 master was down to 2 entries, ci/ runs restored nothing, and
+# macos-canvas-window's cold build ran into its 60-minute limit.
+#
+# Save is a step the caller puts last in the job, not actions/cache's post
+# step, which runs only after a success and so not after a failure or a
+# timeout. A ccache is saved with `if: always()` (ccache stores an object only
+# once it is whole); inside this action success() is the action's own status,
+# not the job's, so that save runs through.
+#
+# The key is <prefix>-<commit> unless `key` names it. Restore falls back to the
+# newest entry under <prefix>-, then under each of `restore-keys`, so no prefix
+# may begin another. A key restored as is is not saved again.
+name: cache
+description: Restore a cache on any ref; save it on master only
+inputs:
+  step:
+    description: restore, or save (which writes on master only)
+    required: true
+  prefix:
+    description: The cache's name; its key is <prefix>-<commit>
+    required: true
+  path:
+    description: The directory cached
+    required: true
+  restore-keys:
+    description: More key prefixes to restore from when <prefix>- has nothing, one a line (restore only)
+    required: false
+    default: ''
+  key:
+    description: The key to save under, when it is not <prefix>-<commit> (save only)
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - if: inputs.step == 'restore'
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.prefix }}-${{ github.sha }}
+        restore-keys: |
+          ${{ inputs.prefix }}-
+          ${{ inputs.restore-keys }}
+
+    # What save compares its key with; a step's outputs do not outlive the
+    # action, so it is left in the job's temp directory.
+    - if: inputs.step == 'restore'
+      shell: bash
+      env:
+        MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+        PREFIX: ${{ inputs.prefix }}
+      run: printf '%s\n' "$MATCHED" > "$RUNNER_TEMP/cache-$PREFIX.restored"
+
+    - if: inputs.step == 'save'
+      id: decide
+      shell: bash
+      env:
+        KEY: ${{ inputs.key || format('{0}-{1}', inputs.prefix, github.sha) }}
+        PREFIX: ${{ inputs.prefix }}
+      run: |
+        if [ "$GITHUB_REF" != refs/heads/master ]; then
+          echo "cache: not saving $KEY: $GITHUB_REF restores only, master saves"
+          exit 0
+        fi
+        restored=$(cat "$RUNNER_TEMP/cache-$PREFIX.restored" 2>/dev/null || true)
+        if [ "$KEY" = "$restored" ]; then
+          echo "cache: not saving $KEY: restored as is"
+          exit 0
+        fi
+        echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+    - if: steps.decide.outputs.key != ''
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ steps.decide.outputs.key }}

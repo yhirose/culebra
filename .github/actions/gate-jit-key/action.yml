@@ -10,7 +10,7 @@ inputs:
     required: true
 outputs:
   prefix:
-    description: The key prefix; a save appends the commit
+    description: The cache's prefix for .github/actions/cache
     value: ${{ steps.cpu.outputs.prefix }}
 runs:
   using: composite
@@ -27,4 +27,4 @@ runs:
         fi
         sed -nE '/^(model name|CPU )/p' <<<"$id"
         cpu=$(printf '%s\n' "$id" | sha256sum | cut -c1-12)
-        echo "prefix=${{ runner.os }}-gate-jit-${{ inputs.lane }}-$cpu-" >> "$GITHUB_OUTPUT"
+        echo "prefix=${{ runner.os }}-gate-jit-${{ inputs.lane }}-$cpu" >> "$GITHUB_OUTPUT"
