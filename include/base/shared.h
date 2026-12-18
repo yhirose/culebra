@@ -946,15 +946,11 @@ inline std::string builtin_arity_error_message(std::string_view method,
                          max, got);
 }
 
-// A built-in method called with a keyword it cannot bind. Built-ins bind by
-// position; the only keywords one takes are its keyword-only parameters
-// (`sorted`'s `reverse:`). A method with none rejects keywords as such; one
-// with some names the keyword it rejects (`rejected`, empty for a `**`
-// splat, which names nothing) and the ones it takes, so `sorted_by(key: f)`
-// does not read as if `sorted_by` took no keyword at all.
+// A built-in's keyword TypeError: `rejected` is empty for a `**` splat, and
+// with no `accepted` keyword-only parameters it rejects keywords as such.
 inline std::string builtin_method_kwargs_error_message(
-    std::string_view method, std::string_view rejected = {},
-    const std::vector<std::string_view>& accepted = {}) {
+    std::string_view method, std::string_view rejected,
+    const std::vector<std::string_view>& accepted) {
   if (accepted.empty())
     return culebra::format(
         "built-in method '{}' does not accept keyword arguments", method);

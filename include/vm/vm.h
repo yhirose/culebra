@@ -15300,36 +15300,49 @@ class Compiler {
     if (!culebra::is_builtin_method_name(method)) return;
     auto scan = culebra::scan_arg_list(args);
     auto argc = static_cast<int64_t>(args.nodes.size());
-    std::vector<Chunk::ArityArm> arms;
-    auto take = [&](const auto& tbl, int8_t tag) {
+    emit_builtin_arms(args, recv, [&](const auto& tbl, int8_t tag)
+                                      -> std::optional<Chunk::ArityArm> {
       auto v = builtin_call_verdict(tbl, method, scan, argc);
       if (v.kind == BuiltinVerdict::Kind::Valid)
         reject(post, culebra::format("built-in method '{}'", method));
-      if (v.kind != BuiltinVerdict::Kind::Error) return false;
+      if (v.kind != BuiltinVerdict::Kind::Error) return std::nullopt;
       // Rich errors anchor at the call's callee (a parenthesized receiver
       // puts the CALL node on the `(`, which is not where the interp
       // reports), count-based ones at the ARGUMENTS node.
       auto [rl, rc] = culebra::call_callee_position(at);
-      arms.push_back({tag, kconst_str(v.err_kind), kconst_str(v.msg),
-                      kconst_str(method),
-                      static_cast<uint32_t>(v.at_call_root ? rl : args.line),
-                      static_cast<uint32_t>(v.at_call_root ? rc
-                                                           : args.column)});
-      return true;
+      return Chunk::ArityArm{
+          tag, kconst_str(v.err_kind), kconst_str(v.msg), kconst_str(method),
+          static_cast<uint32_t>(v.at_call_root ? rl : args.line),
+          static_cast<uint32_t>(v.at_call_root ? rc : args.column)};
+    });
+  }
+
+  // One BArity op over the arms `arm_for(table, tag)` gives for the built-in
+  // tables a receiver may resolve `method` through; answers whether it
+  // emitted one. Any Object resolves the dict table; only an iterator-shaped
+  // one reaches the iterator table — eval_property's order, so at most one
+  // applies. Both stand behind the receiver's OWN members, which win over
+  // either table (`range(0, 2)` carries its own `iter`, and takes no
+  // diagnostic from the dict one) — the arm carries the name so the check
+  // can ask.
+  template <class ArmFor>
+  bool emit_builtin_arms(const peg::Ast& args, ExprResult recv,
+                         ArmFor&& arm_for) {
+    std::vector<Chunk::ArityArm> arms;
+    auto take = [&](const auto& tbl, int8_t tag) {
+      auto arm = arm_for(tbl, tag);
+      if (arm) arms.push_back(std::move(*arm));
+      return arm.has_value();
     };
     for (auto& [t, tbl] : builtin_value_tables()) take(*tbl, t);
-    // Any Object resolves the dict table; only an iterator-shaped one reaches
-    // the iterator table — eval_property's order, so at most one applies. Both
-    // stand behind the receiver's OWN members, which win over either table
-    // (`range(0, 2)` carries its own `iter`, and takes no diagnostic from the
-    // dict one) — the arm carries the name so the check can ask.
     if (!take(*dict_builtin_table(), Chunk::kArityObj))
       take(culebra::canon_iterator_sigs(), Chunk::kArityIter);
-    if (arms.empty()) return;
+    if (arms.empty()) return false;
     StampGuard pos(*this, args);
     emit(Op::BArity, recv.slot,
          static_cast<int32_t>(chunk_.arity_checks.size()));
     chunk_.arity_checks.push_back(std::move(arms));
+    return true;
   }
 
   // The keyword diagnostics a BUILT-IN owes, over the same per-receiver arms
@@ -15365,30 +15378,17 @@ class Compiler {
     } else {
       return false;
     }
-    std::vector<Chunk::ArityArm> arms;
-    // Adds the arm for a table that resolves the name; answers whether it did.
-    auto add = [&](const auto& tbl, int8_t tag) {
+    return emit_builtin_arms(args, recv, [&](const auto& tbl, int8_t tag)
+                                             -> std::optional<Chunk::ArityArm> {
       auto sig = builtin_method_sig(tbl, method);
-      if (!sig) return false;
+      if (!sig) return std::nullopt;
       auto text = keyword_fault
                       ? culebra::builtin_method_kwargs_rejection(method, *sig,
                                                                  args)
                       : msg;
-      arms.push_back({tag, kconst_str(kind), kconst_str(text),
-                      kconst_str(method), line, col});
-      return true;
-    };
-    for (auto& [t, tbl] : builtin_value_tables()) add(*tbl, t);
-    // eval_property's order: any Object resolves the dict table, and only an
-    // iterator-shaped one reaches the iterator table.
-    if (!add(*dict_builtin_table(), Chunk::kArityObj))
-      add(culebra::canon_iterator_sigs(), Chunk::kArityIter);
-    if (arms.empty()) return false;
-    StampGuard pos(*this, args);
-    emit(Op::BArity, recv.slot,
-         static_cast<int32_t>(chunk_.arity_checks.size()));
-    chunk_.arity_checks.push_back(std::move(arms));
-    return true;
+      return Chunk::ArityArm{tag, kconst_str(kind), kconst_str(text),
+                             kconst_str(method), line, col};
+    });
   }
 
   // An explicit release, `x.__drop__()` or `x.drop()` with no arguments: the
