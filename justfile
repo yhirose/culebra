@@ -1897,8 +1897,10 @@ _run-tests BACKEND:
     # EH balance: every cleanup landingpad's __cxa_begin_catch is closed by an
     # __cxa_end_catch — the re-raising ones on the rethrow's own unwind edge.
     # An unclosed handler strands the exception object (~184 B per caught
-    # throw), which no value-level leak gate can see. Reads emitted IR, so it
-    # runs off the binary alone (tools/checks/check_eh_balance.sh).
+    # throw), which no value-level leak gate can see. Also the unwind's shape:
+    # the regions of one frame chain by branches, never by a re-raise into the
+    # frame itself. Reads emitted IR, so it runs off the binary alone
+    # (tools/checks/check_eh_balance.sh).
     run_eh_balance() { bash tools/checks/check_eh_balance.sh "$BIN"; }
 
     # Entry-block alloca discipline: a scratch slot emitted into an ordinary
@@ -2031,7 +2033,7 @@ _run-tests BACKEND:
       "run_preamble_lint|preamble lint (a preamble compiles: no shadowed name, no static error)|binary|check,dev,test|light|-|0"
       "run_baked_ast|baked AST (every baked stdlib AST matches its parse)|binary|check,dev,test|light|-|1"
       "run_standalone_macho|standalone macho (the macOS driver loads only system libraries)|binary|dev,test|light|-|0"
-      "run_eh_balance|eh balance (every begin_catch is closed)|binary|dev,test|light|-|2"
+      "run_eh_balance|eh balance (begin_catch closed, regions chained)|binary|dev,test|light|-|2"
       "run_alloca_discipline|alloca discipline (scratch slots stay entry-block)|binary|dev,test|light|-|0"
       "run_float_carry|float carry (loop-carried Floats stay double phis)|binary|dev,test|light|-|0"
       "run_param_tag|param tag (a declared parameter type reaches the code)|binary|dev,test|light|-|0"

@@ -1402,9 +1402,15 @@ struct Lowering {
       if (cu.handler != Chunk::kNoHandler)
         mark(static_cast<int32_t>(cu.handler));
     if (stats) stats->at("[unwind]");
+    // Each scope's landing, where its own range unwinds to, and its body,
+    // where that landing and the scopes nested in it go on (JIT::CleanupPad).
     std::vector<BasicBlock*> pads(c.cleanups.size());
-    for (size_t k = 0; k < c.cleanups.size(); ++k)
+    std::vector<BasicBlock*> bodies(c.cleanups.size());
+    for (size_t k = 0; k < c.cleanups.size(); ++k) {
       pads[k] = BasicBlock::Create(j.ctx_, std::format("vm.scope.{}", k), fn);
+      bodies[k] =
+          BasicBlock::Create(j.ctx_, std::format("vm.scope.{}.body", k), fn);
+    }
     // The call site, with this call's per-argument positions when it has
     // any; the packed array is rodata (every position is a compile-time
     // constant). The executor's publish_call_site is the same decision.
@@ -6088,18 +6094,18 @@ struct Lowering {
       return it->second = bb;
     };
 
-    // The temp preludes first: their re-raise edges are what keep the scope
-    // pads they continue into alive (a pad nothing unwinds to is erased).
+    // The temp preludes first: their branches are what keep the scope bodies
+    // they continue into alive (a body nothing reaches is erased).
     //
     // A scope's entries share one descent chain rather than each carrying its
     // own copy of the releases — the frame ladder's shape. The abandoned sets
     // of one scope are stacks with a common floor, so a set that is another's
     // prefix costs no rung of its own, and the whole scope continues the
-    // unwind through a single re-raise edge at the foot.
+    // unwind through a single branch at the foot.
     std::map<int32_t, std::vector<const TempPad*>> temps_by_scope;
     for (const auto& tp : temp_pads) temps_by_scope[tp.scope].push_back(&tp);
     for (const auto& [k, group] : temps_by_scope) {
-      JIT::CleanupPad pad(j, pads[static_cast<size_t>(k)]);
+      JIT::CleanupPad pad(j, bodies[static_cast<size_t>(k)]);
       BasicBlock* foot = nullptr;
       Rungs rungs;
       // The block that releases `t.back()` and descends the rest, building
@@ -6119,7 +6125,7 @@ struct Lowering {
         b.SetInsertPoint(entry);
         b.CreateBr(target);
       }
-      // The re-raise the pad's destructor emits belongs at the foot, where
+      // The branch the pad's destructor emits belongs at the foot, where
       // every entry has finished descending.
       if (foot) b.SetInsertPoint(foot);
     }
@@ -6199,10 +6205,10 @@ struct Lowering {
                      {b.CreateSub(b.CreateLoad(i64Ty, depthSlot, "rec.d"),
                                   b.getInt64(1), "rec.d1")});
     };
-    // The pad a scope hands its throw to: its encloser's, or none at the
-    // frame.
-    auto pad_of = [&](int32_t parent) -> BasicBlock* {
-      return parent < 0 ? nullptr : pads[static_cast<size_t>(parent)];
+    // Where a scope hands its throw to: its encloser's body, or nowhere in
+    // this function at the frame.
+    auto body_of = [&](int32_t parent) -> BasicBlock* {
+      return parent < 0 ? nullptr : bodies[static_cast<size_t>(parent)];
     };
     // One binding's release on the throw path. A for-in's own step closes
     // its iterator as it reaches the cursor, swallowing a throwing dispose —
@@ -6238,7 +6244,7 @@ struct Lowering {
     // The depth keeps a scope apart from the scopes it encloses, which may
     // agree with it on all the rest (an inner scope opened before the outer
     // bound anything): a group holding a pad and its encloser would open the
-    // encloser before the pad's re-raise edge reaches it. A split closes
+    // encloser before the pad's branch reaches its body. A split closes
     // every open scope at once, so one scope's segments share a depth.
     std::vector<uint32_t> depth(c.cleanups.size(), 0);
     for (size_t k = c.cleanups.size(); k-- > 0;)
@@ -6280,7 +6286,7 @@ struct Lowering {
         if (e == exits.size())
           exits.emplace_back(
               parent,
-              std::make_unique<JIT::CleanupPad>(j, pad_of(parent)));
+              std::make_unique<JIT::CleanupPad>(j, body_of(parent)));
         exit_of[m] = e;
       }
       // Which encloser this entry came for, when the foot has to choose.
@@ -6295,7 +6301,11 @@ struct Lowering {
       for (size_t m = 0; m < members.size(); ++m) {
         size_t k = members[m];
         const auto& cu = c.cleanups[k];
-        if (!exits[exit_of[m]].second->open(pads[k], "vm.scope.exc")) continue;
+        // Each member's own entry (which exit, enter_pad) is its body, so a
+        // scope nested in this one comes in ahead of it, not at the foot.
+        if (!exits[exit_of[m]].second->open(pads[k], "vm.scope.exc",
+                                            bodies[k]))
+          continue;
         used[exit_of[m]] = true;
         if (!foot) foot = BasicBlock::Create(j.ctx_, "vm.scope.foot", fn);
         if (exitSlot)
@@ -6333,14 +6343,14 @@ struct Lowering {
         }
       }
       // Each exit hands the throw to its encloser: a try scope classifies it
-      // first, and a pad's destructor re-raises whatever is left open.
+      // first, and a pad's destructor passes on whatever is left open.
       for (size_t e = exits.size(); e-- > 0;) {
         if (used[e]) {
           b.SetInsertPoint(exitBBs[e]);
           if (head.handler != Chunk::kNoHandler) {
             j.emit_open_exception();
             j.emit_classify_tail(
-                pad_of(exits[e].first), depthSlot, slots[head.caught_slot],
+                body_of(exits[e].first), depthSlot, slots[head.caught_slot],
                 blocks.at(static_cast<int32_t>(head.handler)));
           }
         }
@@ -6348,10 +6358,10 @@ struct Lowering {
       }
     };
 
-    // Emitted innermost first: a pad is erased when nothing unwinds to it, so
+    // Emitted innermost first: a body is erased when nothing reaches it, so
     // every pad that hands its throw to a group's member must exist before
     // the group does. An encloser's index is always the higher, so a group
-    // first emits the groups of the pads below its members that unwind into
+    // first emits the groups of the pads below its members that branch into
     // them.
     std::vector<std::vector<size_t>> inner(groups.size());
     for (size_t k = 0; k < c.cleanups.size(); ++k)
@@ -6362,8 +6372,8 @@ struct Lowering {
     auto emit_alone = [&](size_t k) {
       const auto& cu = c.cleanups[k];
       bool frame = cu.parent < 0;
-      JIT::CleanupPad pad(j, pad_of(cu.parent));
-      if (!pad.open(pads[k], "vm.scope.exc")) return;
+      JIT::CleanupPad pad(j, body_of(cu.parent));
+      if (!pad.open(pads[k], "vm.scope.exc", bodies[k])) return;
       // Read before the releases below, which nil the slot.
       llvm::Value* site =
           frame && cu.site_slot >= 0
@@ -6375,7 +6385,7 @@ struct Lowering {
       for (int32_t s : chunk_unwind_run(c, cu))
         release_on_unwind(cu, s, chunk_slot_is_cell(c, s, cu.cells_before));
       leave_pad(frame, hush, site);
-      if (cu.handler == Chunk::kNoHandler) return;  // pad dtor re-raises
+      if (cu.handler == Chunk::kNoHandler) return;  // pad dtor passes it on
       // A try scope classifies what it just cleaned up after: our own throw
       // enters the catch, a foreign one travels on to the encloser (interp's
       // catch(...) sees the same order — cleanup, then the decision). What
@@ -6389,7 +6399,7 @@ struct Lowering {
         b.SetInsertPoint(classifyBB);
       }
       j.emit_open_exception();
-      j.emit_classify_tail(pad_of(cu.parent), depthSlot, slots[cu.caught_slot],
+      j.emit_classify_tail(body_of(cu.parent), depthSlot, slots[cu.caught_slot],
                            blocks.at(static_cast<int32_t>(cu.handler)));
       if (passBB) b.SetInsertPoint(passBB);
     };

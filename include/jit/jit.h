@@ -555,10 +555,10 @@ struct JIT {
   // emit_lpad_classify's foreign arm; a cleanup pad never opens the exception
   // at all (see CleanupPad) and continues the unwind directly.
   //
-  // If `outerLpad` is non-null the exception reaches that pad within the same
-  // LLVM function; otherwise it propagates out to the caller.
-  void emit_handler_rethrow(llvm::BasicBlock* outerLpad) {
-    auto ptrTy = llvm::PointerType::get(ctx_, 0);
+  // The exception goes on as a cleanup region's does (emit_unwind_onward):
+  // into `outerBody`, the enclosing region of the same function, or out of
+  // the function when there is none.
+  void emit_handler_rethrow(llvm::BasicBlock* outerBody) {
     auto rethrowFn = module_->getOrInsertFunction(
         "__cxa_rethrow", builder_.getVoidTy());
     auto fn = builder_.GetInsertBlock()->getParent();
@@ -581,19 +581,29 @@ struct JIT {
     emit_landingpad(relayBB, "rethrow.exc", /*open=*/false);
     builder_.CreateCall(
         module_->getOrInsertFunction("__cxa_end_catch", builder_.getVoidTy()));
-    auto excPtr = builder_.CreateLoad(ptrTy, exception_slot(), "exc");
     // The exception is closed but still alive (a rethrown handler's end_catch
-    // pops it without deleting): carry it on to the enclosing pad in this
-    // frame, or out of the function when there is none.
-    auto resumeFn = module_->getOrInsertFunction(rt_unwind_resume,
-                                                 builder_.getInt32Ty(), ptrTy);
-    if (outerLpad) {
-      auto goneBB = llvm::BasicBlock::Create(ctx_, "rethrow.gone", fn);
-      builder_.CreateInvoke(resumeFn, goneBB, outerLpad, {excPtr});
-      builder_.SetInsertPoint(goneBB);
-    } else {
-      builder_.CreateCall(resumeFn, {excPtr});
+    // pops it without deleting), and in the exception slot as any landing
+    // leaves it.
+    emit_unwind_onward(outerBody);
+  }
+
+  // Hand the exception in the slot on from the end of a region: by a branch
+  // into `outerBody`, the enclosing region's body in this function, or, when
+  // there is none, out of the function by a re-raise (not a resume: every
+  // landing pad is a catch-all, so phase 1 stopped at this frame; see
+  // emit_landingpad). Re-raising into the encloser's landing instead would
+  // cost a fresh two-phase raise for every region crossed, each stopping
+  // again in this frame.
+  void emit_unwind_onward(llvm::BasicBlock* outerBody) {
+    if (outerBody) {
+      builder_.CreateBr(outerBody);
+      return;
     }
+    auto ptrTy = llvm::PointerType::get(ctx_, 0);
+    builder_.CreateCall(
+        module_->getOrInsertFunction(rt_unwind_resume, builder_.getInt32Ty(),
+                                     ptrTy),
+        {builder_.CreateLoad(ptrTy, exception_slot(), "exc")});
     builder_.CreateUnreachable();
   }
 
@@ -1385,7 +1395,7 @@ struct JIT {
     add("__cxa_begin_catch", reinterpret_cast<void*>(&abi::__cxa_begin_catch));
     add("__cxa_end_catch", reinterpret_cast<void*>(&abi::__cxa_end_catch));
     add("__cxa_rethrow", reinterpret_cast<void*>(&abi::__cxa_rethrow));
-    // Where a pad continues the unwind (CleanupPad, emit_handler_rethrow):
+    // Where a frame's last region hands the throw on (emit_unwind_onward):
     // libgcc is static here too, so the PE export table cannot supply it.
     add(rt_unwind_resume, reinterpret_cast<void*>(&_Unwind_Resume_or_Rethrow));
     // Stack-probe helper for large-frame prologues (see the extern declaration
@@ -2724,64 +2734,75 @@ struct JIT {
   //
   // A cleanup pad does not handle the exception — it runs what the region
   // owes (in-flight temporaries, defers, scope slots, an iterator's dispose)
-  // and hands the still-in-flight throw to the enclosing pad, or out of the
-  // function. So it never opens the exception: the ABI's handler count stays
-  // untouched until the pad that does handle it opens and closes it once,
-  // which is what lets libsupc++ free the exception object. Clang emits a
-  // cleanup the same way; culebra differs only in the catch-all clause
-  // (see emit_landingpad) and in continuing the unwind explicitly, since the
-  // enclosing region's pad is a separate block a `resume` would step over.
+  // and hands the still-in-flight throw to the enclosing region, or out of
+  // the function. So it never opens the exception: the ABI's handler count
+  // stays untouched until the pad that does handle it opens and closes it
+  // once, which is what lets libsupc++ free the exception object. Clang emits
+  // a cleanup the same way, chaining a function's cleanups by branches; culebra
+  // differs in the catch-all clause (see emit_landingpad) and so in leaving
+  // the function by a re-raise (emit_unwind_onward).
+  //
+  // A region is two blocks, as an enclosing region is entered two ways: its
+  // landing, where a throw from its own range lands, and its body, where that
+  // landing and the regions nested in it go on. A frame lands once, at the
+  // innermost region its throw came from (a try the throw is not culebra's
+  // passes it on through one more, emit_handler_rethrow's relay), and its
+  // regions follow each other by branches out to the frame's exit.
   //
   // Entries, releases and exit are one object so a region cannot be opened
   // without being continued: the destructor emits the exit, at the current
-  // insertion point — `open` leaves the builder in the entry block, which is
-  // where a single-entry region's releases go; a multi-entry region (the
-  // frame's ladder) points the builder at the end of its shared descent
-  // chain before this object dies.
+  // insertion point — `open` leaves the builder in the region's body (or its
+  // landing, for one with no body of its own), which is where a single-entry
+  // region's releases go; a multi-entry region (the frame's ladder) points
+  // the builder at the end of its shared descent chain before this object
+  // dies.
   class CleanupPad {
    public:
-    CleanupPad(JIT& jit, llvm::BasicBlock* outerLpad)
+    // `outerBody`: the body of the enclosing region in this function, or null
+    // at the frame.
+    CleanupPad(JIT& jit, llvm::BasicBlock* outerBody)
         : jit_(jit),
-          outer_(outerLpad),
+          outer_(outerBody),
           saved_insert_(jit.builder_.GetInsertBlock()),
           cleanup_scope_(&jit) {}
 
-    // Make `padBB` an entry of this region — unless nothing unwinds to it, in
-    // which case it is erased and this returns false. That is the can-throw
-    // gate every pad has: a region whose body cannot throw costs nothing.
-    bool open(llvm::BasicBlock* padBB, const char* name) {
-      if (llvm::pred_empty(padBB)) {
-        padBB->eraseFromParent();
+    // Make `landing` an entry of this region, going on into `body` when the
+    // region has one — and return whether the region is entered at all. A
+    // landing nothing unwinds to is erased, and so is a body nothing reaches,
+    // neither that landing nor a branch from a region nested in it. That is
+    // the can-throw gate every region has: one whose range cannot throw costs
+    // nothing.
+    bool open(llvm::BasicBlock* landing, const char* name,
+              llvm::BasicBlock* body = nullptr) {
+      bool landed = !llvm::pred_empty(landing);
+      if (landed) {
+        // A landingpad needs the function to carry a personality; a function
+        // with no try/defer of its own never set one. Idempotent.
+        auto fn = landing->getParent();
+        if (!fn->hasPersonalityFn())
+          fn->setPersonalityFn(jit_.get_personality_fn());
+        jit_.emit_landingpad(landing, name, /*open=*/false);
+        if (body) jit_.builder_.CreateBr(body);
+      } else {
+        landing->eraseFromParent();
+      }
+      if (body) {
+        if (llvm::pred_empty(body)) {
+          body->eraseFromParent();
+          return false;
+        }
+        jit_.builder_.SetInsertPoint(body);
+      } else if (!landed) {
         return false;
       }
-      // A landingpad needs the function to carry a personality; a body with no
-      // try/defer of its own never set one. Idempotent.
-      auto fn = padBB->getParent();
-      if (!fn->hasPersonalityFn())
-        fn->setPersonalityFn(jit_.get_personality_fn());
-      jit_.emit_landingpad(padBB, name, /*open=*/false);
       opened_ = true;
       return true;
     }
 
     ~CleanupPad() {
-      auto& b = jit_.builder_;
-      if (opened_ && !terminator_of(b.GetInsertBlock())) {
-        auto ptrTy = llvm::PointerType::get(jit_.ctx_, 0);
-        auto fn = b.GetInsertBlock()->getParent();
-        auto exc = b.CreateLoad(ptrTy, jit_.exception_slot(), "exc");
-        auto resumeFn = jit_.module_->getOrInsertFunction(
-            rt_unwind_resume, b.getInt32Ty(), ptrTy);
-        if (outer_) {
-          auto goneBB = llvm::BasicBlock::Create(jit_.ctx_, "unwind.gone", fn);
-          b.CreateInvoke(resumeFn, goneBB, outer_, {exc});
-          b.SetInsertPoint(goneBB);
-        } else {
-          b.CreateCall(resumeFn, {exc});
-        }
-        b.CreateUnreachable();
-      }
-      b.SetInsertPoint(saved_insert_);
+      if (opened_ && !terminator_of(jit_.builder_.GetInsertBlock()))
+        jit_.emit_unwind_onward(outer_);
+      jit_.builder_.SetInsertPoint(saved_insert_);
     }
 
     CleanupPad(const CleanupPad&) = delete;

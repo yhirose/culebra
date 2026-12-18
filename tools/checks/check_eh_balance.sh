@@ -26,6 +26,12 @@
 #      also classifies the carrier (`culebra_runtime_try_translate`) or ends
 #      the catch on the spot (the iterator dispose swallow). A cleanup pad
 #      that starts opening the exception fails here.
+#   4. no `invoke @_Unwind_Resume_or_Rethrow`: a region hands its throw to
+#      the region enclosing it in the same function by a branch into that
+#      region's body (CleanupPad, emit_unwind_onward). A re-raise there would
+#      unwind into its own frame: a fresh two-phase raise for every region a
+#      throw crosses, so a frame's cost would grow with its nesting. The probe
+#      has to take such a branch at least once, or this proves nothing.
 #
 # Plus one source ceiling: landingpads are built in exactly one place, so a
 # new pad cannot bypass the cleanup/handler split to begin with.
@@ -81,8 +87,9 @@ CUL
 
 fail=0
 
-# Reports, per emitted IR file: the bare-call count, the number of rethrow
-# invokes, and any invoke whose unwind block never ends the catch.
+# Prints, per emitted IR file: rethrow invokes, bare rethrow calls, unbalanced
+# pads, begin_catch calls, in-frame re-raises and branches into an enclosing
+# region's body, in that order; and reports each offender on stderr.
 audit() { # <label> <ir file>
   awk -v label="$1" '
     # The first `@name(` on a define line is the function; the personality
@@ -96,6 +103,16 @@ audit() { # <label> <ir file>
     /@__cxa_end_catch/ { ends[fn SUBSEP blk] = 1; handler[fn SUBSEP blk] = 1 }
     /@culebra_runtime_try_translate/ { handler[fn SUBSEP blk] = 1 }
     /@__cxa_begin_catch/ { o++; ofn[o] = fn; oblk[o] = blk }
+    /invoke .*@_Unwind_Resume_or_Rethrow\(/ {
+      reraise++
+      printf "eh-balance FAIL[%s]: %s / %s re-raises into its own frame (invoke @_Unwind_Resume_or_Rethrow)\n", label, fn, blk > "/dev/stderr"
+    }
+    # A branch into a region body from anywhere but the landing of that region:
+    # an inner region going on into its encloser.
+    /br .*label %vm\.scope\.[0-9]+\.body/ {
+      t = $0; sub(/.*label %/, "", t); sub(/\.body.*$/, "", t)
+      if (t != blk) chained++
+    }
     /call void @__cxa_rethrow/ {
       bare++; printf "eh-balance FAIL[%s]: bare `call @__cxa_rethrow` in %s / %s\n", label, fn, blk > "/dev/stderr"
     }
@@ -121,7 +138,7 @@ audit() { # <label> <ir file>
                  label, ofn[i], oblk[i] > "/dev/stderr"
         }
       }
-      printf "%d %d %d %d\n", n, bare + 0, bad, o + 0
+      printf "%d %d %d %d %d %d\n", n, bare + 0, bad, o + 0, reraise + 0, chained + 0
     }
   ' "$2"
 }
@@ -134,10 +151,22 @@ check() { # <label> <lane flag> <probe>
     fail=1
     return
   fi
-  read -r sites bare bad opens < <(audit "$label" "$ir")
+  read -r sites bare bad opens reraise chained < <(audit "$label" "$ir")
   if (( bare > 0 || bad > 0 )); then
     echo "  Cleanup pads hand the throw on without opening it; a handler pad" >&2
     echo "  closes what it opened (jit.h CleanupPad / emit_handler_rethrow)." >&2
+    fail=1
+    return
+  fi
+  if (( reraise > 0 )); then
+    echo "  A region goes on into its encloser by a branch, and leaves the" >&2
+    echo "  function by a call (jit.h emit_unwind_onward)." >&2
+    fail=1
+    return
+  fi
+  if [[ "$label" == full ]] && (( chained == 0 )); then
+    echo "eh-balance FAIL: the full probe branched into no enclosing region —" >&2
+    echo "  it no longer nests regions in one function, so check 4 proves nothing" >&2
     fail=1
     return
   fi
@@ -147,7 +176,7 @@ check() { # <label> <lane flag> <probe>
     fail=1
     return
   fi
-  echo "eh-balance OK ($label): $opens handler prologue(s), $sites re-raise(s), all closed"
+  echo "eh-balance OK ($label): $opens handler prologue(s), $sites re-raise(s), all closed; $chained region(s) chained in-frame"
 }
 
 check full --jit "$TMP/full.cul"
