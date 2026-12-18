@@ -2569,6 +2569,25 @@ callee-saved registers and nothing else — so a function with many
 throwing calls pays register pressure at `-O2`: the bytecode register file
 is promoted to SSA, which is also why the lowered code runs fast on loops.
 
+Considered and not done: a pad outside every `try` of its frame could be
+a `cleanup` landingpad that ends in `resume`, the clause Clang emits for
+a destructor. Phase 1 would pass such a frame by, and a throw would take
+about 24 + 6d lookups of unwind information at depth d instead of
+26 + 8d. A `cleanup` runs only when phase 1 found a handler above it, so
+every path from C++ into compiled code would have to end in a
+`catch (...)`, not only the roots. The design for keeping that true by
+construction: one typed gate at the five places where C++ calls compiled
+code, compiled entry points held in an opaque handle so that a call
+around the gate does not compile, and the barrier only at a thread's
+outermost compiled entry, behind a thread-local flag. A barrier at every
+C++-to-compiled crossing re-raises there, about 7 lookups a crossing,
+which cancels the gain in a program whose callbacks run through the
+library (`map`, a sort key). The larger cost left in a JIT throw is its
+trace: `capture_error_trace` walks the whole stack with the unwinder,
+since compiled code keeps no frame-pointer chain, about 22% of a throw
+at depth 4. A frame-pointer walk where the ABI guarantees the chain
+(macOS arm64) is the next candidate.
+
 ### 7.3 Generator bodies
 
 A generator chunk (§5.7) is two LLVM functions. `__vm_fn_N`, the JitFn
