@@ -74,10 +74,11 @@ SKILL.mdの原則と手順をculebraに当てはめるための事実。今のma
 - **着地（`/ff-merge`、`just land`）は要るときだけ**：後続の作業がその変更に依存する、ほかのセッションやuserが使う、束が仕上がった、溜めすぎて壊れたときに切り分けにくくなる手前（目安は束に2〜3の変更）。小さな修正のたびには着地しない。
 - **ci/ブランチは要るときだけ**：CLAUDE.mdの「どこまで回すか」の表に当たる変更と、次の変更（ランタイムのメモリ管理と並行性、音声スレッド、runtime archiveに入るヘッダ、AOT、CMake、window backend）で、主ブランチが赤になると困るとき。それ以外（`.cul`、テスト、スクリプト、docsだけの変更など）はci/を通さず、着地してpushし、masterのCIの1回に任せる。
 - **ci/で緑だったコミットは、masterでCIを回し直さない**：ci/ブランチで全ジョブが緑だったコミットを、`just land`の早送りでそのままmasterに入れると、masterのCIは何も回さない（scopeジョブが`verified`を出す）。着地でrebaseが入って別のコミットになったら、全部が回る。だからci/ブランチは、着地の直前にmasterの先頭へrebaseしてから出す。`release-diff`はci/ブランチでも走る。
-- ci/ のpushのたびに、CIのccacheが10 GBの割り当てに保存され、masterの分を追い出す（冷えた状態ではbuild-ubuntuが81→506秒、macOSが319→870秒）。重ねて本数を減らす。
+- **CIのキャッシュ（ccache、JITのオブジェクト、vendorの静的ライブラリ）を保存するのはmasterのrunだけ**。ci/ブランチ、PR、ブランチでのworkflow_dispatch（asan.ymlの`ci/asan-probe-*`も）は、masterのものを復元するだけで何も保存しない（`.github/actions/cache`。`tools/checks/check_workflow_caches.sh`がcheck-generatedで守る）。runが読めるのは自分のブランチとdefaultブランチのキャッシュだけなので、ci/の保存はほかのブランチの役に立たず、10 GBの割り当てからmasterの分を追い出していた（2026-12-18：ci/の5本で10.5 GB、masterは2件。冷えた状態ではbuild-ubuntuが81→506秒、macOSが319→870秒、macos-canvas-windowはジョブの上限の60分に達した）。だから、ci/のpushの本数ではキャッシュは冷えない。代わりに、同じci/ブランチにpushし直しても前のrunの分では温まらず、毎回masterの最新の保存から始まる。masterのキャッシュが新しくなるのは全ジョブを回したmasterのrun（rebaseを伴う着地、週1回のschedule）だけで、早送りの着地（scopeが`verified`）では何も回らず、何も保存しない。ccacheはジョブが落ちても時間切れでも、最後の段で保存する。
 - 同じci/ブランチにpushし直すと、走っているrunは取り消される（`cancel-in-progress`）。runの途中で積み増さない。重ねてからpushする。
 - **CIが読まないファイル**：スコープnone（`.claude/`の下と`CLAUDE.md`）。これだけを変えたpushではCIは起動しない。計画と見積もりにCIの待ちを入れない。
 - 同時に流すrunは2本まで（3本目からはmacOSの枠で待つ）。pushの前に`gh run list`を見る。
+- **ci/のrefは1回の`git push`に1本**。2本を1回でpushしたら、CIのrunが片方にしか立たなかった（2026-12-18、ci/fu-1とci/fu-2）。
 - **ci/のpushの前と着地の前に回す静的な検査**：`just check`は`check-generated`も`_check-quick-guide`も回さないが、着地のゲート（test-dev）とCIの`build-ubuntu`の最初の段は回す。着地の失敗の約3分の1はこれだった（記録の約30回中10回）。ci/では、1つ目の失敗で段が止まり、後ろの検査の失敗が次のrunまで隠れる（2026-12-14、flight-break #469：予算で止まった後ろに層の失敗があり、CIを3回回した）。ci/のpushの前と着地の前に、§3の表の、変えたパスの行（vm_cases、gate budgetなど）と`just check-generated`を回し、docs、テスト、標準ライブラリ、文法を変えたら`just check-quick-guide`も回す。
 - **変更のスコープ**（`tools/checks/change_scopes.txt`）で、着地とCIは回す範囲を自分で絞る。`just land`のままでよい。表を変えたら`just check-change-scopes`。
 - **後片付け**：リモートのci/ブランチの削除は自動判定に拒否されるので、まとめてuserに頼む。worktreeは`ExitWorktree`の`remove`で消す（`rm -rf`は使わない）。担当のworktreeは、担当が終わるまで消せない。
@@ -117,6 +118,7 @@ Project rules (culebra):
 | クリティカルパス | test-macos 37〜39分 | 2026-11-08 |
 | linux-asan（`just asan`） | 70分（ccacheが冷えた状態：ビルド39分、smoke数秒、vm/jit 3.4分、gc-stress 27分）。温まった後は35分で、test-macosが25分だったrunではクリティカルパスになった | 2026-11-16、ci/asan-watch |
 | linux-asanの内訳（冷えた状態） | ビルド38〜51分（preamble_cc 9分、焼き込み4分、main.cc 20分、smoke_suite 17分はculebraの後に直列）、vm/jit 3〜7分、gc-stress 27〜35分。90分の上限で2回打ち切り。`ci.yml`から`asan.yml`（masterへのpushごと、誰も待たない、上限120分）へ移した | 2026-11-17、直近10回のログ |
+| macos-canvas-window | 温まって9〜18分、冷えて56〜60分（ジョブの上限は60分。冷えたLTOビルドだけで51〜56分） | 2026-12-18、run 50201205085（ci/fu-2、55.8分で通った）と50210064095（ci/fu-3、60分で打ち切り）。どちらもccacheが空だった |
 | 同時実行の上限 | 20ジョブ、macOS 5 | GitHub Docs。3本重ねたとき、3本目のmacOSジョブは11〜19分待った（2026-11-08） |
 | 安定性 | 直近100回：成功70、失敗10、取り消し18 | 2026-11-08。失敗の原因はばらばら |
 
