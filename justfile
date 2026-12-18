@@ -619,7 +619,10 @@ coverage: coverage-build
 #
 # The conservative stack scanner (scan_range, rt/gc.h) is exempted from ASan
 # via no_sanitize("address") and reads the real stack only, so ASan's fake
-# stack for use-after-return stays off: a root kept there would be missed.
+# stack for use-after-return must stay off: a root kept there would be missed
+# and its object freed. A runtime option cannot promise that (it is on by
+# default on Linux), so CMakeLists.txt compiles the mode out, and the recipe
+# fails if any instrumented function still calls into the fake stack.
 # Leaks have gates of their own. Linux raises the main thread's stack (macOS
 # links 16 MB): the 1000-frame recursion tests use 6.6 MB uninstrumented, and
 # ASan's redzones widen every frame. The smokes run first and both parts run
@@ -639,7 +642,7 @@ asan *LDFLAGS:
 _asan *LDFLAGS:
     #!/usr/bin/env bash
     set -euo pipefail
-    export ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0:allow_user_poisoning=0
+    export ASAN_OPTIONS=detect_leaks=0:allow_user_poisoning=0
     export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
     san="-fsanitize=address,undefined"
     mkdir -p build-asan
@@ -653,6 +656,10 @@ _asan *LDFLAGS:
         grep -qa "$sym" build-asan/culebra \
             || { echo "asan: build-asan/culebra is not instrumented ($sym missing)" >&2; exit 1; }
     done
+    if grep -qa __asan_stack_malloc_ build-asan/culebra; then
+        echo "asan: build-asan/culebra keeps locals on ASan's fake stack (__asan_stack_malloc_), which the stack scan cannot see" >&2
+        exit 1
+    fi
     if [[ "$(uname -s)" == Linux ]]; then ulimit -s 65536; fi
     export CULEBRA_SLAB_PASSTHROUGH=1
     # It asks for sizes no machine has and expects bad_alloc; ASan's operator
