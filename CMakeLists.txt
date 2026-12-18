@@ -2423,15 +2423,18 @@ if(CULEBRA_ENABLE_JIT)
 endif()
 
 # GC unit tests — the standalone collector (include/rt/gc.h) validated in
-# isolation (pointer-validation, conservative root scanning, mark-sweep, the
-# registry's load and churn), no JIT/LLVM link, independent of the in-tree
-# jit.h wiring.
-foreach(gc_test rt_gc_phase0 rt_gc_collect rt_gc_registry)
+# isolation (pointer-validation, conservative root scanning and where it reads,
+# mark-sweep, the registry's load and churn), no JIT/LLVM link, independent of
+# the in-tree jit.h wiring.
+set(_culebra_gc_tests rt_gc_phase0 rt_gc_collect rt_gc_registry rt_gc_scan)
+foreach(gc_test IN LISTS _culebra_gc_tests)
   add_executable(${gc_test} tests/${gc_test}.cc)
   target_compile_features(${gc_test} PRIVATE cxx_std_20)
   target_include_directories(${gc_test} PRIVATE include)
   add_test(NAME ${gc_test} COMMAND ${gc_test})
 endforeach()
+# All of them by one name, for a job that otherwise builds the driver alone.
+add_custom_target(rt_gc_tests DEPENDS ${_culebra_gc_tests})
 
 # Lint regression (include/frontend/lint.h): the static let-reassignment check must
 # abort before eval, and the sound-negative cases (let mut, separate

@@ -573,11 +573,13 @@ address is treated as a candidate root. The scanner does not consult a
 value's tag — it tests every eight-byte word uniformly, so a heap
 pointer held in a tagged integer is found regardless of what its tag
 says. Root sources are: the machine stack of the mutator thread, from
-the stack pointer at the moment collection runs up to the thread's
-stack base (`Heap::stack_base`; this covers lowered frames, the
-executor's register windows, and every C++ helper's locals);
-callee-saved registers, flushed to the stack by a `setjmp` before
-scanning begins; and the explicitly registered roots outside any stack
+the frame that entered the collector (`Heap::collect`) up to the
+thread's stack base (`Heap::stack_base`; this covers lowered frames,
+the executor's register windows, and every C++ helper's locals);
+callee-saved registers, which that entry frame saves, every one of
+them and as they are (`gc::with_callee_saves_pushed`, Boehm's
+`GC_with_callee_saves_pushed`; a `setjmp` would mangle the frame
+pointer); and the explicitly registered roots outside any stack
 — the namespace tables, module caches, REPL session cells, the defer
 stack, the exception carrier, multimethod bodies — enumerated by the
 runtime's root function (`set_extra_roots_fn`) or pinned individually
@@ -604,10 +606,11 @@ the host is the host's to break.
 across a call which might trigger a collection must, by the
 platform's calling convention, already be either spilled to the stack
 or held in a callee-saved register at the point that call is made —
-there is nowhere else for the compiler to have put it. At the exact
-moment a collection runs — deep inside the allocator, on the far side
-of that call — every such value is therefore already found by the
-stack-plus-register scan. This is the same argument that makes
+there is nowhere else for the compiler to have put it. When the
+collector is entered — deep inside the allocator, on the far side of
+that call — every such value is therefore in a frame above the entry
+or in a register the entry saves, and the scan reads both. This is the
+same argument that makes
 Boehm-style and Ruby's conservative collectors sound even under an
 optimizing compiler that keeps values in registers for extended
 stretches. Where it does not hold — wasm — the collector changes
@@ -619,9 +622,14 @@ though nothing actually references it. This is a bounded
 over-retention, not a correctness problem: soundness (§6.3) only
 requires that nothing *live* is ever freed, and over-retention cannot
 violate that. Root
-scanning must begin at the stack **pointer**, not the frame pointer —
-under `-O2` and higher, locals and register spills living below the
-frame pointer would otherwise be missed entirely.
+scanning begins at the entry frame's stack **pointer**, not its frame
+pointer — the callee-saved registers the entry pushes can sit below its
+frame pointer, and would otherwise be missed — and no deeper: the
+collector's own frames below the entry hold no roots, only the words
+they have not yet written, and whatever dead object such a word last
+pointed at would be kept. `tests/rt_gc_scan.cc` holds the scan to
+both ends: every callee-saved register of the platform is read, and no
+local of a callback the collector makes is.
 
 ### 6.3 Collection: mark and sweep
 
@@ -779,7 +787,7 @@ conservative live set the precise roots already cover.
 
 On wasm the soundness argument of §6.2 is false: wasm locals — the
 register file values actually live in — sit outside linear memory, and
-`setjmp` spills nothing there. An allocation site is therefore never a
+no register flush spills them there. An allocation site is therefore never a
 safe place to collect: the object just allocated, and any value a
 runtime helper holds only in a local, are invisible to the scan.
 

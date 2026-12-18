@@ -45,7 +45,6 @@ static inline char** backtrace_symbols(void* const*, int) { return nullptr; }
 #include <array>
 #include <atomic>
 #include <cassert>
-#include <csetjmp>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -134,6 +133,23 @@ inline uintptr_t stack_limit() {
   static thread_local uintptr_t limit = 0;  // a thread's stack never moves
   if (!limit) limit = thread_stack_bounds().low;
   return limit;
+}
+
+// Calls fn(arg, sp) from a frame that holds every callee-saved register, sp
+// being the low end of that frame (Boehm's GC_with_callee_saves_pushed). So a
+// value the caller keeps only in a register is in memory at or above sp, as it
+// is, where setjmp's copy would mangle the frame pointer (glibc, Darwin); and
+// the frames fn pushes are all below sp. A wasm local has no saved copy to
+// push: it stays outside linear memory (kDeferToSafepoint).
+[[gnu::noinline]] inline void with_callee_saves_pushed(
+    void (*fn)(void* arg, void* sp), void* arg) {
+  __builtin_unwind_init();
+  // fn is hidden from the optimizer: a copy of this function specialized for
+  // one fn (GCC's -O3 made one) would otherwise inline it, and its locals,
+  // never written when the scan reads them, would lie above sp.
+  __asm__("" : "+r"(fn));
+  fn(arg, stack_pointer());
+  __asm__ volatile("" ::: "memory");  // no tail call: this frame stays
 }
 
 // 8-byte per-object collector metadata. Under plan A this lives OUTSIDE the
@@ -307,11 +323,11 @@ class GcRegistry {
 // --- wasm safepoint protocol ------------------------------------------------
 //
 // On wasm the conservative scan cannot reach wasm locals: they live outside
-// linear memory, and setjmp spills nothing there. So an allocation site is
-// never a safe place to collect — the object just allocated, and any value a
-// runtime helper holds only in a local, are invisible to scan_roots. The wasm
-// build therefore NEVER collects inline. A threshold trip only sets a pending
-// flag, and the VM executor polls safepoint_collect() at its instruction
+// linear memory, and no register flush spills them there. So an allocation
+// site is never a safe place to collect — the object just allocated, and any
+// value a runtime helper holds only in a local, are invisible to scan_roots.
+// The wasm build therefore NEVER collects inline. A threshold trip only sets a
+// pending flag, and the VM executor polls safepoint_collect() at its instruction
 // boundaries (vm.h dispatch), where every live value of every frame sits in a
 // register window — a linear-memory array the scan does see.
 //
@@ -328,8 +344,8 @@ class GcRegistry {
 // object.
 //
 // On native builds all of this folds away to the current behavior: the
-// setjmp register flush plus the machine-stack walk make every frame
-// scannable, and collect stays inline at the allocation site.
+// registers pushed at the collector's entry plus the machine-stack walk make
+// every frame scannable, and collect stays inline at the allocation site.
 inline constexpr bool kDeferToSafepoint =
 #ifdef __EMSCRIPTEN__
     true;
@@ -375,6 +391,7 @@ class Heap {
   // address→metadata map (NOT in the object — offset 0 stays `refcount`).
   // The caller owns the storage (runtime: `new`; tests: raw_alloc).
   void adopt(void* p, uint32_t size, uint8_t type_tag) {
+    if (marking_) fail("an object was made while marking");
     objects_.insert(p, GcHeader{/*mark=*/0, type_tag, /*generation=*/0,
                                 /*flags=*/0, size});
     live_bytes_ += size;
@@ -646,8 +663,55 @@ class Heap {
   // Full mark-sweep from the given roots. Returns objects reclaimed. MUST be
   // called directly on the mutator thread (the conservative scan walks this
   // thread's stack, and so does the traced-only seed of the refcount mode).
-  // Non-moving.
+  // Non-moving. Every collection that scans the stack is entered here, and the
+  // scan starts at this entry (scan_roots): the collector's own frames, below
+  // it, hold no roots, only words they left unwritten.
   size_t collect(Roots roots = Roots::kConservative) {
+    size_t freed = 0;
+    enter([&] { freed = collect_entered(roots); });
+    return freed;
+  }
+
+  // Where the stack scan of the collection under way starts (nullptr when
+  // none was entered), for a test of what it covers.
+  void* scan_low() const { return scan_low_; }
+
+ private:
+  // Runs f as the collection's entry: a nested collection (one a finalizer
+  // starts) scans from its own, and the outer one's is back when it returns.
+  template <class F>
+  void enter(F&& f) {
+    if (marking_) fail("a collection was started while marking");
+    struct Call {
+      Heap& heap;
+      F& f;
+      void* outer;
+      ~Call() { heap.scan_low_ = outer; }
+    } call{*this, f, scan_low_};
+    with_callee_saves_pushed(
+        [](void* p, void* sp) {
+          auto& c = *static_cast<Call*>(p);
+          c.heap.scan_low_ = sp;
+          c.f();
+        },
+        &call);
+  }
+
+  // A walk of the registry and its marks. An object made during one could
+  // rehash the table under it, and a collection started during one would
+  // reset the marks it is setting, so both abort, in every build.
+  struct Marking {
+    Heap& heap;
+    bool outer;
+    explicit Marking(Heap& h) : heap(h), outer(h.marking_) { h.marking_ = true; }
+    ~Marking() { heap.marking_ = outer; }
+  };
+  [[noreturn]] static void fail(const char* what) {
+    std::fprintf(stderr, "gc: %s\n", what);
+    std::abort();
+  }
+
+  size_t collect_entered(Roots roots) {
     if (!trace()) return collect_untraced(roots);
     const char* trigger = trace_trigger_ ? trace_trigger_ : "explicit";
     trace_trigger_ = nullptr;
@@ -671,7 +735,6 @@ class Heap {
     return freed;
   }
 
- private:
   size_t collect_untraced(Roots roots) {
     if (never()) return 0;
     // wasm: a helper frame between VM frames may hold the only reference to
@@ -832,6 +895,7 @@ class Heap {
   // was the bulk of a refs collect (80 ms vs 48 ms at 400k objects). One
   // scratch vector sized by capacity(), reused across collections.
   void compute_gc_refs() {
+    Marking marking(*this);
     flag_dying();
     refs_residue_.assign(objects_.capacity(), 0);
     // One walk adds each object's count to its own slot and subtracts one
@@ -1031,6 +1095,7 @@ class Heap {
   // oracle's two passes.
   template <class Seed>
   void mark_reachable(std::unordered_set<void*>& live, Seed&& seed) {
+    Marking marking(*this);
     flag_dying();
     std::vector<void*> work, kids;
     auto push = [&](void* o) {
@@ -1180,6 +1245,7 @@ class Heap {
     // `again` is the look after the finalizers ran: everything outside the
     // condemned set is then a root too, whether or not a root reaches it.
     auto mark_from_roots = [&](bool again) {
+      Marking marking(*this);
       flag_dying();
       auto push = [&](void* o) {
         GcHeader* h = objects_.find(o);
@@ -1296,24 +1362,16 @@ class Heap {
 
  public:
 
-  // Conservatively scan the current thread's machine stack + flushed
-  // registers + registered globals; call `cb(obj)` for each candidate
-  // root found. MUST be called directly on the mutator thread whose stack
-  // holds the live values (no helper frame in between drops them).
+  // Conservatively scan the current thread's machine stack, from the entry of
+  // the collection under way (registers pushed there) to the stack base, plus
+  // the registered roots; call `cb(obj)` for each candidate root found.
+  // Called outside a collection, it enters the same way first, so it finds
+  // what a collection its caller started would. MUST run on the mutator
+  // thread whose stack holds the live values.
   template <class Cb>
   void scan_roots(Cb&& cb) {
-    // Flush callee-saved registers onto the stack (the Boehm/Ruby trick):
-    // setjmp writes them into `jb`, which lives in this frame, so the
-    // stack walk below covers them.
-    jmp_buf jb;
-    (void)setjmp(jb);
-    // Low end of the live stack region = the current stack pointer. NOT
-    // __builtin_frame_address(0): that returns the frame *pointer*, but
-    // locals and register spills sit BELOW it, so scanning from FP misses
-    // the current frame (this bit at -O2 in Phase 0). Read SP directly.
-    void* sp = stack_pointer();
-    void* base = stack_base();
-    scan_range(sp, base, cb);
+    if (!scan_low_) return enter([&] { scan_roots(cb); });
+    scan_range(scan_low_, stack_base(), cb);
     // Conservative = the machine-stack walk above PLUS the non-stack roots.
     // Sharing seed_nonstack_roots keeps the conservative and precise seeds
     // from drifting apart as root sources are added.
@@ -1370,6 +1428,8 @@ class Heap {
   NoRcFn no_rc_fn_ = nullptr;
   size_t live_bytes_ = 0;
   bool callbacks_wired_ = false;
+  void* scan_low_ = nullptr;  // see enter
+  bool marking_ = false;      // see Marking
   int collect_paused_ = 0;
   bool collect_pending_ = false;  // wasm safepoint flag (kDeferToSafepoint)
   Roots pending_roots_ = Roots::kConservative;  // what the pending poll runs

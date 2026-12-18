@@ -2539,7 +2539,7 @@ AOTランタイムアーカイブ（`libculebra_rt*.a`、`src/runtime/`）は
 
 Playground（`playground/wasm_main.cc`、`em++`でビルド）はwasm上の
 executorである。2つのプラットフォーム上の事実がこれを形作る。
-1つ目は、`Runtime`がページごとではなく実行ごとに作られることである。名前空間キャッシュが、それを構築したプログラムを指すからである。2つ目は、保守的コレクタがwasm localsを見られないことである。wasm localsは線形メモリの外側にあり、`setjmp`もそこには何もspillしない。そこで`gc::kDeferToSafepoint`（`__EMSCRIPTEN__`でのみon）の下では、inlineでのcollectを一切走らせない。閾値を超えてもフラグを立てるだけで、executorが命令境界で`safepoint_collect()`をpollする。さらに、helper-to-userのすべての呼び出しは`_jit_invoke`を通り、その`SafepointUnsafeScope`が、2つのVMフレームの間で中断しているヘルパーが自分のlocalsに唯一の参照を持っているかもしれない間、pollを延期する。すべてをレジスタに保つよう監査されたdispatchサイトは
+1つ目は、`Runtime`がページごとではなく実行ごとに作られることである。名前空間キャッシュが、それを構築したプログラムを指すからである。2つ目は、保守的コレクタがwasm localsを見られないことである。wasm localsは線形メモリの外側にあり、レジスタの退避もそれらをそこへspillしない。そこで`gc::kDeferToSafepoint`（`__EMSCRIPTEN__`でのみon）の下では、inlineでのcollectを一切走らせない。閾値を超えてもフラグを立てるだけで、executorが命令境界で`safepoint_collect()`をpollする。さらに、helper-to-userのすべての呼び出しは`_jit_invoke`を通り、その`SafepointUnsafeScope`が、2つのVMフレームの間で中断しているヘルパーが自分のlocalsに唯一の参照を持っているかもしれない間、pollを延期する。すべてをレジスタに保つよう監査されたdispatchサイトは
 `_jit_invoke_rooted`を使い、collectableであり続ける。
 `just check-playground`はコミット済みのwasmをnode上で走らせ、各
 ケースを1つのインスタンス内で2回、ネイティブのexecutorと比較する。

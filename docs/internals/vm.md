@@ -2734,8 +2734,8 @@ The Playground (`playground/wasm_main.cc`, built with `em++`) is the
 executor on wasm. Two platform facts shape it. A `Runtime` is created per
 run rather than per page, because the namespace caches point into the
 program that built them. And the conservative collector cannot see wasm
-locals — they live outside linear memory, and `setjmp` spills nothing
-there — so under `gc::kDeferToSafepoint` (on for `__EMSCRIPTEN__` only)
+locals — they live outside linear memory, and no register flush spills
+them there — so under `gc::kDeferToSafepoint` (on for `__EMSCRIPTEN__` only)
 no collection runs inline: a threshold trip sets a flag, the executor
 polls `safepoint_collect()` at instruction boundaries, and every
 helper-to-user call passes through `_jit_invoke`, whose

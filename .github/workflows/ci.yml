@@ -1895,10 +1895,16 @@ jobs:
             -DCULEBRA_DEV_NO_RT=ON \
             -DCULEBRA_LTO=OFF
 
-      - name: Build (culebra driver, JIT enabled)
+      - name: Build (culebra driver, JIT enabled, GC unit tests)
         env:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
-        run: cmake --build build-win-jit --target culebra -j
+        run: cmake --build build-win-jit --target culebra rt_gc_tests -j
+
+      # The collector's unit tests, the one place they meet Win64: rt_gc_scan
+      # holds the stack scan to every register this ABI keeps for a caller,
+      # rsi, rdi and xmm6-15 among them.
+      - name: GC unit tests (ctest rt_gc_*)
+        run: ctest --test-dir build-win-jit -R '^rt_gc_' --no-tests=error --output-on-failure --timeout 300
 
       - name: Report ccache stats
         run: ccache -s || true
