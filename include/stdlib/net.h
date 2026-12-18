@@ -981,7 +981,9 @@ class ServePool {
   std::atomic<bool>* interrupt_flag_;
   int64_t conn_timeout_ms_;
   size_t cap_;
-  std::vector<std::thread> threads_;
+  // Each runs the program's handler on a Runtime of its own: a thread for
+  // culebra code, its body a root (base/root_guard.h).
+  std::vector<culebra::SizedThread> threads_;
   std::deque<detail::FdGuard> jobs_;
   std::mutex m_;
   std::condition_variable cv_;    // a job is ready

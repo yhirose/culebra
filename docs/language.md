@@ -5190,6 +5190,21 @@ A message that runs to several lines leads with the position instead
 (`Kind at LINE:COL: message`), so it cannot be read as part of the last
 line's value.
 
+An exception that is not culebra's (a C++ exception of its own type that
+a native function or an embedding host's function lets out, or an
+Objective-C `NSException` from a system framework) is not one a `catch`
+takes. It ends the program the same way on every engine, whether it
+reaches the top of the program, of an isolate or of a `Parallel` worker:
+the `defer`s of the scopes it leaves run, innermost first, as for an
+uncaught `throw`; then one line on stderr names it, by its type and, for
+an `NSException`, its name and reason; then the process aborts
+(`SIGABRT`, exit status 134 from a POSIX shell). A C++ standard exception
+(a `std::exception`) is the one kind not treated so: it is reported as an
+error with its message, which ends the program with status 1 at its top,
+and is a `RuntimeError` at the join of an isolate or a `Parallel` worker.
+
+    uncaught foreign exception: NSException: NSRangeException: index 5 beyond bounds
+
 ¹ The `NameError` for a read that no declaration visible under the scope
 rules resolves (and that is not a builtin) is the exception: it is
 caught before evaluation (see Compile-time errors) and so is *not*
@@ -5290,8 +5305,9 @@ semantics identical to the VM's:
   landingpad runs it on fall-through, `return`, and throw-unwind
   paths. This holds at every level — inside a lexical-scope block
   (`{ defer { ... } ... }`), directly in a function body, and at the
-  top level — so cleanup fires even when an uncaught throw escapes
-  the function or the program.
+  top level — so cleanup fires even when an uncaught throw, or an
+  exception that is not culebra's (see "Runtime errors" above),
+  escapes the function or the program.
 
 Internal runtime errors (`TypeError`, `ZeroDivisionError`, etc.) flow
 through user `try/catch` as structured Error Objects on both backends

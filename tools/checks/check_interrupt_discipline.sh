@@ -54,6 +54,7 @@ kFiles=(
   include/frontend/parser.h
   include/cli/repl_core.h
   include/aot/bootstrap.h
+  include/base/root_guard.h
   include/conc/sendable.h
   include/cli/test_engine.h
   include/cli/test_runner.h

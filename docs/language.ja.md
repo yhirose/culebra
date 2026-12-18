@@ -4956,6 +4956,20 @@ unionとしての順位で、`Object`より下です。
 （`Kind at LINE:COL: message`）になり、最終行の値の一部と読めてしまう
 のを避けます。
 
+culebraのものではない例外（ネイティブ関数や埋め込み側のホスト関数が
+外に出した独自の型のC++例外、システムのフレームワークが投げた
+Objective-Cの`NSException`）は、`catch`では捕まえられません。
+プログラム、isolate、`Parallel`のワーカーのどの最上位に達しても、
+どのエンジンでも同じ終わり方をします。抜けるスコープの`defer`が
+未catchの`throw`と同じく内側から順に走り、続いてstderrに1行、その型と、
+`NSException`ならそのnameとreasonを表示し、プロセスはabortします
+（`SIGABRT`、POSIXのシェルからは終了コード134）。C++の標準例外
+（`std::exception`）だけはこの扱いを受けず、そのメッセージを持つエラーとして
+報告されます。プログラムの最上位では終了コード1で終わり、isolateや
+`Parallel`のワーカーからはjoinで`RuntimeError`になります。
+
+    uncaught foreign exception: NSException: NSRangeException: index 5 beyond bounds
+
 ¹ スコープ規則で見える宣言がどれも解決しない読み取り（builtinを除く）の
 `NameError`だけは例外で、評価前に検出され（コンパイル時エラー参照）
 catchできません。それ以外の`NameError`（宣言は見えるが未実行、スキップ
@@ -5046,7 +5060,8 @@ JITレーンは`throw` / `try` / `catch` / `defer`をVMと同一の
 * `defer`はdeferスタックにクロージャを登録し、scopeのcleanup
   landingpadが正常終了・`return`・throwの全経路で発火させます。
   これはレキシカルスコープ（`{ defer { ... } ... }`）内・関数本体
-  直下・トップレベル直下のいずれでも同じで、未catchのthrowで
+  直下・トップレベル直下のいずれでも同じで、未catchのthrowや
+  culebraのものではない例外（上の "ランタイムエラー" 節を参照）で
   関数やプログラムを抜ける場合もcleanupは走ります
 
 内部ランタイムエラー（`TypeError`, `ZeroDivisionError`など）は
