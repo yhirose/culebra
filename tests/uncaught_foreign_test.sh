@@ -99,13 +99,26 @@ CASES=(
   "parallel|defer worker"
 )
 
+# Runs <command...> under a timeout with its stderr alone in <file>, and
+# prints its exit status (called in $(...), where bash does not report the
+# abort as a job). Only the program's own lines are compared: GNU timeout
+# reports a child that dumped core on its own stderr ("timeout: the monitored
+# command dumped core", printed whenever WCOREDUMP holds in coreutils 8.32 to
+# 9.7, src/timeout.c), and a Linux core_pattern that pipes to a collector
+# (apport, systemd-coredump) dumps whatever RLIMIT_CORE says. Cores are off
+# besides, so a file core_pattern leaves none in the working directory.
+run_case() { # <file> <command...>
+  timeout 60 bash -c 'ulimit -c 0; exec "$@" 2> "$0" > /dev/null' "$@"
+  echo $?
+}
+
 check() { # <label> <command...>
   local spec name want got rc
   for spec in "${CASES[@]}"; do
     name=${spec%%|*}
     want="$(tr '|' '\n' <<< "${spec#*|}")"$'\n'"$LINE"
-    got=$(timeout 60 "${@:2}" "$name" 2>&1 >/dev/null)
-    rc=$?
+    rc=$(run_case "$TMP/err" "${@:2}" "$name")
+    got=$(cat "$TMP/err")
     if (( rc != 134 )) || [[ "$got" != "$want" ]]; then
       echo "FAIL $1 $name: exit $rc (want 134), stderr:"
       sed 's/^/  | /' <<< "$got"
