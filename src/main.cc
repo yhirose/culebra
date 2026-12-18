@@ -2725,13 +2725,14 @@ int run_main(int argc, const char** argv) {
 
 int main(int argc, const char** argv) {
   // The one catch that turns a thrown error into an exit code, for the
-  // subcommands as well as the script lane.
+  // subcommands as well as the script lane. Anything else is not culebra's,
+  // and the root ends the process on it (base/root_guard.h).
   auto exit_with = [](const auto& e) {
     auto r = culebra::uncaught_report(e);
     cerr << r.line << endl;
     return r.status;
   };
-  const int status = [&] {
+  const int status = culebra::run_root([&] {
     try {
       return run_main(argc, argv);
     } catch (const culebra::Interrupted& e) {
@@ -2741,7 +2742,7 @@ int main(int argc, const char** argv) {
     } catch (const exception& e) {
       return exit_with(e);
     }
-  }();
+  });
   culebra::run_exit_hooks();
   return status;
 }

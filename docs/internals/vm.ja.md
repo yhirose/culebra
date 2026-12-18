@@ -1872,6 +1872,16 @@ padの分類はC++の型ではなくpending carrier（§5.5）を通す。
 `check_thrown_value_discipline.sh`。投げ直さないcatch-allには、そこで
 interruptが（または値のthrowが）どうなるかの注記をハンドラに置かせる。
 
+culebraのどれでもない例外（ネイティブが外に出したC++例外、
+`NSException`）は、どのpadも分類せず、どの`run_frame`も投げ直すので、
+rootまで進む: `main`、AOTのbootstrap、isolateや`Parallel`のワーカーの
+settle、あらゆる`SizedThread`の本体。どれも本体を`run_root`
+（`base/root_guard.h`）の下で走らせ、途中のスコープがdeferを走らせた後で、
+その例外をstderrに名指ししてabortする。そこにハンドラがなかった頃は、
+executorの最後の投げ直しは`std::terminate`へ行き、JITのそれはフレームの
+cleanup padの末尾から抜け落ちていた。`check_root_guard.sh`が、すべての
+rootを`run_root`の上に、それ以外のスレッドをculebraのコードの外に保つ。
+
 ライブラリのうちCulebraで書かれたモジュールは、`__raise(kind, message)`で
 エラーを発生させる。これはnativeのモジュールが投げるのと同じ
 `CulebraError`を投げるnativeで、モジュールがどちらの言語で書かれていても、

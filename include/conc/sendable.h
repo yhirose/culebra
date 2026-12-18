@@ -1092,55 +1092,59 @@ template <class Body>
 inline void _jit_isolate_settle_child(IsolateCore& core,
                                       const SourceOrigin* leaving,
                                       Body&& body) {
-  try {
-    JitOwnedVal r = body();
-    JitSerCtx sc;
-    sc.leaving = leaving;
-    sendable::SendNode out = jit_serialize(r.borrow(), sc);
-    {
-      std::lock_guard<std::mutex> lk(core.m);
-      core.result = std::move(out);
-      core.finished = true;
-    }
-  } catch (const culebra::Interrupted& e) {
-    culebra_runtime_release_passed_error();
-    // A cancelled child: join() re-raises this as an Interrupted, not as a
-    // program error. Explicit — the type no longer rides in `error`.
-    std::lock_guard<std::mutex> lk(core.m);
-    core.interrupted = e.what();
-    core.finished = true;
-  } catch (culebra::CulebraError& e) {
-    culebra_runtime_release_passed_error();
-    std::lock_guard<std::mutex> lk(core.m);
-    core.error = e;
-    culebra::drop_library_pos(*core.error);
-    core.finished = true;
-  } catch (CulebraException& e) {
-    // A raw user `throw <value>` (not a structured error): the value crosses,
-    // and _jit_isolate_settle re-raises it as a CulebraException on the
-    // parent. One that cannot cross fails the join with its SendError, as a
-    // result that cannot does; the throw is let go either way.
-    std::optional<sendable::SendNode> tn;
-    std::optional<culebra::CulebraError> unsent;
+  // A root (base/root_guard.h): what no handler below takes ends the process
+  // here, while this thread's Runtime still stands.
+  culebra::run_root([&] {
     try {
+      JitOwnedVal r = body();
       JitSerCtx sc;
       sc.leaving = leaving;
-      tn = jit_serialize({e.tag, e.data}, sc);
-    } catch (culebra::CulebraError& se) {
-      unsent = std::move(se);
-    } catch (std::exception& se) {  // as the handler below reports one
-      unsent = culebra::CulebraError("RuntimeError", se.what());
+      sendable::SendNode out = jit_serialize(r.borrow(), sc);
+      {
+        std::lock_guard<std::mutex> lk(core.m);
+        core.result = std::move(out);
+        core.finished = true;
+      }
+    } catch (const culebra::Interrupted& e) {
+      culebra_runtime_release_passed_error();
+      // A cancelled child: join() re-raises this as an Interrupted, not as a
+      // program error. Explicit — the type no longer rides in `error`.
+      std::lock_guard<std::mutex> lk(core.m);
+      core.interrupted = e.what();
+      core.finished = true;
+    } catch (culebra::CulebraError& e) {
+      culebra_runtime_release_passed_error();
+      std::lock_guard<std::mutex> lk(core.m);
+      core.error = e;
+      culebra::drop_library_pos(*core.error);
+      core.finished = true;
+    } catch (CulebraException& e) {
+      // A raw user `throw <value>` (not a structured error): the value crosses,
+      // and _jit_isolate_settle re-raises it as a CulebraException on the
+      // parent. One that cannot cross fails the join with its SendError, as a
+      // result that cannot does; the throw is let go either way.
+      std::optional<sendable::SendNode> tn;
+      std::optional<culebra::CulebraError> unsent;
+      try {
+        JitSerCtx sc;
+        sc.leaving = leaving;
+        tn = jit_serialize({e.tag, e.data}, sc);
+      } catch (culebra::CulebraError& se) {
+        unsent = std::move(se);
+      } catch (std::exception& se) {  // as the handler below reports one
+        unsent = culebra::CulebraError("RuntimeError", se.what());
+      }
+      culebra_runtime_consume_throw(e);
+      std::lock_guard<std::mutex> lk(core.m);
+      if (tn) core.thrown = std::move(*tn);
+      else core.error = std::move(*unsent);
+      core.finished = true;
+    } catch (std::exception& e) {
+      std::lock_guard<std::mutex> lk(core.m);
+      core.error = culebra::CulebraError("RuntimeError", e.what());
+      core.finished = true;
     }
-    culebra_runtime_consume_throw(e);
-    std::lock_guard<std::mutex> lk(core.m);
-    if (tn) core.thrown = std::move(*tn);
-    else core.error = std::move(*unsent);
-    core.finished = true;
-  } catch (std::exception& e) {
-    std::lock_guard<std::mutex> lk(core.m);
-    core.error = culebra::CulebraError("RuntimeError", e.what());
-    core.finished = true;
-  }
+  });
 }
 
 // `core` is borrowed: ~IsolateCore joins this thread before it goes, so the
@@ -3061,44 +3065,48 @@ inline void jit_parallel_worker(std::shared_ptr<ParallelState> st) {
   culebra::Runtime rt(&st->interrupt, st->random_seed);
   culebra::RuntimeScope scope(rt);
   if (st->origin) set_source_origin(rt, st->origin);
-  try {
-    jit_install_trait_defaults(st->trait_defaults);
-    // Owned for the same reason as the isolate child's closure: the captures
-    // (a `tx` above all) must drop on every exit path, throw included.
-    JitOwnedVal fn = jit_deserialize(st->fn);
-    auto* cls = reinterpret_cast<JitClosure*>(fn.borrow().data);
-    while (!st->interrupt.load(std::memory_order_relaxed)) {
-      size_t i = st->next.fetch_add(1, std::memory_order_relaxed);
-      if (i >= st->items.size()) break;
-      // An element draws the same numbers whichever worker claims it.
-      culebra::reseed_random(rt,
-                             culebra::derive_random_seed(st->random_seed, i));
-      try {
-        JitOwnedVal item = jit_deserialize(st->items[i]);
-        // A thrown value fails its element as an error does, by what it says,
-        // and the next element starts with nothing of this one in the Runtime.
-        JitValue r = culebra_runtime_call_from_host([&] {
-          return _culebra_invoke1(cls, item.consume());  // invoke consumes
-        });
-        jit_parallel_record_success(*st, i, r);
-      } catch (culebra::CulebraError& e) {
-        jit_parallel_record_element_error(*st, i, e);
-      } catch (std::exception& e) {
-        jit_parallel_record_element_error(*st, i,
-            culebra::CulebraError("RuntimeError", e.what()));
+  // A root (base/root_guard.h), as the isolate child is.
+  culebra::run_root([&] {
+    try {
+      jit_install_trait_defaults(st->trait_defaults);
+      // Owned for the same reason as the isolate child's closure: the captures
+      // (a `tx` above all) must drop on every exit path, throw included.
+      JitOwnedVal fn = jit_deserialize(st->fn);
+      auto* cls = reinterpret_cast<JitClosure*>(fn.borrow().data);
+      while (!st->interrupt.load(std::memory_order_relaxed)) {
+        size_t i = st->next.fetch_add(1, std::memory_order_relaxed);
+        if (i >= st->items.size()) break;
+        // An element draws the same numbers whichever worker claims it.
+        culebra::reseed_random(rt,
+                               culebra::derive_random_seed(st->random_seed, i));
+        try {
+          JitOwnedVal item = jit_deserialize(st->items[i]);
+          // A thrown value fails its element as an error does, by what it
+          // says, and the next element starts with nothing of this one in the
+          // Runtime.
+          JitValue r = culebra_runtime_call_from_host([&] {
+            return _culebra_invoke1(cls, item.consume());  // invoke consumes
+          });
+          jit_parallel_record_success(*st, i, r);
+        } catch (culebra::CulebraError& e) {
+          jit_parallel_record_element_error(*st, i, e);
+        } catch (std::exception& e) {
+          jit_parallel_record_element_error(*st, i,
+              culebra::CulebraError("RuntimeError", e.what()));
+        }
+        st->done.fetch_add(1, std::memory_order_relaxed);  // for on_progress
       }
-      st->done.fetch_add(1, std::memory_order_relaxed);  // for on_progress
+    } catch (const culebra::Interrupted&) {
+      // A fail-fast consequence, not the cause: stop the others, record
+      // nothing. Explicit — an escape here would end on this worker thread.
+      st->interrupt.store(true, std::memory_order_relaxed);
+    } catch (culebra::CulebraError& e) {
+      parallel_record_error(*st, 0, e);
+    } catch (std::exception& e) {
+      parallel_record_error(*st, 0,
+          culebra::CulebraError("RuntimeError", e.what()));
     }
-  } catch (const culebra::Interrupted&) {
-    // A fail-fast consequence, not the cause: stop the others, record nothing.
-    // Explicit — an escape here would end on this worker thread.
-    st->interrupt.store(true, std::memory_order_relaxed);
-  } catch (culebra::CulebraError& e) {
-    parallel_record_error(*st, 0, e);
-  } catch (std::exception& e) {
-    parallel_record_error(*st, 0,
-        culebra::CulebraError("RuntimeError", e.what()));
-  }
+  });
 }
 
 // Parent-thread coordinator: polls `done` and calls the JIT closure

@@ -46,6 +46,7 @@
 #include <base/format.h>
 #include <base/scalar_bytes.h>  // the fixed-width scalars' byte kinds
 #include <base/exit_hooks.h>  // arm_exit_hook (install_console_utf8)
+#include <base/root_guard.h>  // run_root (SizedThread's body)
 
 #include <unicodelib_encodings.h>  // unicode::utf8::encode_codepoint
 
@@ -846,8 +847,10 @@ class Trashcan {
 // needs 6.6MB of headroom and more from a wider-framed compiler. Windows
 // threads inherit the PE stack reserve (set at link time to the same 16MB),
 // so the std::thread arm is already right there; Linux pthreads default to
-// the rlimit (8MB), which the explicit size lifts. IO-only threads (pipe
-// drains, accept loops) stay plain std::thread.
+// the rlimit (8MB), which the explicit size lifts. The body is a root
+// (base/root_guard.h): what it leaves uncaught ends the process the way it
+// does from main. IO-only threads (pipe drains, accept loops) stay plain
+// std::thread (tools/checks/check_root_guard.sh lists them).
 class SizedThread {
  public:
   static constexpr size_t kStackBytes = 16ull << 20;
@@ -869,7 +872,7 @@ class SizedThread {
     pthread_attr_destroy(&attr);
     if (!joinable_) throw std::runtime_error("SizedThread: pthread_create failed");
 #else
-    thread_ = std::thread(std::move(f));
+    thread_ = std::thread([f = std::move(f)]() mutable { run_root(f); });
 #endif
   }
 
@@ -914,7 +917,7 @@ class SizedThread {
   static void* run_boxed(void* p) {
     std::unique_ptr<std::function<void()>> fn(
         static_cast<std::function<void()>*>(p));
-    (*fn)();
+    run_root(*fn);
     return nullptr;
   }
   void swap(SizedThread& o) noexcept {

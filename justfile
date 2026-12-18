@@ -338,6 +338,15 @@ check-gc-pin-door:
 check-exit-hook-door:
     tools/checks/check_exit_hook_door.sh
 
+# A root — main, an AOT binary's entry, a thread of culebra code — ends the
+# process on an exception that is not culebra's, the same way on every engine
+# (base/root_guard.h). One without the guard left that to the engine: the
+# executor terminated, the JIT fell off the end of its last cleanup pad.
+[group("test")]
+[doc("Verify every root runs under run_root and other threads run no program (ratchet)")]
+check-root-guard:
+    tools/checks/check_root_guard.sh
+
 # A stream read to its end goes through read_rest (base/read_rest.h), sized
 # and read in one call where it can seek: istreambuf_iterator reads a byte a
 # call, some ten times slower than the OS hands a file over.
@@ -467,7 +476,7 @@ check-docs-cpp:
 # well under a second once the grammar-blob tool and the Audio.Graph bench are
 # ccache-warm.
 [private]
-check-generated: check-grammar-sync check-preambles check-blob check-site-version check-site-playground-sync check-difftest-coverage check-gate-budget check-release-coverage check-spec-examples check-api-coverage check-canon-return-types check-registrar-rooted check-pe-exports-gen check-interrupt-discipline check-thrown-value-discipline check-docs-cpp-includes check-header-naming check-pipefail-readers check-change-scopes check-error-kinds check-search-splitter check-bench-audio-graph check-layering check-codegen-enums check-vm-dispatch-table check-protocol-member-door check-borrowed-closure-door check-gc-pin-door check-exit-hook-door check-read-rest-door check-io-record-door check-value-equal-door check-value-order-door check-key-name-door check-source-anchor-door check-object-facts check-portable-closure-door check-native-entry-door check-runner-pins check-workflow-caches check-llama-versions check-prebuilt-llvm-env
+check-generated: check-grammar-sync check-preambles check-blob check-site-version check-site-playground-sync check-difftest-coverage check-gate-budget check-release-coverage check-spec-examples check-api-coverage check-canon-return-types check-registrar-rooted check-pe-exports-gen check-interrupt-discipline check-thrown-value-discipline check-docs-cpp-includes check-header-naming check-pipefail-readers check-change-scopes check-error-kinds check-search-splitter check-bench-audio-graph check-layering check-codegen-enums check-vm-dispatch-table check-protocol-member-door check-borrowed-closure-door check-gc-pin-door check-exit-hook-door check-root-guard check-read-rest-door check-io-record-door check-value-equal-door check-value-order-door check-key-name-door check-source-anchor-door check-object-facts check-portable-closure-door check-native-entry-door check-runner-pins check-workflow-caches check-llama-versions check-prebuilt-llvm-env
 
 # The slim download (CULEBRA_SLIM: the VM alone, no LLVM, window, 3D, audio,
 # Webview or Llama), built as a release is (-O3, LTO). Its own dir: the JIT
@@ -1249,6 +1258,8 @@ _run-tests BACKEND:
         # one place an AOT build is asked what it does with some.
         closes_ok sys_argv_test {{nice_cmd}} bash tests/sys_argv_test.sh "$BIN" --aot
         closes_ok sys_exit_test {{nice_cmd}} bash tests/sys_exit_test.sh "$BIN" --aot
+        # How a binary ends on an exception that is not culebra's.
+        closes_ok uncaught_foreign_test {{nice_cmd}} bash tests/uncaught_foreign_test.sh "$BIN" --aot
         # A child's "inherit" streams in a binary, as the executor and JIT
         # lanes of the same script see them.
         closes_ok proc_stdio_test {{nice_cmd}} bash tests/proc_stdio_test.sh "$BIN" --aot

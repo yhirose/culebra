@@ -392,7 +392,12 @@ vm_cases 192
 # 50 since jit_trace_dwarf_test (an error's trace through JIT code, on every
 # object format from any host: each function has its subprogram, and reads
 # as itself where the linker put it, with no symbol's help; under 1 s).
-ctest.entries 50
+# 52 since root_guard_test (what a root says of an exception that is not
+# culebra's: its type, a std::exception's what(), an NSException's name and
+# reason; under 0.1 s) and uncaught_foreign_test (such an exception ends the
+# process the same way from every root and engine: the defers, one line, an
+# abort; about 3 s).
+ctest.entries 52
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.

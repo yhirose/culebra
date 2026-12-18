@@ -2336,6 +2336,18 @@ target_compile_features(format_test PRIVATE cxx_std_23)
 target_include_directories(format_test PRIVATE include)
 add_test(NAME format_test COMMAND format_test)
 
+# What a root says of an exception that is not culebra's
+# (include/base/root_guard.h): its type, a std::exception's what(), an
+# NSException's name and reason. Header-only; Foundation on macOS supplies the
+# NSException. tests/uncaught_foreign_test.sh drives the abort itself.
+add_executable(root_guard_test test/root_guard_test.cc)
+target_compile_features(root_guard_test PRIVATE cxx_std_23)
+target_include_directories(root_guard_test PRIVATE include)
+if(APPLE)
+  target_link_libraries(root_guard_test "-framework Foundation")
+endif()
+add_test(NAME root_guard_test COMMAND root_guard_test)
+
 # Key names (include/stdlib/keynames.h): what Canvas.key and view.key /
 # key_pressed / key_released report, raylib's per-key answers stubbed, so
 # "shift" (two keys, one name) is checked without a window. Header-only.
@@ -2617,6 +2629,14 @@ add_test(NAME gc_trace_test
 # (include/base/exit_hooks.h). A .cul sweep cannot see how a process ends.
 add_test(NAME sys_exit_test
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/sys_exit_test.sh
+                 $<TARGET_FILE:culebra>)
+
+# An exception that is not culebra's, reaching a root: the defers on its way
+# run, one line names it, the process aborts — the same from main, an isolate
+# and a Parallel worker, on every engine (include/base/root_guard.h). A .cul
+# sweep cannot see how a process ends. justfile's AOT lane runs it with --aot.
+add_test(NAME uncaught_foreign_test
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/uncaught_foreign_test.sh
                  $<TARGET_FILE:culebra>)
 
 # kauai/tools/play.cul's streams and statuses, for a song that reads, one that

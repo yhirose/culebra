@@ -1993,6 +1993,16 @@ host a run, and `check_thrown_value_discipline.sh` on the whole tree. Each
 holds a catch-all that does not re-throw to a note at the handler saying what
 becomes of an interrupt, or of a thrown value, there.
 
+An exception that is none of culebra's (a C++ exception a native lets out,
+an `NSException`) is classified by no pad and re-raised by every
+`run_frame`, so it travels to a root: `main`, the AOT bootstrap, an isolate's
+or a `Parallel` worker's settle, any `SizedThread`'s body. Each runs its body
+under `run_root` (`base/root_guard.h`), which names the exception on stderr
+and aborts once the scopes on the way have run their defers. Without a
+handler there, the executor's last re-raise went to `std::terminate` and the
+JIT's fell off the end of its frame's cleanup pad. `check_root_guard.sh`
+keeps every root on `run_root` and every other thread off culebra code.
+
 A culebra-source module of the library raises an error with
 `__raise(kind, message)`, a native that throws the `CulebraError` a native
 module would, so that what the library raises is one thing whichever

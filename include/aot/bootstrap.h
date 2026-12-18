@@ -14,6 +14,7 @@
 #ifdef CULEBRA_JIT_ENABLED
 
 #include <base/exit_hooks.h>
+#include <base/root_guard.h>
 #include <rt/rt.h>
 
 #include <cstdio>
@@ -68,8 +69,10 @@ extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE int culebra_aot_bootstrap(
   };
   // An uncaught exit's report comes out once the guard has run, as the script
   // lanes print theirs after their guard's scope has unwound: what a stopped
-  // isolate prints comes before it on every engine.
-  auto uncaught = [&]() -> std::optional<culebra::UncaughtReport> {
+  // isolate prints comes before it on every engine. An exception that is not
+  // culebra's ends the process at the root, as from the CLI's main.
+  using Report = std::optional<culebra::UncaughtReport>;
+  auto uncaught = culebra::run_root([&]() -> Report {
     ScriptTeardownGuard script_teardown_guard;
     try {
       main_fn();
@@ -96,7 +99,7 @@ extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE int culebra_aot_bootstrap(
       return culebra::uncaught_report(e);
     }
     return std::nullopt;
-  }();
+  });
   if (uncaught) std::fprintf(stderr, "%s\n", uncaught->line.c_str());
   culebra::run_exit_hooks();
   return uncaught ? uncaught->status : 0;
