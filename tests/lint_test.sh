@@ -828,26 +828,76 @@ inspect((A(2)+A(3)).n + (A(2)+10).n)'
 # `culebra lint <file>` prints diagnostics without running and sets exit code
 # 0 (clean) / 1 (warnings only) / 2 (errors). A warning case must name the
 # unused variable and exit 1; a sound-negative must be clean (exit 0).
-expect_lint_warns() {  # $1=label $2=source $3=substring that must appear
-  printf '%s\n' "$2" > "$TMP/l.cul"
-  out=$("$CULEBRA" lint "$TMP/l.cul" 2>&1); rc=$?
-  if [[ $rc -ne 1 || "$out" != *"$3"* ]]; then
-    echo "FAIL lint-warn [$1]: rc=$rc out=$out"; fail=1
-  fi
+#
+# The expect_lint_* cases are collected and linted by run_lint_cases, one
+# process for all the cases of each expectation: a process spends about 35 ms
+# starting up and a case about 1 ms. Each case is its own `l.cul` in a
+# directory of its own, so the diagnostics read as they do alone and a line
+# names its case. A case the shared run cannot vouch for is linted alone by
+# lint_case_alone, the check as it was, so a failure reads the same.
+lint_kinds=(); lint_labels=(); lint_srcs=(); lint_wants=()
+lint_case() {  # $1=warns|clean|error $2=label $3=source [$4=substring]
+  lint_kinds+=("$1"); lint_labels+=("$2"); lint_srcs+=("$3"); lint_wants+=("${4:-}")
 }
-expect_lint_clean() {  # $1=label $2=source
-  printf '%s\n' "$2" > "$TMP/l.cul"
+expect_lint_warns() { lint_case warns "$@"; }  # $1=label $2=source $3=substring
+expect_lint_clean() { lint_case clean "$@"; }  # $1=label $2=source
+expect_lint_error() { lint_case error "$@"; }  # $1=label $2=source
+
+lint_case_alone() {  # $1=kind $2=label $3=source $4=substring
+  local out rc
+  printf '%s\n' "$3" > "$TMP/l.cul"
   out=$("$CULEBRA" lint "$TMP/l.cul" 2>&1); rc=$?
-  if [[ $rc -ne 0 || -n "$out" ]]; then
-    echo "FAIL lint-clean [$1]: rc=$rc out=$out"; fail=1
-  fi
+  case $1 in
+    warns) if [[ $rc -ne 1 || "$out" != *"$4"* ]]; then
+             echo "FAIL lint-warn [$2]: rc=$rc out=$out"; fail=1
+           fi ;;
+    clean) if [[ $rc -ne 0 || -n "$out" ]]; then
+             echo "FAIL lint-clean [$2]: rc=$rc out=$out"; fail=1
+           fi ;;
+    error) if [[ $rc -ne 2 ]]; then
+             echo "FAIL lint-error [$2]: rc=$rc out=$out"; fail=1
+           fi ;;
+  esac
 }
-expect_lint_error() {  # $1=label $2=source
-  printf '%s\n' "$2" > "$TMP/l.cul"
-  out=$("$CULEBRA" lint "$TMP/l.cul" 2>&1); rc=$?
-  if [[ $rc -ne 2 ]]; then
-    echo "FAIL lint-error [$1]: rc=$rc out=$out"; fail=1
-  fi
+
+# What the shared run vouches for. Clean: the run printed nothing and exited
+# 0, so no case in it said anything. Warns: it exited 1, so no case had an
+# error, and this case's own lines hold a warning and the substring. Error:
+# this case's own lines hold an error, which alone exits 2. Lines are the
+# run's stdout, split at each line that starts with a case's path.
+run_lint_cases() {
+  local d="$TMP/lintcases" n=${#lint_kinds[@]} i kind rc line idx
+  local re='^[0-9]+:[0-9]+: (warning|error): '
+  local -a dirs=() got=() warned=() erred=() sel=() files=()
+  for ((i = 0; i < n; i++)); do dirs+=("$d/$i"); done
+  mkdir -p "${dirs[@]}"
+  for ((i = 0; i < n; i++)); do printf '%s\n' "${lint_srcs[i]}" > "$d/$i/l.cul"; done
+  for kind in clean warns error; do
+    sel=(); files=()
+    for ((i = 0; i < n; i++)); do
+      [[ ${lint_kinds[i]} == "$kind" ]] && { sel+=("$i"); files+=("$d/$i/l.cul"); }
+    done
+    [[ ${#sel[@]} -eq 0 ]] && continue
+    "$CULEBRA" lint "${files[@]}" > "$d/$kind.out" 2> "$d/$kind.err"; rc=$?
+    idx=-1
+    while IFS= read -r line; do
+      if [[ "$line" == "$d/"*"/l.cul:"* ]]; then
+        idx=${line#"$d/"}; idx=${idx%%/*}
+        [[ "${line#"$d/$idx/l.cul:"}" =~ $re ]] &&
+          case ${BASH_REMATCH[1]} in warning) warned[idx]=1 ;; error) erred[idx]=1 ;; esac
+      fi
+      [[ $idx -ge 0 ]] && got[idx]+="$line"$'\n'
+    done < "$d/$kind.out"
+    for i in "${sel[@]}"; do
+      case $kind in
+        clean) [[ $rc -eq 0 && ! -s "$d/$kind.out" && ! -s "$d/$kind.err" ]] && continue ;;
+        warns) [[ $rc -eq 1 && ! -s "$d/$kind.err" && -n "${warned[i]:-}" &&
+                  "${got[i]:-}" == *"${lint_wants[i]}"* ]] && continue ;;
+        error) [[ -n "${erred[i]:-}" ]] && continue ;;
+      esac
+      lint_case_alone "$kind" "${lint_labels[i]}" "${lint_srcs[i]}" "${lint_wants[i]}"
+    done
+  done
 }
 
 # Where the run would report it: the statement.
@@ -1342,6 +1392,7 @@ inspect(outer())'
 expect_lint_clean "same name in sibling scopes" 'fn a() { let x = 1; x }
 fn b() { let x = 2; x }
 inspect(a() + b())'
+run_lint_cases
 
 # --- directory argument: recurse into `.cul` files, like `culebra fmt` ---
 DIRTMP=$(mktemp -d)
