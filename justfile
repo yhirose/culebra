@@ -656,10 +656,17 @@ _asan *LDFLAGS:
         grep -qa "$sym" build-asan/culebra \
             || { echo "asan: build-asan/culebra is not instrumented ($sym missing)" >&2; exit 1; }
     done
-    if grep -qa __asan_stack_malloc_ build-asan/culebra; then
-        echo "asan: build-asan/culebra keeps locals on ASan's fake stack (__asan_stack_malloc_), which the stack scan cannot see" >&2
+    # The symbols the binary takes from the runtime, not a grep of its bytes:
+    # the LLVM linked in for the JIT carries these names as strings of its own.
+    # A runtime linked in statically imports nothing, so it is refused.
+    imports=$(nm -u build-asan/culebra)
+    grep -q __asan_init <<< "$imports" \
+        || { echo "asan: build-asan/culebra links the ASan runtime in, so its imports cannot show the fake stack's calls; link the shared runtime (clang: just asan -shared-libasan)" >&2; exit 1; }
+    if grep __asan_stack_malloc_ <<< "$imports" >&2; then
+        echo "asan: build-asan/culebra keeps locals on ASan's fake stack (the calls above), which the stack scan cannot see" >&2
         exit 1
     fi
+    echo "asan: build-asan/culebra imports the ASan runtime and none of its fake stack"
     if [[ "$(uname -s)" == Linux ]]; then ulimit -s 65536; fi
     export CULEBRA_SLAB_PASSTHROUGH=1
     # It asks for sizes no machine has and expects bad_alloc; ASan's operator
