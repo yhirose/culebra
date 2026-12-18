@@ -890,7 +890,7 @@ struct JitObject {
   static JitHashedKey name_key(std::string_view name) {
     culebra::gc::Heap::CollectPause pause(_gc_heap());
     return JitHashedKey::name(
-        {/*TAG_STRING*/ 4, reinterpret_cast<int64_t>(_culebra_heap_str(name))});
+        {/*TAG_STRING*/ 4, reinterpret_cast<int64_t>(_intern_str(name))});
   }
   // The name a String key's entry holds.
   static std::string_view name_of(const JitHashedKey& entry) {
