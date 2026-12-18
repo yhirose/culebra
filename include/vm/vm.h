@@ -6800,6 +6800,11 @@ class Compiler {
         }
       }
     }
+    // A `try` opens a scope of its own inside the frame's, so the frame step
+    // never catches: the lowering's frame exit only ever hands a throw on
+    // (lowering.h, the scope pads).
+    for ([[maybe_unused]] const auto& cu : chunk_.cleanups)
+      assert(cu.handler == Chunk::kNoHandler || cu.parent >= 0);
   }
 
   // A scope opens where its first instruction will land, and adopts the mark
