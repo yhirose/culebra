@@ -631,6 +631,23 @@ pointed at would be kept. `tests/rt_gc_scan.cc` holds the scan to
 both ends: every callee-saved register of the platform is read, and no
 local of a callback the collector makes is.
 
+The frames above the entry are read whole, and a word one of them has
+not written since an earlier, deeper call still holds what that call
+left there. Two builds leave more such words than a release build
+does, and keep a dead object until its frame is used again. Under ASan
+every frame carries redzones the program never writes: a 1 MB String
+built and dropped at top level (`repeat(1000000, "y").join("").size()`)
+stays through the next `GC.stat()` on the macOS ASan build (1,000,009
+bytes; 0 on a release build), held by a redzone word of
+`_jit_ns_method_dispatch`, a live frame above the entry. At `-O0` (the
+coverage build) the collector's own wrappers above the entry
+(`collect`, `enter`) are not inlined, and their unwritten slots keep
+dead objects the same way. Both only over-retain; nothing live is
+freed. Should it come to matter (a second test hurt by it), the remedy
+for ASan is for `scan_range` to skip the words
+`__asan_address_is_poisoned` reports: a redzone or an out-of-scope slot
+never holds a value the program wrote.
+
 ### 6.3 Collection: mark and sweep
 
 **Object model.** Every collector-tracked struct keeps its `int64_t
