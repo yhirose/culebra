@@ -5975,17 +5975,23 @@ struct Lowering {
           break;
         }
         case Op::FnHandle: {
+          // The frame's cached handle (slot `d`, which owns it) is the
+          // helper's in/out argument: it crosses in the call area and is
+          // read back from there into its slot.
           auto selfV = load_slot(in.b);
-          b.CreateStore(
-              j.emit_value_call(
-                  j.module_->getOrInsertFunction(
-                      rt::fn_handle, j.valueType_, b.getInt8Ty(), i64Ty,
-                      ptrTy, ptrTy),
-                  {j.extract_tag(selfV), j.extract_data(selfV),
-                   b.CreateIntToPtr(j.extract_data(load_slot(in.c)), ptrTy),
-                   slots[in.d]},
-                  "fn.handle"),
-              slots[in.a]);
+          auto cls = b.CreateIntToPtr(j.extract_data(load_slot(in.c)), ptrTy);
+          auto handle = j.with_call_area(
+              slot_values(in.d, 1), [&](llvm::Value* cache) {
+                auto h = j.emit_value_call(
+                    j.module_->getOrInsertFunction(
+                        rt::fn_handle, j.valueType_, b.getInt8Ty(), i64Ty,
+                        ptrTy, ptrTy),
+                    {j.extract_tag(selfV), j.extract_data(selfV), cls, cache},
+                    "fn.handle");
+                b.CreateStore(b.CreateLoad(j.valueType_, cache), slots[in.d]);
+                return h;
+              });
+          b.CreateStore(handle, slots[in.a]);
           break;
         }
         case Op::OwnedMark:
