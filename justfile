@@ -843,6 +843,15 @@ _run-tests BACKEND:
     export -f cul
     export BIN TIMEOUT_BIN CULEBRA_TEST_TIMEOUT
 
+    # The call area's rule (include/jit/call_area_rule.h) on every program a
+    # phase lowers, as lowered and as optimized, whichever phase and engine
+    # lowers it (the sweeps, gc-stress, the codegen axis, AOT, embed, the
+    # examples); a breach aborts the run that hit it. A release binary checks
+    # only when the variable is set, so the gate proves it took: a binary that
+    # lost the checker, or a gate that lost this export, stops here.
+    export CULEBRA_JIT_CHECK_CALL_AREA=1
+    bash tools/checks/check_call_area_live.sh "$BIN"
+
     # The test files a caller leaves out of the vm/jit and gc-stress sweeps
     # (CULEBRA_SWEEP_SKIP, space-separated paths), for a build the file cannot
     # run on: `just asan` names one, with its reason.
@@ -2263,6 +2272,10 @@ _doctest LANE="all":
     #!/usr/bin/env bash
     set -euo pipefail
     BIN="${BIN:-./build/culebra}"
+    # The call area's rule on every block the JIT lane lowers, as `_run-tests`
+    # checks it on the rest of the gate's programs.
+    export CULEBRA_JIT_CHECK_CALL_AREA=1
+    bash tools/checks/check_call_area_live.sh "$BIN"
     # One process per core: the JIT lane compiles an LLVM module per block, so
     # serially it is minutes against seconds for the other lane. The runner
     # keeps the report in source order whatever the shards finish in.
