@@ -70,6 +70,13 @@ inline std::string callee_name(const llvm::CallBase& cb) {
 // on. Every one of those hooks is taken over here, so a use the rule did not
 // foresee is reported instead of missed. The walk never stops early: one run
 // lists every breach.
+//
+// "Every one" is as of LLVM 23.1.5's PtrUseVisitor (misc/prebuilt_llvm.env;
+// 23.1.3's is the same), the version the hooks below were compared with. A
+// hook a later LLVM adds that only notes an escape would pass in silence.
+// No one place sees an LLVM upgrade (that file pins only the macOS build's;
+// CI's Linux and Windows jobs take their package manager's), so this is the
+// note: on a new LLVM, compare the walker's hooks with the ones below.
 class SlotUses : public llvm::PtrUseVisitor<SlotUses> {
   friend class llvm::PtrUseVisitor<SlotUses>;
   friend class llvm::InstVisitor<SlotUses>;
