@@ -19,6 +19,7 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include <cstdio>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -538,7 +539,6 @@ int main() {
                   (all.empty() ? std::string(" none") : all));
   }
   if (failures) return 1;
-  std::printf("jit_call_area_rule_test OK (%zu cases)\n",
-              sizeof(kCases) / sizeof(kCases[0]));
+  std::printf("jit_call_area_rule_test OK (%zu cases)\n", std::size(kCases));
   return 0;
 }

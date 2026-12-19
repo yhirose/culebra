@@ -4242,8 +4242,6 @@ struct Lowering {
                 ty.push_back(i64Ty);
                 ty.push_back(i64Ty);
               }
-              ty.push_back(ptrTy);
-              ty.push_back(ptrTy);
               const char* sym = id2 == BMeth::First  ? rt::iter_first
                                 : id2 == BMeth::Last ? rt::iter_last
                                 : id2 == BMeth::Nth  ? rt::iter_nth
@@ -4252,6 +4250,8 @@ struct Lowering {
                   [&](llvm::Value* tag, llvm::Value* data) {
                     a.push_back(tag);
                     a.push_back(data);
+                    ty.push_back(ptrTy);
+                    ty.push_back(ptrTy);
                     j.emit_call(j.module_->getOrInsertFunction(
                                     sym, llvm::FunctionType::get(
                                              b.getVoidTy(), ty, false)),
@@ -4584,13 +4584,13 @@ struct Lowering {
               b.SetInsertPoint(plainBB);
               j.emit_value_retain(key);
               objV = j.with_call_out(
-                  [&](llvm::Value* tag, llvm::Value* data) {
+                  [&](llvm::Value* outTag, llvm::Value* outData) {
                     j.emit_call(j.module_->getOrInsertFunction(
                                     rt::object_get_for_coalesce,
                                     b.getInt1Ty(), ptrTy, b.getInt8Ty(),
                                     i64Ty, ptrTy, ptrTy, i64Ty, i64Ty),
                                 {objPtr, j.extract_tag(key),
-                                 j.extract_data(key), tag, data,
+                                 j.extract_data(key), outTag, outData,
                                  j.current_line_val(),
                                  j.current_column_val()});
                   },
@@ -5065,8 +5065,7 @@ struct Lowering {
                 // A run of n Values from the k-th; an empty one is null, as
                 // the window's is, so no call is handed a word it did not fill.
                 auto at = [&](int32_t k, int64_t n) -> llvm::Value* {
-                  return n == 0 ? ConstantPointerNull::get(
-                                      cast<PointerType>(ptrTy))
+                  return n == 0 ? ConstantPointerNull::get(ptrTy)
                                 : b.CreateConstInBoundsGEP1_64(
                                       j.valueType_, area,
                                       static_cast<uint64_t>(k));

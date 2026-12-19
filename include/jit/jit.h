@@ -2753,10 +2753,9 @@ struct JIT {
   // one area serves the whole function.
   template <class F>
   auto with_call_area(llvm::ArrayRef<llvm::Value*> args, F&& call) {
-    auto ptrTy = llvm::PointerType::get(ctx_, 0);
     if (args.empty())
-      return call(llvm::ConstantPointerNull::get(
-          llvm::cast<llvm::PointerType>(ptrTy)));
+      return call(
+          llvm::ConstantPointerNull::get(llvm::PointerType::get(ctx_, 0)));
     if (call_area_.open_width)
       call_area_.misuse.push_back("a call window opened inside another");
     auto* area = call_area_args(args.size());
@@ -2880,15 +2879,21 @@ struct JIT {
       breaches.push_back(std::format("(ii) {}: {}", fn.getName().str(), m));
     call_area_checks_.functions++;
     call_area_checks_.time += std::chrono::steady_clock::now() - t0;
+    abort_on_call_area_breaches(breaches);
+  }
+  // A breach of the call area's rule, as lowered or after the optimizer: each
+  // printed as a `[call-area]` line, then the process stops.
+  static void abort_on_call_area_breaches(
+      const std::vector<std::string>& breaches) {
     for (const auto& b : breaches)
-      fprintf(stderr, "[call-area] %s\n", b.c_str());
+      std::fprintf(stderr, "[call-area] %s\n", b.c_str());
     if (!breaches.empty()) abort();
   }
 
   // How many functions settle_call_area checked, and the time it took, for
   // the `check` line of CULEBRA_JIT_TIME_PASSES: the sign that the check ran,
-  // which a lane that turns it on can require (tools/checks/
-  // check_alloca_discipline.sh).
+  // which a lane that turns it on can require
+  // (tools/checks/check_call_area_live.sh).
   struct CallAreaChecks {
     size_t functions = 0;
     std::chrono::steady_clock::duration time{};
@@ -2913,24 +2918,13 @@ struct JIT {
     size_t functions = 0;
     std::vector<std::string> breaches;
     for (auto& f : mod) {
-      if (f.isDeclaration() ||
-          f.hasFnAttribute(llvm::Attribute::OptimizeNone))
-        continue;
+      if (!vm::call_area::optimized(f)) continue;
       ++functions;
       auto found = vm::call_area::survivors(f);
       breaches.insert(breaches.end(), found.begin(), found.end());
     }
-    if (time_passes())
-      std::fprintf(
-          stderr, "[jit-time] %-8s %8.1f ms  %zu functions, optimized\n",
-          "check",
-          std::chrono::duration<double, std::milli>(
-              std::chrono::steady_clock::now() - t0)
-              .count(),
-          functions);
-    for (const auto& b : breaches)
-      std::fprintf(stderr, "[call-area] %s\n", b.c_str());
-    if (!breaches.empty()) abort();
+    time_phase("check", t0, std::format("{} functions, optimized", functions));
+    abort_on_call_area_breaches(breaches);
   }
 
   // Whether the call area's rule (jit/call_area_rule.h) is checked, on the

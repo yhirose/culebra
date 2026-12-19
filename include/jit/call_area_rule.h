@@ -250,11 +250,11 @@ inline std::vector<std::string> breaches(llvm::Function& fn) {
   };
 
   for (auto* al : others)
-    for (auto& why : SlotUses(dl, size_of(al), true).run(*al).bad)
+    for (auto& why : SlotUses(dl, size_of(al), /*escapes=*/true).run(*al).bad)
       out.push_back(std::format("(i) {}: {} {}", name, slot_name(al), why));
   for (auto* s : {&area, &result}) {
     if (!s->al) continue;
-    s->uses = SlotUses(dl, size_of(s->al), false).run(*s->al);
+    s->uses = SlotUses(dl, size_of(s->al), /*escapes=*/false).run(*s->al);
     for (auto& why : s->uses.bad)
       out.push_back(std::format("(ii) {}: {} {}", name, slot_name(s->al), why));
   }
@@ -411,11 +411,17 @@ inline std::vector<std::string> breaches(llvm::Function& fn) {
 // something. The slots themselves stay at most 16-aligned: a clear is one
 // vector store, which an optimizer may take as reason to align the slot to
 // the whole store, and past the stack's 16 every frame would realign.
+// Whether the optimizer ran over `fn`: what survivors() reads, and what the
+// lowering counts as checked after it.
+inline bool optimized(const llvm::Function& fn) {
+  return !fn.isDeclaration() &&
+         !fn.hasFnAttribute(llvm::Attribute::OptimizeNone);
+}
+
 inline std::vector<std::string> survivors(llvm::Function& fn) {
   using namespace llvm;
   std::vector<std::string> out;
-  if (fn.isDeclaration() || fn.hasFnAttribute(Attribute::OptimizeNone))
-    return out;
+  if (!optimized(fn)) return out;
   for (auto& bb : fn)
     for (auto& i : bb)
       if (auto* al = dyn_cast<AllocaInst>(&i)) {
