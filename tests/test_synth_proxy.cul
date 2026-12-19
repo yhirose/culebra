@@ -57,6 +57,10 @@ let held = Math.min(cut, 1.0)
 let fall = rising.render(cut + 0.6)
 assert_close(level(fall, cut), held, 0.01)
 assert_close(level(fall, cut + 0.5), held * 0.5, 0.01)
+# Both sounds stopped outright: a 1 s tail ending later in the file would
+# free a graph where the file fills all 64.
+rising.stop()
+slow._current.stop()
 slow.stop()
 
 # A sound that ends on its own starts at once, and ends where it did, even
