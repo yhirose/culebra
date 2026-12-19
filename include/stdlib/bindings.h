@@ -6701,7 +6701,10 @@ inline double _ns_audio_graph_clock(int64_t id) {
 // before any is made; a graph playing hears them too. A cancel holds the
 // value the definition has at `at`, so the copy playing holds the same; on a
 // playing graph it is at the clock at the earliest, as Web Audio's is, for
-// the copy has played what came before and keeps it.
+// the copy has played what came before and keeps it. The clock is read once,
+// so every cancel of a call lands from the same instant, and the call answers
+// that reading (0 when the graph is not playing, as graph_now): what a caller
+// starts after its cancels starts where they landed.
 inline JitValue _ns_audio_graph_schedule(JitValue* a, int64_t) {
   namespace ad = culebra::_audio_detail;
   int64_t id = _ns_adapt::take_long(a[0]);
@@ -6717,16 +6720,15 @@ inline JitValue _ns_audio_graph_schedule(JitValue* a, int64_t) {
     if (auto* bad = _ns_audio_graph_bad_value(g.kind(part), g.rate(), value, xs[k + 4]))
       _ns_audio_fail(bad);
   }
+  const double now = _ns_audio_graph_clock(id);
   for (size_t k = 0; k + 4 < xs.size(); k += 5) {
     int part = static_cast<int>(xs[k]), value = static_cast<int>(xs[k + 1]);
-    bool cancel = xs[k + 2] == 2;
-    double now = cancel ? _ns_audio_graph_clock(id) : std::nan("");
-    ad::ParamEvent e = cancel ? g.held(part, value, std::isnan(now) ? xs[k + 3] : std::max(xs[k + 3], now))
-                              : ad::ParamEvent{xs[k + 3], xs[k + 2] != 0, xs[k + 4]};
+    ad::ParamEvent e = xs[k + 2] == 2 ? g.held(part, value, std::isnan(now) ? xs[k + 3] : std::max(xs[k + 3], now))
+                                      : ad::ParamEvent{xs[k + 3], xs[k + 2] != 0, xs[k + 4]};
     g.schedule(part, value, e);
     ad::graph_post(id, part, value, e);
   }
-  return _ns_adapt::v_nil();
+  return _ns_adapt::v_float(std::isnan(now) ? 0.0 : now);
 }
 // The graph's first `seconds`, worked out from a copy: the samples, or with
 // `channels` 2 [left, right] (a graph with one output on both).

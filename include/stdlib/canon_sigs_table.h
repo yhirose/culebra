@@ -2432,7 +2432,7 @@ inline constexpr CanonSig kCanonSigs_Audio_native[] = {
   {"_Audio", "", "graph_part", kCanonParams_Audio_native_graph_part, "Long"},
   {"_Audio", "", "graph_connect", kCanonParams_Audio_native_graph_connect, ""},
   {"_Audio", "", "graph_output", kCanonParams_Audio_native_graph_output, ""},
-  {"_Audio", "", "graph_schedule", kCanonParams_Audio_native_graph_schedule, ""},
+  {"_Audio", "", "graph_schedule", kCanonParams_Audio_native_graph_schedule, "Float"},
   {"_Audio", "", "graph_render", kCanonParams_Audio_native_graph_render, "Array"},
   {"_Audio", "", "graph_play", kCanonParams_Audio_native_graph_play, ""},
   {"_Audio", "", "graph_stop", kCanonParams_Audio_native_graph_stop, ""},

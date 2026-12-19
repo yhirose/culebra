@@ -122,6 +122,31 @@ let from = Math.ceil(ahead * RATE)
 assert_true(notes.render(ahead + 0.03).slice(from, from + 1000).any(|x| x != 0.0))
 band.stop()
 
+# The fade starts where its cancel landed, however late the library's own
+# reads of the clock come (while the box switches, the sound's graph answers
+# its clock 10 ms late, as a preemption between two reads would): it lasts
+# `fade` exactly and ends at ends(), a sample in it (ends() - its time) / fade.
+let late = Proxy(fade: 0.01)
+late.set(one)
+let fading = late._current
+let graph = fading._graph
+Time.sleep(0.01)  # past its fade-in
+fading._graph = {
+  _id: graph._id,
+  now: fn () {
+    Time.sleep(0.01)
+    graph.now()
+  },
+}
+late.set(one * 0.5)
+fading._graph = graph
+let began = fading.ends() - 0.01
+let faded = fading.render(began + 0.03)
+assert_close(level(faded, began - 0.001), 1.0, 1e-9)
+let mid = Math.floor((began + 0.005) * RATE)
+assert_close(faded[mid], (fading.ends() - mid / to_float(RATE)) / 0.01, 1e-9)
+late.stop()
+
 # The fade is a finite number of seconds, 0 or more.
 assert_throws("ValueError", || Proxy(fade: -1.0), message: "Synth.Proxy: fade is a finite number, 0 or more")
 assert_throws("ValueError", || Proxy(fade: Math.inf), message: "Synth.Proxy: fade is a finite number, 0 or more")

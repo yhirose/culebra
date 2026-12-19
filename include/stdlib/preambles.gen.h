@@ -1892,6 +1892,11 @@ inline constexpr const char* AUDIO_MODULE_SOURCE = R"=culpre=(let _audio_module 
     cancel(at: Long | Float) {
       self._change(2, at, 0)
     }
+    # cancel(at), answering the graph's clock as the cancel read it (see
+    # AudioGraph._hold).
+    _hold(at: Long | Float) {
+      @_graph._hold([self], at)
+    }
     # A change as _Audio.graph_schedule takes it: `how` 0 sets, 1 ramps and
     # 2 cancels.
     _change(how, at, to) {
@@ -1998,6 +2003,13 @@ inline constexpr const char* AUDIO_MODULE_SOURCE = R"=culpre=(let _audio_module 
     }
     _value(part: AudioGraphPart, index: Long) {
       AudioGraphValue.new(self, part._index, index)
+    }
+    # Each of `values` (this graph's AudioGraphValues) cancelled at `at`, in
+    # one call that reads the clock once: on a playing graph they all hold
+    # from max(at, clock). Answers that reading (0 when it is not playing),
+    # so that what follows the cancels starts where they landed.
+    _hold(values: Array, at: Long | Float) {
+      _Audio.graph_schedule(@_id, values.flat_map(|v| [v._part, v._index, 2, at, 0]))
     }
     wave(
       kind: String = "sine",
@@ -7107,10 +7119,9 @@ let _synth_module = fn () {
     }
     # `value` to `to` from `at`, in a straight line over `secs` when more than
     # 0; when it gets there. A playing graph's cancel lands at its clock at
-    # the earliest, so the move starts from there.
+    # the earliest, so the move starts where it landed.
     _move(value, to: Long | Float, at: Long | Float, secs: Long | Float) {
-      value.cancel(at)
-      let t = Math.max(at, @_graph.now())
+      let t = Math.max(at, value._hold(at))
       if secs > 0 {
         value.ramp(t + secs, to)
       } else {
@@ -7142,39 +7153,33 @@ let _synth_module = fn () {
   # envelopes and sets its freq and velocity (after fading the voice out,
   # when the note takes it from another), a move sets its freq alone (a
   # Mono's legato), a note off lets its gated envelopes go as `hold` does,
-  # and a cut fades the voice out until its next note. On a playing graph
-  # the cancels land at its clock at the earliest, so what follows them
-  # starts from there.
+  # and a cut fades the voice out until its next note. The values it
+  # changes are cancelled first, in one hold: on a playing graph they land
+  # at its clock at the earliest, so what follows them starts from there.
+  # Answers the clock the hold read.
   fn apply_note(built, e) {
     let v = built.voices[e.voice]
+    let now = built.g._hold(changed_by(v, e), e.at)
     if e.kind == "cut" {
-      v.gate.cancel(e.at)
-      v.gate.ramp(Math.max(e.until, built.g.now()), 0.0)
+      v.gate.ramp(Math.max(e.until, now), 0.0)
     } else if e.kind == "move" {
-      if v.pitch != nil {
-        v.pitch.cancel(e.at)
-        v.pitch.set(Math.max(e.at, built.g.now()), hz(e.note))
-      }
+      v.pitch.set(Math.max(e.at, now), hz(e.note)) if v.pitch != nil
     } else if e.kind == "on" {
-      v.gate.cancel(e.at)
-      v.pitch.cancel(e.at) if v.pitch != nil
-      v.velocity.cancel(e.at) if v.velocity != nil
-      v.triggers.for_each(|tr| tr.value.cancel(e.at))
-      let start = Math.max(e.at, built.g.now()) + (e.start - e.at)
+      let start = Math.max(e.at, now) + (e.start - e.at)
       v.gate.ramp(start, 0.0) if e.start > e.at
       v.gate.set(start, 1.0)
       v.pitch.set(start, hz(e.note)) if v.pitch != nil
       v.velocity.set(start, e.velocity) if v.velocity != nil
       v.triggers.for_each(|tr| run(tr.value, tr.envelope, start))
     } else {
-      v.gated.for_each(|tr| tr.value.cancel(e.at))
-      let t = Math.max(e.at, built.g.now())
+      let t = Math.max(e.at, now)
       for tr in v.gated {
         let held = tr.envelope.hold(e.held + t - e.at)
         let last = held.times.size() - 1
         tr.value._changes(segment(t, held.levels[last], 0.0, held.times[last], held.curves[last]))
       }
     }
+    now
   }
 
   # How many of `xs`, in order of `key`, come before `x`: those whose key is
@@ -7273,8 +7278,7 @@ let _synth_module = fn () {
       return nil if live.empty()
       let later = @events.slice(i + 1, @events.size()).filter(|x| x.voice == e.voice)
       for p in live {
-        apply_note(p.built, e)
-        let from = Math.max(e.at, p.built.g.now())
+        let from = Math.max(e.at, apply_note(p.built, e))
         later.filter(|x| x.at > from).for_each(|x| apply_note(p.built, x))
       }
     }
