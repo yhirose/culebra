@@ -177,8 +177,9 @@ scan() {  # $1 = lane flag, $2 = label
   return 1
 }
 
-# The rule is checked at all in this binary, as lowered and as optimized.
-bash tools/checks/check_call_area_live.sh "$BIN"
+# The rule is checked at all in this binary, as lowered and as optimized
+# (this script turns the check on itself, so it sets the variable on the call).
+CULEBRA_JIT_CHECK_CALL_AREA=1 bash tools/checks/check_call_area_live.sh "$BIN"
 
 fail=0
 scan --jit jit || fail=1
