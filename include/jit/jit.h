@@ -2691,10 +2691,11 @@ struct JIT {
     return call_area_.args;
   }
 
-  // Store nil over `n` Values at `at`, volatile (see CallArea), on the edge
-  // the builder is on — none when an arm already closed the block.
+  // Store nil over `n` Values at `at`, volatile (see CallArea), at the
+  // builder's position — none at the end of a block an arm already closed.
   void clear_values(llvm::Value* at, uint64_t n) {
-    if (terminator_of(builder_.GetInsertBlock())) return;
+    auto* bb = builder_.GetInsertBlock();
+    if (builder_.GetInsertPoint() == bb->end() && terminator_of(bb)) return;
     auto* zero = builder_.getInt64(0);
     for (uint64_t k = 0; k < n; ++k) {
       auto* v = builder_.CreateConstInBoundsGEP1_64(valueType_, at, k);
@@ -2773,6 +2774,48 @@ struct JIT {
                                           builder_.getInt8Ty(),
                                           builder_.getInt64Ty(), name);
     return make_value(tag, data);
+  }
+
+  // Whether `call` is handed the call area and the result slot, through a
+  // constant offset into either or not.
+  std::pair<bool, bool> takes_call_area(const llvm::CallBase& call) const {
+    bool area = false, result = false;
+    for (const auto& a : call.args()) {
+      const auto* base = a.get()->stripInBoundsConstantOffsets();
+      area |= call_area_.args && base == call_area_.args;
+      result |= call_area_.result && base == call_area_.result;
+    }
+    return {area, result};
+  }
+
+  // The exception edge of every window. A callee that throws leaves the
+  // area and the result slot holding what the window put there, and the
+  // window's own clear is on the normal edge only. So once the function is
+  // complete, each landing pad an invoke taking either unwinds to begins by
+  // clearing it, the whole area wide. Found by walking the invokes, so no
+  // emitter of a call or a pad can leave one out; the pads are chained
+  // (docs/internals/vm.md §7.2), so a throw lands once per frame and the
+  // normal path pays nothing.
+  void settle_call_area(llvm::Function& fn) {
+    if (!call_area_.args && !call_area_.result) return;
+    assert(call_area_.fn == &fn && "settled in the function it belongs to");
+    llvm::MapVector<llvm::BasicBlock*, std::pair<bool, bool>> pads;
+    for (auto& bb : fn)
+      if (auto* inv = llvm::dyn_cast_or_null<llvm::InvokeInst>(
+              terminator_of(&bb))) {
+        auto [area, result] = takes_call_area(*inv);
+        if (!area && !result) continue;
+        auto& clear = pads[inv->getUnwindDest()];
+        clear.first |= area;
+        clear.second |= result;
+      }
+    llvm::IRBuilderBase::InsertPointGuard keep(builder_);
+    for (auto& [pad, clear] : pads) {
+      builder_.SetInsertPoint(pad, pad->getFirstInsertionPt());
+      builder_.SetCurrentDebugLocation(pad->getLandingPadInst()->getDebugLoc());
+      if (clear.first) clear_values(call_area_.args, call_area_.width);
+      if (clear.second) clear_values(call_area_.result, 1);
+    }
   }
 
   void cover_on_unwind(const std::vector<llvm::Value*>& vals) {

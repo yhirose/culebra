@@ -6399,6 +6399,7 @@ struct Lowering {
         emit_alone(groups[g].front());
     };
     for (size_t g = 0; g < groups.size(); ++g) emit_group(g);
+    j.settle_call_area(*fn);
     if (stats) {
       std::string who = chunk_idx == 0         ? "main"
                         : c.multifn_name.empty() ? "fn"
