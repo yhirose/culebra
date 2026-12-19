@@ -2,15 +2,15 @@
 # The call area's rule is live where this runs: the caller has
 # CULEBRA_JIT_CHECK_CALL_AREA set, and the binary acts on it. One tiny program
 # under --jit, in the caller's environment, must report both checks with
-# functions checked, the lowered IR's and the optimized module's (include/jit/
-# call_area_rule.h, docs/internals/memory.md §6.2). The gate's recipes export
-# the variable for every program they lower (justfile `_run-tests`,
-# `_doctest`), and CI's Windows jobs set it for the job. This does not set it
-# itself, so it fails when that export is lost as well as when the binary lost
-# the checker, either of which otherwise passes silently; a caller that asks
-# only whether the binary checks (check_alloca_discipline.sh) sets it on its
-# call. On success it prints the two counts, the sign in a log that the check
-# ran. A build without the JIT lowers nothing and passes.
+# functions checked, the lowered IR's and the optimized module's
+# (include/jit/call_area_rule.h, docs/internals/memory.md §6.2). The gate's
+# recipes export the variable for every program they lower (justfile
+# `_run-tests`, `_doctest`), CI's Windows jobs set it for the job, and
+# check_alloca_discipline.sh exports it for its own runs. This does not set
+# it itself, so it fails when that export is lost as well as when the binary
+# lost the checker, either of which otherwise passes silently. On success it
+# prints the two counts, the sign in a log that the check ran. A build
+# without the JIT lowers nothing and passes.
 #
 # Usage: check_call_area_live.sh <culebra>
 set -euo pipefail

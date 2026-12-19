@@ -17,12 +17,13 @@
 # emitter produced the alloca.
 #
 # The same emission also checks the call area's rule (call_area::breaches in
-# include/jit/call_area_rule.h, docs/internals/memory.md §6.2): no scratch slot but the frame's call area and
-# result slot is handed to a call, and each call's window is cleared, by
-# volatile stores, on its normal edge and at its landing pad, so a value the
-# frame dropped is not kept by the memory it crossed. The lowering states the
-# rule and checks it with asserts on; CULEBRA_JIT_CHECK_CALL_AREA turns the
-# check on in this release binary, and a breach stops the emission.
+# include/jit/call_area_rule.h, docs/internals/memory.md §6.2): no scratch
+# slot but the frame's call area and result slot is handed to a call, and
+# each call's window is cleared, by volatile stores, on its normal edge and
+# at its landing pad, so a value the frame dropped is not kept by the memory
+# it crossed. The lowering states the rule and checks it with asserts on;
+# CULEBRA_JIT_CHECK_CALL_AREA, which this script exports, turns the check on
+# in a release binary, and a breach stops the emission.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -31,6 +32,7 @@ if [[ ! -x "$BIN" ]]; then
   echo "alloca-discipline FAIL: culebra binary not found at $BIN" >&2
   exit 2
 fi
+export CULEBRA_JIT_CHECK_CALL_AREA=1
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/culebra-alloca.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
@@ -42,9 +44,10 @@ trap 'rm -rf "$TMP"' EXIT
 # field, a multimethod, the gate of a lone annotated function, a closure, a
 # function's own name read as a value, an imported module's member, the
 # helpers that answer through out pointers, a `for` over an iterator). A
-# helper that marks each of those kinds is listed below the probe, and the
-# run fails when the emitted IR no longer calls one, so the probe cannot
-# drift away from what it is meant to reach.
+# runtime helper for most of those kinds is listed below the probe (a
+# multimethod and a closure are plain calls and have none), and the run
+# fails when the emitted IR no longer calls one, so the probe cannot drift
+# away from what it is meant to reach.
 cat > "$TMP/mod.cul" <<'CUL'
 fn twice(x) { x * 2 }
 CUL
@@ -151,7 +154,7 @@ CUL
 
 scan() {  # $1 = lane flag, $2 = label
   local ir="$TMP/${2}.ll"
-  if ! CULEBRA_JIT_CHECK_CALL_AREA=1 "$BIN" "$1" --emit-llvm "$TMP/probe.cul" \
+  if ! "$BIN" "$1" --emit-llvm "$TMP/probe.cul" \
       > "$ir" 2>"$TMP/$2.err"; then
     if grep -q '^\[call-area\]' "$TMP/$2.err"; then
       echo "alloca-discipline FAIL: $2 breaks the call area's rule:" >&2
@@ -177,9 +180,8 @@ scan() {  # $1 = lane flag, $2 = label
   return 1
 }
 
-# The rule is checked at all in this binary, as lowered and as optimized
-# (this script turns the check on itself, so it sets the variable on the call).
-CULEBRA_JIT_CHECK_CALL_AREA=1 bash tools/checks/check_call_area_live.sh "$BIN"
+# The rule is checked at all in this binary, as lowered and as optimized.
+bash tools/checks/check_call_area_live.sh "$BIN"
 
 fail=0
 scan --jit jit || fail=1
@@ -190,12 +192,12 @@ if (( fail )); then
 fi
 
 # The probe still reaches what it is meant to: the IR as lowered (-O0, before
-# the optimizer inlines a helper away) calls one helper for each kind of call
-# area user the probe is written to reach, the lone annotated function's gate
+# the optimizer inlines a helper away) calls the helper listed for each kind
+# of call area user that has one, the lone annotated function's gate
 # included. It is a marker per kind, not every helper that takes the area or
 # the result slot: the gate checks every program it lowers, and this probe is
 # the check that also runs where the gate does not.
-if ! CULEBRA_JIT_CHECK_CALL_AREA=1 "$BIN" --jit -O0 --emit-llvm \
+if ! "$BIN" --jit -O0 --emit-llvm \
     "$TMP/probe.cul" > "$TMP/lowered.ll" 2> "$TMP/lowered.err"; then
   echo "alloca-discipline FAIL: the probe could not be lowered at -O0:" >&2
   sed 's/^/  /' "$TMP/lowered.err" >&2
