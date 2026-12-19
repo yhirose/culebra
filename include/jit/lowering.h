@@ -5061,11 +5061,14 @@ struct Lowering {
                 for (int32_t k = 0; k < total; ++k)
                   b.CreateStore(j.make_nil(), slots[in.c + k]);
                 auto self = b.CreateLoad(j.valueType_, selfSlot);
-                auto at = [&](int32_t k) -> llvm::Value* {
-                  return n_vals == 0 ? area
-                                     : b.CreateConstInBoundsGEP1_64(
-                                           j.valueType_, area,
-                                           static_cast<uint64_t>(k));
+                // A run of n Values from the k-th; an empty one is null, as
+                // the window's is, so no call is handed a word it did not fill.
+                auto at = [&](int32_t k, int64_t n) -> llvm::Value* {
+                  return n == 0 ? ConstantPointerNull::get(
+                                      cast<PointerType>(ptrTy))
+                                : b.CreateConstInBoundsGEP1_64(
+                                      j.valueType_, area,
+                                      static_cast<uint64_t>(k));
                 };
                 return j.emit_value_call(
                     llvm::FunctionCallee(kwTy, kwEntry),
@@ -5074,9 +5077,10 @@ struct Lowering {
                              b.CreateLoad(j.valueType_, calleeSlot)),
                          ptrTy),
                      j.extract_tag(self), j.extract_data(self),
-                     b.getInt64(kc.resolver_n_pos()), at(0),
-                     b.getInt64(kc.n_kw), keys, at(kc.n_pos),
-                     b.getInt64(kc.n_splat), at(kc.n_pos + kc.n_kw),
+                     b.getInt64(kc.resolver_n_pos()),
+                     at(0, kc.n_pos), b.getInt64(kc.n_kw), keys,
+                     at(kc.n_pos, kc.n_kw), b.getInt64(kc.n_splat),
+                     at(kc.n_pos + kc.n_kw, kc.n_splat),
                      b.getInt64(line), b.getInt64(col)},
                     "kw.res");
               });
