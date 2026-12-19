@@ -114,8 +114,8 @@ jobs:
   # and the toolchain action's LLVM are a second configuration to a Mac's
   # libc++ and Homebrew LLVM; the tool reports the same holds under both.
   gc-hazard:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -143,7 +143,6 @@ jobs:
   # (`_run-tests ci-buildtree`).
   build-ubuntu:
     needs: scope
-    if: needs.scope.outputs.scope != 'verified'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -196,6 +195,7 @@ jobs:
       # build, and none of it needs a build. Run whole, so a member added to
       # check-generated is checked in CI without a step of its own here.
       - name: Check generated files and source ratchets
+        if: false  # throwaway probe branch
         run: just check-generated
 
       # mold (Rui Ueyama's modern linker, ~2-3x faster than lld on Linux) for
@@ -210,7 +210,35 @@ jobs:
       # it behind. Note it carries Canvas headless (the job pins
       # CULEBRA_CANVAS_WINDOW_DEFAULT off) and no Webview (no gtk4/webkitgtk
       # here) — the Windows artifact is the only one with a window backend.
+      # Throwaway (ci/jit-args-probe*): what a frame keeps of a value it
+      # dropped, printed for reading, never checked.
+      - name: Probe — dropped values on linux-x86_64 (throwaway)
+        continue-on-error: true
+        run: |
+          set +e
+          BIN=./build/culebra
+          PLAT=linux-x86_64
+          for f in ci-probe/retain.cul tools/analysis/gc_dropped_value_probe.cul; do
+            for lane in --vm --jit; do
+              echo "=== PROBE $PLAT $lane $f ==="
+              timeout 300 "$BIN" $lane "$f"
+              rc=$?; echo; echo "=== PROBE END $PLAT $lane $f rc=$rc ==="
+            done
+            exe="probe_$(basename "$f" .cul)"
+            echo "=== PROBE $PLAT aot $f ==="
+            timeout 900 "$BIN" build "$f" -o "$exe"
+            rc=$?
+            if [ $rc -eq 0 ]; then
+              timeout 300 "./$exe"
+              rc=$?
+            else
+              echo "(culebra build failed)"
+            fi
+            echo; echo "=== PROBE END $PLAT aot $f rc=$rc ==="
+          done
+          echo "=== PROBE DONE $PLAT ==="
       - name: Upload the binary for the test lanes and manual testing
+        if: false  # throwaway probe branch
         uses: actions/upload-artifact@v4
         with:
           name: culebra-ubuntu
@@ -219,22 +247,25 @@ jobs:
           compression-level: 1  # ~5x faster than the default, 12% larger
 
       - name: Report ccache stats
+        if: false  # throwaway probe branch
         run: ccache -s
 
       # Only the phases that need this job's build tree (runtime archives,
       # driver objects, ctest executables) plus the source-only ratchets;
       # everything else runs in the test-ubuntu lanes.
       - name: Test (build-tree phases - ratchets + rt archives + ctest)
+        if: false  # throwaway probe branch
         run: BIN=./build/culebra just _run-tests ci-buildtree
 
       - name: Smoke test microgpt (5 steps, both backends)
+        if: false  # throwaway probe branch
         run: just smoke-microgpt
 
       # test-ubuntu's wrap lane rebuilds this tree with these flags, from this
       # ccache. An artifact rather than the cache: the lane needs this run's
       # objects, and a ci/ branch saves no cache. ccache compresses its own.
       - name: Upload the ccache for the wrap lane
-        if: needs.scope.outputs.scope == 'full'
+        if: false  # throwaway probe branch
         uses: actions/upload-artifact@v4
         with:
           name: ccache-ubuntu
@@ -244,7 +275,7 @@ jobs:
           compression-level: 0
 
       - name: Save ccache
-        if: always()
+        if: false  # throwaway probe branch
         uses: ./.github/actions/cache
         with:
           step: save
@@ -260,6 +291,7 @@ jobs:
   # build-ubuntu's ci-buildtree equals what `_run-tests all` runs locally
   # (with the wrap lane opted in).
   test-ubuntu:
+    if: false  # throwaway probe branch
     name: test-ubuntu (${{ matrix.lane }})
     needs: [build-ubuntu, scope]
     runs-on: ubuntu-24.04
@@ -401,9 +433,9 @@ jobs:
   # architecture does not change. The steps are test-ubuntu's for these two
   # lanes, and the lanes themselves are the justfile's `_run-tests`.
   test-linux-arm64:
+    if: false  # throwaway probe branch
     name: test-linux-arm64 (${{ matrix.lane }})
     needs: [linux-canvas-window, scope]
-    if: needs.scope.outputs.scope == 'full'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     strategy:
@@ -463,6 +495,7 @@ jobs:
   # job that `needs` it waits on the whole job, not on the artifact it
   # downloads — so this shortens the wait for every consumer, not just itself.
   doctest-ubuntu:
+    if: false  # throwaway probe branch
     needs: build-ubuntu
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -503,8 +536,8 @@ jobs:
   # CULEBRA_JIT_ENABLED #ifdefs break this build first, and the VM corpus is
   # what proves the VM stayed out of the LLVM guard.
   linux-slim:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     name: linux-slim (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -559,8 +592,8 @@ jobs:
 
   # linux-slim on macOS: the macOS slim download, as released.
   macos-slim:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: macos-15  # release.yml's runner (see macos-arm64 there)
     timeout-minutes: 45
     env:
@@ -594,8 +627,8 @@ jobs:
 
   # linux-slim on Windows. No LLVM is needed.
   windows-slim:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -650,8 +683,8 @@ jobs:
   # engines against a 1.2 MB model, the one llama.cpp's own CI uses, whose
   # output a grammar fixes.
   linux-llama:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -772,7 +805,7 @@ jobs:
   # corpus does not notice, because its Canvas cases only ever read and write
   # an offscreen framebuffer. Nothing in the corpus opens a window.
   release-diff:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/ci/')) && needs.scope.outputs.scope == 'full'
+    if: false  # throwaway probe branch
     needs: [build-ubuntu, scope]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -813,6 +846,7 @@ jobs:
   # (docs/internals/vm.md §9). No build of its own — the binary is
   # build-ubuntu's artifact, the way release-diff takes it.
   playground-smoke:
+    if: false  # throwaway probe branch
     needs: build-ubuntu
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -848,8 +882,8 @@ jobs:
   # takes ~30 min on them for no extra coverage. Apple's ld-prime (Xcode 15+)
   # is fast enough that no mold-style linker override is needed.
   test-macos:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -988,8 +1022,8 @@ jobs:
   # `just dev` (no LTO, -O1, runtime archives skipped) is enough, and cheaper
   # than the LTO build test-macos needs.
   docs-cpp-macos:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope != 'verified'
     runs-on: macos-latest
     timeout-minutes: 40
     env:
@@ -1059,8 +1093,8 @@ jobs:
   # that reason alone (linux-webview is where Webview is tested); without them
   # this build would not be the one that ships.
   linux-canvas-window:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     name: linux-canvas-window (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -1265,8 +1299,8 @@ jobs:
   # AOT binary, but with the window OFF, so the culebra_rt_canvas force-load
   # is macOS-uncovered.
   macos-canvas-window:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: macos-15  # release.yml's runner (see macos-arm64 there)
     timeout-minutes: 60
     env:
@@ -1385,8 +1419,8 @@ jobs:
   # build, the archive, the AOT link) passes on a binary whose raylib bodies
   # are never entered.
   linux-scene:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -1486,8 +1520,8 @@ jobs:
   # window, the event loop, the AOT force-load — proved only by hand on a
   # developer's machine. This job is that coverage.
   linux-webview:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -1649,8 +1683,8 @@ jobs:
   # backend-neutral invariants (Runtime teardown, the GC heap, the slab), so a
   # second OS would buy runner time and no coverage.
   linux-assert:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -1717,8 +1751,8 @@ jobs:
   # Kept a separate job from the JIT/AOT matrix above, whose `just build` /
   # `just test` steps assume the full LLVM toolchain.
   windows:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: windows-latest
     timeout-minutes: 25  # a runtime hang (e.g. a Proc deadlock) fails fast here
     env:
@@ -1941,8 +1975,8 @@ jobs:
   # "64-bit value into a 32-bit type". tools/checks/check_long_width.sh is the local
   # half of the same guard.
   windows-jit-build:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -2236,7 +2270,6 @@ jobs:
   # actually appears — the same limit the macOS and Linux jobs have.
   windows-aot-build:
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: windows-latest
     env:
       CULEBRA_DEPS_CACHE: ${{ github.workspace }}/.deps
@@ -2313,6 +2346,7 @@ jobs:
         run: misc/windows_toolchain/configure_windows_release.sh build-win-aot
 
       - name: Verify the Canvas window backend is in this build
+        if: false  # throwaway probe branch
         run: misc/aot_axes/verify_canvas_window.sh build-win-aot
       - name: Build (culebra driver + runtime archives)
         env:
@@ -2323,7 +2357,35 @@ jobs:
         # `-k 0` as in the `windows` job: this is the one clang lane, so a run
         # should list every TU it rejects, not the first.
         run: cmake --build build-win-aot --target culebra llama_smoke llama_test -j -- -k 0
+      # Throwaway (ci/jit-args-probe*): what a frame keeps of a value it
+      # dropped, printed for reading, never checked.
+      - name: Probe — dropped values on windows-x64 (throwaway)
+        continue-on-error: true
+        run: |
+          set +e
+          BIN=./build-win-aot/culebra.exe
+          PLAT=windows-x64
+          for f in ci-probe/retain.cul tools/analysis/gc_dropped_value_probe.cul; do
+            for lane in --vm --jit; do
+              echo "=== PROBE $PLAT $lane $f ==="
+              timeout 300 "$BIN" $lane "$f"
+              rc=$?; echo; echo "=== PROBE END $PLAT $lane $f rc=$rc ==="
+            done
+            exe="probe_$(basename "$f" .cul).exe"
+            echo "=== PROBE $PLAT aot $f ==="
+            timeout 900 "$BIN" build "$f" -o "$exe"
+            rc=$?
+            if [ $rc -eq 0 ]; then
+              timeout 300 "./$exe"
+              rc=$?
+            else
+              echo "(culebra build failed)"
+            fi
+            echo; echo "=== PROBE END $PLAT aot $f rc=$rc ==="
+          done
+          echo "=== PROBE DONE $PLAT ==="
       - name: Save SDL3 + raylib deps cache
+        if: false  # throwaway probe branch
         uses: ./.github/actions/deps-cache
         with:
           prefix: windows-deps
@@ -2333,13 +2395,17 @@ jobs:
       # archive, which is a build product. Ahead of the build it fails on every
       # run that has Scene on — it only passed while Windows had it off.
       - name: Verify Scene is in this build too (it follows the window)
+        if: false  # throwaway probe branch
         run: misc/aot_axes/verify_scene_axis.sh build-win-aot
       - name: Verify Llama and its Vulkan backend are in this build
+        if: false  # throwaway probe branch
         run: misc/aot_axes/verify_llama_axis.sh build-win-aot
 
       - name: Fetch the Llama test model
+        if: false  # throwaway probe branch
         run: misc/aot_axes/fetch_llama_test_model.sh
       - name: Test — Llama (ctest, tests/llama on vm / JIT, an AOT program)
+        if: false  # throwaway probe branch
         env:
           # No Vulkan driver is listed, so a model asked for a GPU says why it got none.
           VK_DRIVER_FILES: C:\nonexistent.json
@@ -2351,10 +2417,12 @@ jobs:
           ./build-win-aot/culebra.exe --jit tests/llama/test_llama.cul
           misc/aot_axes/probe_llama_aot.sh build-win-aot/culebra.exe
       - name: Report ccache stats
+        if: false  # throwaway probe branch
         run: ccache -s || true
       # The widest build there is — Canvas window, Webview, Http and Llama with
       # Vulkan all on — so this is the one to try on a real desktop or a GPU.
       - name: Upload the binary for manual testing
+        if: false  # throwaway probe branch
         uses: actions/upload-artifact@v4
         with:
           name: culebra-windows-x64
@@ -2364,6 +2432,7 @@ jobs:
       # Trivial AOT (no exceptions): exercises COFF object emit + the Windows
       # link driver (g++/quoting/-static). Verbose so the link command shows.
       - name: Smoke — trivial AOT (no EH)
+        if: false  # throwaway probe branch
         env:
           CULEBRA_VERBOSE: "1"
         run: |
@@ -2387,6 +2456,7 @@ jobs:
       # configuration) and point the cache at a directory with spaces to put
       # both halves in play — with single-quote quoting this step fails to link.
       - name: Smoke — AOT force-load from a cache path with spaces
+        if: false  # throwaway probe branch
         env:
           CULEBRA_CACHE: ${{ github.workspace }}/cache dir with spaces
           CULEBRA_VERBOSE: "1"
@@ -2407,12 +2477,14 @@ jobs:
       # configuration. Fails if any absolute path outside the driver's own cache
       # reaches the link line.
       - name: Smoke — AOT link carries no build-machine path
+        if: false  # throwaway probe branch
         run: tools/checks/check_aot_link_portability.sh build-win-aot
       # Long is 64-bit here too. This is the platform where it was not — `long`
       # is 32 bits under LLP64, and the interpreter carried the payload in one —
       # so the shared test runs on the one runner that can tell, across all
       # three backends, which is where the widths used to disagree.
       - name: Test — Long is 64-bit (vm / JIT / AOT)
+        if: false  # throwaway probe branch
         run: |
           misc/run_all_backends.sh ./build-win-aot/culebra.exe \
             tests/test_long_width.cul "long width ok" LONG
@@ -2427,12 +2499,15 @@ jobs:
       # Until this, six of the 215 tests/*.cul ran on Windows — the reason a
       # registration the clang/lld switch dropped reached master. ~80 s.
       - name: Test — the suite, against the known-failure list
+        if: false  # throwaway probe branch
         run: tools/checks/check_suite_on_windows.sh ./build-win-aot/culebra.exe
       # The generator probes, on the executor and --jit, against the outputs
       # frozen on macOS. The collector's axes run in the Linux gate.
       - name: Test — generator probes (vm / JIT)
+        if: false  # throwaway probe branch
         run: tools/checks/gen_frames_probes.sh ./build-win-aot/culebra.exe probes
       - name: Test — wrap fixture (vm / JIT / AOT)
+        if: false  # throwaway probe branch
         run: |
           misc/run_all_backends.sh ./build-win-aot/culebra.exe \
             tests/test_foreign.cul "'test_foreign OK'" FOREIGN
@@ -2445,6 +2520,7 @@ jobs:
       # Windows ran an inline copy of this until Long became 64-bit; the shared
       # test failed on nothing but that width.
       - name: Smoke — Canvas window build (vm / JIT / AOT)
+        if: false  # throwaway probe branch
         env:
           CULEBRA_CANVAS_HEADLESS: "1"
           CULEBRA_AUDIO: "off"
@@ -2457,6 +2533,7 @@ jobs:
       # or it fails and the backend behaves headless. Hanging or crashing is
       # not. (`windowed()` is the call that creates the window.)
       - name: Smoke — Canvas window creation does not hang or crash
+        if: false  # throwaway probe branch
         run: |
           set +e  # as above: keep the captured output printable
           printf '_Canvas.init(8, 8)\nprint(_Canvas.windowed())\n' > win.cul
@@ -2480,6 +2557,7 @@ jobs:
       # scan force-loads it and that CULEBRA_WEBVIEW_LINK / CULEBRA_SSL_LINK
       # resolve at link time.
       - name: Smoke — AOT with Webview + Http linked
+        if: false  # throwaway probe branch
         env:
           CULEBRA_VERBOSE: "1"
         run: |
@@ -2503,6 +2581,7 @@ jobs:
       # Isolate for a minimal script; the server answers on its own worker
       # while this thread's Http.get() drives the round trip.
       - name: Smoke — AOT Http server round trip
+        if: false  # throwaway probe branch
         env:
           CULEBRA_VERBOSE: "1"
         run: |
@@ -2546,6 +2625,7 @@ jobs:
       # AOT isn't compared here: it would need its own golden copy, not
       # evidence it's expected to diverge.
       - name: Test — Http conformance (vm vs JIT diff)
+        if: false  # throwaway probe branch
         run: |
           set +e  # msys2 bash runs with -e; see run_all_backends.sh's comment
           fail=0
@@ -2573,6 +2653,7 @@ jobs:
           exit $fail
       # The step above proves the link; this one proves the window.
       - name: Smoke — Webview window + event loop (vm / JIT)
+        if: false  # throwaway probe branch
         run: misc/aot_axes/probe_webview_window.sh ./build-win-aot/culebra.exe
       # AOT regression smoke: string concat + caught-value integrity (16-byte
       # runtime helpers, sret ABI), classes, getters and callable class objects.
@@ -2580,6 +2661,7 @@ jobs:
       # carried into the step's exit code — as informative-only this step stayed
       # green through a total AOT link break (missing -lws2_32).
       - name: Smoke — AOT (regression)
+        if: false  # throwaway probe branch
         run: |
           set +e
           fail=0
@@ -2628,11 +2710,13 @@ jobs:
           fi
           exit $fail
       - name: Verify the JIT's helpers are all in the export table
+        if: false  # throwaway probe branch
         run: tools/checks/check_jit_host_symbols.sh build-win-aot/culebra.exe
       # Last, so a link-level complaint doesn't hide the functional results
       # above. The window backend adds Win32 libraries to the link, so an
       # import it newly pulls in fails here, in a CI run, not during a release.
       - name: Verify standalone binary (only system DLLs)
+        if: false  # throwaway probe branch
         run: misc/windows_toolchain/verify_standalone_exe.sh build-win-aot/culebra.exe
       # The binary a downloader gets must carry its own linker, or every
       # `culebra toolchain install` below is pointless: the kit holds libraries
@@ -2640,6 +2724,7 @@ jobs:
       # links perfectly well, and silently falls back to needing clang++ on
       # PATH — so the property is checked, not assumed.
       - name: Verify lld is linked into this build
+        if: false  # throwaway probe branch
         run: misc/windows_toolchain/verify_inprocess_lld.sh build-win-aot/culebra.exe --size
 
       # --- the AOT toolchain kit, end to end -------------------------------
@@ -2677,6 +2762,7 @@ jobs:
       # macro too, as `X.Y.Z`, and an unanchored match takes both — which is
       # the version this kit's manifest claimed the first time round.
       - name: Pack the kit
+        if: false  # throwaway probe branch
         run: |
           version=$(sed -n 's/^#define CULEBRA_VERSION "\([^"]*\)"/\1/p' include/culebra.h)
           [ -n "$version" ] || { echo "no CULEBRA_VERSION in include/culebra.h" >&2; exit 1; }
@@ -2688,6 +2774,7 @@ jobs:
       # for the install itself, which runs with Git Bash's GNU tar first on
       # PATH, as in a Git Bash: the extractor is System32's whatever PATH says.
       - name: Round trip — install, build every axis, uninstall
+        if: false  # throwaway probe branch
         shell: pwsh
         run: |
           $env:Path = "C:\Windows\System32;C:\Windows"
@@ -2762,7 +2849,7 @@ jobs:
           exit 0
 
       - name: Save ccache
-        if: always()
+        if: false  # throwaway probe branch
         uses: ./.github/actions/cache
         with:
           step: save
@@ -2781,8 +2868,8 @@ jobs:
   # probe names Scene under `if false` — the AOT scan still force-loads the
   # archive, which is the axis under test.
   windows-scene:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: windows-latest
     env:
       CULEBRA_DEPS_CACHE: ${{ github.workspace }}/.deps
@@ -2872,8 +2959,8 @@ jobs:
   # features OFF keep it a narrow, fast check of the link step alone —
   # not a full-feature Arch gate.
   arch-jit-build:
+    if: false  # throwaway probe branch
     needs: scope
-    if: needs.scope.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     timeout-minutes: 30

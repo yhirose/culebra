@@ -1,0 +1,11 @@
+// A big String passed once as an argument, then dropped: is it still held?
+fn size_of(s) {
+  s.size()
+}
+
+GC.stat()
+let base = GC.stat().heap_bytes
+size_of(repeat(1000000, "x").join(""))
+GC.stat()
+let after = GC.stat().heap_bytes
+print("retained bytes after the call: {after - base}")
