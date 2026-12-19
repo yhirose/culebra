@@ -74,9 +74,7 @@ build *extra:
     cd build && cmake -DCMAKE_BUILD_TYPE=Release -DCULEBRA_ENABLE_JIT=ON {{llvm_dir}} {{extra}} .. > /dev/null
     # make.log keeps the whole output: a parallel failure's own error line
     # sits far above the "Error 2" it ends on.
-    rm -f build/built-from
-    cd build && set -o pipefail && {{lock_cmd}} {{nice_cmd}} make -j{{build_jobs}} 2>&1 | tee make.log
-    misc/built_from.sh record
+    cd build && set -o pipefail && {{lock_cmd}} ../misc/built_from.sh noting {{nice_cmd}} make -j{{build_jobs}} 2>&1 | tee make.log
 
 # Fast dev build: LTO off and -O1, still Release + JIT,
 # uses a separate `build-dev/` so it doesn't fight `just build`'s cache.
@@ -449,6 +447,12 @@ check-prebuilt-llvm-env:
 check-land-rebase:
     tools/checks/check_land_rebase_test.sh
 
+# `just install` skips the build when the note beside build/culebra names HEAD.
+[group("test")]
+[doc("Verify misc/built_from.sh notes a commit only for a binary built wholly from it")]
+check-built-from:
+    tools/checks/check_built_from_test.sh
+
 # The Llama namespace is built against one llama.cpp release, and the wrapper
 # that drives it is tagged with the release it was tested against.
 [group("test")]
@@ -487,7 +491,7 @@ check-docs-cpp:
 # well under a second once the grammar-blob tool and the Audio.Graph bench are
 # ccache-warm.
 [private]
-check-generated: check-grammar-sync check-preambles check-blob check-site-version check-site-playground-sync check-difftest-coverage check-gate-budget check-release-coverage check-spec-examples check-api-coverage check-canon-return-types check-registrar-rooted check-pe-exports-gen check-interrupt-discipline check-thrown-value-discipline check-docs-cpp-includes check-header-naming check-pipefail-readers check-change-scopes check-error-kinds check-search-splitter check-bench-audio-graph check-layering check-codegen-enums check-vm-dispatch-table check-protocol-member-door check-borrowed-closure-door check-gc-pin-door check-exit-hook-door check-root-guard check-read-rest-door check-io-record-door check-value-equal-door check-value-order-door check-key-name-door check-source-anchor-door check-object-facts check-portable-closure-door check-native-entry-door check-runner-pins check-workflow-caches check-llama-versions check-prebuilt-llvm-env check-land-rebase
+check-generated: check-grammar-sync check-preambles check-blob check-site-version check-site-playground-sync check-difftest-coverage check-gate-budget check-release-coverage check-spec-examples check-api-coverage check-canon-return-types check-registrar-rooted check-pe-exports-gen check-interrupt-discipline check-thrown-value-discipline check-docs-cpp-includes check-header-naming check-pipefail-readers check-change-scopes check-error-kinds check-search-splitter check-bench-audio-graph check-layering check-codegen-enums check-vm-dispatch-table check-protocol-member-door check-borrowed-closure-door check-gc-pin-door check-exit-hook-door check-root-guard check-read-rest-door check-io-record-door check-value-equal-door check-value-order-door check-key-name-door check-source-anchor-door check-object-facts check-portable-closure-door check-native-entry-door check-runner-pins check-workflow-caches check-llama-versions check-prebuilt-llvm-env check-land-rebase check-built-from
 
 # The slim download (CULEBRA_SLIM: the VM alone, no LLVM, window, 3D, audio,
 # Webview or Llama), built as a release is (-O3, LTO). Its own dir: the JIT
