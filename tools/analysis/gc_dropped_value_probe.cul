@@ -42,7 +42,7 @@ let size = 32768
 
 class Pool {
   new() {
-    self.items = []
+    @items = []
   }
 }
 let pool = Pool()
@@ -70,7 +70,7 @@ class Caller {
 }
 class Holder {
   new(a, b, s) {
-    self.n = 0
+    @n = 0
   }
 }
 

@@ -310,7 +310,7 @@
 # 397 since test_gc_dropped_argument.cul (a compiled frame keeps none of the
 # Strings it handed to calls once each call is over: a direct call, a method
 # call, a throw caught in the frame and a result dropped, 16 sites each;
-# 0.07 s under --vm, 0.71 s under --jit).
+# 0.05 s under --vm, 0.61 s under --jit).
 tests.cul 397
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.

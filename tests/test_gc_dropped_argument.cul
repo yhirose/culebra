@@ -49,9 +49,6 @@ fn take(a, b, s) {
 fn pick(i) {
   pool[i]
 }
-fn size_of(s: String) {
-  s.size()
-}
 fn boom(a, b, s) {
   throw "boom"
 }
@@ -224,22 +221,26 @@ fn control(n) {
   let k14: String = pool[14]
   let k15: String = pool[15]
   let heap = measure()
-  let total = size_of(k0) +
-    size_of(k1) +
-    size_of(k2) +
-    size_of(k3) +
-    size_of(k4) +
-    size_of(k5) +
-    size_of(k6) +
-    size_of(k7) +
-    size_of(k8) +
-    size_of(k9) +
-    size_of(k10) +
-    size_of(k11) +
-    size_of(k12) +
-    size_of(k13) +
-    size_of(k14) +
-    size_of(k15)
+  let total = [
+    k0,
+    k1,
+    k2,
+    k3,
+    k4,
+    k5,
+    k6,
+    k7,
+    k8,
+    k9,
+    k10,
+    k11,
+    k12,
+    k13,
+    k14,
+    k15,
+  ]
+    .map(|s| s.size())
+    .sum()
   assert_eq(total, K * n, "the control's Strings, read after the collection")
   heap
 }
@@ -270,9 +271,7 @@ let shapes = [
 mut keeping = []
 for label, shape in shapes {
   let n = kept(shape)
-  if n >= K / 2 {
-    keeping.push("{label} keeps {n} of {K}")
-  }
+  keeping.push("{label} keeps {n} of {K}") if n >= K / 2
 }
 assert_true(
   keeping.empty(),
