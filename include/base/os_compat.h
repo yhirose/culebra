@@ -73,6 +73,9 @@
 #elif defined(__GLIBC__) || defined(_WIN32)
 #include <malloc.h>  // malloc_trim (glibc), _heapmin (Windows CRT)
 #endif
+#if defined(__GLIBC__)
+#include <mutex>
+#endif
 
 namespace culebra {
 
@@ -151,6 +154,10 @@ inline void os_release_free_heap() {
 #if defined(__APPLE__)
   malloc_zone_pressure_relief(nullptr, 0);
 #elif defined(__GLIBC__)
+  // One at a time: where another allocator replaces malloc (ASan, jemalloc),
+  // the first call is what sets glibc's own heap up, and not thread-safely.
+  static std::mutex mutex;
+  std::lock_guard lock(mutex);
   malloc_trim(0);
 #elif defined(_WIN32)
   _heapmin();

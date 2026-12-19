@@ -13,6 +13,7 @@
 
 #include "define_smoke.cc"
 #include "closure_flags_smoke.cc"
+#include "heap_release_smoke.cc"
 #include "mi_smoke.cc"
 #include "module_scope_smoke.cc"
 #include "mt_smoke.cc"
@@ -31,6 +32,8 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "define") == 0) return define_smoke_ns::run();
     if (std::strcmp(argv[1], "closure_flags") == 0)
       return closure_flags_smoke_ns::run();
+    if (std::strcmp(argv[1], "heap_release") == 0)
+      return heap_release_smoke_ns::run();
     if (std::strcmp(argv[1], "mi") == 0) return mi_smoke_ns::run();
     if (std::strcmp(argv[1], "module_scope") == 0)
       return module_scope_smoke_ns::run();
@@ -50,8 +53,8 @@ int main(int argc, char** argv) {
       return wrap_dir_smoke_ns::run();
   }
   std::fprintf(stderr,
-               "usage: smoke_suite <define|mi|module_scope|mt|signal|"
-               "single_ast|tensor_device|tensor_device_pin|utf8_invalid|"
+               "usage: smoke_suite <define|heap_release|mi|module_scope|mt|"
+               "signal|single_ast|tensor_device|tensor_device_pin|utf8_invalid|"
                "value_api|wrap_dir>\n");
   return 2;
 }

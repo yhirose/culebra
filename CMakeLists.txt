@@ -2320,7 +2320,7 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(smoke_suite Threads::Threads ${CMAKE_DL_LIBS})
 endif()
-foreach(smoke mt mi module_scope define closure_flags signal single_ast utf8_invalid value_api wrap_dir)
+foreach(smoke mt mi module_scope define closure_flags heap_release signal single_ast utf8_invalid value_api wrap_dir)
   add_test(NAME ${smoke}_smoke COMMAND smoke_suite ${smoke})
 endforeach()
 # Two entries, not one: the device default installs from a function-local
