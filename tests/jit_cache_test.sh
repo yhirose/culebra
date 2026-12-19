@@ -16,6 +16,10 @@ CULEBRA="${1:?usage: jit_cache_test.sh <culebra>}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export CULEBRA_REQUIRE_EXPLICIT_ENGINE=1
+# Whether a run checks the call area's rule is this test's to say, below: the
+# gate exports CULEBRA_JIT_CHECK_CALL_AREA, and with it every run here would
+# check, the unchecked baseline the salt is held against included.
+unset CULEBRA_JIT_CHECK_CALL_AREA
 
 cat > "$TMP/a.cul" <<'EOF'
 let xs = [1, 2, 3].map(|x| x * 2)
