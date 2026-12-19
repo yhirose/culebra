@@ -208,18 +208,11 @@ assert_eq(Proc.run(["echo", "x"]).timed_out, false)
 // --- timeout reaches the whole process tree, not just the direct child ---
 // The child is a shell that backgrounds a grandchild and waits on it, so a
 // kill that reached only the direct child (the shell) would leave the
-// grandchild running. It writes a marker after a short sleep; if the kill
-// missed it, the marker shows up well within the check window below.
-let gc_scratch = FS.mkdtemp("culebra_proc_grandchild_test_")
-let gc_marker = FS.join(gc_scratch, "marker")
-let gc = Proc.run(
-  ["sh", "-c", "sleep 0.2 && echo done > " + gc_marker + " & wait"],
-  timeout: 50,
-)
+// grandchild running. The grandchild holds the stdout pipe, which the call
+// drains to its end: one the kill missed would write its line there.
+let gc = Proc.run(["sh", "-c", "(sleep 10; echo survived) & wait"], timeout: 50)
 assert_true(gc.timed_out)
-Time.sleep(0.5)
-assert_false(FS.exists(gc_marker))
-FS.remove(gc_scratch, recursive: true)
+assert_eq(gc.stdout, "")
 
 // --- fail_fast: first failure throws ProcessError, the rest are killed ---
 assert_throws("ProcessError", fn () {
@@ -285,16 +278,18 @@ assert_eq(dr.ok, false)
 assert_true(dr.signal != nil)
 
 // h.kill() reaches the whole process tree too (same shape as the timeout
-// case above).
+// case above), killed once the grandchild says it has started.
 let hk_scratch = FS.mkdtemp("culebra_proc_grandchild_test_")
-let hk_marker = FS.join(hk_scratch, "marker")
+let hk_ready = FS.join(hk_scratch, "ready")
 let hk = Proc.spawn(
-  ["sh", "-c", "sleep 0.2 && echo done > " + hk_marker + " & wait"])
-Time.sleep(0.05)
+  ["sh", "-c", "(: > \"$1\"; sleep 10; echo survived) & wait", "sh", hk_ready])
+for _ in range(1000) {
+  break if FS.exists(hk_ready)
+  Time.sleep(0.01)
+}
+assert_true(FS.exists(hk_ready))
 hk.kill()
-hk.wait()
-Time.sleep(0.5)
-assert_false(FS.exists(hk_marker))
+assert_eq(hk.wait().stdout, "")
 FS.remove(hk_scratch, recursive: true)
 
 // stdin is fed at spawn time.
@@ -334,19 +329,15 @@ assert_true(slow.timed_out)
 let live = Proc.spawn(["sh", "-c", "echo out; exit 4"], stdout: "null")
 let done = live.wait()
 assert_eq([done.code, done.stdout], [4, ""])
-// A quick child with no pipe is reaped as it exits, not on a later tick. Timed
-// against the same child with pipes, reaped on their EOF, so a slow machine
-// slows both alike: reaped on a 100 ms tick, 20 would take 2 s longer.
-let timed = fn (run) {
+// A quick child with no pipe is reaped as it exits, not on the 100 ms tick:
+// reaped on the tick, no run could end sooner. Load only makes a run slower,
+// so one run under the tick among 20 tries is enough, and the first usually is.
+let under_tick = range(20).any(fn (_) {
   let started = Time.monotonic()
-  for i in range(20) {
-    run()
-  }
-  Time.monotonic() - started
-}
-let pipeless = timed(|| Proc.run(["true"], stdin: "null", stdout: "null", stderr: "null"))
-let piped = timed(|| Proc.run(["true"]))
-assert_true(pipeless < piped + 1.0)
+  Proc.run(["true"], stdin: "null", stdout: "null", stderr: "null")
+  Time.monotonic() - started < 0.1
+})
+assert_true(under_tick)
 // Proc.all's timeout reaches a child that closed its output and ran on.
 let closed = Proc.all([["sh", "-c", "exec >&- 2>&-; sleep 3"]], timeout: 300)
 assert_true(closed[0].timed_out)
