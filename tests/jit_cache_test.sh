@@ -71,6 +71,23 @@ grep -q '^\[jit-time\] cached' "$TMP/warm_t.err" || bad "a warm run did not repo
 grep -q '^\[jit-time\] optimize' "$TMP/warm_t.err" && bad "a warm run ran the IR pipeline"
 grep -q 'Pass execution timing report' "$TMP/warm_t.err" && bad "a warm run ran LLVM passes"
 
+# --- the call area's check is part of the source key ------------------------
+# A source-key hit skips the optimizer and the check after it, so a run with
+# CULEBRA_JIT_CHECK_CALL_AREA set takes that shortcut only on what a checked
+# run compiled (the object key, which the optimized module answers, may still
+# hit). An assert build checks every run (the warm run above printed a check
+# line), so there it is one key either way.
+if ! grep -q '^\[jit-time\] check' "$TMP/warm_t.err"; then
+  CULEBRA_JIT_CHECK_CALL_AREA=1 CULEBRA_JIT_TIME_PASSES=1 \
+    run checked "$TMP/t" --jit "$TMP/a.cul"
+  grep -q '^\[jit-time\] optimize' "$TMP/checked.err" \
+    || bad "a checked run skipped the optimizer on an unchecked run's word"
+  grep -q '^\[jit-time\] check .* optimized$' "$TMP/checked.err" \
+    || bad "a checked run did not check the optimized module"
+  cmp -s "$TMP/checked.out" "$TMP/cold_t.out" \
+    || bad "a checked run printed something else"
+fi
+
 # --- the object is what runs: b's key holding a's object prints what a does --
 run fill_a "$TMP/s" --jit "$TMP/a.cul"
 a_obj="$(find "$TMP/s" -name '*.o')"

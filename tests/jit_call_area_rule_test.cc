@@ -37,6 +37,8 @@ struct Case {
   const char* name;
   const char* want;  // a breach line must contain this; null: no breach
   const char* ir;    // defines @f
+  // Read as the optimizer left it (call_area::survivors), not as lowered.
+  bool optimized = false;
 };
 
 const Case kCases[] = {
@@ -402,6 +404,38 @@ entry:
   ret void
 }
 )"},
+    {"a slot the optimizer kept",
+     "(i) f: %x is still in memory after the optimizer", R"(
+define void @f(%Value %v) {
+entry:
+  %x = alloca %Value, align 8
+  store volatile %Value %v, ptr %x, align 8
+  ret void
+}
+)",
+     true},
+    {"the slots' pieces and an inlined callee's, after the optimizer", nullptr,
+     R"(
+define void @f(%Value %v) {
+entry:
+  %call.area.sroa.0 = alloca %Value, align 8
+  %call.result.i = alloca %Value, align 8
+  store volatile %Value %v, ptr %call.area.sroa.0, align 8
+  store volatile %Value %v, ptr %call.result.i, align 8
+  ret void
+}
+)",
+     true},
+    {"a function past the size cut, which the optimizer skips", nullptr, R"(
+define void @f(%Value %v) #0 {
+entry:
+  %x = alloca %Value, align 8
+  store volatile %Value %v, ptr %x, align 8
+  ret void
+}
+attributes #0 = { noinline optnone }
+)",
+     true},
 };
 
 int failures = 0;
@@ -426,7 +460,9 @@ int main() {
       fail(c, "the case's IR does not parse: " + msg);
       continue;
     }
-    auto got = culebra::vm::call_area::breaches(*mod->getFunction("f"));
+    auto& f = *mod->getFunction("f");
+    auto got = c.optimized ? culebra::vm::call_area::survivors(f)
+                           : culebra::vm::call_area::breaches(f);
     std::string all;
     for (const auto& line : got) all += "\n  " + line;
     if (!c.want) {

@@ -393,4 +393,30 @@ inline std::vector<std::string> breaches(llvm::Function& fn) {
   return out;
 }
 
+// (i) as the optimizer leaves it, a line for each alloca it kept in `fn`
+// but the two slots: where the optimizer ran (not on a function marked
+// `optnone`, which a function past the size cut is), every other stack slot
+// is promoted to registers, so none is memory that keeps a dropped value for
+// the scan. The pieces the optimizer splits a slot into, and an inlined
+// callee's slots, keep the slot's name as a prefix. What breaches() says of
+// the lowered IR is a model of what the optimizer will promote; this is the
+// outcome itself, and it is what turns red when an LLVM stops promoting
+// something.
+inline std::vector<std::string> survivors(llvm::Function& fn) {
+  using namespace llvm;
+  std::vector<std::string> out;
+  if (fn.isDeclaration() || fn.hasFnAttribute(Attribute::OptimizeNone))
+    return out;
+  for (auto& bb : fn)
+    for (auto& i : bb)
+      if (auto* al = dyn_cast<AllocaInst>(&i)) {
+        StringRef n = al->getName();
+        if (n.starts_with(kArea) || n.starts_with(kResult)) continue;
+        out.push_back(std::format(
+            "(i) {}: %{} is still in memory after the optimizer",
+            fn.getName().str(), n.empty() ? "<unnamed>" : n.str()));
+      }
+  return out;
+}
+
 }  // namespace culebra::vm::call_area

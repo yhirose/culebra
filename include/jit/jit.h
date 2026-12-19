@@ -1198,6 +1198,10 @@ struct JIT {
         s += '|' + exe + '|' + std::to_string(st.getSize()) + '|' +
              std::to_string(llvm::sys::toTimeT(st.getLastModificationTime()));
       }
+      // A hit skips the optimizer and with it the check after it
+      // (check_call_area_survivors): a checked run reuses only what a
+      // checked run compiled.
+      if (check_call_area()) s += "|check";
       return s;
     }();
     return salt;
@@ -2138,6 +2142,10 @@ struct JIT {
     ModulePassManager MPM = PB.buildPerModuleDefaultPipeline(level);
     MPM.run(mod, MAM);
     if (time_passes()) pass_timer.print();
+    // A cancelled run skipped passes that promote slots, and its code is
+    // dropped.
+    if (check_call_area() && !(cancel && cancel->load()))
+      check_call_area_survivors(mod);
     assert(no_settled_refcounts(mod));
     // The lowered IR is verified before it gets here (lower_program); this
     // says the pipeline — PromoteFloatPhis included, which is the one pass
@@ -2875,9 +2883,39 @@ struct JIT {
         call_area_checks_.functions);
   }
 
-  // Whether settle_call_area checks the call area's rule
-  // (jit/call_area_rule.h): always when asserts are on, and in a release
-  // build when CULEBRA_JIT_CHECK_CALL_AREA is set.
+  // The call area's rule after the optimizer (call_area::survivors), over
+  // every function it optimized, when check_call_area() holds: a breach is
+  // printed and aborts, as settle_call_area's do, and with
+  // CULEBRA_JIT_TIME_PASSES the check prints its own line.
+  static void check_call_area_survivors(llvm::Module& mod) {
+    auto t0 = std::chrono::steady_clock::now();
+    size_t functions = 0;
+    std::vector<std::string> breaches;
+    for (auto& f : mod) {
+      if (f.isDeclaration() ||
+          f.hasFnAttribute(llvm::Attribute::OptimizeNone))
+        continue;
+      ++functions;
+      auto found = vm::call_area::survivors(f);
+      breaches.insert(breaches.end(), found.begin(), found.end());
+    }
+    if (time_passes())
+      std::fprintf(
+          stderr, "[jit-time] %-8s %8.1f ms  %zu functions, optimized\n",
+          "check",
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - t0)
+              .count(),
+          functions);
+    for (const auto& b : breaches)
+      std::fprintf(stderr, "[call-area] %s\n", b.c_str());
+    if (!breaches.empty()) abort();
+  }
+
+  // Whether the call area's rule (jit/call_area_rule.h) is checked, on the
+  // lowered IR (settle_call_area) and after the optimizer
+  // (check_call_area_survivors): always when asserts are on, and in a
+  // release build when CULEBRA_JIT_CHECK_CALL_AREA is set.
   static bool check_call_area() {
 #ifndef NDEBUG
     return true;
