@@ -141,7 +141,7 @@ just test-dev           # build-dev/ でVM==JITを素早く確認 (各編集ご�
 just test               # 全backend + embedスモークテスト (並列; JOBS=1で逐次化)
 just test wrap          # `culebra wrap`の端から端まで (`just test`には含まれない)
 just test-assert        # 同じスイープをNDEBUGなしでビルドしassertを実行させる
-just install            # Releaseバイナリを /usr/local/binへ (`just install ~/.local`でユーザーinstall)
+just install            # Releaseバイナリを ~/.local/binへ (`just install /usr/local`でシステム全体にinstall)
 ```
 
 macOSでは、レシピにシステム付属より新しいbashが必要です（`brew install bash`）。

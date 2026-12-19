@@ -57,6 +57,10 @@ export CULEBRA_REQUIRE_EXPLICIT_ENGINE := env_var_or_default("CULEBRA_REQUIRE_EX
 # JIT translation unit.
 llvm_dir := if env_var_or_default("CULEBRA_SYSTEM_LLVM", "") != "1" { `misc/prebuilt_llvm.sh --flag` } else { "" }
 
+# Where `install` and `kauai-install` put a binary unless told otherwise: the
+# user's own prefix, so no update needs sudo.
+install_prefix := home_directory() / ".local"
+
 # List recipes
 default:
     @just --list
@@ -549,16 +553,16 @@ dev-llama *extra:
     cd build-dev-llama && {{nice_cmd}} make -j{{build_jobs}} culebra
 
 # Install the Release binary (`just build`) into PREFIX/bin, with sudo only when
-# that directory isn't already writable. PREFIX defaults to /usr/local: on macOS
-# /usr/bin is read-only even for root (SIP), so a system-wide install goes here.
-# Pass it positionally for a user-local one: `just install ~/.local`.
+# that directory isn't already writable. PREFIX is positional: a system-wide
+# install is `just install /usr/local` (on macOS /usr/bin is read-only even for
+# root, SIP).
 # The AOT runtime archives are embedded in the binary, so it needs nothing else
 # to run scripts or to `culebra build`. Only `Dir.embedded` and `culebra wrap` read
 # a source checkout — from the path baked in at build time, or $CULEBRA_HOME
 # (include/base/source_dir.h) — so keep this tree, or point CULEBRA_HOME at one.
-[doc("Install the Release binary into PREFIX/bin (default /usr/local, sudo only if needed).")]
+[doc("Install the Release binary into PREFIX/bin (default ~/.local, sudo only if needed).")]
 [group("build")]
-install PREFIX='/usr/local': _build-unless-current (install-bin 'build/culebra' 'culebra' PREFIX)
+install PREFIX=install_prefix: _build-unless-current (install-bin 'build/culebra' 'culebra' PREFIX)
 
 # `just build`, unless build/culebra is already this clean tree's HEAD: with
 # nothing to compile, an install does not wait for the heavy-lane lock.
@@ -575,9 +579,9 @@ _build-unless-current:
 kauai-build: build
     build/culebra build kauai/cli/main.cul -o build/kauai
 
-[doc("Install the Kauai command line into PREFIX/bin (default /usr/local, sudo only if needed).")]
+[doc("Install the Kauai command line into PREFIX/bin (default ~/.local, sudo only if needed).")]
 [group("build")]
-kauai-install PREFIX='/usr/local': kauai-build (install-bin 'build/kauai' 'kauai' PREFIX)
+kauai-install PREFIX=install_prefix: kauai-build (install-bin 'build/kauai' 'kauai' PREFIX)
 
 # Copy the built binary SRC to PREFIX/bin/NAME, with sudo only when that
 # directory isn't already writable.

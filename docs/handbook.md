@@ -169,7 +169,7 @@ just test-dev           # quick VM==JIT check vs build-dev/ (after each edit)
 just test               # all backends + embed smoke (parallel; JOBS=1 to serialize)
 just test wrap          # `culebra wrap` end-to-end (not part of `just test`)
 just test-assert        # same sweep, built without NDEBUG so asserts run
-just install            # copy the Release binary to /usr/local/bin (`just install ~/.local` for a user install)
+just install            # copy the Release binary to ~/.local/bin (`just install /usr/local` for a system-wide install)
 ```
 
 On macOS the recipes need a newer bash than the system's: `brew install bash`.
