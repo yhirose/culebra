@@ -38,6 +38,7 @@ declare -A TAG_TRACKED=(
   [vendor/cpp-peglib]=1
   [vendor/cpp-httplib]=1
   [vendor/raylib]=1
+  [vendor/miniaudio]=1
 )
 
 # latest_tag <path> — the newest tag by `sort -V`, skipping anything that

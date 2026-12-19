@@ -44,3 +44,6 @@
 [submodule "vendor/cpp-midilib"]
 	path = vendor/cpp-midilib
 	url = https://github.com/yhirose/cpp-midilib
+[submodule "vendor/miniaudio"]
+	path = vendor/miniaudio
+	url = https://github.com/mackron/miniaudio
