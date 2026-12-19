@@ -2532,6 +2532,17 @@ be opened without being continued; only a handler prologue opens the
 exception (`emit_handler_prologue`), and `tools/checks/check_eh_balance.sh`
 verifies that over the emitted IR.
 
+What a call takes or gives back through memory (its arguments, a result
+returned through a pointer, a runtime helper's Values) crosses in one
+area per frame, `JIT::CallArea`. `with_call_area`, `take_call_result`
+and `with_call_out` fill it and clear what they filled as the call
+returns; `settle_call_area`, at the end of `lower_chunk`, clears it at
+every landing pad a call taking it unwinds to, and checks the rule
+(`JIT::call_area_breaches`) when asserts are on or
+`CULEBRA_JIT_CHECK_CALL_AREA` is set. It keeps a dropped value from
+staying reachable through the memory it crossed; `memory.md` §6.2 has
+the rule and what compiled frames still keep.
+
 ### 7.2 Unwind shape
 
 The lowering mirrors the executor's tables (§5.5) block for block: one
@@ -2815,7 +2826,8 @@ check, used by the Windows CI jobs.
 - `tools/checks/check_eh_balance.sh` (every `__cxa_begin_catch` is closed; no
   rethrow without an unwind edge), `tools/checks/check_alloca_discipline.sh`
   (scratch slots stay in the entry block — a non-entry `alloca` in a loop
-  grows the stack every pass), `tools/checks/check_float_carry.sh` (over
+  grows the stack every pass — and the call area's rule holds, §7.1),
+  `tools/checks/check_float_carry.sh` (over
   probes copied from the scalar and Vector2 rows of
   `tools/bench/vector_loop.cul`, a phi every edge feeds a double is a
   double phi and not an `i64` one read back through a bitcast — the

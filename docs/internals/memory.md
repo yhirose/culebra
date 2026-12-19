@@ -643,10 +643,74 @@ bytes; 0 on a release build), held by a redzone word of
 coverage build) the collector's own wrappers above the entry
 (`collect`, `enter`) are not inlined, and their unwritten slots keep
 dead objects the same way. Both only over-retain; nothing live is
-freed. Should it come to matter (a second test hurt by it), the remedy
-for ASan is for `scan_range` to skip the words
-`__asan_address_is_poisoned` reports: a redzone or an out-of-scope slot
-never holds a value the program wrote.
+freed. Having `scan_range` skip the words `__asan_address_is_poisoned`
+reports is not done: the JIT's frames are not instrumented, so ASan
+neither poisons nor unpoisons their words, and stale poison under a
+compiled frame would make the scan skip a live pointer that frame
+stored there.
+
+**What a compiled frame keeps of a value it dropped.** The VM keeps a
+frame's values in its register window and overwrites them there.
+Under `--jit` and in AOT builds a frame also hands values through
+memory: a call's arguments, a result that comes back through a
+pointer, a runtime helper's Values. They cross in one area per frame
+(`JIT::CallArea`: the call area and its result slot), and the lowering
+keeps one rule about it, checked on the IR it emits instead of left to
+each call site (`JIT::call_area_breaches`; an assert build checks
+every function it lowers, and `tools/checks/check_alloca_discipline.sh`
+checks a probe in the release gates): no other stack slot's address
+reaches a call, and every call's window is cleared by volatile stores,
+both as the call returns and at the landing pad it unwinds to.
+
+A dropped value can still stay reachable from a live compiled frame,
+about one per frame depending on the call shape, until that frame
+returns, through words the rule does not reach: a word a finished
+deeper call (the allocator, a runtime helper) wrote under the frame,
+which the next frame placed there does not overwrite on its path; a
+callee's own spill of an argument, left under its next sibling frame;
+and a callee-saved register the frame kept the value in, which a
+child saves in its prologue. `tools/analysis/gc_dropped_value_probe.cul`
+measures it: 32 live frames each drop a 32 KB String, made in the
+frame (fresh) or before the recursion (pooled), and a cell counts the
+frames whose String a collection at the deepest one still kept
+(0.10.1-85, macOS arm64, release build, `-O2`). The VM keeps none;
+before the call area nearly every cell was 31. The numbers come from
+frame layout and register allocation and will move with the compiler
+version, the platform and the optimization level.
+
+| shape | fresh, `--jit` | fresh, AOT | pooled, `--jit` | pooled, AOT |
+|---|---|---|---|---|
+| a direct call | 0 | 0 | 0-10 | 6-11 |
+| a function held in a variable | 1 | 0 | 0 | 0 |
+| a closure | 0 | 0 | 0 | 31 |
+| a method, on a new or a held receiver | 0 | 0 | 0 | 0 |
+| a String returned | 32 | 32 | 0 | 0 |
+| a multimethod | 1 | 1 | 0 | 31 |
+| a typed parameter | 0 | 0 | 0 | 0-2 |
+| `__call__`, a constructor | 0 | 0 | 0 | 0-1 |
+| a keyword argument, `**` | 0 | 0 | 0 | 0 |
+| a throw, caught | 0 | 0 | 0 | 0 |
+| a native function that throws | 0 | 0 | 31 | 31 |
+| `for` over an Array literal | 0 | 0 | 31 | 31 |
+| an Object literal's field | 31 | 31 | 31 | 31 |
+| an Array literal's element | 31 | 31 | 31 | 0 |
+
+Of the rows attributed so far, the fresh String returned and the field
+are words a finished call left, the pooled multimethod on AOT is the
+callee's spill, and the pooled closure on AOT and the fresh element are
+a saved register. The pooled rows at 31 under `--jit` keep no more
+than reading the String from the pool with no call does (the probe's
+`no_call` row), so they say nothing about the call.
+
+Considered and not done: clearing the dead part of the stack, as
+Boehm's `GC_clear_stack`, JavaScriptCore's `sanitizeStackForVM` and
+Apple's libauto do. By the time a collection runs, the first two kinds
+of word lie inside live frames, so the clear would have to run on every
+call to reach them, and no clear reaches a saved register. Precise
+roots for compiled frames (LLVM's `gcroot` or statepoints, Julia's GC
+frames) would close all three, but they are a redesign of how a
+compiled frame holds its values, with a cost on every call, and §6.4
+says why the tagged representation resists them.
 
 ### 6.3 Collection: mark and sweep
 

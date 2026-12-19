@@ -1637,7 +1637,10 @@ the reference counts alone: the same on every backend and every run.
 executor and `--jit` report the same figure. `live_objects` also counts
 Strings, which are traced from a conservative stack scan and can straggle
 by a few; the background collections between two calls are conservative
-too, and cheaper.
+too, and cheaper. Under `--jit` and in AOT builds more can stay: a String
+a function has dropped can remain reachable until that function returns,
+so a deep recursion can hold about one such String per live frame, each
+released as its frame returns. The executor does not do this.
 
 ```culebra
 # doctest: skip

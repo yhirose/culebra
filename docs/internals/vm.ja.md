@@ -2345,6 +2345,17 @@ edgeをemitするので、領域は継続されずに開かれることがない
 handlerだけが例外を開き（`emit_handler_prologue`）、
 `tools/checks/check_eh_balance.sh`がそれをemitされたIR上で検証する。
 
+呼び出しがメモリ経由で受け取るもの、返すもの（引数、ポインタ経由で
+返る結果、ランタイムヘルパーのValue）は、フレームごとに1つの領域
+`JIT::CallArea`を通る。`with_call_area`、`take_call_result`、
+`with_call_out`がそこを埋め、呼び出しが戻るときに埋めたところを消す。
+`lower_chunk`の最後の`settle_call_area`が、そこを使う呼び出しのunwind先
+であるすべてのlanding padでそこを消し、assertが有効なとき、または
+`CULEBRA_JIT_CHECK_CALL_AREA`が設定されているときに規則
+（`JIT::call_area_breaches`）を検査する。これで、捨てた値が通った
+メモリを通じて到達可能なまま残ることがなくなる。規則と、コンパイル済み
+フレームがそれでも持ち続けるものは`memory.md` §6.2にある。
+
 ### 7.2 unwindの形
 
 LLVM変換はexecutorのテーブル（§5.5）をブロック単位で写す:
@@ -2614,7 +2625,8 @@ executorである。2つのプラットフォーム上の事実がこれを形�
   閉じられているか。unwind edgeのないrethrowがないか）、
   `tools/checks/check_alloca_discipline.sh`（一時slotがエントリブロック
   に留まっているか — ループ中の非エントリ`alloca`は毎パス
-  スタックを伸ばす）、`tools/checks/check_float_carry.sh`
+  スタックを伸ばす — と、call areaの規則が守られているか。§7.1）、
+  `tools/checks/check_float_carry.sh`
   （`tools/bench/vector_loop.cul`のscalar行とVector2行を写したprobeで、
   どの辺もdoubleを運ぶphiがdoubleのphiになっているか。`i64`のphiのまま
   bitcastで読み戻されていないか — `PromoteFloatPhis`が消す形そのもので、
