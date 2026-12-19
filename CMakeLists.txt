@@ -2424,6 +2424,21 @@ if(CULEBRA_ENABLE_JIT)
   target_include_directories(aot_baked_address_test PRIVATE include)
   target_link_libraries(aot_baked_address_test ${llvm_libs})
   add_test(NAME aot_baked_address_test COMMAND aot_baked_address_test)
+  # The control for the call area's rule (include/jit/call_area_rule.h): a
+  # function written as the lowering writes one, for each way of breaking the
+  # rule, so the walk that checks every lowered function cannot quietly stop
+  # seeing one. Its cases are IR text, hence the assembly parser.
+  if(llvm_libs STREQUAL "LLVM")
+    set(_call_area_rule_test_libs LLVM)
+  else()
+    llvm_map_components_to_libnames(_call_area_rule_test_libs asmparser)
+    list(APPEND _call_area_rule_test_libs ${llvm_libs})
+  endif()
+  add_executable(jit_call_area_rule_test tests/jit_call_area_rule_test.cc)
+  target_compile_features(jit_call_area_rule_test PRIVATE cxx_std_23)
+  target_include_directories(jit_call_area_rule_test PRIVATE include)
+  target_link_libraries(jit_call_area_rule_test ${_call_area_rule_test_libs})
+  add_test(NAME jit_call_area_rule_test COMMAND jit_call_area_rule_test)
   # An error's trace through JIT code on each object format the JIT emits,
   # from any host (tests/jit_trace_dwarf_test.cc). jit/trace_dwarf.h needs
   # LLVM alone, so this too stays a small translation unit.

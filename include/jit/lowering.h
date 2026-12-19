@@ -816,6 +816,7 @@ struct Lowering {
       if (verifyFunction(*fn, &os))
         throw std::runtime_error("vm: lowered IR failed verification: " + err);
     }
+    j.report_call_area_checks();
     return fns[0];
   }
 

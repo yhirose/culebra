@@ -16,8 +16,8 @@
 # Checked over emitted IR rather than the source, so it holds for whichever
 # emitter produced the alloca.
 #
-# The same emission also checks the call area's rule (JIT::call_area_breaches,
-# docs/internals/memory.md §6.2): no scratch slot but the frame's call area and
+# The same emission also checks the call area's rule (call_area::breaches in
+# include/jit/call_area_rule.h, docs/internals/memory.md §6.2): no scratch slot but the frame's call area and
 # result slot is handed to a call, and each call's window is cleared, by
 # volatile stores, on its normal edge and at its landing pad, so a value the
 # frame dropped is not kept by the memory it crossed. The lowering states the

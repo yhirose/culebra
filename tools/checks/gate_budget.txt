@@ -397,7 +397,9 @@ vm_cases 192
 # reason; under 0.1 s) and uncaught_foreign_test (such an exception ends the
 # process the same way from every root and engine: the defers, one line, an
 # abort; about 3 s).
-ctest.entries 52
+# 53 since jit_call_area_rule_test (the call area's rule reports each way of
+# breaking it, written as a function of hand-written IR; under 0.3 s).
+ctest.entries 53
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.

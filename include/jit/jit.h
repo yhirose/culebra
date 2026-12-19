@@ -21,7 +21,6 @@
 #include <filesystem>  // the object cache's directory
 #include <map>  // trace_dwarf
 #include <mutex>
-#include <set>  // call_area_breaches
 #include <thread>  // Reoptimizer's compiler
 #include <unordered_map>  // trace_dwarf
 
@@ -65,6 +64,7 @@
 #include "llvm/Bitcode/BitcodeReader.h"  // a snapshot, read back by Reoptimizer
 #include "llvm/Bitcode/BitcodeWriter.h"  // a snapshot, written
 #include "jit/trace_dwarf.h"  // an error's trace through the JIT's code
+#include "jit/call_area_rule.h"  // the call area's rule, read off the IR
 
 #ifdef _WIN32
 #include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"  // orc::absoluteSymbols
@@ -2820,14 +2820,37 @@ struct JIT {
       }
     }
     if (!check_call_area()) return;
-    auto breaches = call_area_breaches(fn);
+    auto t0 = std::chrono::steady_clock::now();
+    auto breaches = vm::call_area::breaches(fn);
+    call_area_checks_.functions++;
+    call_area_checks_.time += std::chrono::steady_clock::now() - t0;
     for (const auto& b : breaches)
       fprintf(stderr, "[call-area] %s\n", b.c_str());
     if (!breaches.empty()) abort();
   }
 
-  // Whether settle_call_area checks the rule below: always when asserts are
-  // on, and in a release build when CULEBRA_JIT_CHECK_CALL_AREA is set.
+  // How many functions settle_call_area checked, and the time it took, for
+  // the `check` line of CULEBRA_JIT_TIME_PASSES: the sign that the check ran,
+  // which a lane that turns it on can require (tools/checks/
+  // check_alloca_discipline.sh).
+  struct CallAreaChecks {
+    size_t functions = 0;
+    std::chrono::steady_clock::duration time{};
+  };
+  CallAreaChecks call_area_checks_;
+  void report_call_area_checks() const {
+    if (!time_passes() || !check_call_area()) return;
+    std::fprintf(
+        stderr, "[jit-time] %-8s %8.1f ms  %zu functions, as lowered\n",
+        "check",
+        std::chrono::duration<double, std::milli>(call_area_checks_.time)
+            .count(),
+        call_area_checks_.functions);
+  }
+
+  // Whether settle_call_area checks the call area's rule
+  // (jit/call_area_rule.h): always when asserts are on, and in a release
+  // build when CULEBRA_JIT_CHECK_CALL_AREA is set.
   static bool check_call_area() {
 #ifndef NDEBUG
     return true;
@@ -2836,140 +2859,6 @@ struct JIT {
         std::getenv("CULEBRA_JIT_CHECK_CALL_AREA") != nullptr;
     return on;
 #endif
-  }
-
-  // The call area's rule, stated once (docs/internals/memory.md §6.2), as
-  // the breaches of it in `fn`, a line each:
-  //  (i)   no alloca but the area and the result slot has its address
-  //        passed to a call or invoke;
-  //  (ii)  a call or invoke that takes the area is followed, before any
-  //        other call, by the clear of every word its window filled there,
-  //        on its normal edge and first thing at its unwind destination; one
-  //        that takes the result slot, by the clear of the whole slot;
-  //  (iii) a clear is a volatile store.
-  // A window's fill is the area's words stored in the call's block since the
-  // call before it. Checked by settle_call_area when asserts are on, and
-  // with CULEBRA_JIT_CHECK_CALL_AREA set
-  // (tools/checks/check_alloca_discipline.sh).
-  std::vector<std::string> call_area_breaches(llvm::Function& fn) const {
-    using namespace llvm;
-    const DataLayout& dl = fn.getParent()->getDataLayout();
-    std::vector<std::string> out;
-    auto name = [](const Value* v) {
-      return v->hasName() ? "%" + v->getName().str()
-                          : std::string("an unnamed value");
-    };
-    auto callee = [](const CallBase& cb) {
-      auto* f = cb.getCalledFunction();
-      return f ? "@" + f->getName().str() : std::string("an indirect callee");
-    };
-    auto is_call = [](const Instruction& i) {
-      return isa<CallBase>(i) && !isa<IntrinsicInst>(i);
-    };
-    // The alloca a pointer points into, through any GEPs.
-    auto alloca_of = [](const Value* p) -> const AllocaInst* {
-      for (;;) {
-        p = p->stripPointerCasts();
-        auto* gep = dyn_cast<GEPOperator>(p);
-        if (!gep) return dyn_cast<AllocaInst>(p);
-        p = gep->getPointerOperand();
-      }
-    };
-    // The 8-byte words of `slot` a store writes, at a constant offset.
-    auto words = [&](const StoreInst& st, const AllocaInst* slot) {
-      std::set<int64_t> w;
-      APInt off(dl.getIndexTypeSizeInBits(st.getPointerOperandType()), 0);
-      if (st.getPointerOperand()->stripAndAccumulateConstantOffsets(
-              dl, off, /*AllowNonInbounds=*/true) != slot)
-        return w;
-      int64_t from = off.getSExtValue();
-      int64_t to = from + static_cast<int64_t>(dl.getTypeStoreSize(
-                              st.getValueOperand()->getType()));
-      for (int64_t k = from / 8; k * 8 < to; ++k) w.insert(k);
-      return w;
-    };
-    auto show = [](const std::set<int64_t>& w) {
-      std::string s;
-      for (auto k : w) s += (s.empty() ? "" : ", ") + std::to_string(k);
-      return s;
-    };
-    // The words of `slot` stored nil over from `it` to the next call.
-    struct Cleared {
-      std::set<int64_t> by_volatile, by_plain;
-    };
-    auto cleared = [&](BasicBlock::iterator it, BasicBlock::iterator end,
-                       const AllocaInst* slot) {
-      Cleared c;
-      for (; it != end && !is_call(*it); ++it)
-        if (auto* st = dyn_cast<StoreInst>(&*it))
-          if (auto* k = dyn_cast<Constant>(st->getValueOperand());
-              k && k->isNullValue())
-            for (auto w : words(*st, slot))
-              (st->isVolatile() ? c.by_volatile : c.by_plain).insert(w);
-      return c;
-    };
-    auto require = [&](const CallBase& cb, const AllocaInst* slot,
-                       const std::set<int64_t>& want, BasicBlock::iterator it,
-                       BasicBlock::iterator end, const char* edge) {
-      Cleared c = cleared(it, end, slot);
-      std::set<int64_t> missing, plain;
-      for (auto w : want)
-        if (!c.by_volatile.count(w))
-          (c.by_plain.count(w) ? plain : missing).insert(w);
-      if (!missing.empty())
-        out.push_back(std::format(
-            "(ii) {}: the call to {} leaves words {} of {} set on its {} edge",
-            fn.getName().str(), callee(cb), show(missing), name(slot), edge));
-      if (!plain.empty())
-        out.push_back(std::format(
-            "(iii) {}: words {} of {} are cleared after the call to {} on its "
-            "{} edge by a store that is not volatile",
-            fn.getName().str(), show(plain), name(slot), callee(cb), edge));
-    };
-    const std::set<int64_t> whole_result{0, 1};
-    for (auto& bb : fn)
-      for (auto& inst : bb) {
-        if (!is_call(inst)) continue;
-        auto& cb = cast<CallBase>(inst);
-        for (const auto& a : cb.args())
-          if (auto* al = alloca_of(a.get());
-              al && al != call_area_.args && al != call_area_.result)
-            out.push_back(std::format("(i) {}: {} is passed to {}",
-                                      fn.getName().str(), name(al),
-                                      callee(cb)));
-        auto [area, result] = takes_call_area(cb);
-        if (!area && !result) continue;
-        std::set<int64_t> filled;
-        if (area) {
-          for (auto it = std::next(cb.getReverseIterator());
-               it != bb.rend() && !is_call(*it); ++it)
-            if (auto* st = dyn_cast<StoreInst>(&*it); st && !st->isVolatile())
-              filled.merge(words(*st, call_area_.args));
-          if (filled.empty())
-            out.push_back(std::format(
-                "(ii) {}: the call to {} takes the call area with nothing "
-                "filled before it in its block",
-                fn.getName().str(), callee(cb)));
-        }
-        auto* inv = dyn_cast<InvokeInst>(&cb);
-        BasicBlock* next = inv ? inv->getNormalDest() : &bb;
-        auto from = inv ? next->getFirstInsertionPt()
-                        : std::next(cb.getIterator());
-        if (area)
-          require(cb, call_area_.args, filled, from, next->end(), "normal");
-        if (result)
-          require(cb, call_area_.result, whole_result, from, next->end(),
-                  "normal");
-        if (!inv) continue;
-        BasicBlock* pad = inv->getUnwindDest();
-        if (area)
-          require(cb, call_area_.args, filled, pad->getFirstInsertionPt(),
-                  pad->end(), "unwind");
-        if (result)
-          require(cb, call_area_.result, whole_result,
-                  pad->getFirstInsertionPt(), pad->end(), "unwind");
-      }
-    return out;
   }
 
   void cover_on_unwind(const std::vector<llvm::Value*>& vals) {
