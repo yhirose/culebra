@@ -337,6 +337,58 @@ pad:
   resume { ptr, i32 } %lp
 }
 )"},
+    // One landing pad for a narrow and a wide invoke: it clears the widest
+    // window that unwinds to it, which the narrow one is the start of.
+    {"a landing pad shared by a narrow and a wide invoke, clearing the widest",
+     nullptr, R"(
+define void @f(%Value %v) personality ptr @__gxx_personality_v0 {
+entry:
+  %call.area = alloca [2 x %Value], align 8
+  %a1 = getelementptr inbounds %Value, ptr %call.area, i64 1
+  store %Value %v, ptr %call.area, align 8
+  invoke void @helper(ptr %call.area) to label %wide unwind label %pad
+wide:
+  store volatile %Value zeroinitializer, ptr %call.area, align 8
+  store %Value %v, ptr %call.area, align 8
+  store %Value %v, ptr %a1, align 8
+  invoke void @helper(ptr %call.area) to label %cont unwind label %pad
+cont:
+  store volatile %Value zeroinitializer, ptr %call.area, align 8
+  store volatile %Value zeroinitializer, ptr %a1, align 8
+  ret void
+pad:
+  %lp = landingpad { ptr, i32 } cleanup
+  %p1 = getelementptr inbounds %Value, ptr %call.area, i64 1
+  store volatile %Value zeroinitializer, ptr %call.area, align 8
+  store volatile %Value zeroinitializer, ptr %p1, align 8
+  resume { ptr, i32 } %lp
+}
+)"},
+    {"a landing pad shared by a narrow and a wide invoke, clearing the narrow",
+     "the call to @helper leaves words 2, 3 of %call.area set on its unwind "
+     "edge",
+     R"(
+define void @f(%Value %v) personality ptr @__gxx_personality_v0 {
+entry:
+  %call.area = alloca [2 x %Value], align 8
+  %a1 = getelementptr inbounds %Value, ptr %call.area, i64 1
+  store %Value %v, ptr %call.area, align 8
+  invoke void @helper(ptr %call.area) to label %wide unwind label %pad
+wide:
+  store volatile %Value zeroinitializer, ptr %call.area, align 8
+  store %Value %v, ptr %call.area, align 8
+  store %Value %v, ptr %a1, align 8
+  invoke void @helper(ptr %call.area) to label %cont unwind label %pad
+cont:
+  store volatile %Value zeroinitializer, ptr %call.area, align 8
+  store volatile %Value zeroinitializer, ptr %a1, align 8
+  ret void
+pad:
+  %lp = landingpad { ptr, i32 } cleanup
+  store volatile %Value zeroinitializer, ptr %call.area, align 8
+  resume { ptr, i32 } %lp
+}
+)"},
     {"the result slot written by the frame",
      "the frame stores into %call.result, which only a callee writes", R"(
 define void @f(%Value %v) {
