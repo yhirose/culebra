@@ -482,6 +482,9 @@ struct JIT {
     emit_call(llvm::FunctionCallee(voidTy, callee.getCallee()), newArgs);
     return take_call_result(name);
 #else
+    // No slot is handed here, but the result slot open around this call is
+    // the same misuse as on Win64, where open_call_result reports it.
+    note_result_slot_taken();
     return emit_call(callee, args, name);
 #endif
   }
@@ -2776,10 +2779,17 @@ struct JIT {
       call_area_.result = entryB.CreateAlloca(valueType_, nullptr,
                                               "call.result");
     }
-    if (call_area_.result_open)
-      call_area_.misuse.push_back("the result slot opened while open");
+    note_result_slot_taken();
     call_area_.result_open = true;
     return call_area_.result;
+  }
+  // A call that takes the result slot (or, off Win64, a Value-returning call
+  // in its place) while another call's result is still in it, as a
+  // with_call_out callback calling such a helper would: reported with the
+  // rule's breaches, alike on every platform.
+  void note_result_slot_taken() {
+    if (call_area_.result_open)
+      call_area_.misuse.push_back("a call made while the result slot is open");
   }
   void close_call_result() {
     clear_values(call_area_.result, 1);
