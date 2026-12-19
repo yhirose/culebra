@@ -2720,16 +2720,23 @@ struct JIT {
 
   // Store nil over `n` Values at `at`, volatile (see CallArea), at the
   // builder's position — none at the end of a block an arm already closed.
+  // A Value is one store of two zero words, which the backends write as one
+  // 16-byte access (`str q` on arm64, `movups` on x86-64), where a word at a
+  // time doubles the stores and, as each is volatile, none are paired. Its
+  // alignment is the slot's, 8: a vector store would otherwise claim its own
+  // 16, which on x86-64 is an aligned `movaps` into an 8-aligned slot. One
+  // Value per store, not the whole window in one: SROA gives the piece of
+  // the area it splits off the alignment of the vector it is stored as, and
+  // past 16 that is a frame realigned at every entry (call_area::survivors).
   void clear_values(llvm::Value* at, uint64_t n) {
     auto* bb = builder_.GetInsertBlock();
     if (builder_.GetInsertPoint() == bb->end() && terminator_of(bb)) return;
-    auto* zero = builder_.getInt64(0);
-    for (uint64_t k = 0; k < n; ++k) {
-      auto* v = builder_.CreateConstInBoundsGEP1_64(valueType_, at, k);
-      for (unsigned f = 0; f < 2; ++f)
-        builder_.CreateStore(zero, builder_.CreateStructGEP(valueType_, v, f))
-            ->setVolatile(true);
-    }
+    auto* zero = llvm::Constant::getNullValue(
+        llvm::FixedVectorType::get(builder_.getInt64Ty(), 2));
+    for (uint64_t k = 0; k < n; ++k)
+      builder_.CreateAlignedStore(
+          zero, builder_.CreateConstInBoundsGEP1_64(valueType_, at, k),
+          llvm::Align(8), /*isVolatile=*/true);
   }
 
   // The window every call that passes Values in memory goes through: fill the

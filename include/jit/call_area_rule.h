@@ -401,7 +401,9 @@ inline std::vector<std::string> breaches(llvm::Function& fn) {
 // callee's slots, keep the slot's name as a prefix. What breaches() says of
 // the lowered IR is a model of what the optimizer will promote; this is the
 // outcome itself, and it is what turns red when an LLVM stops promoting
-// something.
+// something. The slots themselves stay at most 16-aligned: a clear is one
+// vector store, which an optimizer may take as reason to align the slot to
+// the whole store, and past the stack's 16 every frame would realign.
 inline std::vector<std::string> survivors(llvm::Function& fn) {
   using namespace llvm;
   std::vector<std::string> out;
@@ -411,7 +413,13 @@ inline std::vector<std::string> survivors(llvm::Function& fn) {
     for (auto& i : bb)
       if (auto* al = dyn_cast<AllocaInst>(&i)) {
         StringRef n = al->getName();
-        if (n.starts_with(kArea) || n.starts_with(kResult)) continue;
+        if (n.starts_with(kArea) || n.starts_with(kResult)) {
+          if (al->getAlign().value() > 16)
+            out.push_back(std::format(
+                "(i) {}: %{} is aligned to {} bytes, past the stack's 16",
+                fn.getName().str(), n.str(), al->getAlign().value()));
+          continue;
+        }
         out.push_back(std::format(
             "(i) {}: %{} is still in memory after the optimizer",
             fn.getName().str(), n.empty() ? "<unnamed>" : n.str()));

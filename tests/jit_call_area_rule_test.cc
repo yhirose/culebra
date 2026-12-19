@@ -426,6 +426,16 @@ entry:
 }
 )",
      true},
+    {"a slot realigned past the stack's alignment",
+     "(i) f: %call.area is aligned to 64 bytes, past the stack's 16", R"(
+define void @f() {
+entry:
+  %call.area = alloca [4 x %Value], align 64
+  store volatile <8 x i64> zeroinitializer, ptr %call.area, align 64
+  ret void
+}
+)",
+     true},
     {"a function past the size cut, which the optimizer skips", nullptr, R"(
 define void @f(%Value %v) #0 {
 entry:
