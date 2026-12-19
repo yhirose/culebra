@@ -168,7 +168,9 @@ assert_eq(GC.stat().shapes - send_base, 0)
 // (e28ced62). An interned key lives outside the heap, so the heap's bytes tell
 // the two apart. Bytes, and long keys: the keys' 100 KB dwarf the few Strings
 // a conservative stack scan may keep, which a count of objects cannot tell
-// from a key.
+// from a key. So both checks below draw the line at half the keys' bytes, far
+// from either outcome, and never at the keys' exact size, which the growth
+// only just reaches: there a stray String at the base fails it.
 fn fresh_key(i) { "{i:01000}" }
 let key_size = fresh_key(0).size()
 
@@ -196,7 +198,7 @@ fn heap_with_dict(n) {
 }
 
 let keys_base = heap_with_dict(0)
-assert_ge(heap_with_dict(100) - keys_base, 100 * key_size)  // the keys, alive with it
+assert_gt(heap_with_dict(100) - keys_base, 50 * key_size)  // the keys, alive with it
 assert_lt(GC.stat().heap_bytes - keys_base, 50 * key_size)  // and gone with it
 
 // --- keys from data make a bounded number of layouts ---------------------------
