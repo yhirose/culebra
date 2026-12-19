@@ -2138,17 +2138,18 @@ jobs:
           worker()
           println("after")
           EOF
-          # The status seen through MSYS2's timeout is 127 here (cause
-          # unconfirmed), so the step asks only for a non-zero one that is not
-          # timeout's 124. The check is the lines: the defers in order on
-          # stdout, then the root's line naming CulebraEffAbort on stderr,
-          # where the CRT may add one of its own.
+          # The root's std::abort is the UCRT's abort(), which ends the process
+          # by __fastfail: exit code 0xC0000409, as a plain C program's abort()
+          # does (3 only with _CALL_REPORTFAULT cleared). MSYS2 gives an
+          # NTSTATUS it has no signal for as 127, with or without timeout. Then
+          # the lines: the defers in order on stdout, then the root's line
+          # naming CulebraEffAbort on stderr.
           for lane in --vm --jit; do
             echo "=== culebra $lane jit_abort.cul ==="
             rc=0
             timeout 60 ./build-win-jit/culebra.exe $lane jit_abort.cul > abort.out 2> abort.err || rc=$?
             cat abort.out abort.err
-            if (( rc == 0 || rc == 124 )) \
+            if (( rc != 127 )) \
                || [[ "$(tr -d '\r' < abort.out)" != $'defer try\ndefer worker\ndefer main' ]] \
                || ! grep -q '^uncaught foreign exception: CulebraEffAbort' abort.err; then
               echo "ABORT_${lane#--}_FAIL rc=$rc"; fail=1
