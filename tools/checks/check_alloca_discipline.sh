@@ -38,11 +38,38 @@ trap 'rm -rf "$TMP"' EXIT
 # Probe: the shapes whose emitters allocate scratch slots, each inside a loop
 # body so a stray alloca lands outside the entry block; and in `calls`, every
 # emitter that hands Values through the call area (keyword and `**` calls, a
-# Math helper, a class's methods, a reboxed @value, a multimethod, a closure,
-# the helpers that answer through out pointers, a `for` over an iterator).
+# Math helper, a class's methods, a reboxed @value and one stored into a
+# field, a multimethod, the gate of a lone annotated function, a closure, a
+# function's own name read as a value, an imported module's member, the
+# helpers that answer through out pointers, a `for` over an iterator). The
+# helpers each of those calls are listed below the probe, and the run fails
+# when the emitted IR no longer calls one, so the probe cannot drift away
+# from what it is meant to reach.
+cat > "$TMP/mod.cul" <<'CUL'
+fn twice(x) { x * 2 }
+CUL
 cat > "$TMP/probe.cul" <<'CUL'
+import mod from './mod.cul'
 fn helper(x) {
   x + 1
+}
+fn ann(a: Long) { a + 1 }
+@value
+class V2 {
+  new(@x: Float, @y: Float) {}
+  __add__(o) { V2(@x + o.x, @y + o.y) }
+  __mul__(k) { V2(@x * k, @y * k) }
+}
+class Body {
+  vel: V2 = V2(0.0, 0.0)
+  step(k: Float) {
+    let g = V2(1.0, 2.0)
+    @vel = @vel + g * k
+  }
+  named() {
+    let me = fn
+    if me == nil { 0 } else { 1 }
+  }
 }
 @value
 class Pt {
@@ -83,6 +110,10 @@ fn calls(n) {
       _ => 0
     }
     let show = inspect
+    acc += ann(i) + mod.twice(i)
+    let body = Body()
+    body.step(0.5)
+    acc += body.named()
     i += 1
   }
   acc
@@ -146,6 +177,9 @@ scan() {  # $1 = lane flag, $2 = label
   return 1
 }
 
+# The rule is checked at all in this binary, as lowered and as optimized.
+bash tools/checks/check_call_area_live.sh "$BIN"
+
 fail=0
 scan --jit jit || fail=1
 if (( fail )); then
@@ -153,4 +187,22 @@ if (( fail )); then
   echo "  Build scratch slots with the entry-block IRBuilder (entryB / eb)." >&2
   exit 1
 fi
+
+# The probe still reaches what it is meant to: the IR as lowered (-O0, before
+# the optimizer inlines a helper away) calls every helper that takes the call
+# area or the result slot, the lone annotated function's gate included.
+if ! CULEBRA_JIT_CHECK_CALL_AREA=1 "$BIN" --jit -O0 --emit-llvm \
+    "$TMP/probe.cul" > "$TMP/lowered.ll" 2> "$TMP/lowered.err"; then
+  echo "alloca-discipline FAIL: the probe could not be lowered at -O0:" >&2
+  sed 's/^/  /' "$TMP/lowered.err" >&2
+  exit 1
+fi
+for helper in call_with_kwargs ns_call build_class_meta materialize_value \
+    value_store fn_handle mono_admits module_get for_call_iter; do
+  grep -q "@culebra_runtime_${helper}(" "$TMP/lowered.ll" || {
+    echo "alloca-discipline FAIL: the probe no longer reaches" \
+      "culebra_runtime_${helper}; give it back a shape that calls it." >&2
+    exit 1
+  }
+done
 echo "alloca-discipline OK (allocas entry-block; the call area's rule holds)"
