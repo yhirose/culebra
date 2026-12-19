@@ -63,18 +63,10 @@ if [ -n "$asan" ]; then
   echo "land: WARNING -- master's latest finished ASan run is not green: $asan" >&2
 fi
 
-rebase_onto_master() {
-  if ! git -C "$worktree" rebase master; then
-    git -C "$worktree" rebase --abort
-    echo "land: rebase conflict -- resolve manually (git -C \"$worktree\" rebase master), then rerun" >&2
-    exit 1
-  fi
-}
-
 max_attempts=5
 for attempt in $(seq 1 "$max_attempts"); do
   echo "land: rebasing $branch onto master (attempt $attempt/$max_attempts)" >&2
-  rebase_onto_master
+  "$(dirname "$0")/rebase_onto_master.sh" "$worktree"
 
   # Run what the change can affect (tools/checks/change_scopes.txt): a change
   # no build, test or CI job reads is checked by the whole-tree checks that

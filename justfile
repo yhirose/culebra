@@ -442,6 +442,13 @@ check-prebuilt-llvm-env:
     tools/checks/check_prebuilt_llvm_env.sh
     tools/checks/check_prebuilt_llvm_env_test.sh >/dev/null
 
+# `just land` tests the worktree it rebased: its submodules have to be where
+# the rebased commit points, or the vendor/ tested is not the one that lands.
+[group("test")]
+[doc("Verify misc/rebase_onto_master.sh leaves a rebased worktree's submodules at its gitlinks")]
+check-land-rebase:
+    tools/checks/check_land_rebase_test.sh
+
 # The Llama namespace is built against one llama.cpp release, and the wrapper
 # that drives it is tagged with the release it was tested against.
 [group("test")]
@@ -480,7 +487,7 @@ check-docs-cpp:
 # well under a second once the grammar-blob tool and the Audio.Graph bench are
 # ccache-warm.
 [private]
-check-generated: check-grammar-sync check-preambles check-blob check-site-version check-site-playground-sync check-difftest-coverage check-gate-budget check-release-coverage check-spec-examples check-api-coverage check-canon-return-types check-registrar-rooted check-pe-exports-gen check-interrupt-discipline check-thrown-value-discipline check-docs-cpp-includes check-header-naming check-pipefail-readers check-change-scopes check-error-kinds check-search-splitter check-bench-audio-graph check-layering check-codegen-enums check-vm-dispatch-table check-protocol-member-door check-borrowed-closure-door check-gc-pin-door check-exit-hook-door check-root-guard check-read-rest-door check-io-record-door check-value-equal-door check-value-order-door check-key-name-door check-source-anchor-door check-object-facts check-portable-closure-door check-native-entry-door check-runner-pins check-workflow-caches check-llama-versions check-prebuilt-llvm-env
+check-generated: check-grammar-sync check-preambles check-blob check-site-version check-site-playground-sync check-difftest-coverage check-gate-budget check-release-coverage check-spec-examples check-api-coverage check-canon-return-types check-registrar-rooted check-pe-exports-gen check-interrupt-discipline check-thrown-value-discipline check-docs-cpp-includes check-header-naming check-pipefail-readers check-change-scopes check-error-kinds check-search-splitter check-bench-audio-graph check-layering check-codegen-enums check-vm-dispatch-table check-protocol-member-door check-borrowed-closure-door check-gc-pin-door check-exit-hook-door check-root-guard check-read-rest-door check-io-record-door check-value-equal-door check-value-order-door check-key-name-door check-source-anchor-door check-object-facts check-portable-closure-door check-native-entry-door check-runner-pins check-workflow-caches check-llama-versions check-prebuilt-llvm-env check-land-rebase
 
 # The slim download (CULEBRA_SLIM: the VM alone, no LLVM, window, 3D, audio,
 # Webview or Llama), built as a release is (-O3, LTO). Its own dir: the JIT
