@@ -1,0 +1,524 @@
+// What a frame keeps of a value it dropped, per call shape: the measurement
+// behind the table in docs/internals/memory.md §6.2. Run by hand; it asserts
+// nothing and is in no gate, so it is not a test. What the lowering guarantees
+// is the call area's rule, checked on the IR (memory.md §6.2); this shows what
+// is left beside it.
+//
+//   culebra tools/analysis/gc_dropped_value_probe.cul           # the VM
+//   culebra --jit tools/analysis/gc_dropped_value_probe.cul
+//   culebra build tools/analysis/gc_dropped_value_probe.cul -o probe && ./probe
+//
+// Each shape keeps `depth` frames live by recursion. Every frame hands one
+// `size`-byte String to a call of that shape (or gets it back from one), drops
+// it, and recurses; the deepest frame collects and reads the heap. The base is
+// the same path with one-byte Strings. A String is traced-only, so only the
+// stack scan can keep it. Each printed `shape=k` is about how many of the
+// `depth` frames still held their String: `depth - 1` means every frame did, 0
+// that none did, and a 1 or 2 can be the measuring call's own frames.
+//
+// Two lines, one per source of the String:
+// - fresh: made in the frame, on the recursion path. The allocator's finished
+//   frames leave words under the frames that follow, so this line also shows
+//   what the allocation leaves.
+// - pooled: made before the recursion and read from a pool, so the allocator
+//   leaves nothing under the frames; the deepest frame empties the pool.
+// The shapes are written out once per source rather than once with a branch:
+// a branch would put both sources' code in every frame and change the layouts
+// being measured.
+//
+// How to read it: `control` keeps its String in a live local, so it holds every
+// frame and shows the measurement works. `no_call` only makes or reads its
+// String and drops it: it is what the source leaves without any call (for
+// pooled, the pool's field and index read), so a shape that holds no more than
+// `no_call` holds nothing for the call itself. On the VM every row but
+// `control` is 0.
+//
+// The numbers depend on frame layout and register allocation: they move with
+// the compiler version, the platform and the optimization level, and some rows
+// differ from run to run. Run each lane a few times.
+
+let depth = 32
+let size = 32768
+
+class Pool {
+  new() {
+    self.items = []
+  }
+}
+let pool = Pool()
+fn fill(n) {
+  mut items = []
+  for _ in 0..depth {
+    items.push("x".repeat(n))
+  }
+  pool.items = items
+}
+
+fn take(a, b, s) { 0 }
+fn make(n) { "x".repeat(n) }
+fn pick(i) { pool.items[i] }
+fn boom(a, b, s) { throw "boom" }
+fn typed(a, b, s: String) { 0 }
+fn typed(a, b, n: Long) { n }
+fn annotated(a, b, s: String) { 0 }
+fn kw(a, b, s, *, by = 1) { by }
+class Box {
+  measure(a, b, s) { 0 }
+}
+class Caller {
+  __call__(a, b, s) { 0 }
+}
+class Holder {
+  new(a, b, s) {
+    self.n = 0
+  }
+}
+
+fn measure() {
+  GC.stat()
+  GC.stat().heap_bytes
+}
+fn measure_pool() {
+  pool.items = nil
+  GC.stat()
+  GC.stat().heap_bytes
+}
+
+fn fresh_control(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    let s = "x".repeat(n)
+    let r = fresh_control(d - 1, n)
+    r + s.size() * 0
+  }
+}
+fn fresh_no_call(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    if true {
+      let s = "x".repeat(n)
+      s == nil
+    }
+    let r = fresh_no_call(d - 1, n)
+    r
+  }
+}
+fn fresh_direct(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    take(0, 0, "x".repeat(n))
+    let r = fresh_direct(d - 1, n)
+    r
+  }
+}
+fn fresh_dynamic(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    let f = [take][0]
+    f(0, 0, "x".repeat(n))
+    let r = fresh_dynamic(d - 1, n)
+    r
+  }
+}
+fn fresh_closure(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    let k = 0
+    let f = |a, b, s| k
+    f(0, 0, "x".repeat(n))
+    let r = fresh_closure(d - 1, n)
+    r
+  }
+}
+fn fresh_method(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    Box().measure(0, 0, "x".repeat(n))
+    let r = fresh_method(d - 1, n)
+    r
+  }
+}
+fn fresh_held_receiver(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    let box = Box()
+    box.measure(0, 0, "x".repeat(n))
+    let r = fresh_held_receiver(d - 1, n)
+    r
+  }
+}
+fn fresh_result(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    make(n)
+    let r = fresh_result(d - 1, n)
+    r
+  }
+}
+fn fresh_overload(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    typed(0, 0, "x".repeat(n))
+    let r = fresh_overload(d - 1, n)
+    r
+  }
+}
+fn fresh_annotation(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    annotated(0, 0, "x".repeat(n))
+    let r = fresh_annotation(d - 1, n)
+    r
+  }
+}
+fn fresh_callable(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    let c = Caller()
+    c(0, 0, "x".repeat(n))
+    let r = fresh_callable(d - 1, n)
+    r
+  }
+}
+fn fresh_constructor(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    Holder(0, 0, "x".repeat(n))
+    let r = fresh_constructor(d - 1, n)
+    r
+  }
+}
+fn fresh_keyword(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    kw(0, 0, "x".repeat(n), by: 2)
+    let r = fresh_keyword(d - 1, n)
+    r
+  }
+}
+fn fresh_splat(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    let opts = {by: 2}
+    kw(0, 0, "x".repeat(n), **opts)
+    let r = fresh_splat(d - 1, n)
+    r
+  }
+}
+fn fresh_thrown(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    try {
+      boom(0, 0, "x".repeat(n))
+    } catch e {
+      e
+    }
+    let r = fresh_thrown(d - 1, n)
+    r
+  }
+}
+fn fresh_nscall(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    try {
+      Math.clamp(0, 0, "x".repeat(n))
+    } catch e {
+      e
+    }
+    let r = fresh_nscall(d - 1, n)
+    r
+  }
+}
+fn fresh_for_loop(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    for s in ["x".repeat(n)] {
+      s.size()
+    }
+    let r = fresh_for_loop(d - 1, n)
+    r
+  }
+}
+fn fresh_field(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    if true {
+      let o = {s: "x".repeat(n)}
+      o.s.size()
+    }
+    let r = fresh_field(d - 1, n)
+    r
+  }
+}
+fn fresh_idx(d, n) {
+  if d == 0 {
+    measure()
+  } else {
+    if true {
+      let a = ["x".repeat(n)]
+      a[0].size()
+    }
+    let r = fresh_idx(d - 1, n)
+    r
+  }
+}
+
+fn pooled_control(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    let s = pool.items[d - 1]
+    let r = pooled_control(d - 1)
+    r + s.size() * 0
+  }
+}
+fn pooled_no_call(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    if true {
+      let s = pool.items[d - 1]
+      s == nil
+    }
+    let r = pooled_no_call(d - 1)
+    r
+  }
+}
+fn pooled_direct(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    take(0, 0, pool.items[d - 1])
+    let r = pooled_direct(d - 1)
+    r
+  }
+}
+fn pooled_dynamic(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    let f = [take][0]
+    f(0, 0, pool.items[d - 1])
+    let r = pooled_dynamic(d - 1)
+    r
+  }
+}
+fn pooled_closure(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    let k = 0
+    let f = |a, b, s| k
+    f(0, 0, pool.items[d - 1])
+    let r = pooled_closure(d - 1)
+    r
+  }
+}
+fn pooled_method(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    Box().measure(0, 0, pool.items[d - 1])
+    let r = pooled_method(d - 1)
+    r
+  }
+}
+fn pooled_held_receiver(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    let box = Box()
+    box.measure(0, 0, pool.items[d - 1])
+    let r = pooled_held_receiver(d - 1)
+    r
+  }
+}
+fn pooled_result(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    pick(d - 1)
+    let r = pooled_result(d - 1)
+    r
+  }
+}
+fn pooled_overload(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    typed(0, 0, pool.items[d - 1])
+    let r = pooled_overload(d - 1)
+    r
+  }
+}
+fn pooled_annotation(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    annotated(0, 0, pool.items[d - 1])
+    let r = pooled_annotation(d - 1)
+    r
+  }
+}
+fn pooled_callable(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    let c = Caller()
+    c(0, 0, pool.items[d - 1])
+    let r = pooled_callable(d - 1)
+    r
+  }
+}
+fn pooled_constructor(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    Holder(0, 0, pool.items[d - 1])
+    let r = pooled_constructor(d - 1)
+    r
+  }
+}
+fn pooled_keyword(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    kw(0, 0, pool.items[d - 1], by: 2)
+    let r = pooled_keyword(d - 1)
+    r
+  }
+}
+fn pooled_splat(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    let opts = {by: 2}
+    kw(0, 0, pool.items[d - 1], **opts)
+    let r = pooled_splat(d - 1)
+    r
+  }
+}
+fn pooled_thrown(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    try {
+      boom(0, 0, pool.items[d - 1])
+    } catch e {
+      e
+    }
+    let r = pooled_thrown(d - 1)
+    r
+  }
+}
+fn pooled_nscall(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    try {
+      Math.clamp(0, 0, pool.items[d - 1])
+    } catch e {
+      e
+    }
+    let r = pooled_nscall(d - 1)
+    r
+  }
+}
+fn pooled_for_loop(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    for s in [pool.items[d - 1]] {
+      s.size()
+    }
+    let r = pooled_for_loop(d - 1)
+    r
+  }
+}
+fn pooled_field(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    if true {
+      let o = {s: pool.items[d - 1]}
+      o.s.size()
+    }
+    let r = pooled_field(d - 1)
+    r
+  }
+}
+fn pooled_idx(d) {
+  if d == 0 {
+    measure_pool()
+  } else {
+    if true {
+      let a = [pool.items[d - 1]]
+      a[0].size()
+    }
+    let r = pooled_idx(d - 1)
+    r
+  }
+}
+
+fn held_fresh(shape) {
+  GC.stat()
+  let base = shape(depth, 1)
+  shape(depth, size) - base
+}
+fn held_pooled(shape) {
+  fill(1)
+  GC.stat()
+  let base = shape(depth)
+  fill(size)
+  shape(depth) - base
+}
+
+print("fresh: ")
+for name, shape in [
+  ["control", fresh_control], ["no_call", fresh_no_call],
+  ["direct", fresh_direct], ["dynamic", fresh_dynamic],
+  ["closure", fresh_closure], ["method", fresh_method],
+  ["held_receiver", fresh_held_receiver], ["result", fresh_result],
+  ["overload", fresh_overload], ["annotation", fresh_annotation],
+  ["callable", fresh_callable], ["constructor", fresh_constructor],
+  ["keyword", fresh_keyword], ["splat", fresh_splat], ["thrown", fresh_thrown],
+  ["nscall", fresh_nscall], ["for_loop", fresh_for_loop],
+  ["field", fresh_field], ["idx", fresh_idx]
+] {
+  let h = held_fresh(shape)
+  print("{name}={h / size} ")
+}
+print("\npooled: ")
+for name, shape in [
+  ["control", pooled_control], ["no_call", pooled_no_call],
+  ["direct", pooled_direct], ["dynamic", pooled_dynamic],
+  ["closure", pooled_closure], ["method", pooled_method],
+  ["held_receiver", pooled_held_receiver], ["result", pooled_result],
+  ["overload", pooled_overload], ["annotation", pooled_annotation],
+  ["callable", pooled_callable], ["constructor", pooled_constructor],
+  ["keyword", pooled_keyword], ["splat", pooled_splat],
+  ["thrown", pooled_thrown], ["nscall", pooled_nscall],
+  ["for_loop", pooled_for_loop], ["field", pooled_field], ["idx", pooled_idx]
+] {
+  let h = held_pooled(shape)
+  print("{name}={h / size} ")
+}
+print("\n")
