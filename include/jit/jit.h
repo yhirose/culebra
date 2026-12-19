@@ -2649,6 +2649,108 @@ struct JIT {
     return exc_slot_;
   }
 
+  // --- The frame's call area ---
+  //
+  // A call hands its arguments over in memory (JitFn's `args`, a runtime
+  // helper's Value array) and gets its result back through memory (`__ret`),
+  // and the stack scan reads that memory for as long as the frame lives
+  // (docs/internals/memory.md §6.2). So one area per LLVM function carries
+  // every call's arguments, as wide as its widest call, and one slot every
+  // result, and each call's window clears what it filled once the values are
+  // handed on: a value the frame dropped is not kept by the memory it crossed.
+  // One area rather than one per call site, so the frame does not grow with
+  // its calls. The clears are volatile: once a callee is seen not to keep
+  // `args` (`captures(none)`), nothing reads the area after the call, and a
+  // plain store of nil there is a dead store the optimizer deletes.
+  struct CallArea {
+    llvm::Function* fn = nullptr;
+    llvm::AllocaInst* args = nullptr;    // [width x Value]
+    llvm::AllocaInst* result = nullptr;  // Value
+    uint64_t width = 0;
+    bool open = false;
+  };
+  CallArea call_area_;
+
+  // The area belongs to the function being emitted, and to that one only
+  // (Lowering::lower_chunk resets it per function).
+  llvm::Function* call_area_fn() {
+    auto* fn = builder_.GetInsertBlock()->getParent();
+    assert((!call_area_.fn || call_area_.fn == fn) &&
+           "the call area is one function's: reset it per function");
+    call_area_.fn = fn;
+    return fn;
+  }
+
+  llvm::AllocaInst* call_area_args(uint64_t n) {
+    auto* fn = call_area_fn();
+    if (!call_area_.args) {
+      llvm::IRBuilder<> entryB(&fn->getEntryBlock(),
+                               fn->getEntryBlock().begin());
+      call_area_.args = entryB.CreateAlloca(
+          llvm::ArrayType::get(valueType_, n), nullptr, "call.area");
+    } else if (n > call_area_.width) {
+      call_area_.args->setAllocatedType(llvm::ArrayType::get(valueType_, n));
+    }
+    call_area_.width = std::max(call_area_.width, n);
+    return call_area_.args;
+  }
+
+  // Store nil over `n` Values at `at`, volatile (see CallArea), on the edge
+  // the builder is on — none when an arm already closed the block.
+  void clear_values(llvm::Value* at, uint64_t n) {
+    if (terminator_of(builder_.GetInsertBlock())) return;
+    auto* zero = builder_.getInt64(0);
+    for (uint64_t k = 0; k < n; ++k) {
+      auto* v = builder_.CreateConstInBoundsGEP1_64(valueType_, at, k);
+      for (unsigned f = 0; f < 2; ++f)
+        builder_.CreateStore(zero, builder_.CreateStructGEP(valueType_, v, f))
+            ->setVolatile(true);
+    }
+  }
+
+  // The window every call that passes Values in memory goes through: fill the
+  // area with `args`, emit through `call` the calls that read it (it gets the
+  // area, null for no arguments), then clear what was filled. Windows do not
+  // nest — a call's arguments are all in slots before its window opens — so
+  // one area serves the whole function.
+  template <class F>
+  auto with_call_area(llvm::ArrayRef<llvm::Value*> args, F&& call) {
+    auto ptrTy = llvm::PointerType::get(ctx_, 0);
+    if (args.empty())
+      return call(llvm::ConstantPointerNull::get(
+          llvm::cast<llvm::PointerType>(ptrTy)));
+    assert(!call_area_.open && "call windows do not nest");
+    auto* area = call_area_args(args.size());
+    for (size_t k = 0; k < args.size(); ++k)
+      builder_.CreateStore(args[k],
+                           builder_.CreateConstInBoundsGEP1_64(valueType_,
+                                                               area, k));
+    call_area_.open = true;
+    auto r = call(static_cast<llvm::Value*>(area));
+    call_area_.open = false;
+    clear_values(area, args.size());
+    return r;
+  }
+
+  // The slot a call's result comes back through (`__ret`); take_call_result
+  // reads it and clears it.
+  llvm::Value* call_result_slot() {
+    auto* fn = call_area_fn();
+    if (!call_area_.result) {
+      llvm::IRBuilder<> entryB(&fn->getEntryBlock(),
+                               fn->getEntryBlock().begin());
+      call_area_.result = entryB.CreateAlloca(valueType_, nullptr,
+                                              "call.result");
+    }
+    return call_area_.result;
+  }
+  llvm::Value* take_call_result(const llvm::Twine& name = "") {
+    auto* slot = call_result_slot();
+    auto* v = builder_.CreateLoad(valueType_, slot, name);
+    clear_values(slot, 1);
+    return v;
+  }
+
   void cover_on_unwind(const std::vector<llvm::Value*>& vals) {
     unwind_covered_.insert(unwind_covered_.end(), vals.begin(), vals.end());
   }

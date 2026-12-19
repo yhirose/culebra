@@ -1042,6 +1042,9 @@ struct Lowering {
     // Per-LLVM-function JIT state: one chunk is one function, and a cleanup
     // pad's exception slot must be an alloca in THIS function's entry block.
     j.exc_slot_ = nullptr;
+    // So is the call area every call's arguments and result cross
+    // (JIT::CallArea).
+    j.call_area_ = {};
     // The unwind-temp pool is entry-block allocas too, so it belongs to one
     // function as much as the exception slot does — the shared emitters (the
     // for-in head's calls among them) spill through it.
@@ -1440,39 +1443,31 @@ struct Lowering {
             {j.thread_state_ptr(), b.getInt64(line), b.getInt64(col)});
       }
     };
-    // The tail every hand-off shares: the arg slab, the pre-call nil of the
-    // slots the callee consumes, and the ABI call. Those slots go nil BEFORE
-    // the call — the slab alloca keeps the values alive for the callee and a
+    // The values of an argument run of slots, as a call's window takes them.
+    auto slot_values = [&](int32_t argBase, int32_t argc) {
+      std::vector<llvm::Value*> vals;
+      for (int32_t k = 0; k < argc; ++k) vals.push_back(load_slot(argBase + k));
+      return vals;
+    };
+    // The tail every hand-off shares: the frame's call area filled from the
+    // argument slots, the pre-call nil of the slots the callee consumes, and
+    // the ABI call, in one window of the call area. Those slots go nil BEFORE
+    // the call — the area keeps the values alive for the callee and a
     // region's release ladder cannot double-release them on the unwind edge.
     // The receiver pair is already loaded, since it is read from a slot this
     // nils. Returns the call's result value.
-    // The argument slots' values copied into an entry-block slab (null for
-    // none), as the callee reads them.
-    auto emit_arg_slab = [&](int32_t argBase, int32_t argc) -> llvm::Value* {
-      if (argc == 0) return ConstantPointerNull::get(cast<PointerType>(ptrTy));
-      IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-      auto* arrTy = ArrayType::get(j.valueType_, argc);
-      auto* slab = eb.CreateAlloca(arrTy, nullptr, "call.args");
-      for (int32_t k = 0; k < argc; ++k)
-        b.CreateStore(load_slot(argBase + k),
-                      b.CreateConstGEP2_64(arrTy, slab, 0,
-                                           static_cast<uint64_t>(k)));
-      return slab;
-    };
-    // `slab`: one emit_arg_slab already filled from these slots, else null.
     auto emit_abi_call = [&](llvm::FunctionCallee callee, llvm::Value* clsPtr,
                              llvm::Value* selfTagV, llvm::Value* selfDataV,
-                             int32_t selfSlot, int32_t argBase, int32_t argc,
-                             llvm::Value* slab = nullptr) -> llvm::Value* {
-      IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-      if (!slab) slab = emit_arg_slab(argBase, argc);
-      auto* retTmp = eb.CreateAlloca(j.valueType_, nullptr, "call.ret");
-      for (int32_t k = 0; k < argc; ++k)
-        b.CreateStore(j.make_nil(), slots[argBase + k]);
-      if (selfSlot >= 0) b.CreateStore(j.make_nil(), slots[selfSlot]);
-      j.emit_call(callee, {retTmp, clsPtr, selfTagV, selfDataV,
-                           b.getInt64(argc), slab});
-      return b.CreateLoad(j.valueType_, retTmp);
+                             int32_t selfSlot, int32_t argBase,
+                             int32_t argc) -> llvm::Value* {
+      return j.with_call_area(slot_values(argBase, argc), [&](llvm::Value* area) {
+        for (int32_t k = 0; k < argc; ++k)
+          b.CreateStore(j.make_nil(), slots[argBase + k]);
+        if (selfSlot >= 0) b.CreateStore(j.make_nil(), slots[selfSlot]);
+        j.emit_call(callee, {j.call_result_slot(), clsPtr, selfTagV, selfDataV,
+                             b.getInt64(argc), area});
+        return j.take_call_result();
+      });
     };
     // The JitFn hand-off, shared by Call / CallM and BMeth's user-method arm:
     // the TAG_FUNC gate and the tail above. `selfSlot < 0` is a plain call
@@ -1488,14 +1483,13 @@ struct Lowering {
       publish_site(line, col, argpos);
       // Both resolved shapes end here: a direct call to the named chunk's
       // own function, with the receiver pair the ABI wants.
-      auto emit_direct = [&](int32_t chunk, llvm::Value* clsPtr,
-                             llvm::Value* slab = nullptr) {
+      auto emit_direct = [&](int32_t chunk, llvm::Value* clsPtr) {
         auto selfV = selfSlot >= 0 ? load_slot(selfSlot) : nullptr;
         return emit_abi_call(
             fns[static_cast<size_t>(chunk)], clsPtr,
             selfV ? j.extract_tag(selfV) : b.getInt8(TAG_NO_SELF),
             selfV ? j.extract_data(selfV) : b.getInt64(0), selfSlot, argBase,
-            argc, slab);
+            argc);
       };
       // A callee the compiler named (Chunk::call_targets): its code is this
       // module's own function, so the Function gate and the two probes have
@@ -1527,7 +1521,6 @@ struct Lowering {
         // direct call on the taken side, and on the other the arm the site
         // would have taken all along.
         llvm::Value* holds = nullptr;
-        llvm::Value* argSlab = nullptr;  // filled by a gate that read it
         llvm::BasicBlock* dynBB = nullptr;
         auto open_diamond = [&] {
           dynBB = BasicBlock::Create(j.ctx_, "call.dyn", fn);
@@ -1563,13 +1556,18 @@ struct Lowering {
               auto gateBB = BasicBlock::Create(j.ctx_, "call.gate", fn);
               b.CreateCondBr(holds, gateBB, dynBB);
               b.SetInsertPoint(gateBB);
-              // The slab the gate reads is the one the body is called with.
-              argSlab = emit_arg_slab(argBase, argc);
-              holds = j.emit_call(
-                  j.module_->getOrInsertFunction(rt::mono_admits,
-                                                 b.getInt1Ty(), ptrTy, i64Ty,
-                                                 ptrTy),
-                  {dispatcherPtr, b.getInt64(argc), argSlab}, "mono.admits");
+              // The gate reads the arguments in a window of its own: the
+              // body's call fills the area again from the same slots, which
+              // only that call sets to nil.
+              holds = j.with_call_area(
+                  slot_values(argBase, argc), [&](llvm::Value* area) {
+                    return j.emit_call(
+                        j.module_->getOrInsertFunction(rt::mono_admits,
+                                                       b.getInt1Ty(), ptrTy,
+                                                       i64Ty, ptrTy),
+                        {dispatcherPtr, b.getInt64(argc), area},
+                        "mono.admits");
+                  });
             }
             break;
           }
@@ -1605,7 +1603,7 @@ struct Lowering {
         b.CreateCondBr(holds, fastBB, dynBB);
         b.SetInsertPoint(fastBB);
         if (!Chunk::via_dispatcher(tgt.reach)) emit_cap_check();
-        fastResult = emit_direct(tgt.chunk, clsPtr, argSlab);
+        fastResult = emit_direct(tgt.chunk, clsPtr);
         fastEndBB = b.GetInsertBlock();
         b.CreateBr(mergeBB);
         b.SetInsertPoint(dynBB);
@@ -5438,19 +5436,24 @@ struct Lowering {
         }
         case Op::ValueStore: {
           const auto& vs = c.value_store_specs[in.d];
-          auto stored = j.emit_value_call(
-              j.module_->getOrInsertFunction(
-                  rt::value_store, j.valueType_, ptrTy, ptrTy, ptrTy, ptrTy,
-                  ptrTy, i64Ty, i64Ty, i64Ty, i64Ty),
-              {b.CreateIntToPtr(j.extract_data(load_slot(vs.recv)), ptrTy),
-               j.get_or_create_global_str(c.prop_sites[in.c].key,
-                                          ".vm.propname"),
-               j.emit_prop_set_ic_global().second,
-               b.CreateIntToPtr(j.extract_data(load_slot(vs.box)), ptrTy),
-               emit_arg_slab(in.b, vs.n), j.current_line_val(),
-               j.current_column_val(), b.getInt64(vs.dot >> 32),
-               b.getInt64(vs.dot & 0xffffffff)},
-              "vm.value.store");
+          auto stored = j.with_call_area(
+              slot_values(in.b, vs.n), [&](llvm::Value* area) {
+                return j.emit_value_call(
+                    j.module_->getOrInsertFunction(
+                        rt::value_store, j.valueType_, ptrTy, ptrTy, ptrTy,
+                        ptrTy, ptrTy, i64Ty, i64Ty, i64Ty, i64Ty),
+                    {b.CreateIntToPtr(j.extract_data(load_slot(vs.recv)),
+                                      ptrTy),
+                     j.get_or_create_global_str(c.prop_sites[in.c].key,
+                                                ".vm.propname"),
+                     j.emit_prop_set_ic_global().second,
+                     b.CreateIntToPtr(j.extract_data(load_slot(vs.box)),
+                                      ptrTy),
+                     area, j.current_line_val(), j.current_column_val(),
+                     b.getInt64(vs.dot >> 32),
+                     b.getInt64(vs.dot & 0xffffffff)},
+                    "vm.value.store");
+              });
           b.CreateStore(stored, slots[in.a]);
           break;
         }
