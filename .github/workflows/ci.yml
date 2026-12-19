@@ -2629,6 +2629,13 @@ jobs:
           exit $fail
       - name: Verify the JIT's helpers are all in the export table
         run: tools/checks/check_jit_host_symbols.sh build-win-aot/culebra.exe
+      # The call area's rule (docs/internals/memory.md §6.2) over the Win64
+      # lowering. Here every Value a runtime helper returns comes back through
+      # the frame's result slot (emit_value_call's _WIN32 arm), code no other
+      # platform compiles and no assert build runs. The script's OK line names
+      # the rule; a breach fails the step and prints it.
+      - name: Verify the call area's rule on the Win64 lowering
+        run: tools/checks/check_alloca_discipline.sh build-win-aot/culebra.exe
       # Last, so a link-level complaint doesn't hide the functional results
       # above. The window backend adds Win32 libraries to the link, so an
       # import it newly pulls in fails here, in a CI run, not during a release.
