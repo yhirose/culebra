@@ -1,0 +1,997 @@
+let size = 32768
+let K = 32
+class Pool {
+  new() {
+    self.items = []
+  }
+}
+let pool = Pool()
+fn fill(n) {
+  mut items = []
+  for _ in 0..K {
+    items.push("x".repeat(n))
+  }
+  pool.items = items
+}
+fn take(a, b, s) { 0 }
+fn make(n) { "x".repeat(n) }
+fn pick(i) { pool.items[i] }
+class Rec {
+  new() {
+    self.s = 0
+  }
+}
+class Trio {
+  a: Long
+  b: Long
+  c: String
+  new(@a, @b, @c) {}
+}
+fn measure() {
+  pool.items = nil
+  GC.stat()
+  GC.stat().heap_bytes
+}
+
+fn control_first_fresh(n) {
+  let k0: String = "x".repeat(n)
+  let k1: String = "x".repeat(n)
+  let k2: String = "x".repeat(n)
+  let k3: String = "x".repeat(n)
+  let k4: String = "x".repeat(n)
+  let k5: String = "x".repeat(n)
+  let k6: String = "x".repeat(n)
+  let k7: String = "x".repeat(n)
+  let k8: String = "x".repeat(n)
+  let k9: String = "x".repeat(n)
+  let k10: String = "x".repeat(n)
+  let k11: String = "x".repeat(n)
+  let k12: String = "x".repeat(n)
+  let k13: String = "x".repeat(n)
+  let k14: String = "x".repeat(n)
+  let k15: String = "x".repeat(n)
+  let k16: String = "x".repeat(n)
+  let k17: String = "x".repeat(n)
+  let k18: String = "x".repeat(n)
+  let k19: String = "x".repeat(n)
+  let k20: String = "x".repeat(n)
+  let k21: String = "x".repeat(n)
+  let k22: String = "x".repeat(n)
+  let k23: String = "x".repeat(n)
+  let k24: String = "x".repeat(n)
+  let k25: String = "x".repeat(n)
+  let k26: String = "x".repeat(n)
+  let k27: String = "x".repeat(n)
+  let k28: String = "x".repeat(n)
+  let k29: String = "x".repeat(n)
+  let k30: String = "x".repeat(n)
+  let k31: String = "x".repeat(n)
+  let heap = measure()
+  let total = k0.size() + k1.size() + k2.size() + k3.size() + k4.size() + k5.size() + k6.size() + k7.size() + k8.size() + k9.size() + k10.size() + k11.size() + k12.size() + k13.size() + k14.size() + k15.size() + k16.size() + k17.size() + k18.size() + k19.size() + k20.size() + k21.size() + k22.size() + k23.size() + k24.size() + k25.size() + k26.size() + k27.size() + k28.size() + k29.size() + k30.size() + k31.size()
+  if total != K * n {
+    println("CONTROL {total} bytes, want {K * n}")
+  }
+  heap
+}
+fn no_call_fresh(n) {
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  measure()
+}
+fn direct_fresh(n) {
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  measure()
+}
+fn concat_fresh(n) {
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  "" + "x".repeat(n)
+  measure()
+}
+fn objdefault_fresh(n) {
+  let d = {}
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  d.get("absent", "x".repeat(n))
+  measure()
+}
+fn arrdefault_fresh(n) {
+  let a = [0]
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  a.get(5, "x".repeat(n))
+  measure()
+}
+fn setany_fresh(n) {
+  mut o = {}
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  o["k"] = "x".repeat(n)
+  measure()
+}
+fn setfield_fresh(n) {
+  let r = Rec()
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  r.s = "x".repeat(n)
+  measure()
+}
+fn getorput_fresh(n) {
+  let d = {}
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  d.get_or_put("k", "x".repeat(n))
+  measure()
+}
+fn reduce_fresh(n) {
+  let xs = [1]
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  xs.reduce("x".repeat(n), |acc, x| acc)
+  measure()
+}
+fn trio_fresh(n) {
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  Trio(0, 0, "x".repeat(n))
+  measure()
+}
+fn result_fresh(n) {
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  measure()
+}
+fn control_fresh(n) {
+  let k0: String = "x".repeat(n)
+  let k1: String = "x".repeat(n)
+  let k2: String = "x".repeat(n)
+  let k3: String = "x".repeat(n)
+  let k4: String = "x".repeat(n)
+  let k5: String = "x".repeat(n)
+  let k6: String = "x".repeat(n)
+  let k7: String = "x".repeat(n)
+  let k8: String = "x".repeat(n)
+  let k9: String = "x".repeat(n)
+  let k10: String = "x".repeat(n)
+  let k11: String = "x".repeat(n)
+  let k12: String = "x".repeat(n)
+  let k13: String = "x".repeat(n)
+  let k14: String = "x".repeat(n)
+  let k15: String = "x".repeat(n)
+  let k16: String = "x".repeat(n)
+  let k17: String = "x".repeat(n)
+  let k18: String = "x".repeat(n)
+  let k19: String = "x".repeat(n)
+  let k20: String = "x".repeat(n)
+  let k21: String = "x".repeat(n)
+  let k22: String = "x".repeat(n)
+  let k23: String = "x".repeat(n)
+  let k24: String = "x".repeat(n)
+  let k25: String = "x".repeat(n)
+  let k26: String = "x".repeat(n)
+  let k27: String = "x".repeat(n)
+  let k28: String = "x".repeat(n)
+  let k29: String = "x".repeat(n)
+  let k30: String = "x".repeat(n)
+  let k31: String = "x".repeat(n)
+  let heap = measure()
+  let total = k0.size() + k1.size() + k2.size() + k3.size() + k4.size() + k5.size() + k6.size() + k7.size() + k8.size() + k9.size() + k10.size() + k11.size() + k12.size() + k13.size() + k14.size() + k15.size() + k16.size() + k17.size() + k18.size() + k19.size() + k20.size() + k21.size() + k22.size() + k23.size() + k24.size() + k25.size() + k26.size() + k27.size() + k28.size() + k29.size() + k30.size() + k31.size()
+  if total != K * n {
+    println("CONTROL {total} bytes, want {K * n}")
+  }
+  heap
+}
+fn control_first_pooled(n) {
+  let k0: String = pool.items[0]
+  let k1: String = pool.items[1]
+  let k2: String = pool.items[2]
+  let k3: String = pool.items[3]
+  let k4: String = pool.items[4]
+  let k5: String = pool.items[5]
+  let k6: String = pool.items[6]
+  let k7: String = pool.items[7]
+  let k8: String = pool.items[8]
+  let k9: String = pool.items[9]
+  let k10: String = pool.items[10]
+  let k11: String = pool.items[11]
+  let k12: String = pool.items[12]
+  let k13: String = pool.items[13]
+  let k14: String = pool.items[14]
+  let k15: String = pool.items[15]
+  let k16: String = pool.items[16]
+  let k17: String = pool.items[17]
+  let k18: String = pool.items[18]
+  let k19: String = pool.items[19]
+  let k20: String = pool.items[20]
+  let k21: String = pool.items[21]
+  let k22: String = pool.items[22]
+  let k23: String = pool.items[23]
+  let k24: String = pool.items[24]
+  let k25: String = pool.items[25]
+  let k26: String = pool.items[26]
+  let k27: String = pool.items[27]
+  let k28: String = pool.items[28]
+  let k29: String = pool.items[29]
+  let k30: String = pool.items[30]
+  let k31: String = pool.items[31]
+  let heap = measure()
+  let total = k0.size() + k1.size() + k2.size() + k3.size() + k4.size() + k5.size() + k6.size() + k7.size() + k8.size() + k9.size() + k10.size() + k11.size() + k12.size() + k13.size() + k14.size() + k15.size() + k16.size() + k17.size() + k18.size() + k19.size() + k20.size() + k21.size() + k22.size() + k23.size() + k24.size() + k25.size() + k26.size() + k27.size() + k28.size() + k29.size() + k30.size() + k31.size()
+  if total != K * n {
+    println("CONTROL {total} bytes, want {K * n}")
+  }
+  heap
+}
+fn no_call_pooled(n) {
+  pool.items[0]
+  pool.items[1]
+  pool.items[2]
+  pool.items[3]
+  pool.items[4]
+  pool.items[5]
+  pool.items[6]
+  pool.items[7]
+  pool.items[8]
+  pool.items[9]
+  pool.items[10]
+  pool.items[11]
+  pool.items[12]
+  pool.items[13]
+  pool.items[14]
+  pool.items[15]
+  pool.items[16]
+  pool.items[17]
+  pool.items[18]
+  pool.items[19]
+  pool.items[20]
+  pool.items[21]
+  pool.items[22]
+  pool.items[23]
+  pool.items[24]
+  pool.items[25]
+  pool.items[26]
+  pool.items[27]
+  pool.items[28]
+  pool.items[29]
+  pool.items[30]
+  pool.items[31]
+  measure()
+}
+fn direct_pooled(n) {
+  take(0, 0, pool.items[0])
+  take(0, 0, pool.items[1])
+  take(0, 0, pool.items[2])
+  take(0, 0, pool.items[3])
+  take(0, 0, pool.items[4])
+  take(0, 0, pool.items[5])
+  take(0, 0, pool.items[6])
+  take(0, 0, pool.items[7])
+  take(0, 0, pool.items[8])
+  take(0, 0, pool.items[9])
+  take(0, 0, pool.items[10])
+  take(0, 0, pool.items[11])
+  take(0, 0, pool.items[12])
+  take(0, 0, pool.items[13])
+  take(0, 0, pool.items[14])
+  take(0, 0, pool.items[15])
+  take(0, 0, pool.items[16])
+  take(0, 0, pool.items[17])
+  take(0, 0, pool.items[18])
+  take(0, 0, pool.items[19])
+  take(0, 0, pool.items[20])
+  take(0, 0, pool.items[21])
+  take(0, 0, pool.items[22])
+  take(0, 0, pool.items[23])
+  take(0, 0, pool.items[24])
+  take(0, 0, pool.items[25])
+  take(0, 0, pool.items[26])
+  take(0, 0, pool.items[27])
+  take(0, 0, pool.items[28])
+  take(0, 0, pool.items[29])
+  take(0, 0, pool.items[30])
+  take(0, 0, pool.items[31])
+  measure()
+}
+fn concat_pooled(n) {
+  "" + pool.items[0]
+  "" + pool.items[1]
+  "" + pool.items[2]
+  "" + pool.items[3]
+  "" + pool.items[4]
+  "" + pool.items[5]
+  "" + pool.items[6]
+  "" + pool.items[7]
+  "" + pool.items[8]
+  "" + pool.items[9]
+  "" + pool.items[10]
+  "" + pool.items[11]
+  "" + pool.items[12]
+  "" + pool.items[13]
+  "" + pool.items[14]
+  "" + pool.items[15]
+  "" + pool.items[16]
+  "" + pool.items[17]
+  "" + pool.items[18]
+  "" + pool.items[19]
+  "" + pool.items[20]
+  "" + pool.items[21]
+  "" + pool.items[22]
+  "" + pool.items[23]
+  "" + pool.items[24]
+  "" + pool.items[25]
+  "" + pool.items[26]
+  "" + pool.items[27]
+  "" + pool.items[28]
+  "" + pool.items[29]
+  "" + pool.items[30]
+  "" + pool.items[31]
+  measure()
+}
+fn objdefault_pooled(n) {
+  let d = {}
+  d.get("absent", pool.items[0])
+  d.get("absent", pool.items[1])
+  d.get("absent", pool.items[2])
+  d.get("absent", pool.items[3])
+  d.get("absent", pool.items[4])
+  d.get("absent", pool.items[5])
+  d.get("absent", pool.items[6])
+  d.get("absent", pool.items[7])
+  d.get("absent", pool.items[8])
+  d.get("absent", pool.items[9])
+  d.get("absent", pool.items[10])
+  d.get("absent", pool.items[11])
+  d.get("absent", pool.items[12])
+  d.get("absent", pool.items[13])
+  d.get("absent", pool.items[14])
+  d.get("absent", pool.items[15])
+  d.get("absent", pool.items[16])
+  d.get("absent", pool.items[17])
+  d.get("absent", pool.items[18])
+  d.get("absent", pool.items[19])
+  d.get("absent", pool.items[20])
+  d.get("absent", pool.items[21])
+  d.get("absent", pool.items[22])
+  d.get("absent", pool.items[23])
+  d.get("absent", pool.items[24])
+  d.get("absent", pool.items[25])
+  d.get("absent", pool.items[26])
+  d.get("absent", pool.items[27])
+  d.get("absent", pool.items[28])
+  d.get("absent", pool.items[29])
+  d.get("absent", pool.items[30])
+  d.get("absent", pool.items[31])
+  measure()
+}
+fn arrdefault_pooled(n) {
+  let a = [0]
+  a.get(5, pool.items[0])
+  a.get(5, pool.items[1])
+  a.get(5, pool.items[2])
+  a.get(5, pool.items[3])
+  a.get(5, pool.items[4])
+  a.get(5, pool.items[5])
+  a.get(5, pool.items[6])
+  a.get(5, pool.items[7])
+  a.get(5, pool.items[8])
+  a.get(5, pool.items[9])
+  a.get(5, pool.items[10])
+  a.get(5, pool.items[11])
+  a.get(5, pool.items[12])
+  a.get(5, pool.items[13])
+  a.get(5, pool.items[14])
+  a.get(5, pool.items[15])
+  a.get(5, pool.items[16])
+  a.get(5, pool.items[17])
+  a.get(5, pool.items[18])
+  a.get(5, pool.items[19])
+  a.get(5, pool.items[20])
+  a.get(5, pool.items[21])
+  a.get(5, pool.items[22])
+  a.get(5, pool.items[23])
+  a.get(5, pool.items[24])
+  a.get(5, pool.items[25])
+  a.get(5, pool.items[26])
+  a.get(5, pool.items[27])
+  a.get(5, pool.items[28])
+  a.get(5, pool.items[29])
+  a.get(5, pool.items[30])
+  a.get(5, pool.items[31])
+  measure()
+}
+fn setany_pooled(n) {
+  mut o = {}
+  o["k"] = pool.items[0]
+  o["k"] = pool.items[1]
+  o["k"] = pool.items[2]
+  o["k"] = pool.items[3]
+  o["k"] = pool.items[4]
+  o["k"] = pool.items[5]
+  o["k"] = pool.items[6]
+  o["k"] = pool.items[7]
+  o["k"] = pool.items[8]
+  o["k"] = pool.items[9]
+  o["k"] = pool.items[10]
+  o["k"] = pool.items[11]
+  o["k"] = pool.items[12]
+  o["k"] = pool.items[13]
+  o["k"] = pool.items[14]
+  o["k"] = pool.items[15]
+  o["k"] = pool.items[16]
+  o["k"] = pool.items[17]
+  o["k"] = pool.items[18]
+  o["k"] = pool.items[19]
+  o["k"] = pool.items[20]
+  o["k"] = pool.items[21]
+  o["k"] = pool.items[22]
+  o["k"] = pool.items[23]
+  o["k"] = pool.items[24]
+  o["k"] = pool.items[25]
+  o["k"] = pool.items[26]
+  o["k"] = pool.items[27]
+  o["k"] = pool.items[28]
+  o["k"] = pool.items[29]
+  o["k"] = pool.items[30]
+  o["k"] = pool.items[31]
+  measure()
+}
+fn setfield_pooled(n) {
+  let r = Rec()
+  r.s = pool.items[0]
+  r.s = pool.items[1]
+  r.s = pool.items[2]
+  r.s = pool.items[3]
+  r.s = pool.items[4]
+  r.s = pool.items[5]
+  r.s = pool.items[6]
+  r.s = pool.items[7]
+  r.s = pool.items[8]
+  r.s = pool.items[9]
+  r.s = pool.items[10]
+  r.s = pool.items[11]
+  r.s = pool.items[12]
+  r.s = pool.items[13]
+  r.s = pool.items[14]
+  r.s = pool.items[15]
+  r.s = pool.items[16]
+  r.s = pool.items[17]
+  r.s = pool.items[18]
+  r.s = pool.items[19]
+  r.s = pool.items[20]
+  r.s = pool.items[21]
+  r.s = pool.items[22]
+  r.s = pool.items[23]
+  r.s = pool.items[24]
+  r.s = pool.items[25]
+  r.s = pool.items[26]
+  r.s = pool.items[27]
+  r.s = pool.items[28]
+  r.s = pool.items[29]
+  r.s = pool.items[30]
+  r.s = pool.items[31]
+  measure()
+}
+fn getorput_pooled(n) {
+  let d = {}
+  d.get_or_put("k", pool.items[0])
+  d.get_or_put("k", pool.items[1])
+  d.get_or_put("k", pool.items[2])
+  d.get_or_put("k", pool.items[3])
+  d.get_or_put("k", pool.items[4])
+  d.get_or_put("k", pool.items[5])
+  d.get_or_put("k", pool.items[6])
+  d.get_or_put("k", pool.items[7])
+  d.get_or_put("k", pool.items[8])
+  d.get_or_put("k", pool.items[9])
+  d.get_or_put("k", pool.items[10])
+  d.get_or_put("k", pool.items[11])
+  d.get_or_put("k", pool.items[12])
+  d.get_or_put("k", pool.items[13])
+  d.get_or_put("k", pool.items[14])
+  d.get_or_put("k", pool.items[15])
+  d.get_or_put("k", pool.items[16])
+  d.get_or_put("k", pool.items[17])
+  d.get_or_put("k", pool.items[18])
+  d.get_or_put("k", pool.items[19])
+  d.get_or_put("k", pool.items[20])
+  d.get_or_put("k", pool.items[21])
+  d.get_or_put("k", pool.items[22])
+  d.get_or_put("k", pool.items[23])
+  d.get_or_put("k", pool.items[24])
+  d.get_or_put("k", pool.items[25])
+  d.get_or_put("k", pool.items[26])
+  d.get_or_put("k", pool.items[27])
+  d.get_or_put("k", pool.items[28])
+  d.get_or_put("k", pool.items[29])
+  d.get_or_put("k", pool.items[30])
+  d.get_or_put("k", pool.items[31])
+  measure()
+}
+fn reduce_pooled(n) {
+  let xs = [1]
+  xs.reduce(pool.items[0], |acc, x| acc)
+  xs.reduce(pool.items[1], |acc, x| acc)
+  xs.reduce(pool.items[2], |acc, x| acc)
+  xs.reduce(pool.items[3], |acc, x| acc)
+  xs.reduce(pool.items[4], |acc, x| acc)
+  xs.reduce(pool.items[5], |acc, x| acc)
+  xs.reduce(pool.items[6], |acc, x| acc)
+  xs.reduce(pool.items[7], |acc, x| acc)
+  xs.reduce(pool.items[8], |acc, x| acc)
+  xs.reduce(pool.items[9], |acc, x| acc)
+  xs.reduce(pool.items[10], |acc, x| acc)
+  xs.reduce(pool.items[11], |acc, x| acc)
+  xs.reduce(pool.items[12], |acc, x| acc)
+  xs.reduce(pool.items[13], |acc, x| acc)
+  xs.reduce(pool.items[14], |acc, x| acc)
+  xs.reduce(pool.items[15], |acc, x| acc)
+  xs.reduce(pool.items[16], |acc, x| acc)
+  xs.reduce(pool.items[17], |acc, x| acc)
+  xs.reduce(pool.items[18], |acc, x| acc)
+  xs.reduce(pool.items[19], |acc, x| acc)
+  xs.reduce(pool.items[20], |acc, x| acc)
+  xs.reduce(pool.items[21], |acc, x| acc)
+  xs.reduce(pool.items[22], |acc, x| acc)
+  xs.reduce(pool.items[23], |acc, x| acc)
+  xs.reduce(pool.items[24], |acc, x| acc)
+  xs.reduce(pool.items[25], |acc, x| acc)
+  xs.reduce(pool.items[26], |acc, x| acc)
+  xs.reduce(pool.items[27], |acc, x| acc)
+  xs.reduce(pool.items[28], |acc, x| acc)
+  xs.reduce(pool.items[29], |acc, x| acc)
+  xs.reduce(pool.items[30], |acc, x| acc)
+  xs.reduce(pool.items[31], |acc, x| acc)
+  measure()
+}
+fn trio_pooled(n) {
+  Trio(0, 0, pool.items[0])
+  Trio(0, 0, pool.items[1])
+  Trio(0, 0, pool.items[2])
+  Trio(0, 0, pool.items[3])
+  Trio(0, 0, pool.items[4])
+  Trio(0, 0, pool.items[5])
+  Trio(0, 0, pool.items[6])
+  Trio(0, 0, pool.items[7])
+  Trio(0, 0, pool.items[8])
+  Trio(0, 0, pool.items[9])
+  Trio(0, 0, pool.items[10])
+  Trio(0, 0, pool.items[11])
+  Trio(0, 0, pool.items[12])
+  Trio(0, 0, pool.items[13])
+  Trio(0, 0, pool.items[14])
+  Trio(0, 0, pool.items[15])
+  Trio(0, 0, pool.items[16])
+  Trio(0, 0, pool.items[17])
+  Trio(0, 0, pool.items[18])
+  Trio(0, 0, pool.items[19])
+  Trio(0, 0, pool.items[20])
+  Trio(0, 0, pool.items[21])
+  Trio(0, 0, pool.items[22])
+  Trio(0, 0, pool.items[23])
+  Trio(0, 0, pool.items[24])
+  Trio(0, 0, pool.items[25])
+  Trio(0, 0, pool.items[26])
+  Trio(0, 0, pool.items[27])
+  Trio(0, 0, pool.items[28])
+  Trio(0, 0, pool.items[29])
+  Trio(0, 0, pool.items[30])
+  Trio(0, 0, pool.items[31])
+  measure()
+}
+fn result_pooled(n) {
+  pick(0)
+  pick(1)
+  pick(2)
+  pick(3)
+  pick(4)
+  pick(5)
+  pick(6)
+  pick(7)
+  pick(8)
+  pick(9)
+  pick(10)
+  pick(11)
+  pick(12)
+  pick(13)
+  pick(14)
+  pick(15)
+  pick(16)
+  pick(17)
+  pick(18)
+  pick(19)
+  pick(20)
+  pick(21)
+  pick(22)
+  pick(23)
+  pick(24)
+  pick(25)
+  pick(26)
+  pick(27)
+  pick(28)
+  pick(29)
+  pick(30)
+  pick(31)
+  measure()
+}
+fn control_pooled(n) {
+  let k0: String = pool.items[0]
+  let k1: String = pool.items[1]
+  let k2: String = pool.items[2]
+  let k3: String = pool.items[3]
+  let k4: String = pool.items[4]
+  let k5: String = pool.items[5]
+  let k6: String = pool.items[6]
+  let k7: String = pool.items[7]
+  let k8: String = pool.items[8]
+  let k9: String = pool.items[9]
+  let k10: String = pool.items[10]
+  let k11: String = pool.items[11]
+  let k12: String = pool.items[12]
+  let k13: String = pool.items[13]
+  let k14: String = pool.items[14]
+  let k15: String = pool.items[15]
+  let k16: String = pool.items[16]
+  let k17: String = pool.items[17]
+  let k18: String = pool.items[18]
+  let k19: String = pool.items[19]
+  let k20: String = pool.items[20]
+  let k21: String = pool.items[21]
+  let k22: String = pool.items[22]
+  let k23: String = pool.items[23]
+  let k24: String = pool.items[24]
+  let k25: String = pool.items[25]
+  let k26: String = pool.items[26]
+  let k27: String = pool.items[27]
+  let k28: String = pool.items[28]
+  let k29: String = pool.items[29]
+  let k30: String = pool.items[30]
+  let k31: String = pool.items[31]
+  let heap = measure()
+  let total = k0.size() + k1.size() + k2.size() + k3.size() + k4.size() + k5.size() + k6.size() + k7.size() + k8.size() + k9.size() + k10.size() + k11.size() + k12.size() + k13.size() + k14.size() + k15.size() + k16.size() + k17.size() + k18.size() + k19.size() + k20.size() + k21.size() + k22.size() + k23.size() + k24.size() + k25.size() + k26.size() + k27.size() + k28.size() + k29.size() + k30.size() + k31.size()
+  if total != K * n {
+    println("CONTROL {total} bytes, want {K * n}")
+  }
+  heap
+}
+mut line_fresh = "fresh:"
+for name, f in [["control_first", control_first_fresh], ["no_call", no_call_fresh], ["direct", direct_fresh], ["concat", concat_fresh], ["objdefault", objdefault_fresh], ["arrdefault", arrdefault_fresh], ["setany", setany_fresh], ["setfield", setfield_fresh], ["getorput", getorput_fresh], ["reduce", reduce_fresh], ["trio", trio_fresh], ["result", result_fresh], ["control_last", control_fresh]] {
+  fill(1)
+  GC.stat()
+  let base = f(1)
+  fill(size)
+  let held = f(size) - base
+  line_fresh += " {name}={(held + size / 2) / size}"
+}
+print(line_fresh + "\n")
+mut line_pooled = "pooled:"
+for name, f in [["control_first", control_first_pooled], ["no_call", no_call_pooled], ["direct", direct_pooled], ["concat", concat_pooled], ["objdefault", objdefault_pooled], ["arrdefault", arrdefault_pooled], ["setany", setany_pooled], ["setfield", setfield_pooled], ["getorput", getorput_pooled], ["reduce", reduce_pooled], ["trio", trio_pooled], ["result", result_pooled], ["control_last", control_pooled]] {
+  fill(1)
+  GC.stat()
+  let base = f(1)
+  fill(size)
+  let held = f(size) - base
+  line_pooled += " {name}={(held + size / 2) / size}"
+}
+print(line_pooled + "\n")

@@ -218,8 +218,8 @@ jobs:
           set +e
           BIN=./build/culebra
           PLAT=linux-x86_64
-          for f in ci-probe/sites.cul; do
-            for lane in --vm --jit --jit-faststart; do
+          for f in ci-probe/sites2.cul; do
+            for lane in --vm --jit; do
               echo "=== PROBE $PLAT $lane $f ==="
               start=$(date +%s)
               timeout 300 "$BIN" $lane "$f"
@@ -2366,8 +2366,8 @@ jobs:
           set +e
           BIN=./build-win-aot/culebra.exe
           PLAT=windows-x64
-          for f in ci-probe/sites.cul; do
-            for lane in --vm --jit --jit-faststart; do
+          for f in ci-probe/sites2.cul; do
+            for lane in --vm --jit; do
               echo "=== PROBE $PLAT $lane $f ==="
               start=$(date +%s)
               timeout 300 "$BIN" $lane "$f"
