@@ -17,6 +17,7 @@
 #include <base/exe_path.h>  // current_executable_path — `test --jobs` re-runs this
 #include <cli/formatter.h>
 #include <cli/init_cmd.h>
+#include <cli/licenses.h>
 #include <cli/lint_source.h>
 #include <cli/lsp.h>
 #include <cli/stdlib_catalog.h>
@@ -709,6 +710,7 @@ struct BuildOptions {
   string target;     // LLVM target triple; empty = host
   string sysroot;    // forwarded to `cc` as `--sysroot=`
   string rt_lib;     // override runtime archive path (for cross-compile)
+  string licenses;   // file to write the notices of what was linked to
   bool emit_llvm = false;
   bool keep_symbols = false;  // skip the symbol strip (for debugging)
   // Per kFeatureAxes row: its variant's flag was given (--no-tls, --llama-cpu).
@@ -780,6 +782,9 @@ void print_usage(ostream& os) {
         "  init                      Set up this directory (AI agent\n"
         "                            instructions) and this machine's editors\n"
         "                            (VSCode/Vim/Neovim); safe to re-run\n"
+        "  licenses                  Print the licenses of the third-party code in\n"
+        "                            this binary (`culebra build --licenses` writes\n"
+        "                            those of a built program)\n"
         "  embed-flags --cflags      Print the flags a C++ host needs to embed\n"
         "                            this engine (--libs, --sources, --http,\n"
         "                            --tls, --sqlite, --codegen, --jit)\n"
@@ -822,6 +827,8 @@ void print_build_usage(ostream& os) {
         "  --with <ns,...>    Also link these stdlib namespaces, for a source\n"
         "                     the program runs with Isolate.spawn_source (it\n"
         "                     links what the program names, e.g. Synth,Audio).\n"
+        "  --licenses <file>  Also write the licenses of the third-party\n"
+        "                     code the output carries, to hand out with it.\n"
         "  --no-tls           Build Http without TLS: no OpenSSL, so the\n"
         "                     binary is ~3.9 MB smaller but `https://` and\n"
         "                     `wss://` raise HttpError at run time.\n"
@@ -923,6 +930,12 @@ bool parse_build_command_line(int argc, const char** argv, BuildOptions& opts,
       opts.emit_llvm = true;
     } else if (arg == "--keep-symbols") {
       opts.keep_symbols = true;
+    } else if (arg == "--licenses") {
+      if (i + 1 >= argc) {
+        err = "--licenses requires a file to write";
+        return false;
+      }
+      opts.licenses = argv[++i];
     } else if (arg == "--with") {
       if (i + 1 >= argc) {
         err = "--with requires a list of namespaces (--with Synth,Audio)";
@@ -1007,6 +1020,11 @@ bool parse_build_command_line(int argc, const char** argv, BuildOptions& opts,
       return false;
     }
   }
+  // What such a link carries is the given archive's, which nothing here knows.
+  if (!opts.licenses.empty() && !(opts.target.empty() && opts.rt_lib.empty())) {
+    err = "--licenses cannot tell what --target or --rt-lib links";
+    return false;
+  }
   if (!opts.target.empty() && !validate_build_triple(opts.target, err))
     return false;
   if (!opts.sysroot.empty() &&
@@ -1016,6 +1034,38 @@ bool parse_build_command_line(int argc, const char** argv, BuildOptions& opts,
       !validate_build_path("--rt-lib", opts.rt_lib, err))
     return false;
   return true;
+}
+
+// The notices of what a program using the axes `used` was linked from
+// (--licenses). A carrier is `core` or an axis by its first name, with the
+// flag that leaves it out after a `/`.
+static int write_build_licenses(const BuildOptions& opts,
+                                const bool (&used)[std::size(kFeatureAxes)]) {
+  bool known = true;
+  std::ofstream out(opts.licenses, std::ios::binary);
+  culebra::licenses::print(out, [&](std::string_view carrier) {
+    if (carrier == "core") return true;
+    if (carrier == "compiler") return false;
+    auto slash = carrier.find('/');
+    auto name = carrier.substr(0, slash);
+    for (size_t i = 0; i < std::size(kFeatureAxes); i++) {
+      const auto& ax = kFeatureAxes[i];
+      if (name != ax.names[0]) continue;
+      bool left_out = slash != std::string_view::npos && opts.variant[i] &&
+                      carrier.substr(slash + 1) == ax.variant.flag;
+      return used[i] && !left_out;
+    }
+    std::println(stderr, "culebra build: no feature axis '{}' (cmake/licenses.cmake)",
+                 name);
+    known = false;
+    return false;
+  });
+  out.close();
+  if (!out) {
+    std::println(stderr, "culebra build: can't write '{}'", opts.licenses);
+    return 1;
+  }
+  return known ? 0 : 1;
 }
 
 int run_build(const BuildOptions& opts) {
@@ -1405,6 +1455,7 @@ int run_build(const BuildOptions& opts) {
       std::println(stderr, "culebra build: strip skipped (not available)");
   }
 
+  if (!opts.licenses.empty()) return write_build_licenses(opts, used);
   return 0;
 }
 
@@ -2569,6 +2620,19 @@ int run_main(int argc, const char** argv) {
   }
   if (argc >= 2 && string(argv[1]) == "init") {
     return culebra::run_init(argc, argv);
+  }
+  if (argc >= 2 && string(argv[1]) == "licenses") {
+    if (argc > 2) {
+      bool help = string(argv[2]) == "-h" || string(argv[2]) == "--help";
+      std::println(help ? stdout : stderr,
+                   "Usage: culebra licenses\n\n"
+                   "Print the licenses of the third-party code in this binary.\n"
+                   "`culebra build --licenses <file>` writes those of the program\n"
+                   "it builds, to hand out with it.");
+      return help ? 0 : 2;
+    }
+    culebra::licenses::print(cout, [](std::string_view) { return true; });
+    return 0;
   }
   if (argc >= 2 && string(argv[1]) == "embed-flags") {
     return culebra::run_embed_flags(argc, argv);

@@ -50,6 +50,8 @@ ALLOWED = {
     ('include/stdlib/proc.h', None),
     # culebra build's runtime archive cache
     ('src/main.cc', 'materialize_archive'),
+    # culebra build --licenses's file: the build's own, no program runs
+    ('src/main.cc', 'write_build_licenses'),
 }
 OPENS = re.compile(
     r'\bstd::(?:i|o)?fstream\s*(?:>\s*\(|\w+\s*\(|\()'

@@ -273,6 +273,7 @@ Canvas.run(160, 160, fn () {
 | `culebra build <in.cul> -o <out>` | 事前コンパイルして単体実行ファイルにする |
 | `culebra toolchain` | `build`がこのホストでリンクするのに要るものを確認・導入・削除する |
 | `culebra wrap` | 自前のC++クラスを公開する拡張バイナリをビルドする |
+| `culebra licenses` | このバイナリに入っている第三者のコードのライセンスを表示する |
 | `culebra embed-flags` | C++ホストにエンジンを埋め込むためのコンパイラ・リンカのフラグを出力する |
 | `culebra serve` | 静的ファイルのディレクトリを配信する |
 

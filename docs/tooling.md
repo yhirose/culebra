@@ -19,6 +19,7 @@ is the reference for those development subcommands.
 | `culebra build <in.cul> -o <out>` | compile ahead-of-time into a standalone executable | [`deployment.md` §1](deployment.md#1-standalone-binary-build-culebra-build) |
 | `culebra toolchain [status]` | report, install or remove what `build` needs to link on this host | [`deployment.md` §1](deployment.md#culebra-toolchain) |
 | `culebra wrap` | build an extended binary exposing your own C++ classes | [`deployment.md` §3](deployment.md#3-wrapping-c-libraries-culebra-wrap) |
+| `culebra licenses` | print the licenses of the third-party code in this binary | [`deployment.md` §1](deployment.md#licenses) |
 | `culebra embed-flags` | print the flags a C++ host needs to embed the engine | [`deployment.md` §2](deployment.md#2-embedding-culebra-in-a-c-host) |
 
 The plain `culebra [flags] script.cul` form — `--jit`, `-O0`..`-O3`,

@@ -403,7 +403,10 @@ vm_cases 192
 # abort; about 3 s).
 # 53 since jit_call_area_rule_test (the call area's rule reports each way of
 # breaking it, written as a function of hand-written IR; under 0.3 s).
-ctest.entries 53
+# 54 since licenses_test (the notices `culebra licenses` prints are those of
+# what is linked, each text whole, and `--licenses` writes a built program's
+# or refuses where it cannot know them; about 0.7 s).
+ctest.entries 54
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.

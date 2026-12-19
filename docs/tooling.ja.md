@@ -18,6 +18,7 @@
 | `culebra build <in.cul> -o <out>` | AOTコンパイルして単体実行ファイルを作る | [`deployment.ja.md` §1](deployment.ja.md#1-standalone-バイナリビルドculebra-build) |
 | `culebra toolchain [status]` | `build`がこのホストでリンクするのに要るものを確認・導入・削除する | [`deployment.ja.md` §1](deployment.ja.md#culebra-toolchain) |
 | `culebra wrap` | 自前のC++クラスを組み込んだ拡張バイナリを作る | [`deployment.ja.md` §3](deployment.ja.md#3-c-ライブラリのラッピングculebra-wrap) |
+| `culebra licenses` | このバイナリに入っている第三者のコードのライセンスを表示する | [`deployment.ja.md` §1](deployment.ja.md#ライセンス) |
 | `culebra embed-flags` | C++ホストにエンジンを埋め込むのに要るフラグを出力する | [`deployment.ja.md` §2](deployment.ja.md#2-c-ホストへの-culebra-埋め込み) |
 
 素の`culebra [flags] script.cul`形式 — `--jit`・`-O0`..`-O3`・`--ast`・

@@ -144,12 +144,31 @@ covers that.
 | `-O<level>` | Optimization level 0–3 (default 2). |
 | `--emit-llvm` | Also write the program's LLVM IR (for debugging). |
 | `--keep-symbols` | Keep the symbol table in the output, for debugging (see [Symbol stripping](#symbol-stripping) below). |
+| `--licenses <file>` | Also write the licenses of the third-party code the output carries (see [Licenses](#licenses) below). |
 | `--no-tls` | Link `Http` without OpenSSL. ~3.9 MB smaller; `https://` and `wss://` then raise `HttpError` (see [Building Http without TLS](#building-http-without-tls) below). |
 | `--llama-cpu` | Link `Llama` without its GPU backend: about 42 MB smaller, models run on the CPU only (see [Binaries that run a model](#binaries-that-run-a-model) below). |
 | `--with <ns,...>` | Also link these stdlib namespaces, as if the program named them: for a source it runs with [`Isolate.spawn_source`](stdlib.md#isolatespawn_sourcesource-args-name--source---handle), which can name only what the binary carries (`--with Synth,Audio`). |
 | `--target=<triple>` | Cross-compile for the given LLVM triple. |
 | `--sysroot=<path>` | Forwarded to `cc` as `--sysroot=`. |
 | `--rt-lib=<path>` | Override the runtime archive path (required for cross-compile). |
+
+### Licenses
+
+A built program carries Culebra's runtime and the libraries of the
+namespaces it uses, and most of their licenses ask for their notice to be
+handed on with a binary. `--licenses` writes those of this program alone
+to a file to put beside it (not with `--target` or `--rt-lib`, whose
+archive it does not know):
+
+```sh
+culebra build game.cul -o game --licenses game-licenses.txt
+```
+
+`culebra licenses` prints those of everything in the `culebra` binary
+itself, LLVM included. Neither knows what the program brings of its own
+(fonts, images, a library added with `culebra wrap` or `--rt-lib`).
+Libraries in the public domain, or under terms that ask for no notice, are
+not listed.
 
 ### Environment overrides
 

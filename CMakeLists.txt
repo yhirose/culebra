@@ -1203,6 +1203,48 @@ add_custom_command(
   COMMENT "Embedding misc/{vscode,vim,zed} editor assets"
   VERBATIM)
 
+# The notices of the code linked from elsewhere, for `culebra licenses` and
+# `culebra build --licenses`: those of cmake/licenses.cmake's rows this build
+# carries, again when a file they are read from changes.
+include(cmake/licenses.cmake)
+set(_licenses_gen "${CMAKE_CURRENT_BINARY_DIR}/gen/licenses_embedded.cc")
+set(_licenses_have base)
+set(_licenses_linux OFF)
+if(UNIX AND NOT APPLE)
+  set(_licenses_linux ON)
+endif()
+foreach(_pair
+    "WIN32=WIN32" "JIT=CULEBRA_ENABLE_JIT" "LLAMA=CULEBRA_ENABLE_LLAMA"
+    "AUDIO=CULEBRA_ENABLE_AUDIO" "ZIP=CULEBRA_ENABLE_ZIP"
+    "HTTP=CULEBRA_ENABLE_HTTP" "WEBVIEW=CULEBRA_ENABLE_WEBVIEW"
+    "WINDOW=CULEBRA_ENABLE_SCENE" "WINDOW=CULEBRA_ENABLE_CANVAS_WINDOW"
+    "ZSTD=CULEBRA_ZSTD_STATIC" "LIBXML2=CULEBRA_LIBXML2_STATIC")
+  string(REPLACE "=" ";" _pair "${_pair}")
+  list(GET _pair 0 _word)
+  list(GET _pair 1 _var)
+  if(${_var})
+    list(APPEND _licenses_have ${_word})
+    if(_word STREQUAL "WINDOW" AND _licenses_linux)
+      list(APPEND _licenses_have WINDOW_LINUX)
+    endif()
+  endif()
+endforeach()
+culebra_licenses("${CMAKE_CURRENT_SOURCE_DIR}" "${_licenses_have}"
+                 _licenses_rows _licenses_sources)
+string(REPLACE ";" "," _licenses_have "${_licenses_have}")
+add_custom_command(
+  OUTPUT ${_licenses_gen}
+  COMMAND ${CMAKE_COMMAND}
+          -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+          -DHAVE=${_licenses_have}
+          -DOUT=${_licenses_gen}
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_licenses.cmake
+  DEPENDS ${_licenses_sources}
+          ${CMAKE_CURRENT_SOURCE_DIR}/cmake/licenses.cmake
+          ${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_licenses.cmake
+  COMMENT "Embedding the licenses of the code linked in"
+  VERBATIM)
+
 # The commit `culebra --version` names, past the version in culebra.h. An
 # always-run target rather than a custom command with a DEPENDS list: what the
 # value tracks (HEAD, the tags, the working tree) is not a set of files. The
@@ -1221,7 +1263,8 @@ add_custom_target(culebra_build_info
 add_executable(culebra ./src/main.cc ./src/source_dir.cc ./src/docs_cmd.cc
                        ./src/init_cmd.cc ./src/toolchain_cmd.cc
                        ./src/embed_flags_cmd.cc
-                       ${_docs_gen} ${_editor_gen} ${_build_info_gen})
+                       ${_docs_gen} ${_editor_gen} ${_licenses_gen}
+                       ${_build_info_gen})
 add_dependencies(culebra culebra_build_info)
 if(_culebra_enable_lto)
   set_target_properties(culebra PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
@@ -2512,6 +2555,12 @@ add_test(NAME lint_members_test
 # whole reference set.
 add_test(NAME docs_test
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/docs_test.sh
+                 $<TARGET_FILE:culebra>)
+
+# `culebra licenses` and `culebra build --licenses`: what is told, and that a
+# built program's are those of the axes it uses.
+add_test(NAME licenses_test
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/licenses_test.sh
                  $<TARGET_FILE:culebra>)
 
 # Source formatter (include/cli/formatter.h): golden-fixture output, the comment

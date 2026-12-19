@@ -279,6 +279,7 @@ Every subcommand below is part of the executable that runs a program.
 | `culebra build <in.cul> -o <out>` | compile ahead-of-time into a standalone executable |
 | `culebra toolchain` | report, install or remove what `build` needs to link on this host |
 | `culebra wrap` | build an extended binary exposing your own C++ classes |
+| `culebra licenses` | print the licenses of the third-party code in this binary |
 | `culebra embed-flags` | print the compiler and linker flags a C++ host needs to embed the engine |
 | `culebra serve` | serve a directory of static files |
 

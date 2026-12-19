@@ -135,12 +135,30 @@ MSYS2ツールチェーンを必要とします。[`CONTRIBUTING.md`](../CONTRIB
 | `-O<level>` | 最適化レベル0–3（デフォルト2） |
 | `--emit-llvm` | プログラムのLLVM IRも書き出す（デバッグ用） |
 | `--keep-symbols` | デバッグ用にシンボルテーブルを出力に残す（詳細は後述の[シンボルの除去](#シンボルの除去)を参照） |
+| `--licenses <file>` | 出力に入る第三者のコードのライセンスも書き出す（後述の[ライセンス](#ライセンス)を参照） |
 | `--no-tls` | `Http`をOpenSSL抜きでリンクする。約3.9 MB小さくなるが、`https://`と`wss://`は`HttpError`になる（後述の[TLS抜きでHttpをビルドする](#tls抜きでhttpをビルドする)を参照） |
 | `--llama-cpu` | `Llama`をGPUのバックエンドなしでリンクする。約42MB小さくなるが、モデルはCPUだけで動く（後述の[モデルを動かすバイナリ](#モデルを動かすバイナリ)を参照） |
 | `--with <ns,...>` | 標準ライブラリの名前空間を、プログラムが名指ししたものとしてリンクする。[`Isolate.spawn_source`](stdlib.ja.md#isolatespawn_sourcesource-args-name--source---handle)で実行するソースは、バイナリが持つものしか使えないため（`--with Synth,Audio`） |
 | `--target=<triple>` | 指定LLVM triple向けにクロスコンパイル |
 | `--sysroot=<path>` | `cc`の`--sysroot=`にそのまま渡す |
 | `--rt-lib=<path>` | ランタイムアーカイブのパスを上書き（cross-compileでは必須） |
+
+### ライセンス
+
+ビルドしたプログラムには、Culebraのランタイムと、使った名前空間のライブラリが
+入ります。その多くは、バイナリと一緒に著作権表示を渡すことを求めています。
+`--licenses`は、そのプログラムに入った分だけをファイルに書き出すので、
+プログラムの隣に置いて配れます（`--target`と`--rt-lib`では、渡したアーカイブの
+中身が分からないため使えません）。
+
+```sh
+culebra build game.cul -o game --licenses game-licenses.txt
+```
+
+`culebra licenses`は、`culebra`のバイナリ自身に入っているもの全部（LLVMも含む）を
+表示します。どちらも、プログラムが自分で持ち込むもの（フォント、画像、
+`culebra wrap`や`--rt-lib`で足したライブラリ）は知りません。パブリックドメインの
+ものや、表示を求めない条件のものは載りません。
 
 ### 環境変数オーバーライド
 
