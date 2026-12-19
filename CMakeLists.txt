@@ -246,7 +246,8 @@ target_compile_options(culebra_sqlite3 PRIVATE -w -ffunction-sections -fdata-sec
 endif()
 
 # Audio: raylib's audio module built on its own (the wrapper TU
-# src/runtime/culebra_raudio.c, which includes vendor/raylib/src/raudio.c), so
+# src/runtime/culebra_raudio.c, which includes vendor/raylib/src/raudio.c on
+# vendor/miniaudio), so
 # the Audio namespace needs neither raylib's core nor SDL and has a native
 # backend in every desktop build, window or not. raylib itself is built with
 # the module off (raylib_ext below), which leaves this the one copy of it.
@@ -257,7 +258,35 @@ option(CULEBRA_ENABLE_AUDIO
   "Enable the Audio namespace's native backend (raylib's raudio, standalone)" ON)
 set(_audio_link "")
 if(CULEBRA_ENABLE_AUDIO)
-  _culebra_require_submodules(raylib cpp-midilib)
+  _culebra_require_submodules(raylib miniaudio cpp-midilib)
+  # The device layer is vendor/miniaudio's rather than the copy in raylib's
+  # src/external (culebra_raudio.c), for a fix raylib's release lacks. Once
+  # raylib's copy is as new, keeping a second one only hides raylib's: stop.
+  function(_culebra_miniaudio_version path out)
+    file(STRINGS "${path}" _lines REGEX "^#define MA_VERSION_(MAJOR|MINOR|REVISION) ")
+    set(_v "")
+    foreach(_part MAJOR MINOR REVISION)
+      foreach(_line IN LISTS _lines)
+        if(_line MATCHES "^#define MA_VERSION_${_part} +([0-9]+)")
+          list(APPEND _v "${CMAKE_MATCH_1}")
+        endif()
+      endforeach()
+    endforeach()
+    list(LENGTH _v _n)
+    if(NOT _n EQUAL 3)
+      message(FATAL_ERROR "no miniaudio version in ${path}")
+    endif()
+    list(JOIN _v "." _v)
+    set(${out} "${_v}" PARENT_SCOPE)
+  endfunction()
+  _culebra_miniaudio_version("${CMAKE_CURRENT_SOURCE_DIR}/vendor/miniaudio/miniaudio.h" _ma_ours)
+  _culebra_miniaudio_version("${CMAKE_CURRENT_SOURCE_DIR}/vendor/raylib/src/external/miniaudio.h" _ma_raylib)
+  if(NOT _ma_ours VERSION_GREATER _ma_raylib)
+    message(FATAL_ERROR
+      "vendor/miniaudio (${_ma_ours}) is no newer than raylib's own copy "
+      "(${_ma_raylib}): drop the submodule and include raudio.c alone in "
+      "src/runtime/culebra_raudio.c")
+  endif()
   add_library(culebra_raudio OBJECT ./src/runtime/culebra_raudio.c)
   target_include_directories(culebra_raudio PRIVATE ./src/runtime)
   target_compile_options(culebra_raudio PRIVATE -w -ffunction-sections -fdata-sections)

@@ -38,7 +38,20 @@ static void culebra_raudio_trace(int level, const char* fmt, ...) {
 }
 #define TRACELOG(level, ...) culebra_raudio_trace(level, __VA_ARGS__)
 
+// miniaudio is vendor/miniaudio's, not the copy raylib keeps beside raudio.c,
+// so the device layer can move ahead of a raylib release (CMakeLists.txt
+// checks it is the newer of the two). raudio.c includes its own copy by a path
+// relative to itself, which no include path can redirect, so the copy is let
+// through empty: miniaudio's declarations come first (they include no
+// <windows.h>), defining the guard that skips the copy's, and miniaudio_c set
+// here skips the copy's implementation. vendor/miniaudio's implementation then
+// follows raudio.c, after raudio's own <windows.h> prelude, as raudio's include
+// would have placed it, with the options raudio.c defined.
+#include "../../vendor/miniaudio/miniaudio.h"
+#define miniaudio_c
 #include "../../vendor/raylib/src/raudio.c"
+#undef miniaudio_c
+#include "../../vendor/miniaudio/miniaudio.h"
 
 // --- the output's period (culebra_period.h) ---------------------------------
 
