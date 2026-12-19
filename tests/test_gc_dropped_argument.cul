@@ -1,0 +1,280 @@
+// What a compiled frame keeps of the Strings it handed to calls and dropped
+// (docs/internals/memory.md §6.2). Each shape below is one function, so one
+// live frame, with K call sites, each handed its own String, which the frame
+// then drops. A compiled frame used to keep the arguments and the result of
+// every call it had made, one set per call site: all K here. The lowering now
+// keeps none once a call is over, and what is left is the stack scan's
+// residue, a few words a frame however many calls it made. So each shape must
+// keep fewer than K / 2.
+//
+// The paths: a call's arguments on its normal edge (a direct call, a method
+// call), a result handed back and dropped, and a call that throws, caught in
+// the same frame (the arguments on the exception edge). The rule every
+// emitter keeps is checked on the IR (include/jit/call_area_rule.h); this
+// shows the property end to end.
+//
+// The control keeps its K Strings past the collection and reads them after
+// it, so they must all be seen as kept: that is what shows the measurement
+// can see a kept String, and that the collector keeps what a frame still uses.
+//
+// Not for `--jit -O0` or `--jit-faststart`: without the optimizer a frame can
+// keep one dropped value per call site (memory.md §6.2), so never list this
+// file in tools/checks/codegen_sensitive.txt. Each shape stays well under the
+// size cut, so `--jit` runs it optimized from the first call.
+
+let size = 32768
+let K = 16
+
+// The pool: K Strings of `n` bytes each, which only it holds.
+mut pool = []
+fn fill(n) {
+  mut strings = []
+  for _ in 0..K {
+    strings.push("x".repeat(n))
+  }
+  pool = strings
+}
+
+// The heap once the pool has let its Strings go: what is left of them is what
+// the live frames still keep.
+fn measure() {
+  pool = nil
+  GC.stat()
+  GC.stat().heap_bytes
+}
+
+fn take(a, b, s) {
+  0
+}
+fn pick(i) {
+  pool[i]
+}
+fn size_of(s: String) {
+  s.size()
+}
+fn boom(a, b, s) {
+  throw "boom"
+}
+class Box {
+  accept(a, b, s) {
+    0
+  }
+}
+
+fn direct(n) {
+  take(0, 0, pool[0])
+  take(0, 0, pool[1])
+  take(0, 0, pool[2])
+  take(0, 0, pool[3])
+  take(0, 0, pool[4])
+  take(0, 0, pool[5])
+  take(0, 0, pool[6])
+  take(0, 0, pool[7])
+  take(0, 0, pool[8])
+  take(0, 0, pool[9])
+  take(0, 0, pool[10])
+  take(0, 0, pool[11])
+  take(0, 0, pool[12])
+  take(0, 0, pool[13])
+  take(0, 0, pool[14])
+  take(0, 0, pool[15])
+  measure()
+}
+
+fn method(n) {
+  let b = Box()
+  b.accept(0, 0, pool[0])
+  b.accept(0, 0, pool[1])
+  b.accept(0, 0, pool[2])
+  b.accept(0, 0, pool[3])
+  b.accept(0, 0, pool[4])
+  b.accept(0, 0, pool[5])
+  b.accept(0, 0, pool[6])
+  b.accept(0, 0, pool[7])
+  b.accept(0, 0, pool[8])
+  b.accept(0, 0, pool[9])
+  b.accept(0, 0, pool[10])
+  b.accept(0, 0, pool[11])
+  b.accept(0, 0, pool[12])
+  b.accept(0, 0, pool[13])
+  b.accept(0, 0, pool[14])
+  b.accept(0, 0, pool[15])
+  measure()
+}
+
+fn thrown(n) {
+  try {
+    boom(0, 0, pool[0])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[1])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[2])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[3])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[4])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[5])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[6])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[7])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[8])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[9])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[10])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[11])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[12])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[13])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[14])
+  } catch e {
+    e
+  }
+  try {
+    boom(0, 0, pool[15])
+  } catch e {
+    e
+  }
+  measure()
+}
+
+fn result(n) {
+  pick(0)
+  pick(1)
+  pick(2)
+  pick(3)
+  pick(4)
+  pick(5)
+  pick(6)
+  pick(7)
+  pick(8)
+  pick(9)
+  pick(10)
+  pick(11)
+  pick(12)
+  pick(13)
+  pick(14)
+  pick(15)
+  measure()
+}
+
+fn control(n) {
+  let k0: String = pool[0]
+  let k1: String = pool[1]
+  let k2: String = pool[2]
+  let k3: String = pool[3]
+  let k4: String = pool[4]
+  let k5: String = pool[5]
+  let k6: String = pool[6]
+  let k7: String = pool[7]
+  let k8: String = pool[8]
+  let k9: String = pool[9]
+  let k10: String = pool[10]
+  let k11: String = pool[11]
+  let k12: String = pool[12]
+  let k13: String = pool[13]
+  let k14: String = pool[14]
+  let k15: String = pool[15]
+  let heap = measure()
+  let total = size_of(k0) +
+    size_of(k1) +
+    size_of(k2) +
+    size_of(k3) +
+    size_of(k4) +
+    size_of(k5) +
+    size_of(k6) +
+    size_of(k7) +
+    size_of(k8) +
+    size_of(k9) +
+    size_of(k10) +
+    size_of(k11) +
+    size_of(k12) +
+    size_of(k13) +
+    size_of(k14) +
+    size_of(k15)
+  assert_eq(total, K * n, "the control's Strings, read after the collection")
+  heap
+}
+
+// How many of the K Strings `shape` keeps: the heap it leaves with Strings
+// of `size` bytes, less the heap it leaves through the same path with Strings
+// of one byte.
+fn kept(shape) {
+  fill(1)
+  GC.stat()
+  let base = shape(1)
+  fill(size)
+  (shape(size) - base + size / 2) / size
+}
+
+// The control first, so no shape's residue can reach the control's base.
+let control_kept = kept(control)
+assert_true(
+  control_kept > K / 2,
+  "the control keeps {control_kept} of {K}: the measure cannot see a kept String",
+)
+let shapes = [
+  ["a direct call", direct],
+  ["a method call", method],
+  ["a call that throws, caught in the frame", thrown],
+  ["a result handed back and dropped", result],
+]
+mut keeping = []
+for label, shape in shapes {
+  let n = kept(shape)
+  if n >= K / 2 {
+    keeping.push("{label} keeps {n} of {K}")
+  }
+}
+assert_true(
+  keeping.empty(),
+  "frames keep Strings they dropped: {keeping.join('; ')}",
+)
