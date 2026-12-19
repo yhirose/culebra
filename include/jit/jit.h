@@ -469,18 +469,14 @@ struct JIT {
     params.insert(params.end(), origTy->param_begin(), origTy->param_end());
     auto* voidTy = llvm::FunctionType::get(builder_.getVoidTy(), params,
                                            origTy->isVarArg());
-    auto fn = builder_.GetInsertBlock()->getParent();
-    llvm::Value* slot;
-    {
-      llvm::IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-      slot = eb.CreateAlloca(valueType_, nullptr, "sret.slot");
-    }
+    // The slot is the frame's call result slot (CallArea), read and
+    // cleared as the call returns.
     std::vector<llvm::Value*> newArgs;
     newArgs.reserve(args.size() + 1);
-    newArgs.push_back(slot);
+    newArgs.push_back(call_result_slot());
     newArgs.insert(newArgs.end(), args.begin(), args.end());
     emit_call(llvm::FunctionCallee(voidTy, callee.getCallee()), newArgs);
-    return builder_.CreateLoad(valueType_, slot, name);
+    return take_call_result(name);
 #else
     return emit_call(callee, args, name);
 #endif
@@ -2751,6 +2747,34 @@ struct JIT {
     return v;
   }
 
+  // The same slot for a runtime helper that answers through a pair of out
+  // pointers: `call` emits the call with the slot's two words, and what the
+  // helper wrote there is read back, as `first` and `second`, and the slot
+  // cleared at once.
+  template <class F>
+  std::pair<llvm::Value*, llvm::Value*> with_call_out_pair(
+      F&& call, llvm::Type* first, llvm::Type* second,
+      const llvm::Twine& name = "") {
+    auto* slot = call_result_slot();
+    auto* p0 = builder_.CreateStructGEP(valueType_, slot, 0);
+    auto* p1 = builder_.CreateStructGEP(valueType_, slot, 1);
+    call(p0, p1);
+    std::pair<llvm::Value*, llvm::Value*> r{
+        builder_.CreateLoad(first, p0, name + ".0"),
+        builder_.CreateLoad(second, p1, name + ".1")};
+    clear_values(slot, 1);
+    return r;
+  }
+  // A Value handed back as `uint8_t* out_tag, int64_t* out_data`. The tag is
+  // read as the byte the helper wrote, not as the field's eight.
+  template <class F>
+  llvm::Value* with_call_out(F&& call, const llvm::Twine& name = "") {
+    auto [tag, data] = with_call_out_pair(std::forward<F>(call),
+                                          builder_.getInt8Ty(),
+                                          builder_.getInt64Ty(), name);
+    return make_value(tag, data);
+  }
+
   void cover_on_unwind(const std::vector<llvm::Value*>& vals) {
     unwind_covered_.insert(unwind_covered_.end(), vals.begin(), vals.end());
   }
@@ -4178,21 +4202,15 @@ struct JIT {
   // that name on this Runtime. Callers own the result.
   llvm::Value* emit_builtin_var_get(const std::string& name) {
     auto ptrTy = llvm::PointerType::get(ctx_, 0);
-    auto fn = builder_.GetInsertBlock()->getParent();
-    llvm::IRBuilder<> entryB(&fn->getEntryBlock(),
-                             fn->getEntryBlock().begin());
-    auto tagSlot = entryB.CreateAlloca(builder_.getInt8Ty(), nullptr, "ns.tag");
-    auto dataSlot =
-        entryB.CreateAlloca(builder_.getInt64Ty(), nullptr, "ns.data");
     auto namePtr = get_or_create_global_str(name, ".ns.name");
-    emit_call(module_->getOrInsertFunction(rt::namespace_get,
-                                           builder_.getVoidTy(), ptrTy, ptrTy,
-                                           ptrTy),
-              {namePtr, tagSlot, dataSlot});
-    auto tag = builder_.CreateLoad(builder_.getInt8Ty(), tagSlot, "ns.tag.v");
-    auto data =
-        builder_.CreateLoad(builder_.getInt64Ty(), dataSlot, "ns.data.v");
-    return make_value(tag, data);
+    return with_call_out(
+        [&](llvm::Value* tag, llvm::Value* data) {
+          emit_call(module_->getOrInsertFunction(rt::namespace_get,
+                                                 builder_.getVoidTy(), ptrTy,
+                                                 ptrTy, ptrTy),
+                    {namePtr, tag, data});
+        },
+        "ns");
   }
 
 
@@ -4475,10 +4493,10 @@ struct JIT {
   // helper's own call inline (a CORE-MATH function, or sqrt's intrinsic) —
   // so a known tag lets SCCP fold the dispatch away. Everything else, and
   // every other function, is the runtime's one dispatch over the same helpers
-  // (culebra_runtime_ns_call), which also owns every error. `slab` is the
-  // entry-block scratch that arm hands the arguments over in.
+  // (culebra_runtime_ns_call), which also owns every error. That arm hands
+  // the arguments over in the frame's call area (CallArea).
   llvm::Value* emit_ns_call(NsFn id, const std::vector<llvm::Value*>& args,
-                            llvm::Value* slab, int64_t line, int64_t col) {
+                            int64_t line, int64_t col) {
     auto fn = builder_.GetInsertBlock()->getParent();
     auto doubleTy = builder_.getDoubleTy();
     auto i64Ty = builder_.getInt64Ty();
@@ -4670,23 +4688,19 @@ struct JIT {
     }
 
     builder_.SetInsertPoint(slowBB);
-    if (!args.empty()) {
-      auto arrTy = llvm::ArrayType::get(valueType_, args.size());
-      for (size_t k = 0; k < args.size(); ++k)
-        builder_.CreateStore(args[k],
-                             builder_.CreateConstGEP2_64(arrTy, slab, 0, k));
-    }
-    // The operands stay frame-owned on the helper's throw (borrow contract),
-    // as emit_to_float_step's does.
-    UnwindCovered cover(this, args);
-    done(emit_value_call(
-        module_->getOrInsertFunction(
-            rt::ns_call, valueType_, builder_.getInt32Ty(),
-            llvm::PointerType::get(ctx_, 0), i64Ty, i64Ty, i64Ty),
-        {builder_.getInt32(static_cast<int32_t>(id)), slab,
-         builder_.getInt64(static_cast<int64_t>(args.size())),
-         builder_.getInt64(line), builder_.getInt64(col)},
-        "ns.call"));
+    done(with_call_area(args, [&](llvm::Value* area) {
+      // The operands stay frame-owned on the helper's throw (borrow
+      // contract), as emit_to_float_step's do.
+      UnwindCovered cover(this, args);
+      return emit_value_call(
+          module_->getOrInsertFunction(
+              rt::ns_call, valueType_, builder_.getInt32Ty(),
+              llvm::PointerType::get(ctx_, 0), i64Ty, i64Ty, i64Ty),
+          {builder_.getInt32(static_cast<int32_t>(id)), area,
+           builder_.getInt64(static_cast<int64_t>(args.size())),
+           builder_.getInt64(line), builder_.getInt64(col)},
+          "ns.call");
+    }));
 
     builder_.SetInsertPoint(mergeBB);
     return merge.finish(mergeBB).consume();
@@ -5008,8 +5022,6 @@ struct JIT {
     // releases this slot; the nil outside the window is what makes that
     // release unconditional and exactly-once.
     llvm::Value* elem;      // Value — this iteration's element, +1 | nil
-    llvm::Value* out_tag;   // i8    — iter_advance scratch
-    llvm::Value* out_data;  // i64
   };
 
   ForCursor make_for_cursor() {
@@ -5031,8 +5043,6 @@ struct JIT {
     c.next = entryB.CreateAlloca(ptrTy, nullptr, "for.next.cls");
     c.elem = entryB.CreateAlloca(valueType_, nullptr, "for.elem.slot");
     entryB.CreateStore(zeroVal, c.elem);
-    c.out_tag = entryB.CreateAlloca(i8Ty, nullptr, "for.out.tag");
-    c.out_data = entryB.CreateAlloca(i64Ty, nullptr, "for.out.data");
     return c;
   }
 
@@ -5097,20 +5107,23 @@ struct JIT {
 
     builder_.SetInsertPoint(advBB);
     auto idx = builder_.CreateLoad(i64Ty, c.pos, "for.s.i");
-    auto ok = emit_call(
-        module_->getOrInsertFunction(rt::shared_for_next, i64Ty, ptrTy, i64Ty,
-                                     ptrTy, ptrTy),
-        {builder_.CreateLoad(ptrTy, c.src), idx, c.out_tag, c.out_data},
-        "for.s.ok");
+    llvm::Value* ok = nullptr;
+    auto elem = with_call_out(
+        [&](llvm::Value* tag, llvm::Value* data) {
+          ok = emit_call(module_->getOrInsertFunction(rt::shared_for_next,
+                                                      i64Ty, ptrTy, i64Ty,
+                                                      ptrTy, ptrTy),
+                         {builder_.CreateLoad(ptrTy, c.src), idx, tag, data},
+                         "for.s.ok");
+        },
+        "for.s");
     builder_.CreateCondBr(
         builder_.CreateICmpNE(ok, builder_.getInt64(0), "for.s.alive"), stepBB,
         exitBB);
 
     builder_.SetInsertPoint(stepBB);
     builder_.CreateStore(builder_.CreateAdd(idx, builder_.getInt64(1)), c.pos);
-    auto t = builder_.CreateLoad(builder_.getInt8Ty(), c.out_tag, "for.s.tag");
-    auto d = builder_.CreateLoad(i64Ty, c.out_data, "for.s.data");
-    builder_.CreateStore(make_value(t, d), c.elem);
+    builder_.CreateStore(elem, c.elem);
     builder_.CreateBr(bodyBB);
   }
 
@@ -5170,21 +5183,28 @@ struct JIT {
     // Opened while the iterator is still in its Owned handle: rejecting a
     // broken one throws, and the unwind-temp window frees the handle on
     // that edge — the slot has not taken ownership yet at this point.
-    emit_call(
-        module_->getOrInsertFunction(
-            rt::iter_protocol_open, builder_.getVoidTy(), builder_.getInt8Ty(),
-            builder_.getInt64Ty(), builder_.getInt64Ty(),
-            builder_.getInt64Ty(), ptrTy, ptrTy),
-        {extract_tag(iter_owned.borrow()), extract_data(iter_owned.borrow()),
-         open_line, open_col, c.has_next, c.next});
+    auto [has_next, next] = with_call_out_pair(
+        [&](llvm::Value* has_next_out, llvm::Value* next_out) {
+          emit_call(module_->getOrInsertFunction(
+                        rt::iter_protocol_open, builder_.getVoidTy(),
+                        builder_.getInt8Ty(), builder_.getInt64Ty(),
+                        builder_.getInt64Ty(), builder_.getInt64Ty(), ptrTy,
+                        ptrTy),
+                    {extract_tag(iter_owned.borrow()),
+                     extract_data(iter_owned.borrow()), open_line, open_col,
+                     has_next_out, next_out});
+        },
+        ptrTy, ptrTy, "for.proto");
     assert(c.owns_has_next && c.owns_next);
-    for (auto [ptr, slot] : {std::pair{c.has_next, c.owns_has_next},
-                             std::pair{c.next, c.owns_next}})
+    for (auto [ptr, cache, slot] :
+         {std::tuple{has_next, c.has_next, c.owns_has_next},
+          std::tuple{next, c.next, c.owns_next}}) {
+      builder_.CreateStore(ptr, cache);
       builder_.CreateStore(
           make_value(builder_.getInt8(TAG_FUNC),
-                     builder_.CreatePtrToInt(builder_.CreateLoad(ptrTy, ptr),
-                                             builder_.getInt64Ty())),
+                     builder_.CreatePtrToInt(ptr, builder_.getInt64Ty())),
           slot);
+    }
 
     // The slot owns the iterator from here (every exit path releases it); the
     // raw deliberately crosses the blocks below with the slot as its per-edge
@@ -5210,22 +5230,24 @@ struct JIT {
               {builder_.getInt64(static_cast<int64_t>(step_line)),
                builder_.getInt64(static_cast<int64_t>(step_col))});
     auto iterCur = builder_.CreateLoad(valueType_, c.iter, "iter.cur");
-    auto ok = emit_call(
-        module_->getFunction(rt::iter_advance),
-        {builder_.CreateLoad(ptrTy, c.has_next),
-         builder_.CreateLoad(ptrTy, c.next), extract_tag(iterCur),
-         extract_data(iterCur), c.out_tag, c.out_data},
-        "for.p.ok");
+    llvm::Value* ok = nullptr;
+    auto elem = with_call_out(
+        [&](llvm::Value* tag, llvm::Value* data) {
+          ok = emit_call(module_->getFunction(rt::iter_advance),
+                         {builder_.CreateLoad(ptrTy, c.has_next),
+                          builder_.CreateLoad(ptrTy, c.next),
+                          extract_tag(iterCur), extract_data(iterCur), tag,
+                          data},
+                         "for.p.ok");
+        },
+        "for.p");
     builder_.CreateCondBr(
         builder_.CreateICmpNE(ok, builder_.getInt64(0), "for.p.alive"), stepBB,
         exitBB);
 
     builder_.SetInsertPoint(stepBB);
     // iter_advance already transferred the step value's +1.
-    auto t = builder_.CreateLoad(builder_.getInt8Ty(), c.out_tag, "for.p.tag");
-    auto d =
-        builder_.CreateLoad(builder_.getInt64Ty(), c.out_data, "for.p.data");
-    builder_.CreateStore(make_value(t, d), c.elem);
+    builder_.CreateStore(elem, c.elem);
     builder_.CreateBr(bodyBB);
   }
 

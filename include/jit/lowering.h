@@ -2254,18 +2254,18 @@ struct Lowering {
         }
         case Op::ModGet: {
           auto [line, col] = chunk_pos_at(c, i);
-          IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-          auto tagSlot = eb.CreateAlloca(b.getInt8Ty(), nullptr, "mod.tag");
-          auto dataSlot = eb.CreateAlloca(i64Ty, nullptr, "mod.data");
-          j.emit_call(
-              j.module_->getOrInsertFunction(rt::module_get, b.getVoidTy(),
-                                             ptrTy, ptrTy, ptrTy, i64Ty,
-                                             i64Ty),
-              {vm_str_const(in.b, ".vm.modpath"), tagSlot, dataSlot,
-               b.getInt64(line), b.getInt64(col)});
-          b.CreateStore(j.make_value(b.CreateLoad(b.getInt8Ty(), tagSlot),
-                                     b.CreateLoad(i64Ty, dataSlot)),
-                        slots[in.a]);
+          auto path = vm_str_const(in.b, ".vm.modpath");
+          b.CreateStore(
+              j.with_call_out(
+                  [&](llvm::Value* tag, llvm::Value* data) {
+                    j.emit_call(j.module_->getOrInsertFunction(
+                                    rt::module_get, b.getVoidTy(), ptrTy,
+                                    ptrTy, ptrTy, i64Ty, i64Ty),
+                                {path, tag, data, b.getInt64(line),
+                                 b.getInt64(col)});
+                  },
+                  "mod"),
+              slots[in.a]);
           break;
         }
         case Op::RangeNew: {
@@ -2402,16 +2402,14 @@ struct Lowering {
               {obj, key, b.getInt64(line), b.getInt64(col)}, "vobj.hit");
           b.CreateCondBr(has, getBB, blocks.at(in.b));
           b.SetInsertPoint(getBB);
-          // Entry-block allocas — same loop-body stack-growth trap as SeqGet.
-          IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-          auto outTag = eb.CreateAlloca(b.getInt8Ty(), nullptr, "vobj.tag");
-          auto outData = eb.CreateAlloca(i64Ty, nullptr, "vobj.data");
-          j.emit_call(
-              j.module_->getOrInsertFunction(rt::object_get, b.getVoidTy(),
-                                             ptrTy, ptrTy, ptrTy, ptrTy),
-              {obj, key, outTag, outData});
-          auto got = j.make_value(b.CreateLoad(b.getInt8Ty(), outTag),
-                                  b.CreateLoad(i64Ty, outData));
+          auto got = j.with_call_out(
+              [&](llvm::Value* tag, llvm::Value* data) {
+                j.emit_call(j.module_->getOrInsertFunction(
+                                rt::object_get, b.getVoidTy(), ptrTy, ptrTy,
+                                ptrTy, ptrTy),
+                            {obj, key, tag, data});
+              },
+              "vobj");
           j.emit_value_retain(got);  // object_get borrows the slot
           b.CreateStore(got, slots[in.a]);
           b.CreateBr(blocks.at(static_cast<int32_t>(i) + 1));
@@ -3630,9 +3628,6 @@ struct Lowering {
             case BMeth::Find: {
               // The winning element's +1 arrives through out-params, like
               // Pop/RemoveAt below.
-              IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-              auto outTag = eb.CreateAlloca(b.getInt8Ty(), nullptr, "vbm.fd.t");
-              auto outData = eb.CreateAlloca(i64Ty, nullptr, "vbm.fd.d");
               auto tagv = j.extract_tag(recv);
               auto arrBB = BasicBlock::Create(j.ctx_, "vbm.fd.arr", fn);
               auto iterBB = BasicBlock::Create(j.ctx_, "vbm.fd.iter", fn);
@@ -3640,19 +3635,32 @@ struct Lowering {
               b.CreateCondBr(b.CreateICmpEQ(tagv, b.getInt8(TAG_ARRAY)), arrBB,
                              iterBB);
               b.SetInsertPoint(arrBB);
-              j.emit_call(j.module_->getFunction(rt::array_find),
-                         {arr(), j.extract_tag(arg(0)), j.extract_data(arg(0)),
-                          b.getInt64(line), b.getInt64(col), outTag, outData});
+              auto arrV = j.with_call_out(
+                  [&](llvm::Value* tag, llvm::Value* data) {
+                    j.emit_call(j.module_->getFunction(rt::array_find),
+                                {arr(), j.extract_tag(arg(0)),
+                                 j.extract_data(arg(0)), b.getInt64(line),
+                                 b.getInt64(col), tag, data});
+                  },
+                  "vbm.fd");
+              auto arrEnd = b.GetInsertBlock();
               b.CreateBr(joinBB);
               b.SetInsertPoint(iterBB);
-              j.emit_call(j.module_->getFunction(rt::iter_find),
-                         {tagv, j.extract_data(recv), j.extract_tag(arg(0)),
-                          j.extract_data(arg(0)), b.getInt64(line),
-                          b.getInt64(col), outTag, outData});
+              auto iterV = j.with_call_out(
+                  [&](llvm::Value* tag, llvm::Value* data) {
+                    j.emit_call(j.module_->getFunction(rt::iter_find),
+                                {tagv, j.extract_data(recv),
+                                 j.extract_tag(arg(0)), j.extract_data(arg(0)),
+                                 b.getInt64(line), b.getInt64(col), tag, data});
+                  },
+                  "vbm.fd");
+              auto iterEnd = b.GetInsertBlock();
               b.CreateBr(joinBB);
               b.SetInsertPoint(joinBB);
-              res = j.make_value(b.CreateLoad(b.getInt8Ty(), outTag),
-                                 b.CreateLoad(i64Ty, outData));
+              auto* phi = b.CreatePHI(j.valueType_, 2, "vbm.fd.v");
+              phi->addIncoming(arrV, arrEnd);
+              phi->addIncoming(iterV, iterEnd);
+              res = phi;
               break;
             }
             case BMeth::MinBy:
@@ -3686,9 +3694,6 @@ struct Lowering {
               break;
             }
             case BMeth::Reduce: {
-              IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-              auto outTag = eb.CreateAlloca(b.getInt8Ty(), nullptr, "vbm.rd.t");
-              auto outData = eb.CreateAlloca(i64Ty, nullptr, "vbm.rd.d");
               auto tagv = j.extract_tag(recv);
               auto arrBB = BasicBlock::Create(j.ctx_, "vbm.rd.arr", fn);
               auto iterBB = BasicBlock::Create(j.ctx_, "vbm.rd.iter", fn);
@@ -3696,23 +3701,34 @@ struct Lowering {
               b.CreateCondBr(b.CreateICmpEQ(tagv, b.getInt8(TAG_ARRAY)), arrBB,
                              iterBB);
               b.SetInsertPoint(arrBB);
-              j.emit_call(
-                  j.module_->getFunction(rt::array_reduce),
-                  {arr(), j.extract_tag(arg(0)), j.extract_data(arg(0)),
-                   j.extract_tag(arg(1)), j.extract_data(arg(1)),
-                   b.getInt64(line), b.getInt64(col), outTag, outData});
+              auto arrV = j.with_call_out(
+                  [&](llvm::Value* tag, llvm::Value* data) {
+                    j.emit_call(j.module_->getFunction(rt::array_reduce),
+                                {arr(), j.extract_tag(arg(0)),
+                                 j.extract_data(arg(0)), j.extract_tag(arg(1)),
+                                 j.extract_data(arg(1)), b.getInt64(line),
+                                 b.getInt64(col), tag, data});
+                  },
+                  "vbm.rd");
+              auto arrEnd = b.GetInsertBlock();
               b.CreateBr(joinBB);
               b.SetInsertPoint(iterBB);
-              j.emit_call(
-                  j.module_->getFunction(rt::iter_reduce),
-                  {tagv, j.extract_data(recv), j.extract_tag(arg(0)),
-                   j.extract_data(arg(0)), j.extract_tag(arg(1)),
-                   j.extract_data(arg(1)), b.getInt64(line), b.getInt64(col),
-                   outTag, outData});
+              auto iterV = j.with_call_out(
+                  [&](llvm::Value* tag, llvm::Value* data) {
+                    j.emit_call(j.module_->getFunction(rt::iter_reduce),
+                                {tagv, j.extract_data(recv),
+                                 j.extract_tag(arg(0)), j.extract_data(arg(0)),
+                                 j.extract_tag(arg(1)), j.extract_data(arg(1)),
+                                 b.getInt64(line), b.getInt64(col), tag, data});
+                  },
+                  "vbm.rd");
+              auto iterEnd = b.GetInsertBlock();
               b.CreateBr(joinBB);
               b.SetInsertPoint(joinBB);
-              res = j.make_value(b.CreateLoad(b.getInt8Ty(), outTag),
-                                 b.CreateLoad(i64Ty, outData));
+              auto* phi = b.CreatePHI(j.valueType_, 2, "vbm.rd.v");
+              phi->addIncoming(arrV, arrEnd);
+              phi->addIncoming(iterV, iterEnd);
+              res = phi;
               break;
             }
             case BMeth::GroupBy:
@@ -3778,26 +3794,23 @@ struct Lowering {
               break;
             case BMeth::Pop:
             case BMeth::RemoveAt: {
-              // The element's +1 arrives through out-params. Entry-block
-              // allocas: this arm can sit inside a loop body.
-              IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-              auto outTag = eb.CreateAlloca(b.getInt8Ty(), nullptr, "vbm.rt");
-              auto outData = eb.CreateAlloca(i64Ty, nullptr, "vbm.rd");
-              if (spec.id == BMeth::Pop) {
-                j.emit_call(
-                    j.module_->getOrInsertFunction(rt::array_pop, b.getVoidTy(),
-                                                   ptrTy, ptrTy, ptrTy),
-                    {arr(), outTag, outData});
-              } else {
-                j.emit_call(
-                    j.module_->getOrInsertFunction(
-                        rt::array_remove_at, b.getVoidTy(), ptrTy, i64Ty, ptrTy,
-                        ptrTy, i64Ty, i64Ty),
-                    {arr(), j.extract_data(arg(0)), outTag, outData,
-                     b.getInt64(line), b.getInt64(col)});
-              }
-              res = j.make_value(b.CreateLoad(b.getInt8Ty(), outTag),
-                                 b.CreateLoad(i64Ty, outData));
+              // The element's +1 arrives through out-params.
+              res = j.with_call_out(
+                  [&](llvm::Value* tag, llvm::Value* data) {
+                    if (spec.id == BMeth::Pop) {
+                      j.emit_call(j.module_->getOrInsertFunction(
+                                      rt::array_pop, b.getVoidTy(), ptrTy,
+                                      ptrTy, ptrTy),
+                                  {arr(), tag, data});
+                    } else {
+                      j.emit_call(j.module_->getOrInsertFunction(
+                                      rt::array_remove_at, b.getVoidTy(), ptrTy,
+                                      i64Ty, ptrTy, ptrTy, i64Ty, i64Ty),
+                                  {arr(), j.extract_data(arg(0)), tag, data,
+                                   b.getInt64(line), b.getInt64(col)});
+                    }
+                  },
+                  "vbm.pop");
               break;
             }
             // Set-only: both operands stay slot-owned (borrowed by the
@@ -4210,9 +4223,6 @@ struct Lowering {
               // An exhausted iterator answers nil, so the element's `+1`
               // arrives through out-params like Find's.
               auto id2 = spec.id;
-              IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-              auto outTag = eb.CreateAlloca(b.getInt8Ty(), nullptr, "vbm.io.t");
-              auto outData = eb.CreateAlloca(i64Ty, nullptr, "vbm.io.d");
               llvm::SmallVector<llvm::Value*, 8> a{j.extract_tag(recv),
                                                    j.extract_data(recv)};
               llvm::SmallVector<llvm::Type*, 8> ty{b.getInt8Ty(), i64Ty};
@@ -4231,20 +4241,22 @@ struct Lowering {
                 ty.push_back(i64Ty);
                 ty.push_back(i64Ty);
               }
-              a.push_back(outTag);
-              a.push_back(outData);
               ty.push_back(ptrTy);
               ty.push_back(ptrTy);
               const char* sym = id2 == BMeth::First  ? rt::iter_first
                                 : id2 == BMeth::Last ? rt::iter_last
                                 : id2 == BMeth::Nth  ? rt::iter_nth
                                                      : rt::iter_position;
-              j.emit_call(
-                  j.module_->getOrInsertFunction(
-                      sym, llvm::FunctionType::get(b.getVoidTy(), ty, false)),
-                  a);
-              res = j.make_value(b.CreateLoad(b.getInt8Ty(), outTag),
-                                 b.CreateLoad(i64Ty, outData));
+              res = j.with_call_out(
+                  [&](llvm::Value* tag, llvm::Value* data) {
+                    a.push_back(tag);
+                    a.push_back(data);
+                    j.emit_call(j.module_->getOrInsertFunction(
+                                    sym, llvm::FunctionType::get(
+                                             b.getVoidTy(), ty, false)),
+                                a);
+                  },
+                  "vbm.io");
               break;
             }
             // Tensor-only. The gate proved TAG_TENSOR, so `arr()` is the
@@ -4507,9 +4519,6 @@ struct Lowering {
           auto objBB = BasicBlock::Create(j.ctx_, "iwr.obj", fn);
           auto errBB = BasicBlock::Create(j.ctx_, "iwr.err", fn);
           auto mergeBB = BasicBlock::Create(j.ctx_, "iwr.merge", fn);
-          IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-          auto outTag = eb.CreateAlloca(b.getInt8Ty(), nullptr, "iwr.tag");
-          auto outData = eb.CreateAlloca(i64Ty, nullptr, "iwr.data");
           b.CreateCondBr(b.CreateICmpEQ(tag, b.getInt8(TAG_ARRAY)), arrBB,
                          chkObjBB);
           b.SetInsertPoint(chkObjBB);
@@ -4521,16 +4530,18 @@ struct Lowering {
 
           // Array arm: the borrowed element is retained for the register.
           b.SetInsertPoint(arrBB);
+          llvm::Value* arrV;
+          BasicBlock* arrEnd;
           {
             auto idx = j.value_to_long(key);
             auto arrPtr = b.CreateIntToPtr(j.extract_data(recv), ptrTy);
-            auto v =
-                j.emit_load_elem(j.emit_array_elem_ptr(arrPtr, idx));
-            j.emit_value_retain(v);
-            b.CreateStore(j.extract_tag(v), outTag);
-            b.CreateStore(j.extract_data(v), outData);
+            arrV = j.emit_load_elem(j.emit_array_elem_ptr(arrPtr, idx));
+            j.emit_value_retain(arrV);
+            arrEnd = b.GetInsertBlock();
             b.CreateBr(mergeBB);
           }
+          llvm::Value* objV;
+          BasicBlock* objEnd;
 
           // Object arm: the nc receiver-kind rejects (none constructible in
           // the slice; mirrored 1:1), then object_get_for_coalesce (a
@@ -4571,20 +4582,28 @@ struct Lowering {
               b.CreateUnreachable();
               b.SetInsertPoint(plainBB);
               j.emit_value_retain(key);
-              j.emit_call(
-                  j.module_->getOrInsertFunction(
-                      rt::object_get_for_coalesce, b.getInt1Ty(), ptrTy,
-                      b.getInt8Ty(), i64Ty, ptrTy, ptrTy, i64Ty, i64Ty),
-                  {objPtr, j.extract_tag(key), j.extract_data(key), outTag,
-                   outData, j.current_line_val(), j.current_column_val()});
+              objV = j.with_call_out(
+                  [&](llvm::Value* tag, llvm::Value* data) {
+                    j.emit_call(j.module_->getOrInsertFunction(
+                                    rt::object_get_for_coalesce,
+                                    b.getInt1Ty(), ptrTy, b.getInt8Ty(),
+                                    i64Ty, ptrTy, ptrTy, i64Ty, i64Ty),
+                                {objPtr, j.extract_tag(key),
+                                 j.extract_data(key), tag, data,
+                                 j.current_line_val(),
+                                 j.current_column_val()});
+                  },
+                  "iwr");
             }
+            objEnd = b.GetInsertBlock();
             b.CreateBr(mergeBB);
           }
 
           b.SetInsertPoint(mergeBB);
-          b.CreateStore(j.make_value(b.CreateLoad(b.getInt8Ty(), outTag),
-                                     b.CreateLoad(i64Ty, outData)),
-                        slots[in.a]);
+          auto* phi = b.CreatePHI(j.valueType_, 2, "iwr.v");
+          phi->addIncoming(arrV, arrEnd);
+          phi->addIncoming(objV, objEnd);
+          b.CreateStore(phi, slots[in.a]);
           break;
         }
         case Op::IndexSet: {
@@ -5012,20 +5031,11 @@ struct Lowering {
             j.close_block_unreachable();
           }
           b.SetInsertPoint(readyBB);
-          // The values, in one slab: positionals, then keyword values, then
-          // the `**` operands. The resolver consumes every one of them, so
-          // the slots are nil'd before the call — it is their only owner
-          // from there on, throw paths included.
-          llvm::Value* slab = ConstantPointerNull::get(cast<PointerType>(ptrTy));
+          // The values, in the frame's call area: positionals, then keyword
+          // values, then the `**` operands. The resolver consumes every one
+          // of them, so the slots are nil'd before the call — it is their
+          // only owner from there on, throw paths included.
           int32_t n_vals = total - off;
-          if (n_vals > 0) {
-            auto* arrTy = ArrayType::get(j.valueType_, n_vals);
-            slab = eb.CreateAlloca(arrTy, nullptr, "kw.args");
-            for (int32_t k = 0; k < n_vals; ++k)
-              b.CreateStore(load_slot(in.c + off + k),
-                            b.CreateConstGEP2_64(arrTy, slab, 0,
-                                                 static_cast<uint64_t>(k)));
-          }
           std::vector<Constant*> keyPtrs;
           for (const char* k : kc.kw_keys)
             keyPtrs.push_back(j.get_or_create_global_str(
@@ -5034,15 +5044,6 @@ struct Lowering {
               kc.n_kw > 0
                   ? j.build_str_ptr_array(keyPtrs, ".vm.kwnames")
                   : ConstantPointerNull::get(cast<PointerType>(ptrTy));
-          for (int32_t k = 0; k < total; ++k)
-            b.CreateStore(j.make_nil(), slots[in.c + k]);
-          auto self = b.CreateLoad(j.valueType_, selfSlot);
-          auto vslab = slab;
-          auto gep = [&](int32_t at) -> llvm::Value* {
-            if (n_vals == 0) return vslab;
-            return b.CreateConstGEP2_64(ArrayType::get(j.valueType_, n_vals),
-                                        vslab, 0, static_cast<uint64_t>(at));
-          };
           auto* kwTy = FunctionType::get(
               j.valueType_,
               {ptrTy, b.getInt8Ty(), i64Ty, i64Ty, ptrTy, i64Ty, ptrTy, ptrTy,
@@ -5055,20 +5056,31 @@ struct Lowering {
               j.module_->getOrInsertFunction(rt::call_with_kwargs, kwTy)
                   .getCallee(),
               "kw.entry");
-          b.CreateStore(
-              j.emit_value_call(
-                  llvm::FunctionCallee(kwTy, kwEntry),
-                  {b.CreateIntToPtr(j.extract_data(
-                                        b.CreateLoad(j.valueType_, calleeSlot)),
-                                    ptrTy),
-                   j.extract_tag(self), j.extract_data(self),
-                   b.getInt64(kc.resolver_n_pos()), gep(0),
-                   b.getInt64(kc.n_kw), keys,
-                   gep(kc.n_pos), b.getInt64(kc.n_splat),
-                   gep(kc.n_pos + kc.n_kw), b.getInt64(line),
-                   b.getInt64(col)},
-                  "kw.res"),
-              slots[in.a]);
+          auto res = j.with_call_area(
+              slot_values(in.c + off, n_vals), [&](llvm::Value* area) {
+                for (int32_t k = 0; k < total; ++k)
+                  b.CreateStore(j.make_nil(), slots[in.c + k]);
+                auto self = b.CreateLoad(j.valueType_, selfSlot);
+                auto at = [&](int32_t k) -> llvm::Value* {
+                  return n_vals == 0 ? area
+                                     : b.CreateConstInBoundsGEP1_64(
+                                           j.valueType_, area,
+                                           static_cast<uint64_t>(k));
+                };
+                return j.emit_value_call(
+                    llvm::FunctionCallee(kwTy, kwEntry),
+                    {b.CreateIntToPtr(
+                         j.extract_data(
+                             b.CreateLoad(j.valueType_, calleeSlot)),
+                         ptrTy),
+                     j.extract_tag(self), j.extract_data(self),
+                     b.getInt64(kc.resolver_n_pos()), at(0),
+                     b.getInt64(kc.n_kw), keys, at(kc.n_pos),
+                     b.getInt64(kc.n_splat), at(kc.n_pos + kc.n_kw),
+                     b.getInt64(line), b.getInt64(col)},
+                    "kw.res");
+              });
+          b.CreateStore(res, slots[in.a]);
           break;
         }
         case Op::RaiseErr: {
@@ -5235,35 +5247,28 @@ struct Lowering {
           break;
         }
         case Op::ClassMeta: {
-          // The method run is spilled into one entry-block slab — the
-          // JIT's meta.methods alloca — and the names ride as .rodata.
+          // The method run is handed over in the frame's call area, and the
+          // names ride as .rodata.
           std::vector<llvm::Constant*> nameCs;
           for (const auto& nm : c.name_tables[in.d])
             nameCs.push_back(j.get_or_create_global_str(nm, ".vm.mname"));
           auto namesPtr = in.c ? j.build_str_ptr_array(nameCs, ".vm.mnames")
                                : llvm::ConstantPointerNull::get(ptrTy);
-          llvm::Value* slab = llvm::ConstantPointerNull::get(ptrTy);
-          if (in.c) {
-            IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-            slab = eb.CreateAlloca(j.valueType_, b.getInt64(in.c),
-                                   "vm.meta.methods");
-            for (int32_t i = 0; i < in.c; ++i) {
-              b.CreateStore(load_slot(in.b + i),
-                            b.CreateInBoundsGEP(j.valueType_, slab,
-                                                {b.getInt64(i)}));
-              b.CreateStore(j.make_nil(), slots[in.b + i]);  // +1 handed over
-            }
-          }
-          auto meta = j.emit_call(
-              j.module_->getOrInsertFunction(rt::build_class_meta, ptrTy,
-                                             ptrTy, ptrTy, ptrTy, i64Ty,
-                                             i64Ty, ptrTy),
-              {j.get_or_create_global_str(c.name_table_class[in.d],
-                                          ".vm.cname"),
-               namesPtr, slab, b.getInt64(in.c),
-               b.getInt64(c.name_table_flags[in.d]),
-               j.class_decl_slot(c.name_table_decl[in.d])},
-              "vm.class.meta");
+          auto meta = j.with_call_area(
+              slot_values(in.b, in.c), [&](llvm::Value* area) {
+                for (int32_t k = 0; k < in.c; ++k)  // +1 handed over
+                  b.CreateStore(j.make_nil(), slots[in.b + k]);
+                return j.emit_call(
+                    j.module_->getOrInsertFunction(
+                        rt::build_class_meta, ptrTy, ptrTy, ptrTy, ptrTy,
+                        i64Ty, i64Ty, ptrTy),
+                    {j.get_or_create_global_str(c.name_table_class[in.d],
+                                                ".vm.cname"),
+                     namesPtr, area, b.getInt64(in.c),
+                     b.getInt64(c.name_table_flags[in.d]),
+                     j.class_decl_slot(c.name_table_decl[in.d])},
+                    "vm.class.meta");
+              });
           b.CreateStore(j.make_object(meta), slots[in.a]);
           break;
         }
@@ -5350,33 +5355,20 @@ struct Lowering {
               spec.keys, ".value.box", j.value_box_counter_);
           // The field values are scattered across N separate slot allocas
           // (each Chunk slot is its own alloca, not a contiguous array), so
-          // pack them into one entry-block alloca first — MakeInst's own
-          // args array is a frame's ABI array already contiguous; this one
-          // has to be built, the same way a call site's own argument slab
-          // is (jit.h's own entry-block-alloca call-args pattern).
-          llvm::Value* fieldsPtr;
-          if (n_fields == 0) {
-            fieldsPtr = llvm::ConstantPointerNull::get(ptrTy);
-          } else {
-            IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-            fieldsPtr = eb.CreateAlloca(j.valueType_, b.getInt64(n_fields),
-                                        ".value.box.fields");
-            for (int64_t i = 0; i < n_fields; i++) {
-              auto v = load_slot(in.b + static_cast<int32_t>(i));
-              auto gep = b.CreateInBoundsGEP(j.valueType_, fieldsPtr,
-                                             {b.getInt64(i)});
-              b.CreateStore(v, gep);
-            }
-          }
+          // they are handed over in the frame's call area, as a call's
+          // arguments are.
           auto clsV = load_slot(in.d);
-          auto inst = j.emit_value_call(
-              j.module_->getOrInsertFunction(
-                  rt::materialize_value, j.valueType_, ptrTy, ptrTy, i64Ty,
-                  ptrTy, ptrTy),
-              {cacheGlobal, keysArray,
-               b.getInt64(static_cast<int64_t>(spec.keys.size())),
-               b.CreateIntToPtr(j.extract_data(clsV), ptrTy), fieldsPtr},
-              "vm.value.box");
+          auto inst = j.with_call_area(
+              slot_values(in.b, static_cast<int32_t>(n_fields)),
+              [&](llvm::Value* fields) {
+                return j.emit_value_call(
+                    j.module_->getOrInsertFunction(
+                        rt::materialize_value, j.valueType_, ptrTy, ptrTy,
+                        i64Ty, ptrTy, ptrTy),
+                    {cacheGlobal, keysArray, b.getInt64(n_fields),
+                     b.CreateIntToPtr(j.extract_data(clsV), ptrTy), fields},
+                    "vm.value.box");
+              });
           b.CreateStore(inst, slots[in.a]);
           break;
         }
@@ -5908,17 +5900,8 @@ struct Lowering {
           break;
         case Op::NsCall: {
           auto [line, col] = chunk_pos_at(c, i);
-          std::vector<llvm::Value*> argv;
-          for (int32_t k = 0; k < in.d; ++k) argv.push_back(load_slot(in.b + k));
-          // The helper arm's argument run: an entry-block scratch like a
-          // call's slab, which the inline arms never touch.
-          IRBuilder<> eb(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-          llvm::Value* slab = ConstantPointerNull::get(cast<PointerType>(ptrTy));
-          if (in.d > 0)
-            slab = eb.CreateAlloca(ArrayType::get(j.valueType_, in.d), nullptr,
-                                   "ns.args");
-          b.CreateStore(j.emit_ns_call(static_cast<NsFn>(in.c), argv, slab,
-                                       line, col),
+          b.CreateStore(j.emit_ns_call(static_cast<NsFn>(in.c),
+                                       slot_values(in.b, in.d), line, col),
                         slots[in.a]);
           break;
         }
