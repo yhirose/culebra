@@ -41,10 +41,10 @@ trap 'rm -rf "$TMP"' EXIT
 # Math helper, a class's methods, a reboxed @value and one stored into a
 # field, a multimethod, the gate of a lone annotated function, a closure, a
 # function's own name read as a value, an imported module's member, the
-# helpers that answer through out pointers, a `for` over an iterator). The
-# helpers each of those calls are listed below the probe, and the run fails
-# when the emitted IR no longer calls one, so the probe cannot drift away
-# from what it is meant to reach.
+# helpers that answer through out pointers, a `for` over an iterator). A
+# helper that marks each of those kinds is listed below the probe, and the
+# run fails when the emitted IR no longer calls one, so the probe cannot
+# drift away from what it is meant to reach.
 cat > "$TMP/mod.cul" <<'CUL'
 fn twice(x) { x * 2 }
 CUL
@@ -190,8 +190,11 @@ if (( fail )); then
 fi
 
 # The probe still reaches what it is meant to: the IR as lowered (-O0, before
-# the optimizer inlines a helper away) calls every helper that takes the call
-# area or the result slot, the lone annotated function's gate included.
+# the optimizer inlines a helper away) calls one helper for each kind of call
+# area user the probe is written to reach, the lone annotated function's gate
+# included. It is a marker per kind, not every helper that takes the area or
+# the result slot: the gate checks every program it lowers, and this probe is
+# the check that also runs where the gate does not.
 if ! CULEBRA_JIT_CHECK_CALL_AREA=1 "$BIN" --jit -O0 --emit-llvm \
     "$TMP/probe.cul" > "$TMP/lowered.ll" 2> "$TMP/lowered.err"; then
   echo "alloca-discipline FAIL: the probe could not be lowered at -O0:" >&2

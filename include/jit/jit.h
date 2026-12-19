@@ -2724,13 +2724,17 @@ struct JIT {
   // Store nil over `n` Values at `at`, volatile (see CallArea), at the
   // builder's position — none at the end of a block an arm already closed.
   // A Value is one store of two zero words, which the backends write as one
-  // 16-byte access (`str q` on arm64, `movups` on x86-64), where a word at a
-  // time doubles the stores and, as each is volatile, none are paired. Its
-  // alignment is the slot's, 8: a vector store would otherwise claim its own
-  // 16, which on x86-64 is an aligned `movaps` into an 8-aligned slot. One
-  // Value per store, not the whole window in one: SROA gives the piece of
-  // the area it splits off the alignment of the vector it is stored as, and
-  // past 16 that is a frame realigned at every entry (call_area::survivors).
+  // 16-byte access, where a word at a time doubles the stores and, as each is
+  // volatile, none are paired. It states the slot's own alignment, 8, for the
+  // code the optimizer does not touch (`-O0`, `--jit-faststart`, a function
+  // past the size cut): the slot stays 8-aligned there, and a store claiming
+  // 16 would be an aligned move (`movaps` on x86-64) into it. Where the
+  // optimizer runs it raises the slot, its pieces and the clears to 16 itself
+  // (arm64 measured; x86-64 and Win64, with and without AVX, through LLVM's
+  // own tools), and no frame is realigned. One Value per store, not the whole
+  // window in one: SROA gives the piece of the area it splits off the
+  // alignment of the vector it is stored as, and past 16 that is a frame
+  // realigned at every entry (call_area::survivors).
   void clear_values(llvm::Value* at, uint64_t n) {
     auto* bb = builder_.GetInsertBlock();
     if (builder_.GetInsertPoint() == bb->end() && terminator_of(bb)) return;
@@ -2743,8 +2747,8 @@ struct JIT {
   }
 
   // The window every call that passes Values in memory goes through: fill the
-  // area with `args`, emit through `call` the calls that read it (it gets the
-  // area, null for no arguments), then clear what was filled. Windows do not
+  // area with `args`, emit through `call` the one call that reads it (it gets
+  // the area, null for no arguments), then clear what was filled. Windows do not
   // nest — a call's arguments are all in slots before its window opens — so
   // one area serves the whole function.
   template <class F>
