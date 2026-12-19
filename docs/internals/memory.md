@@ -643,10 +643,143 @@ bytes; 0 on a release build), held by a redzone word of
 coverage build) the collector's own wrappers above the entry
 (`collect`, `enter`) are not inlined, and their unwritten slots keep
 dead objects the same way. Both only over-retain; nothing live is
-freed. Should it come to matter (a second test hurt by it), the remedy
-for ASan is for `scan_range` to skip the words
-`__asan_address_is_poisoned` reports: a redzone or an out-of-scope slot
-never holds a value the program wrote.
+freed. Having `scan_range` skip the words `__asan_address_is_poisoned`
+reports is not done: the JIT's frames are not instrumented, so ASan
+neither poisons nor unpoisons their words, and stale poison under a
+compiled frame would make the scan skip a live pointer that frame
+stored there.
+
+**What a compiled frame keeps of a value it dropped.** The VM keeps a
+frame's values in its register window and overwrites them there.
+Under `--jit` and in AOT builds a frame also hands values through
+memory: a call's arguments, a result that comes back through a
+pointer, a runtime helper's Values. That memory used to be a stack slot
+per call site, which nothing cleared, so a compiled frame kept the
+arguments and the result of every call it had made until it returned: a
+1 MB String handed once to a function stayed for as long as the caller
+ran. Now they cross in one area per function (`JIT::CallArea`: the call
+area and its result slot, `vm.md` §7.1), and what a call was handed is
+cleared once the call is over, both as it returns and at the landing
+pad it unwinds to. In optimized code no other stack slot of the
+lowering's is left to hold it.
+
+The rule is checked on the IR instead of left to each call site
+(`call_area::breaches`, `include/jit/call_area_rule.h`): no other stack
+slot's address reaches a call; a call is handed only the words its own
+window filled, and they are cleared before any other call on its normal
+edge and first thing at its unwind destination, by volatile stores,
+which no pass removes. After the optimizer, `call_area::survivors`
+checks the outcome: an optimized function keeps no stack slot but those
+two, each aligned to at most 16. Both run on every function an assert
+build lowers, and in a release build when `CULEBRA_JIT_CHECK_CALL_AREA`
+is set, which the gate does for every program it lowers (`vm.md`
+§10.2); a breach prints `[call-area]` lines and aborts.
+
+A dropped value can still stay reachable from a live compiled frame
+until that frame returns, through words no rule over the IR reaches: a
+word a finished deeper call (the allocator, a runtime helper, a call
+that threw) wrote under the frame, which the next frame placed there does not overwrite
+on its path; a callee's own spill of an argument, left under its next
+sibling frame; a callee-saved register the frame kept the value in,
+which a child saves in its prologue; and the integer arguments a call
+passes on the stack (from the fifth on Windows x64, the seventh on
+other x86-64, the ninth on arm64), which stay in the caller's outgoing
+area until its next such call. These are a few words a frame, so of
+the values a frame hands to calls or gets back from them, it keeps a few
+at most, however many calls it made: one frame that hands 32 Strings to
+32 calls and drops them keeps 0 to 3
+of them under `--jit` and AOT on Linux x86-64 and Windows x64, in every
+call shape measured but the keyed reads past the size cut below (CI;
+before the call area most shapes kept all 32, 30 to 35 measured), and
+`tests/test_gc_dropped_argument.cul` holds one frame to fewer than half
+of 16 by four paths. A recursion whose every frame drops one can keep
+one in each. `tools/analysis/gc_dropped_value_probe.cul` measures that
+by call shape, 32 frames each dropping a 32 KB String: before the call
+area nearly every shape kept 31 of 32 on every platform, and now which
+shapes keep theirs is set by frame layout and register allocation, so
+it moves with the platform, the compiler version and the optimization
+level. Frames that make a String and hand it to a direct call keep it
+in 0 of 32 on macOS arm64 and in 31 on Linux x86-64 and Windows x64,
+under `--jit` and AOT alike. Of the cells attributed (with lldb, on
+macOS arm64 AOT builds), a String made in the frame and returned is a
+word a finished call left, a pooled one handed to a multimethod is the
+callee's spill, and a pooled one handed to a closure is a saved
+register. A throw caught in the frame leaves the first kind too,
+through the unwinder and the frames it unwound: under `--jit` on macOS
+arm64 (at c40f1264), a 1 MB String handed to a call that throws and is
+caught stayed reachable after the catch in 6 of 9 shapes measured
+(calls with five arguments, a builtin that refuses a String, the same
+in a loop), in none under `--vm` or `--jit -O0`, and in all 9 before
+the call area. The catching frame's own slots are clear: an unrelated
+throw and catch afterwards, or a 200-deep recursion, writes over the
+word and releases the String.
+
+A frame's residue goes when it returns. The executor keeps nothing per
+call, but its own C++ frames hold a word or two of residue on Linux
+x86-64 and Windows x64, with or without a call (the probes' `no_call`
+rows). That is enough on Windows x64 for a 1 MB String handed once to a
+function to stay under `--vm`, as it does under `--jit` on Linux x86-64
+(CI, at e1ee174f); `--jit` on macOS arm64 and Windows x64, and AOT on
+Linux x86-64 and Windows x64, release it.
+
+A frame's own variables are another matter, under every engine. A
+String a local variable held can stay reachable after the variable's
+last use, and after its block has ended, until the frame returns. The
+executor clears a binding's register where it releases the binding, at
+the end of its block, but a release of a value that cannot be counted
+is removed as dead, so a binding known to hold a String keeps it there;
+a compiled frame keeps a dead value in a register or stack word it has
+not reused, the kinds of word above (not attributed word by word).
+Under `--jit` and in AOT builds the optimizer can also let an unused
+variable's String go while the variable is still in scope. Measured on
+macOS arm64 at c40f1264: B variables bound to pooled 32 KB Strings,
+then a collection, with the block that bound them ended / still in
+scope and the variables unused; a count above B is the measurement's
+own residue.
+
+| B | executor, `: String` | executor, untyped | `--jit`, `: String` | `--jit`, untyped | AOT, `: String` | AOT, untyped |
+|---|---|---|---|---|---|---|
+| 1 | 2 / 2 | 1 / 2 | 2 / 2 | 1 / 2 | 1 / 1 | 0 / 1 |
+| 4 | 5 / 5 | 1 / 5 | 3 / 4 | 4 / 5 | 2 / 3 | 3 / 4 |
+| 16 | 16 / 16 | 1 / 16 | 14 / 15 | 16 / 16 | 15 / 15 | 15 / 16 |
+
+None of this is the call area's, and the call area leaves it as it
+was. `tests/test_gc_dropped_argument.cul`'s control relies only on what
+holds under every engine: a variable read after the collection is kept.
+
+Where the optimizer has not run, the area is still cleared, but values
+also pass through stack slots the optimizer would have removed, which
+nothing clears or reuses, so a frame can keep up to one dropped value
+per call site until it returns. Under `--jit-faststart` and `--jit -O0`
+that is every function: one frame with 32 call sites keeps all 32
+under `--jit-faststart` (31 to 33 measured), before the call area and
+after, on Linux x86-64 and Windows x64. Under `--jit` it is a function
+past the size cut (`vm.md` §7: past `kMaxOptimizedBlocks`, 4,096
+blocks), until it is optimized again: after
+`CULEBRA_JIT_REOPTIMIZE_CALLS` calls (100), once the compile is done (on
+a thread of its own, or on the calling thread with
+`CULEBRA_JIT_REOPTIMIZE=wait`). A frame already in the -O0 code stays
+there, so a long function entered once or rarely (the top level, a main
+loop, a generator body, which keeps the code it started with), or one
+past `kMaxReoptimizedBlocks` (16,384), keeps that for its whole run. How much it keeps depends on the shape. Measured on macOS
+arm64: a function with 32 keyed reads with a default
+(`d.get("absent", v)`, 7,389 blocks) keeps 32 of 32 on its first call,
+in the slot its lowering joins each read's two arms through
+(`vbm.get`), and 0 once it has been optimized again, or 32 for good
+with `CULEBRA_JIT_REOPTIMIZE=off`; with 8 such reads (1,941 blocks) it
+is under the cut and keeps 0, and 8 under `--jit -O0`; one with 32
+direct calls keeps 0 past the cut. AOT builds have no cut:
+`culebra build` optimizes every function, whatever its size.
+
+Considered and not done: clearing the dead part of the stack, as
+Boehm's `GC_clear_stack`, JavaScriptCore's `sanitizeStackForVM` and
+Apple's libauto do. By the time a collection runs, the first two kinds
+of word lie inside live frames, so the clear would have to run on every
+call to reach them, and no clear reaches a saved register. Precise
+roots for compiled frames (LLVM's `gcroot` or statepoints, Julia's GC
+frames) would close all of them, but they are a redesign of how a
+compiled frame holds its values, with a cost on every call, and §6.4
+says why the tagged representation resists them.
 
 ### 6.3 Collection: mark and sweep
 

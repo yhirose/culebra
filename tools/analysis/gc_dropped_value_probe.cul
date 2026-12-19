@@ -1,5 +1,5 @@
-// What a frame keeps of a value it dropped, per call shape: the measurement
-// behind the table in docs/internals/memory.md §6.2. Run by hand; it asserts
+// What a frame keeps of a value it dropped, per call shape, as
+// docs/internals/memory.md §6.2 reports it. Run by hand; it asserts
 // nothing and is in no gate, so it is not a test. What the lowering guarantees
 // is the call area's rule, checked on the IR (memory.md §6.2); this shows what
 // is left beside it.

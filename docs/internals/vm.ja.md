@@ -2345,6 +2345,26 @@ edgeをemitするので、領域は継続されずに開かれることがない
 handlerだけが例外を開き（`emit_handler_prologue`）、
 `tools/checks/check_eh_balance.sh`がそれをemitされたIR上で検証する。
 
+呼び出しがメモリ経由で受け取るもの、返すもの（引数、ポインタ経由で
+返る結果、ランタイムヘルパーのValue）は、関数ごとに1つの領域
+`JIT::CallArea`を通るので、フレームは呼び出しの数で大きくならない。
+`with_call_area`が領域を埋め、呼び出しをemitし、埋めたところを消す。
+`take_call_result`と`with_call_out_pair`はresult slotを読んで消す
+（`open_call_result`、`close_call_result`）。消去は、Valueごとに
+1つの、slotのアラインメント8でのvolatileな16バイトのnilのstoreである
+（`clear_values`。最適化器が走るところでは、slotとともに16に上げる）: 窓全体を1つのstoreで消すと、SROAが切り出した断片に
+ベクタのアラインメントを与え、スタックの16を超えてしまう。例外の辺の
+ためには、`emit_call`が各landing padに、そこへunwindするinvokeが
+開いていたものを記録し（`note_call_area_unwind`）、`lower_chunk`の
+最後の`settle_call_area`がそれをpadの最初で消すので、通常の経路は
+そのために何も払わない。同じsettleがLLVM変換したIR上で規則を検査し
+（`call_area::breaches`、`include/jit/call_area_rule.h`）、
+`check_call_area_survivors`が最適化されたモジュールを検査する
+（`call_area::survivors`）。どちらもassertが有効なとき、または
+`CULEBRA_JIT_CHECK_CALL_AREA`が設定されているときに走る（§10.2）。
+規則と、コンパイル済みフレームがそれでも持ち続けるものは`memory.md`
+§6.2にある。
+
 ### 7.2 unwindの形
 
 LLVM変換はexecutorのテーブル（§5.5）をブロック単位で写す:
@@ -2614,7 +2634,10 @@ executorである。2つのプラットフォーム上の事実がこれを形�
   閉じられているか。unwind edgeのないrethrowがないか）、
   `tools/checks/check_alloca_discipline.sh`（一時slotがエントリブロック
   に留まっているか — ループ中の非エントリ`alloca`は毎パス
-  スタックを伸ばす）、`tools/checks/check_float_carry.sh`
+  スタックを伸ばす。また、領域を使うすべてのemit箇所に届くprobeで、
+  call areaの規則（§7.1）が守られているか。windows-aot-buildも
+  Win64のLLVM変換に対してこれを走らせる）、
+  `tools/checks/check_float_carry.sh`
   （`tools/bench/vector_loop.cul`のscalar行とVector2行を写したprobeで、
   どの辺もdoubleを運ぶphiがdoubleのphiになっているか。`i64`のphiのまま
   bitcastで読み戻されていないか — `PromoteFloatPhis`が消す形そのもので、
@@ -2636,6 +2659,20 @@ executorである。2つのプラットフォーム上の事実がこれを形�
   cellが呼び出し終了時にも同じ値を持っていること（§5.3）、そして
   確定したrefcount呼び出しがパイプラインを通ったあとに1つも
   残っていないこと（§7）。
+- **call areaの規則**（§7.1、`memory.md` §6.2）を、ゲートが変換する
+  すべてのプログラムで検査する。assertビルドは常に検査する。
+  `_run-tests`と`_doctest`は`CULEBRA_JIT_CHECK_CALL_AREA`をexport
+  してリリースビルドにも検査させ、最初に
+  `tools/checks/check_call_area_live.sh`を走らせる。これは、走る場所で
+  変数が立っていないとき、またはバイナリが検査しないときに失敗する
+  （2行のプログラムが`CULEBRA_JIT_TIME_PASSES`の下で`[jit-time] check`
+  の行を出さない）。バイナリを直接走らせるCIのWindowsのJITとAOTの
+  ジョブは、ジョブ全体に変数を立て、同じスクリプトを走らせる。
+  検査する実行は、検査しない実行がキャッシュしたオブジェクトを取らない
+  （`jit_cache_salt`）。キャッシュのヒットは最適化器とそのあとの検査を
+  飛ばすからである。`tests/jit_call_area_rule_test.cc`は、規則を破る
+  それぞれのやり方を手書きのIRで書き、規則そのものがそれを報告する
+  ことを確かめる。
 
 ### 10.3 前のリリースをオラクルとして使う
 

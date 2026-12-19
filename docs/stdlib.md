@@ -1637,7 +1637,22 @@ the reference counts alone: the same on every backend and every run.
 executor and `--jit` report the same figure. `live_objects` also counts
 Strings, which are traced from a conservative stack scan and can straggle
 by a few; the background collections between two calls are conservative
-too, and cheaper.
+too, and cheaper. Under `--jit` and in a program built with `culebra build`,
+a String a function handed to a call, or got back from one, and then dropped
+can also stay reachable until that function returns: a few at most per
+running function, so a deep recursion can hold about one per level, each
+released as its level returns. Code the optimizer has not been through can
+keep one for each place in the function that makes a call: every function
+under `--jit-faststart` or `-O0`, and under `--jit` a long function (one past
+a size limit on compiled code, which a few dozen statements that make calls
+can reach), which runs unoptimized until it has been called often, so that
+one entered once, such as the top level or a main loop, keeps them until it
+returns. `culebra build` optimizes every function, whatever its size. The
+executor does not keep the Strings a function hands to calls; its strays are
+the few above. A String held in a local variable can stay reachable, under
+every engine, after the variable's last use and after its block has ended,
+until the function returns; under `--jit` and in a built program it can also
+go sooner, once the variable is no longer used.
 
 ```culebra
 # doctest: skip

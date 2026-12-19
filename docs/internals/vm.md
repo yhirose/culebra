@@ -2532,6 +2532,26 @@ be opened without being continued; only a handler prologue opens the
 exception (`emit_handler_prologue`), and `tools/checks/check_eh_balance.sh`
 verifies that over the emitted IR.
 
+What a call takes or gives back through memory (its arguments, a result
+returned through a pointer, a runtime helper's Values) crosses in one
+area per function, `JIT::CallArea`, so a frame does not grow with its
+calls. `with_call_area` fills the area, emits the call and clears what
+it filled; `take_call_result` and `with_call_out_pair` read the result
+slot and clear it (`open_call_result`, `close_call_result`). A clear is
+one volatile 16-byte store of nil per Value at the slot's alignment, 8,
+which the optimizer, where it runs, raises with the slot to 16
+(`clear_values`): one store for a whole window would let SROA give the
+pieces it splits off the vector's alignment, past the stack's 16. For
+the exception edge, `emit_call` records at each landing pad what the
+invokes that unwind to it had open (`note_call_area_unwind`), and
+`settle_call_area`, at the end of `lower_chunk`, clears that first
+thing in the pad, so the normal path pays nothing for it. The same
+settle checks the rule on the lowered IR (`call_area::breaches`,
+`include/jit/call_area_rule.h`), and `check_call_area_survivors` checks
+the optimized module (`call_area::survivors`), when asserts are on or
+`CULEBRA_JIT_CHECK_CALL_AREA` is set (§10.2). `memory.md` §6.2 has the
+rule and what compiled frames still keep.
+
 ### 7.2 Unwind shape
 
 The lowering mirrors the executor's tables (§5.5) block for block: one
@@ -2815,7 +2835,9 @@ check, used by the Windows CI jobs.
 - `tools/checks/check_eh_balance.sh` (every `__cxa_begin_catch` is closed; no
   rethrow without an unwind edge), `tools/checks/check_alloca_discipline.sh`
   (scratch slots stay in the entry block — a non-entry `alloca` in a loop
-  grows the stack every pass), `tools/checks/check_float_carry.sh` (over
+  grows the stack every pass; and the call area's rule, §7.1, holds over
+  a probe that reaches every emitter of the area, which windows-aot-build
+  also runs on the Win64 lowering), `tools/checks/check_float_carry.sh` (over
   probes copied from the scalar and Vector2 rows of
   `tools/bench/vector_loop.cul`, a phi every edge feeds a double is a
   double phi and not an `i64` one read back through a bitcast — the
@@ -2837,6 +2859,19 @@ check, used by the Windows CI jobs.
   closure that turns up (§5.3), a borrowed callee's cell still holds the
   same value when its call is over (§5.3), and no settled refcount call
   survives the pipeline (§7).
+- **The call area's rule** (§7.1, `memory.md` §6.2) on every program
+  the gate lowers. An assert build always checks it; `_run-tests` and
+  `_doctest` export `CULEBRA_JIT_CHECK_CALL_AREA` so a release build
+  does too, and first run `tools/checks/check_call_area_live.sh`, which
+  fails when the variable is not set where it runs or the binary would
+  not check (a two-line program prints no `[jit-time] check` lines
+  under `CULEBRA_JIT_TIME_PASSES`). CI's Windows JIT and AOT jobs, which
+  run the binary directly, set the variable for the job and run the same
+  script. A run that
+  checks never takes an object a run without the check cached
+  (`jit_cache_salt`), since a cache hit skips the optimizer and the
+  check after it. `tests/jit_call_area_rule_test.cc` holds the rule
+  itself to each way of breaking it, written as hand-made IR.
 
 ### 10.3 The previous release as oracle
 
