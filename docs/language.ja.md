@@ -4963,7 +4963,9 @@ Objective-Cの`NSException`）は、`catch`では捕まえられません。
 どのエンジンでも同じ終わり方をします。抜けるスコープの`defer`が
 未catchの`throw`と同じく内側から順に走り、続いてstderrに1行、その型と、
 `NSException`ならそのnameとreasonを表示し、プロセスはabortします
-（`SIGABRT`、POSIXのシェルからは終了コード134）。C++の標準例外
+（`SIGABRT`、POSIXのシェルからは終了コード134。Windowsでは
+どのC/C++の`abort()`とも同じくCランタイムのfast failで終了コード`0xC0000409`、
+MSYS2のシェルからは127）。C++の標準例外
 （`std::exception`）だけはこの扱いを受けず、そのメッセージを持つエラーとして
 報告されます。プログラムの最上位では終了コード1で終わり、isolateや
 `Parallel`のワーカーからはjoinで`RuntimeError`になります。

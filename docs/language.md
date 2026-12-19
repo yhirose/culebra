@@ -5198,7 +5198,9 @@ reaches the top of the program, of an isolate or of a `Parallel` worker:
 the `defer`s of the scopes it leaves run, innermost first, as for an
 uncaught `throw`; then one line on stderr names it, by its type and, for
 an `NSException`, its name and reason; then the process aborts
-(`SIGABRT`, exit status 134 from a POSIX shell). A C++ standard exception
+(`SIGABRT`, exit status 134 from a POSIX shell; on Windows the C runtime's
+fast fail, exit code `0xC0000409` as from any C or C++ `abort()`, which an
+MSYS2 shell shows as 127). A C++ standard exception
 (a `std::exception`) is the one kind not treated so: it is reported as an
 error with its message, which ends the program with status 1 at its top,
 and is a `RuntimeError` at the join of an isolate or a `Parallel` worker.
