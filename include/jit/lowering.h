@@ -1465,7 +1465,7 @@ struct Lowering {
         for (int32_t k = 0; k < argc; ++k)
           b.CreateStore(j.make_nil(), slots[argBase + k]);
         if (selfSlot >= 0) b.CreateStore(j.make_nil(), slots[selfSlot]);
-        j.emit_call(callee, {j.call_result_slot(), clsPtr, selfTagV, selfDataV,
+        j.emit_call(callee, {j.open_call_result(), clsPtr, selfTagV, selfDataV,
                              b.getInt64(argc), area});
         return j.take_call_result();
       });

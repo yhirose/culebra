@@ -441,7 +441,10 @@ struct JIT {
       auto contBB = llvm::BasicBlock::Create(ctx_, "call.cont", fn);
       auto inv =
           builder_.CreateInvoke(callee, contBB, current_lpad_, args, name);
+      note_call_area_unwind(*inv);
       builder_.SetInsertPoint(contBB);
+      // Stores only: this comes between the call and its window's clear of
+      // the call area, before which the call area's rule allows no call.
       close_unwind_window(armed);
       return inv;
     }
@@ -474,7 +477,7 @@ struct JIT {
     // cleared as the call returns.
     std::vector<llvm::Value*> newArgs;
     newArgs.reserve(args.size() + 1);
-    newArgs.push_back(call_result_slot());
+    newArgs.push_back(open_call_result());
     newArgs.insert(newArgs.end(), args.begin(), args.end());
     emit_call(llvm::FunctionCallee(voidTy, callee.getCallee()), newArgs);
     return take_call_result(name);
@@ -2659,12 +2662,27 @@ struct JIT {
   // its calls. The clears are volatile: once a callee is seen not to keep
   // `args` (`captures(none)`), nothing reads the area after the call, and a
   // plain store of nil there is a dead store the optimizer deletes.
+  //
+  // The clears on the exception edge are recorded as the calls are emitted:
+  // emit_call notes, at the landing pad each invoke unwinds to, how much of
+  // the area and whether the result slot a window had open across it, and
+  // settle_call_area writes those clears once the function is complete.
   struct CallArea {
+    // What a landing pad clears: the area's first `width` Values (windows
+    // fill from the start, so the widest one covers every other) and,
+    // with `result`, the result slot.
+    struct PadClear {
+      uint64_t width = 0;
+      bool result = false;
+    };
     llvm::Function* fn = nullptr;
     llvm::AllocaInst* args = nullptr;    // [width x Value]
     llvm::AllocaInst* result = nullptr;  // Value
     uint64_t width = 0;
-    bool open = false;
+    uint64_t open_width = 0;  // the open window's, 0 while none is open
+    bool result_open = false;
+    llvm::MapVector<llvm::BasicBlock*, PadClear> pads;
+    std::vector<std::string> misuse;  // reported with the rule's breaches
   };
   CallArea call_area_;
 
@@ -2717,22 +2735,25 @@ struct JIT {
     if (args.empty())
       return call(llvm::ConstantPointerNull::get(
           llvm::cast<llvm::PointerType>(ptrTy)));
-    assert(!call_area_.open && "call windows do not nest");
+    if (call_area_.open_width)
+      call_area_.misuse.push_back("a call window opened inside another");
     auto* area = call_area_args(args.size());
     for (size_t k = 0; k < args.size(); ++k)
       builder_.CreateStore(args[k],
                            builder_.CreateConstInBoundsGEP1_64(valueType_,
                                                                area, k));
-    call_area_.open = true;
+    call_area_.open_width = args.size();
     auto r = call(static_cast<llvm::Value*>(area));
-    call_area_.open = false;
+    call_area_.open_width = 0;
     clear_values(area, args.size());
     return r;
   }
 
-  // The slot a call's result comes back through (`__ret`); take_call_result
-  // reads it and clears it.
-  llvm::Value* call_result_slot() {
+  // The slot a call's result comes back through (`__ret`), opened for the
+  // one call that writes it; take_call_result, or with_call_out_pair for a
+  // helper that writes it through two pointers, reads it, clears it and
+  // closes it.
+  llvm::Value* open_call_result() {
     auto* fn = call_area_fn();
     if (!call_area_.result) {
       llvm::IRBuilder<> entryB(&fn->getEntryBlock(),
@@ -2740,12 +2761,18 @@ struct JIT {
       call_area_.result = entryB.CreateAlloca(valueType_, nullptr,
                                               "call.result");
     }
+    if (call_area_.result_open)
+      call_area_.misuse.push_back("the result slot opened while open");
+    call_area_.result_open = true;
     return call_area_.result;
   }
+  void close_call_result() {
+    clear_values(call_area_.result, 1);
+    call_area_.result_open = false;
+  }
   llvm::Value* take_call_result(const llvm::Twine& name = "") {
-    auto* slot = call_result_slot();
-    auto* v = builder_.CreateLoad(valueType_, slot, name);
-    clear_values(slot, 1);
+    auto* v = builder_.CreateLoad(valueType_, call_area_.result, name);
+    close_call_result();
     return v;
   }
 
@@ -2757,14 +2784,14 @@ struct JIT {
   std::pair<llvm::Value*, llvm::Value*> with_call_out_pair(
       F&& call, llvm::Type* first, llvm::Type* second,
       const llvm::Twine& name = "") {
-    auto* slot = call_result_slot();
+    auto* slot = open_call_result();
     auto* p0 = builder_.CreateStructGEP(valueType_, slot, 0);
     auto* p1 = builder_.CreateStructGEP(valueType_, slot, 1);
     call(p0, p1);
     std::pair<llvm::Value*, llvm::Value*> r{
         builder_.CreateLoad(first, p0, name + ".0"),
         builder_.CreateLoad(second, p1, name + ".1")};
-    clear_values(slot, 1);
+    close_call_result();
     return r;
   }
   // A Value handed back as `uint8_t* out_tag, int64_t* out_data`. The tag is
@@ -2777,51 +2804,51 @@ struct JIT {
     return make_value(tag, data);
   }
 
-  // Whether `call` is handed the call area and the result slot, through a
-  // constant offset into either or not.
-  std::pair<bool, bool> takes_call_area(const llvm::CallBase& call) const {
-    bool area = false, result = false;
-    for (const auto& a : call.args()) {
-      const auto* base = a.get()->stripInBoundsConstantOffsets();
-      area |= call_area_.args && base == call_area_.args;
-      result |= call_area_.result && base == call_area_.result;
-    }
-    return {area, result};
+  // An invoke emitted while a window is open, or the result slot is, takes
+  // what is open (a window holds only the call it fills for: the rule's
+  // (ii)), and its landing pad is to clear that on the exception edge. Keyed
+  // by the invoke's own unwind destination, which is what the throw reaches.
+  // The three invokes made without emit_call (the rethrow relay, the two
+  // around a defer) are made with no window open; one that ever is would
+  // be reported by the rule, as a fill followed by a call that does not
+  // take it.
+  void note_call_area_unwind(llvm::InvokeInst& inv) {
+    if (!call_area_.open_width && !call_area_.result_open) return;
+    auto& clear = call_area_.pads[inv.getUnwindDest()];
+    clear.width = std::max(clear.width, call_area_.open_width);
+    clear.result |= call_area_.result_open;
   }
 
   // The exception edge of every window. A callee that throws leaves the
   // area and the result slot holding what the window put there, and the
   // window's own clear is on the normal edge only. So once the function is
   // complete, each landing pad an invoke taking either unwinds to begins by
-  // clearing it, the whole area wide. Found by walking the invokes, so no
-  // emitter of a call or a pad can leave one out; the pads are chained
+  // clearing what emit_call recorded for it. A landing pad an invoke unwinds
+  // to is never erased (CleanupPad::open erases only one nothing reaches),
+  // so every recorded pad is still in the function. The pads are chained
   // (docs/internals/vm.md §7.2), so a throw lands once per frame and the
   // normal path pays nothing.
   void settle_call_area(llvm::Function& fn) {
-    if (call_area_.args || call_area_.result) {
-      assert(call_area_.fn == &fn && "settled in the function it belongs to");
-      llvm::MapVector<llvm::BasicBlock*, std::pair<bool, bool>> pads;
-      for (auto& bb : fn)
-        if (auto* inv = llvm::dyn_cast_or_null<llvm::InvokeInst>(
-                terminator_of(&bb))) {
-          auto [area, result] = takes_call_area(*inv);
-          if (!area && !result) continue;
-          auto& clear = pads[inv->getUnwindDest()];
-          clear.first |= area;
-          clear.second |= result;
-        }
+    auto& ca = call_area_;
+    assert((ca.pads.empty() || ca.fn == &fn) &&
+           "settled in the function it belongs to");
+    {
       llvm::IRBuilderBase::InsertPointGuard keep(builder_);
-      for (auto& [pad, clear] : pads) {
+      for (auto& [pad, clear] : ca.pads) {
         builder_.SetInsertPoint(pad, pad->getFirstInsertionPt());
         builder_.SetCurrentDebugLocation(
             pad->getLandingPadInst()->getDebugLoc());
-        if (clear.first) clear_values(call_area_.args, call_area_.width);
-        if (clear.second) clear_values(call_area_.result, 1);
+        if (clear.width) clear_values(ca.args, clear.width);
+        if (clear.result) clear_values(ca.result, 1);
       }
     }
+    if (ca.open_width) ca.misuse.push_back("a call window is still open");
+    if (ca.result_open) ca.misuse.push_back("the result slot is still open");
     if (!check_call_area()) return;
     auto t0 = std::chrono::steady_clock::now();
     auto breaches = vm::call_area::breaches(fn);
+    for (const auto& m : ca.misuse)
+      breaches.push_back(std::format("(ii) {}: {}", fn.getName().str(), m));
     call_area_checks_.functions++;
     call_area_checks_.time += std::chrono::steady_clock::now() - t0;
     for (const auto& b : breaches)
