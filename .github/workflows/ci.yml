@@ -2646,6 +2646,8 @@ jobs:
             fail=1
           fi
           exit $fail
+      - name: Verify --no-console and --icon
+        run: misc/windows_toolchain/verify_no_console.sh ./build-win-aot/culebra.exe
       - name: Verify the JIT's helpers are all in the export table
         run: tools/checks/check_jit_host_symbols.sh build-win-aot/culebra.exe
       # The call area's rule (docs/internals/memory.md §6.2) over the Win64

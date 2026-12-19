@@ -6551,8 +6551,7 @@ vendored static SDL3 + raylib; `-DCULEBRA_ENABLE_SCENE=OFF` leaves it out. A
 and comes out at ~5.1 MB on macOS arm64 (a `print` alone is ~0.4 MB).
 Linux is where a frame is drawn on every push (under Xvfb,
 `tests/scene_api_test.sh` calling every method on both engines) and macOS is
-where it is run by hand, while the Windows build is linked but has yet to open
-a window. A `View` has no headless mode, so — unlike `Canvas` — `Scene`
+where it is run by hand, as Windows is. A `View` has no headless mode, so — unlike `Canvas` — `Scene`
 programs run neither headless nor in the Playground; `Scene.Image`, the
 CPU-side image baker, is the one part that needs no window.
 
@@ -6574,6 +6573,8 @@ or pure 2D (`begin_2d()` → draws → `present()`).
 | `view.quit()` | end the loop from the script: `closing()` is true from now on |
 | `view.dt() -> Float` | seconds since the previous frame |
 | `view.width()` / `view.height() -> Float` | window size, in points |
+| `Scene.View.screen_scale() -> Float` | before a window is open: how much larger the OS asks programs to draw on the primary display (1.75 at Windows' 175%, X11's likewise; 1 where the OS scales points itself, as macOS does, or nothing is scaled) |
+| `Scene.View.screen_width() -> Long` / `Scene.View.screen_height() -> Long` | the points a window may take there, the taskbar or the menu bar and the dock left out; 0 with no display |
 | `view.display_density() -> Float` | how many of the display's pixels each way the OS shows a point as, on the display the window is on now (2 on a Retina panel, 1 where a point is a pixel; below) |
 | `view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)` | eye position, look-at target, up vector, vertical FOV |
 | `view.render_3d()` | render the scene graph, then open the frame for a 2D overlay |
@@ -6603,6 +6604,12 @@ of the screen's rows: a program that sizes its own frame by the screen's rows
 multiplies by it. The display is asked on every call, so a window moved to
 another display reads the new one's; the move changes no size in points, so
 `resized()` does not report it.
+
+On Windows and X11 a point is a pixel whatever the scale the user set, so a
+window of 960 × 540 is as many pixels on a 4K display at 175%, and looks small
+there. `Scene.View.screen_scale()` is that scale, read before the window is
+opened: multiply the size by it, within `screen_width()` × `screen_height()`
+less the title bar.
 
 ### Scene graph
 

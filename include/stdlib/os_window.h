@@ -12,9 +12,11 @@
 #pragma once
 
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_video.h>
 
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -53,6 +55,30 @@ inline float display_pixel_density(SDL_Window* w = the()) {
   if (w == nullptr) return 1.0f;
   const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(w));
   return mode != nullptr && mode->pixel_density > 0.0f ? mode->pixel_density : 1.0f;
+}
+
+// The screen a window would open on, before there is one.
+struct Screen {
+  // how much larger the OS asks programs to draw than a point: Windows' and
+  // X11's scale setting (1.75 at 175%); 1 where the OS scales points itself
+  // (macOS, Wayland) or nothing is scaled
+  double scale = 1;
+  // what the taskbar, the menu bar and the dock leave of it, points
+  int64_t width = 0, height = 0;
+};
+
+// All as they are above when SDL has no display.
+inline Screen primary_screen() {
+  Screen s;
+  if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return s;
+  SDL_DisplayID id = SDL_GetPrimaryDisplay();
+  if (float scale = SDL_GetDisplayContentScale(id); scale > 0.0f) s.scale = scale;
+  if (SDL_Rect r; SDL_GetDisplayUsableBounds(id, &r)) {
+    s.width = r.w;
+    s.height = r.h;
+  }
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  return s;
 }
 
 // raylib's SDL backend starts text input on every window it opens, which

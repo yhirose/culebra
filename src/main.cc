@@ -22,6 +22,7 @@
 #include <cli/lsp.h>
 #include <cli/stdlib_catalog.h>
 #include <cli/toolchain_cmd.h>
+#include <cli/win_resource.h>
 #include <stdlib/proc.h>  // run_all — `test --jobs` children are processes
 #include <base/source_dir.h>
 #include <cli/test_engine.h>
@@ -716,6 +717,9 @@ struct BuildOptions {
   // Per kFeatureAxes row: its variant's flag was given (--no-tls, --llama-cpu).
   bool variant[std::size(kFeatureAxes)] = {};
   int opt_level = 2;
+  // Windows executables only; another target takes them and does nothing.
+  string icon;              // --icon: an .ico file
+  bool no_console = false;  // --no-console: no console of its own
   // --with: stdlib namespaces a source the program hands Isolate.spawn_source
   // may name, carried as if the program named them.
   std::vector<string> with;
@@ -835,6 +839,12 @@ void print_build_usage(ostream& os) {
         "  --llama-cpu        Link Llama without its GPU backend: the binary\n"
         "                     is ~42 MB smaller but runs models on the CPU\n"
         "                     only. Default: the GPU where there is one.\n"
+        "  --icon <file.ico>  The executable's icon, and its window's.\n"
+        "                     Windows only; no effect elsewhere.\n"
+        "  --no-console       Open no console window when the program is\n"
+        "                     started by a double click; from a shell its\n"
+        "                     output still shows. Windows only; no effect\n"
+        "                     elsewhere.\n"
         "  --target=<triple>  Cross-compile for the given LLVM target\n"
         "                     triple (e.g. x86_64-unknown-linux-gnu).\n"
         "                     Default: host triple.\n"
@@ -936,6 +946,14 @@ bool parse_build_command_line(int argc, const char** argv, BuildOptions& opts,
         return false;
       }
       opts.licenses = argv[++i];
+    } else if (arg == "--no-console") {
+      opts.no_console = true;
+    } else if (arg == "--icon") {
+      if (i + 1 >= argc) {
+        err = "--icon requires an .ico file";
+        return false;
+      }
+      opts.icon = argv[++i];
     } else if (arg == "--with") {
       if (i + 1 >= argc) {
         err = "--with requires a list of namespaces (--with Synth,Audio)";
@@ -1066,6 +1084,14 @@ static int write_build_licenses(const BuildOptions& opts,
     return 1;
   }
   return known ? 0 : 1;
+}
+
+// The .res a Windows link takes beside the objects, in the build's scratch.
+static bool write_resources(const string& path, const culebra::win_resource::Res& res) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << res.bytes();
+  out.close();
+  return out.good();
 }
 
 int run_build(const BuildOptions& opts) {
@@ -1266,6 +1292,30 @@ int run_build(const BuildOptions& opts) {
       cross ? opts.target : llvm::sys::getDefaultTargetTriple());
   bool target_is_macho = target_triple_obj.isOSDarwin();
 
+  // --icon is read on every target, so a build that names a bad one fails
+  // where it is written and not on Windows alone.
+  culebra::win_resource::Res res;
+  if (!opts.icon.empty()) {
+    auto ico = read_file(opts.icon.c_str());
+    std::string why = "can't open it";
+    if (!ico || !res.icon(*ico, why)) {
+      std::println(stderr, "culebra build: --icon '{}': {}", opts.icon, why);
+      return 1;
+    }
+  }
+  if (opts.no_console) res.no_console();
+  std::string resources;
+  if (target_triple_obj.isOSWindows() && (opts.no_console || !opts.icon.empty())) {
+    resources = (tmpdir / std::format("{}.{}.res", stem,
+                                      static_cast<unsigned>(::getpid())))
+                    .string();
+    scratch.add(resources);
+    if (!write_resources(resources, res)) {
+      std::println(stderr, "culebra build: can't write '{}'", resources);
+      return 1;
+    }
+  }
+
   const char* dead_strip = target_is_macho ? "-Wl,-dead_strip"
                                            : "-Wl,--gc-sections";
 
@@ -1394,6 +1444,7 @@ int run_build(const BuildOptions& opts) {
   args.push_back(obj);
   args.push_back(trace_obj);
   if (!assets_obj.empty()) args.push_back(assets_obj);
+  if (!resources.empty()) args.push_back(resources);
   args.insert(args.end(), core_objs.begin(), core_objs.end());
   args.push_back(lib);
   args.insert(args.end(), feature_objs.begin(), feature_objs.end());

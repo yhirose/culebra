@@ -6329,9 +6329,8 @@ raylibを`Canvas`と共用し、`-DCULEBRA_ENABLE_SCENE=OFF`で外せます。`c
 した`Scene`プログラムはraylibとSDL3を静的リンクし、macOS arm64で約5.1 MBになります
 （`print`だけなら約0.4 MB）。フレームを
 実際に描いて確認しているのはLinux（毎pushのCIがXvfb下で`tests/scene_api_test.sh`
-を回し、全メソッドを両エンジンで呼びます）とmacOS（手動）で、Windowsビルドは
-リンクまでは通りますが、まだウィンドウを開いたことがありません。`View`にヘッドレスモードは
-無いので、`Canvas`と違い`Scene`プログラムはヘッドレスでもPlaygroundでも動きません。
+を回し、全メソッドを両エンジンで呼びます）で、macOSとWindowsは手動で確かめています。
+`View`にヘッドレスモードは無いので、`Canvas`と違い`Scene`プログラムはヘッドレスでもPlaygroundでも動きません。
 ウィンドウ無しで動くのはCPU側の画像ベイカー`Scene.Image`だけです。
 
 ### View とフレームループ
@@ -6352,6 +6351,8 @@ GPUを必要とするためです）。位置とサイズは`Float`
 | `view.quit()` | スクリプトからループを終える。以降`closing()`はtrue |
 | `view.dt() -> Float` | 前フレームからの秒数 |
 | `view.width()` / `view.height() -> Float` | ウィンドウ寸法（ポイント） |
+| `Scene.View.screen_scale() -> Float` | ウィンドウを開く前に、主ディスプレイでOSがプログラムに求める表示の拡大率（Windowsの175%なら1.75。X11も同じ。macOSのようにOSがポイントごと拡大する場合と、拡大していない場合は1） |
+| `Scene.View.screen_width() -> Long` / `Scene.View.screen_height() -> Long` | そのディスプレイでウィンドウが使えるポイント数。タスクバー、またはメニューバーとDockを除く。ディスプレイが無ければ0 |
 | `view.display_density() -> Float` | ウィンドウが今あるディスプレイで、OSが1ポイントを縦横それぞれ何ピクセルで表示するか（Retinaでは2、1ポイントが1ピクセルなら1。下記） |
 | `view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)` | 視点位置・注視点・upベクトル・垂直FOV |
 | `view.render_3d()` | シーングラフを描画し、2Dオーバーレイ用にフレームを開く |
@@ -6380,6 +6381,11 @@ GPUを必要とするためです）。位置とサイズは`Float`
 大きさを決めるプログラムは、この値を掛けます。呼ぶたびにディスプレイに問い合わせるので、
 別のディスプレイへ移したウィンドウは移った先の値を返します。移動ではポイント単位の
 寸法は変わらないため、`resized()`はこれを報告しません。
+
+WindowsとX11では、ユーザーが設定した拡大率にかかわらず1ポイントは1ピクセルです。960 × 540の
+ウィンドウは、拡大率175%の4Kディスプレイでも同じピクセル数で開き、小さく見えます。
+`Scene.View.screen_scale()`は、ウィンドウを開く前に読めるその拡大率です。タイトルバーの分を
+除いた`screen_width()` × `screen_height()`に収まる範囲で、大きさに掛けてください。
 
 ### シーングラフ
 

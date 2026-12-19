@@ -52,6 +52,8 @@ ALLOWED = {
     ('src/main.cc', 'materialize_archive'),
     # culebra build --licenses's file: the build's own, no program runs
     ('src/main.cc', 'write_build_licenses'),
+    # and its scratch file of a Windows executable's resources
+    ('src/main.cc', 'write_resources'),
 }
 OPENS = re.compile(
     r'\bstd::(?:i|o)?fstream\s*(?:>\s*\(|\w+\s*\(|\()'

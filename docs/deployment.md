@@ -147,6 +147,8 @@ covers that.
 | `--licenses <file>` | Also write the licenses of the third-party code the output carries (see [Licenses](#licenses) below). |
 | `--no-tls` | Link `Http` without OpenSSL. ~3.9 MB smaller; `https://` and `wss://` then raise `HttpError` (see [Building Http without TLS](#building-http-without-tls) below). |
 | `--llama-cpu` | Link `Llama` without its GPU backend: about 42 MB smaller, models run on the CPU only (see [Binaries that run a model](#binaries-that-run-a-model) below). |
+| `--icon <file.ico>` | The executable's icon, which its window takes too. Windows only; no effect elsewhere (a macOS app's icon is its bundle's). |
+| `--no-console` | Open no console window when the program is started by a double click (see [A window without a console](#a-window-without-a-console) below). Windows only; no effect elsewhere. |
 | `--with <ns,...>` | Also link these stdlib namespaces, as if the program named them: for a source it runs with [`Isolate.spawn_source`](stdlib.md#isolatespawn_sourcesource-args-name--source---handle), which can name only what the binary carries (`--with Synth,Audio`). |
 | `--target=<triple>` | Cross-compile for the given LLVM triple. |
 | `--sysroot=<path>` | Forwarded to `cc` as `--sysroot=`. |
@@ -169,6 +171,20 @@ itself, LLVM included. Neither knows what the program brings of its own
 (fonts, images, a library added with `culebra wrap` or `--rt-lib`).
 Libraries in the public domain, or under terms that ask for no notice, are
 not listed.
+
+### A window without a console
+
+A Windows executable that `culebra build` makes is a console program, so a
+double click in Explorer opens a console window beside the program's own.
+`--no-console` stops that and changes nothing else: started from PowerShell or
+`cmd`, the program still writes there and the shell still waits for it and
+reads its exit status.
+
+Windows 11 24H2 and later open no console at all (the executable's manifest
+asks for it). On an older Windows the program leaves the console as it starts,
+so one may show for a moment. Started this way its output goes nowhere, an
+uncaught error's report included: a program that must tell its user something
+shows it in its window.
 
 ### Environment overrides
 

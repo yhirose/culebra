@@ -23,6 +23,8 @@ trap 'rm -rf "$OUT"' EXIT
 cd "$OUT"
 
 cat > scene_api.cul <<'EOF'
+# before there is a window
+println("screen scale>0 {Scene.View.screen_scale() > 0.0} room {Scene.View.screen_width() >= 160 && Scene.View.screen_height() >= 120}")
 let view = Scene.View.new(160, 120, "scene api")
 view.target_fps(60)
 view.background(20, 24, 30)
@@ -3095,6 +3097,7 @@ expect "typed '' '' '' ''"
 expect "joy 0.0 false 0 0 true '' ''"
 expect "closing false -> true"
 expect "screenshot true"
+expect "screen scale>0 true room true"
 expect "window 320.0x240.0 density>=1 true fps>=0 true time>0 true resized true clipboard 'scene'"
 expect "fullscreen-was true"
 expect "mouse true dx true wheel 0.0 false false false"

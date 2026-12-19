@@ -3243,6 +3243,45 @@ inline void install_console_utf8() {
 #endif
 }
 
+// The RT_RCDATA resource of an executable `culebra build --no-console` made.
+constexpr uint16_t kNoConsoleResource = 0xC0;
+
+// For such an executable, started by a double click: leave the console Windows
+// made for it alone (one it shares with a shell stays), as its manifest has
+// Windows 11 24H2 on make none. Either way a standard stream with nowhere to
+// go is opened on NUL, so a print is dropped rather than an error. Before
+// anything reads or sets the console.
+inline void leave_own_console() {
+#if defined(_WIN32)
+  // MAKEINTRESOURCEW, which a NOUSER windows.h leaves out
+  auto numbered = [](uintptr_t id) { return reinterpret_cast<LPCWSTR>(id); };
+  if (!FindResourceW(nullptr, numbered(kNoConsoleResource),
+                     numbered(10 /* RT_RCDATA */)))
+    return;
+  DWORD pid;
+  bool own = GetConsoleProcessList(&pid, 1) == 1;
+  struct Stream {
+    DWORD id;
+    FILE* file;
+    const char* mode;
+  };
+  Stream streams[] = {{STD_INPUT_HANDLE, stdin, "r"},
+                      {STD_OUTPUT_HANDLE, stdout, "w"},
+                      {STD_ERROR_HANDLE, stderr, "w"}};
+  bool dead[3];
+  for (int i = 0; i < 3; i++) {
+    HANDLE h = GetStdHandle(streams[i].id);
+    DWORD mode;
+    // (FILE_TYPE_UNKNOWN: no handle, or one that is no file)
+    dead[i] = GetFileType(h) == FILE_TYPE_UNKNOWN ||
+              (own && GetConsoleMode(h, &mode));
+  }
+  if (own) FreeConsole();
+  for (int i = 0; i < 3; i++)
+    if (dead[i]) (void)std::freopen("NUL", streams[i].mode, streams[i].file);
+#endif
+}
+
 // Throw the cooperative Interrupted if an interrupt is pending — for blocking
 // syscalls that poll between waits (interruptible stdin below). Checks the
 // process SIGINT flag directly (like the JIT safepoint), so it works regardless
