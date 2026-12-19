@@ -212,17 +212,18 @@ jobs:
       # here) — the Windows artifact is the only one with a window backend.
       # Throwaway (ci/jit-args-probe*): what a frame keeps of a value it
       # dropped, printed for reading, never checked.
-      - name: Probe — dropped values on linux-x86_64 (throwaway)
+      - name: "Probe: dropped values on linux-x86_64 (throwaway)"
         continue-on-error: true
         run: |
           set +e
           BIN=./build/culebra
           PLAT=linux-x86_64
-          for f in ci-probe/retain.cul tools/analysis/gc_dropped_value_probe.cul; do
-            for lane in --vm --jit; do
+          for f in ci-probe/sites.cul; do
+            for lane in --vm --jit --jit-faststart; do
               echo "=== PROBE $PLAT $lane $f ==="
+              start=$(date +%s)
               timeout 300 "$BIN" $lane "$f"
-              rc=$?; echo; echo "=== PROBE END $PLAT $lane $f rc=$rc ==="
+              rc=$?; echo; echo "=== PROBE END $PLAT $lane $f rc=$rc secs=$(( $(date +%s) - start )) ==="
             done
             exe="probe_$(basename "$f" .cul)"
             echo "=== PROBE $PLAT aot $f ==="
@@ -2359,17 +2360,18 @@ jobs:
         run: cmake --build build-win-aot --target culebra llama_smoke llama_test -j -- -k 0
       # Throwaway (ci/jit-args-probe*): what a frame keeps of a value it
       # dropped, printed for reading, never checked.
-      - name: Probe — dropped values on windows-x64 (throwaway)
+      - name: "Probe: dropped values on windows-x64 (throwaway)"
         continue-on-error: true
         run: |
           set +e
           BIN=./build-win-aot/culebra.exe
           PLAT=windows-x64
-          for f in ci-probe/retain.cul tools/analysis/gc_dropped_value_probe.cul; do
-            for lane in --vm --jit; do
+          for f in ci-probe/sites.cul; do
+            for lane in --vm --jit --jit-faststart; do
               echo "=== PROBE $PLAT $lane $f ==="
+              start=$(date +%s)
               timeout 300 "$BIN" $lane "$f"
-              rc=$?; echo; echo "=== PROBE END $PLAT $lane $f rc=$rc ==="
+              rc=$?; echo; echo "=== PROBE END $PLAT $lane $f rc=$rc secs=$(( $(date +%s) - start )) ==="
             done
             exe="probe_$(basename "$f" .cul).exe"
             echo "=== PROBE $PLAT aot $f ==="

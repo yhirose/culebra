@@ -1,0 +1,1188 @@
+let size = 32768
+let K = 32
+class Pool {
+  new() {
+    self.items = []
+  }
+}
+let pool = Pool()
+fn fill(n) {
+  mut items = []
+  for _ in 0..K {
+    items.push("x".repeat(n))
+  }
+  pool.items = items
+}
+fn take(a, b, s) { 0 }
+fn make(n) { "x".repeat(n) }
+fn pick(i) { pool.items[i] }
+fn boom(a, b, s) { throw "boom" }
+fn typed(a, b, s: String) { 0 }
+fn typed(a, b, n: Long) { n }
+fn annotated(a, b, s: String) { 0 }
+fn kw(a, b, s, *, by = 1) { by }
+class Box {
+  measure(a, b, s) { 0 }
+}
+class Caller {
+  __call__(a, b, s) { 0 }
+}
+class Holder {
+  new(a, b, s) {
+    self.n = 0
+  }
+}
+fn measure() {
+  pool.items = nil
+  GC.stat()
+  GC.stat().heap_bytes
+}
+
+fn no_call_fresh(n) {
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  "x".repeat(n)
+  measure()
+}
+fn direct_fresh(n) {
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  take(0, 0, "x".repeat(n))
+  measure()
+}
+fn dynamic_fresh(n) {
+  let f = [take][0]
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  f(0, 0, "x".repeat(n))
+  measure()
+}
+fn method_fresh(n) {
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  Box().measure(0, 0, "x".repeat(n))
+  measure()
+}
+fn receiver_fresh(n) {
+  let b = Box()
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  b.measure(0, 0, "x".repeat(n))
+  measure()
+}
+fn overload_fresh(n) {
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  typed(0, 0, "x".repeat(n))
+  measure()
+}
+fn annotated_fresh(n) {
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  annotated(0, 0, "x".repeat(n))
+  measure()
+}
+fn callable_fresh(n) {
+  let c = Caller()
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  c(0, 0, "x".repeat(n))
+  measure()
+}
+fn ctor_fresh(n) {
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  Holder(0, 0, "x".repeat(n))
+  measure()
+}
+fn keyword_fresh(n) {
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  kw(0, 0, "x".repeat(n), by: 2)
+  measure()
+}
+fn thrown_fresh(n) {
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  try { boom(0, 0, "x".repeat(n)) } catch e { e }
+  measure()
+}
+fn builtin_fresh(n) {
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  "x".repeat(n).size()
+  measure()
+}
+fn field_fresh(n) {
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  {s: "x".repeat(n)}.s
+  measure()
+}
+fn idx_fresh(n) {
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  ["x".repeat(n)][0]
+  measure()
+}
+fn result_fresh(n) {
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  make(n)
+  measure()
+}
+fn control_fresh(n) {
+  let k0 = "x".repeat(n)
+  let k1 = "x".repeat(n)
+  let k2 = "x".repeat(n)
+  let k3 = "x".repeat(n)
+  let k4 = "x".repeat(n)
+  let k5 = "x".repeat(n)
+  let k6 = "x".repeat(n)
+  let k7 = "x".repeat(n)
+  let k8 = "x".repeat(n)
+  let k9 = "x".repeat(n)
+  let k10 = "x".repeat(n)
+  let k11 = "x".repeat(n)
+  let k12 = "x".repeat(n)
+  let k13 = "x".repeat(n)
+  let k14 = "x".repeat(n)
+  let k15 = "x".repeat(n)
+  let k16 = "x".repeat(n)
+  let k17 = "x".repeat(n)
+  let k18 = "x".repeat(n)
+  let k19 = "x".repeat(n)
+  let k20 = "x".repeat(n)
+  let k21 = "x".repeat(n)
+  let k22 = "x".repeat(n)
+  let k23 = "x".repeat(n)
+  let k24 = "x".repeat(n)
+  let k25 = "x".repeat(n)
+  let k26 = "x".repeat(n)
+  let k27 = "x".repeat(n)
+  let k28 = "x".repeat(n)
+  let k29 = "x".repeat(n)
+  let k30 = "x".repeat(n)
+  let k31 = "x".repeat(n)
+  let r = measure()
+  r + (k0.size() + k1.size() + k2.size() + k3.size() + k4.size() + k5.size() + k6.size() + k7.size() + k8.size() + k9.size() + k10.size() + k11.size() + k12.size() + k13.size() + k14.size() + k15.size() + k16.size() + k17.size() + k18.size() + k19.size() + k20.size() + k21.size() + k22.size() + k23.size() + k24.size() + k25.size() + k26.size() + k27.size() + k28.size() + k29.size() + k30.size() + k31.size()) * 0
+}
+fn no_call_pooled(n) {
+  pool.items[0]
+  pool.items[1]
+  pool.items[2]
+  pool.items[3]
+  pool.items[4]
+  pool.items[5]
+  pool.items[6]
+  pool.items[7]
+  pool.items[8]
+  pool.items[9]
+  pool.items[10]
+  pool.items[11]
+  pool.items[12]
+  pool.items[13]
+  pool.items[14]
+  pool.items[15]
+  pool.items[16]
+  pool.items[17]
+  pool.items[18]
+  pool.items[19]
+  pool.items[20]
+  pool.items[21]
+  pool.items[22]
+  pool.items[23]
+  pool.items[24]
+  pool.items[25]
+  pool.items[26]
+  pool.items[27]
+  pool.items[28]
+  pool.items[29]
+  pool.items[30]
+  pool.items[31]
+  measure()
+}
+fn direct_pooled(n) {
+  take(0, 0, pool.items[0])
+  take(0, 0, pool.items[1])
+  take(0, 0, pool.items[2])
+  take(0, 0, pool.items[3])
+  take(0, 0, pool.items[4])
+  take(0, 0, pool.items[5])
+  take(0, 0, pool.items[6])
+  take(0, 0, pool.items[7])
+  take(0, 0, pool.items[8])
+  take(0, 0, pool.items[9])
+  take(0, 0, pool.items[10])
+  take(0, 0, pool.items[11])
+  take(0, 0, pool.items[12])
+  take(0, 0, pool.items[13])
+  take(0, 0, pool.items[14])
+  take(0, 0, pool.items[15])
+  take(0, 0, pool.items[16])
+  take(0, 0, pool.items[17])
+  take(0, 0, pool.items[18])
+  take(0, 0, pool.items[19])
+  take(0, 0, pool.items[20])
+  take(0, 0, pool.items[21])
+  take(0, 0, pool.items[22])
+  take(0, 0, pool.items[23])
+  take(0, 0, pool.items[24])
+  take(0, 0, pool.items[25])
+  take(0, 0, pool.items[26])
+  take(0, 0, pool.items[27])
+  take(0, 0, pool.items[28])
+  take(0, 0, pool.items[29])
+  take(0, 0, pool.items[30])
+  take(0, 0, pool.items[31])
+  measure()
+}
+fn dynamic_pooled(n) {
+  let f = [take][0]
+  f(0, 0, pool.items[0])
+  f(0, 0, pool.items[1])
+  f(0, 0, pool.items[2])
+  f(0, 0, pool.items[3])
+  f(0, 0, pool.items[4])
+  f(0, 0, pool.items[5])
+  f(0, 0, pool.items[6])
+  f(0, 0, pool.items[7])
+  f(0, 0, pool.items[8])
+  f(0, 0, pool.items[9])
+  f(0, 0, pool.items[10])
+  f(0, 0, pool.items[11])
+  f(0, 0, pool.items[12])
+  f(0, 0, pool.items[13])
+  f(0, 0, pool.items[14])
+  f(0, 0, pool.items[15])
+  f(0, 0, pool.items[16])
+  f(0, 0, pool.items[17])
+  f(0, 0, pool.items[18])
+  f(0, 0, pool.items[19])
+  f(0, 0, pool.items[20])
+  f(0, 0, pool.items[21])
+  f(0, 0, pool.items[22])
+  f(0, 0, pool.items[23])
+  f(0, 0, pool.items[24])
+  f(0, 0, pool.items[25])
+  f(0, 0, pool.items[26])
+  f(0, 0, pool.items[27])
+  f(0, 0, pool.items[28])
+  f(0, 0, pool.items[29])
+  f(0, 0, pool.items[30])
+  f(0, 0, pool.items[31])
+  measure()
+}
+fn method_pooled(n) {
+  Box().measure(0, 0, pool.items[0])
+  Box().measure(0, 0, pool.items[1])
+  Box().measure(0, 0, pool.items[2])
+  Box().measure(0, 0, pool.items[3])
+  Box().measure(0, 0, pool.items[4])
+  Box().measure(0, 0, pool.items[5])
+  Box().measure(0, 0, pool.items[6])
+  Box().measure(0, 0, pool.items[7])
+  Box().measure(0, 0, pool.items[8])
+  Box().measure(0, 0, pool.items[9])
+  Box().measure(0, 0, pool.items[10])
+  Box().measure(0, 0, pool.items[11])
+  Box().measure(0, 0, pool.items[12])
+  Box().measure(0, 0, pool.items[13])
+  Box().measure(0, 0, pool.items[14])
+  Box().measure(0, 0, pool.items[15])
+  Box().measure(0, 0, pool.items[16])
+  Box().measure(0, 0, pool.items[17])
+  Box().measure(0, 0, pool.items[18])
+  Box().measure(0, 0, pool.items[19])
+  Box().measure(0, 0, pool.items[20])
+  Box().measure(0, 0, pool.items[21])
+  Box().measure(0, 0, pool.items[22])
+  Box().measure(0, 0, pool.items[23])
+  Box().measure(0, 0, pool.items[24])
+  Box().measure(0, 0, pool.items[25])
+  Box().measure(0, 0, pool.items[26])
+  Box().measure(0, 0, pool.items[27])
+  Box().measure(0, 0, pool.items[28])
+  Box().measure(0, 0, pool.items[29])
+  Box().measure(0, 0, pool.items[30])
+  Box().measure(0, 0, pool.items[31])
+  measure()
+}
+fn receiver_pooled(n) {
+  let b = Box()
+  b.measure(0, 0, pool.items[0])
+  b.measure(0, 0, pool.items[1])
+  b.measure(0, 0, pool.items[2])
+  b.measure(0, 0, pool.items[3])
+  b.measure(0, 0, pool.items[4])
+  b.measure(0, 0, pool.items[5])
+  b.measure(0, 0, pool.items[6])
+  b.measure(0, 0, pool.items[7])
+  b.measure(0, 0, pool.items[8])
+  b.measure(0, 0, pool.items[9])
+  b.measure(0, 0, pool.items[10])
+  b.measure(0, 0, pool.items[11])
+  b.measure(0, 0, pool.items[12])
+  b.measure(0, 0, pool.items[13])
+  b.measure(0, 0, pool.items[14])
+  b.measure(0, 0, pool.items[15])
+  b.measure(0, 0, pool.items[16])
+  b.measure(0, 0, pool.items[17])
+  b.measure(0, 0, pool.items[18])
+  b.measure(0, 0, pool.items[19])
+  b.measure(0, 0, pool.items[20])
+  b.measure(0, 0, pool.items[21])
+  b.measure(0, 0, pool.items[22])
+  b.measure(0, 0, pool.items[23])
+  b.measure(0, 0, pool.items[24])
+  b.measure(0, 0, pool.items[25])
+  b.measure(0, 0, pool.items[26])
+  b.measure(0, 0, pool.items[27])
+  b.measure(0, 0, pool.items[28])
+  b.measure(0, 0, pool.items[29])
+  b.measure(0, 0, pool.items[30])
+  b.measure(0, 0, pool.items[31])
+  measure()
+}
+fn overload_pooled(n) {
+  typed(0, 0, pool.items[0])
+  typed(0, 0, pool.items[1])
+  typed(0, 0, pool.items[2])
+  typed(0, 0, pool.items[3])
+  typed(0, 0, pool.items[4])
+  typed(0, 0, pool.items[5])
+  typed(0, 0, pool.items[6])
+  typed(0, 0, pool.items[7])
+  typed(0, 0, pool.items[8])
+  typed(0, 0, pool.items[9])
+  typed(0, 0, pool.items[10])
+  typed(0, 0, pool.items[11])
+  typed(0, 0, pool.items[12])
+  typed(0, 0, pool.items[13])
+  typed(0, 0, pool.items[14])
+  typed(0, 0, pool.items[15])
+  typed(0, 0, pool.items[16])
+  typed(0, 0, pool.items[17])
+  typed(0, 0, pool.items[18])
+  typed(0, 0, pool.items[19])
+  typed(0, 0, pool.items[20])
+  typed(0, 0, pool.items[21])
+  typed(0, 0, pool.items[22])
+  typed(0, 0, pool.items[23])
+  typed(0, 0, pool.items[24])
+  typed(0, 0, pool.items[25])
+  typed(0, 0, pool.items[26])
+  typed(0, 0, pool.items[27])
+  typed(0, 0, pool.items[28])
+  typed(0, 0, pool.items[29])
+  typed(0, 0, pool.items[30])
+  typed(0, 0, pool.items[31])
+  measure()
+}
+fn annotated_pooled(n) {
+  annotated(0, 0, pool.items[0])
+  annotated(0, 0, pool.items[1])
+  annotated(0, 0, pool.items[2])
+  annotated(0, 0, pool.items[3])
+  annotated(0, 0, pool.items[4])
+  annotated(0, 0, pool.items[5])
+  annotated(0, 0, pool.items[6])
+  annotated(0, 0, pool.items[7])
+  annotated(0, 0, pool.items[8])
+  annotated(0, 0, pool.items[9])
+  annotated(0, 0, pool.items[10])
+  annotated(0, 0, pool.items[11])
+  annotated(0, 0, pool.items[12])
+  annotated(0, 0, pool.items[13])
+  annotated(0, 0, pool.items[14])
+  annotated(0, 0, pool.items[15])
+  annotated(0, 0, pool.items[16])
+  annotated(0, 0, pool.items[17])
+  annotated(0, 0, pool.items[18])
+  annotated(0, 0, pool.items[19])
+  annotated(0, 0, pool.items[20])
+  annotated(0, 0, pool.items[21])
+  annotated(0, 0, pool.items[22])
+  annotated(0, 0, pool.items[23])
+  annotated(0, 0, pool.items[24])
+  annotated(0, 0, pool.items[25])
+  annotated(0, 0, pool.items[26])
+  annotated(0, 0, pool.items[27])
+  annotated(0, 0, pool.items[28])
+  annotated(0, 0, pool.items[29])
+  annotated(0, 0, pool.items[30])
+  annotated(0, 0, pool.items[31])
+  measure()
+}
+fn callable_pooled(n) {
+  let c = Caller()
+  c(0, 0, pool.items[0])
+  c(0, 0, pool.items[1])
+  c(0, 0, pool.items[2])
+  c(0, 0, pool.items[3])
+  c(0, 0, pool.items[4])
+  c(0, 0, pool.items[5])
+  c(0, 0, pool.items[6])
+  c(0, 0, pool.items[7])
+  c(0, 0, pool.items[8])
+  c(0, 0, pool.items[9])
+  c(0, 0, pool.items[10])
+  c(0, 0, pool.items[11])
+  c(0, 0, pool.items[12])
+  c(0, 0, pool.items[13])
+  c(0, 0, pool.items[14])
+  c(0, 0, pool.items[15])
+  c(0, 0, pool.items[16])
+  c(0, 0, pool.items[17])
+  c(0, 0, pool.items[18])
+  c(0, 0, pool.items[19])
+  c(0, 0, pool.items[20])
+  c(0, 0, pool.items[21])
+  c(0, 0, pool.items[22])
+  c(0, 0, pool.items[23])
+  c(0, 0, pool.items[24])
+  c(0, 0, pool.items[25])
+  c(0, 0, pool.items[26])
+  c(0, 0, pool.items[27])
+  c(0, 0, pool.items[28])
+  c(0, 0, pool.items[29])
+  c(0, 0, pool.items[30])
+  c(0, 0, pool.items[31])
+  measure()
+}
+fn ctor_pooled(n) {
+  Holder(0, 0, pool.items[0])
+  Holder(0, 0, pool.items[1])
+  Holder(0, 0, pool.items[2])
+  Holder(0, 0, pool.items[3])
+  Holder(0, 0, pool.items[4])
+  Holder(0, 0, pool.items[5])
+  Holder(0, 0, pool.items[6])
+  Holder(0, 0, pool.items[7])
+  Holder(0, 0, pool.items[8])
+  Holder(0, 0, pool.items[9])
+  Holder(0, 0, pool.items[10])
+  Holder(0, 0, pool.items[11])
+  Holder(0, 0, pool.items[12])
+  Holder(0, 0, pool.items[13])
+  Holder(0, 0, pool.items[14])
+  Holder(0, 0, pool.items[15])
+  Holder(0, 0, pool.items[16])
+  Holder(0, 0, pool.items[17])
+  Holder(0, 0, pool.items[18])
+  Holder(0, 0, pool.items[19])
+  Holder(0, 0, pool.items[20])
+  Holder(0, 0, pool.items[21])
+  Holder(0, 0, pool.items[22])
+  Holder(0, 0, pool.items[23])
+  Holder(0, 0, pool.items[24])
+  Holder(0, 0, pool.items[25])
+  Holder(0, 0, pool.items[26])
+  Holder(0, 0, pool.items[27])
+  Holder(0, 0, pool.items[28])
+  Holder(0, 0, pool.items[29])
+  Holder(0, 0, pool.items[30])
+  Holder(0, 0, pool.items[31])
+  measure()
+}
+fn keyword_pooled(n) {
+  kw(0, 0, pool.items[0], by: 2)
+  kw(0, 0, pool.items[1], by: 2)
+  kw(0, 0, pool.items[2], by: 2)
+  kw(0, 0, pool.items[3], by: 2)
+  kw(0, 0, pool.items[4], by: 2)
+  kw(0, 0, pool.items[5], by: 2)
+  kw(0, 0, pool.items[6], by: 2)
+  kw(0, 0, pool.items[7], by: 2)
+  kw(0, 0, pool.items[8], by: 2)
+  kw(0, 0, pool.items[9], by: 2)
+  kw(0, 0, pool.items[10], by: 2)
+  kw(0, 0, pool.items[11], by: 2)
+  kw(0, 0, pool.items[12], by: 2)
+  kw(0, 0, pool.items[13], by: 2)
+  kw(0, 0, pool.items[14], by: 2)
+  kw(0, 0, pool.items[15], by: 2)
+  kw(0, 0, pool.items[16], by: 2)
+  kw(0, 0, pool.items[17], by: 2)
+  kw(0, 0, pool.items[18], by: 2)
+  kw(0, 0, pool.items[19], by: 2)
+  kw(0, 0, pool.items[20], by: 2)
+  kw(0, 0, pool.items[21], by: 2)
+  kw(0, 0, pool.items[22], by: 2)
+  kw(0, 0, pool.items[23], by: 2)
+  kw(0, 0, pool.items[24], by: 2)
+  kw(0, 0, pool.items[25], by: 2)
+  kw(0, 0, pool.items[26], by: 2)
+  kw(0, 0, pool.items[27], by: 2)
+  kw(0, 0, pool.items[28], by: 2)
+  kw(0, 0, pool.items[29], by: 2)
+  kw(0, 0, pool.items[30], by: 2)
+  kw(0, 0, pool.items[31], by: 2)
+  measure()
+}
+fn thrown_pooled(n) {
+  try { boom(0, 0, pool.items[0]) } catch e { e }
+  try { boom(0, 0, pool.items[1]) } catch e { e }
+  try { boom(0, 0, pool.items[2]) } catch e { e }
+  try { boom(0, 0, pool.items[3]) } catch e { e }
+  try { boom(0, 0, pool.items[4]) } catch e { e }
+  try { boom(0, 0, pool.items[5]) } catch e { e }
+  try { boom(0, 0, pool.items[6]) } catch e { e }
+  try { boom(0, 0, pool.items[7]) } catch e { e }
+  try { boom(0, 0, pool.items[8]) } catch e { e }
+  try { boom(0, 0, pool.items[9]) } catch e { e }
+  try { boom(0, 0, pool.items[10]) } catch e { e }
+  try { boom(0, 0, pool.items[11]) } catch e { e }
+  try { boom(0, 0, pool.items[12]) } catch e { e }
+  try { boom(0, 0, pool.items[13]) } catch e { e }
+  try { boom(0, 0, pool.items[14]) } catch e { e }
+  try { boom(0, 0, pool.items[15]) } catch e { e }
+  try { boom(0, 0, pool.items[16]) } catch e { e }
+  try { boom(0, 0, pool.items[17]) } catch e { e }
+  try { boom(0, 0, pool.items[18]) } catch e { e }
+  try { boom(0, 0, pool.items[19]) } catch e { e }
+  try { boom(0, 0, pool.items[20]) } catch e { e }
+  try { boom(0, 0, pool.items[21]) } catch e { e }
+  try { boom(0, 0, pool.items[22]) } catch e { e }
+  try { boom(0, 0, pool.items[23]) } catch e { e }
+  try { boom(0, 0, pool.items[24]) } catch e { e }
+  try { boom(0, 0, pool.items[25]) } catch e { e }
+  try { boom(0, 0, pool.items[26]) } catch e { e }
+  try { boom(0, 0, pool.items[27]) } catch e { e }
+  try { boom(0, 0, pool.items[28]) } catch e { e }
+  try { boom(0, 0, pool.items[29]) } catch e { e }
+  try { boom(0, 0, pool.items[30]) } catch e { e }
+  try { boom(0, 0, pool.items[31]) } catch e { e }
+  measure()
+}
+fn builtin_pooled(n) {
+  pool.items[0].size()
+  pool.items[1].size()
+  pool.items[2].size()
+  pool.items[3].size()
+  pool.items[4].size()
+  pool.items[5].size()
+  pool.items[6].size()
+  pool.items[7].size()
+  pool.items[8].size()
+  pool.items[9].size()
+  pool.items[10].size()
+  pool.items[11].size()
+  pool.items[12].size()
+  pool.items[13].size()
+  pool.items[14].size()
+  pool.items[15].size()
+  pool.items[16].size()
+  pool.items[17].size()
+  pool.items[18].size()
+  pool.items[19].size()
+  pool.items[20].size()
+  pool.items[21].size()
+  pool.items[22].size()
+  pool.items[23].size()
+  pool.items[24].size()
+  pool.items[25].size()
+  pool.items[26].size()
+  pool.items[27].size()
+  pool.items[28].size()
+  pool.items[29].size()
+  pool.items[30].size()
+  pool.items[31].size()
+  measure()
+}
+fn field_pooled(n) {
+  {s: pool.items[0]}.s
+  {s: pool.items[1]}.s
+  {s: pool.items[2]}.s
+  {s: pool.items[3]}.s
+  {s: pool.items[4]}.s
+  {s: pool.items[5]}.s
+  {s: pool.items[6]}.s
+  {s: pool.items[7]}.s
+  {s: pool.items[8]}.s
+  {s: pool.items[9]}.s
+  {s: pool.items[10]}.s
+  {s: pool.items[11]}.s
+  {s: pool.items[12]}.s
+  {s: pool.items[13]}.s
+  {s: pool.items[14]}.s
+  {s: pool.items[15]}.s
+  {s: pool.items[16]}.s
+  {s: pool.items[17]}.s
+  {s: pool.items[18]}.s
+  {s: pool.items[19]}.s
+  {s: pool.items[20]}.s
+  {s: pool.items[21]}.s
+  {s: pool.items[22]}.s
+  {s: pool.items[23]}.s
+  {s: pool.items[24]}.s
+  {s: pool.items[25]}.s
+  {s: pool.items[26]}.s
+  {s: pool.items[27]}.s
+  {s: pool.items[28]}.s
+  {s: pool.items[29]}.s
+  {s: pool.items[30]}.s
+  {s: pool.items[31]}.s
+  measure()
+}
+fn idx_pooled(n) {
+  [pool.items[0]][0]
+  [pool.items[1]][0]
+  [pool.items[2]][0]
+  [pool.items[3]][0]
+  [pool.items[4]][0]
+  [pool.items[5]][0]
+  [pool.items[6]][0]
+  [pool.items[7]][0]
+  [pool.items[8]][0]
+  [pool.items[9]][0]
+  [pool.items[10]][0]
+  [pool.items[11]][0]
+  [pool.items[12]][0]
+  [pool.items[13]][0]
+  [pool.items[14]][0]
+  [pool.items[15]][0]
+  [pool.items[16]][0]
+  [pool.items[17]][0]
+  [pool.items[18]][0]
+  [pool.items[19]][0]
+  [pool.items[20]][0]
+  [pool.items[21]][0]
+  [pool.items[22]][0]
+  [pool.items[23]][0]
+  [pool.items[24]][0]
+  [pool.items[25]][0]
+  [pool.items[26]][0]
+  [pool.items[27]][0]
+  [pool.items[28]][0]
+  [pool.items[29]][0]
+  [pool.items[30]][0]
+  [pool.items[31]][0]
+  measure()
+}
+fn result_pooled(n) {
+  pick(0)
+  pick(1)
+  pick(2)
+  pick(3)
+  pick(4)
+  pick(5)
+  pick(6)
+  pick(7)
+  pick(8)
+  pick(9)
+  pick(10)
+  pick(11)
+  pick(12)
+  pick(13)
+  pick(14)
+  pick(15)
+  pick(16)
+  pick(17)
+  pick(18)
+  pick(19)
+  pick(20)
+  pick(21)
+  pick(22)
+  pick(23)
+  pick(24)
+  pick(25)
+  pick(26)
+  pick(27)
+  pick(28)
+  pick(29)
+  pick(30)
+  pick(31)
+  measure()
+}
+fn control_pooled(n) {
+  let k0 = pool.items[0]
+  let k1 = pool.items[1]
+  let k2 = pool.items[2]
+  let k3 = pool.items[3]
+  let k4 = pool.items[4]
+  let k5 = pool.items[5]
+  let k6 = pool.items[6]
+  let k7 = pool.items[7]
+  let k8 = pool.items[8]
+  let k9 = pool.items[9]
+  let k10 = pool.items[10]
+  let k11 = pool.items[11]
+  let k12 = pool.items[12]
+  let k13 = pool.items[13]
+  let k14 = pool.items[14]
+  let k15 = pool.items[15]
+  let k16 = pool.items[16]
+  let k17 = pool.items[17]
+  let k18 = pool.items[18]
+  let k19 = pool.items[19]
+  let k20 = pool.items[20]
+  let k21 = pool.items[21]
+  let k22 = pool.items[22]
+  let k23 = pool.items[23]
+  let k24 = pool.items[24]
+  let k25 = pool.items[25]
+  let k26 = pool.items[26]
+  let k27 = pool.items[27]
+  let k28 = pool.items[28]
+  let k29 = pool.items[29]
+  let k30 = pool.items[30]
+  let k31 = pool.items[31]
+  let r = measure()
+  r + (k0.size() + k1.size() + k2.size() + k3.size() + k4.size() + k5.size() + k6.size() + k7.size() + k8.size() + k9.size() + k10.size() + k11.size() + k12.size() + k13.size() + k14.size() + k15.size() + k16.size() + k17.size() + k18.size() + k19.size() + k20.size() + k21.size() + k22.size() + k23.size() + k24.size() + k25.size() + k26.size() + k27.size() + k28.size() + k29.size() + k30.size() + k31.size()) * 0
+}
+mut line_fresh = "fresh:"
+for name, f in [["no_call", no_call_fresh], ["direct", direct_fresh], ["dynamic", dynamic_fresh], ["method", method_fresh], ["receiver", receiver_fresh], ["overload", overload_fresh], ["annotated", annotated_fresh], ["callable", callable_fresh], ["ctor", ctor_fresh], ["keyword", keyword_fresh], ["thrown", thrown_fresh], ["builtin", builtin_fresh], ["field", field_fresh], ["idx", idx_fresh], ["result", result_fresh], ["control", control_fresh]] {
+  fill(1)
+  GC.stat()
+  let base = f(1)
+  fill(size)
+  let held = f(size) - base
+  line_fresh = line_fresh + " {name}={(held + size / 2) / size}"
+}
+print(line_fresh + "\n")
+mut line_pooled = "pooled:"
+for name, f in [["no_call", no_call_pooled], ["direct", direct_pooled], ["dynamic", dynamic_pooled], ["method", method_pooled], ["receiver", receiver_pooled], ["overload", overload_pooled], ["annotated", annotated_pooled], ["callable", callable_pooled], ["ctor", ctor_pooled], ["keyword", keyword_pooled], ["thrown", thrown_pooled], ["builtin", builtin_pooled], ["field", field_pooled], ["idx", idx_pooled], ["result", result_pooled], ["control", control_pooled]] {
+  fill(1)
+  GC.stat()
+  let base = f(1)
+  fill(size)
+  let held = f(size) - base
+  line_pooled = line_pooled + " {name}={(held + size / 2) / size}"
+}
+print(line_pooled + "\n")
