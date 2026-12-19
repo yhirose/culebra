@@ -141,10 +141,24 @@ jobs:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
         run: cmake --build build-win-jit --target culebra -j
 
-      - name: culebra abort (msys2 bash)
-        timeout-minutes: 5
+      - name: Smoke — JIT exceptions (seh0 personality)
         run: |
-          set +e
+          fail=0
+          cat > jit_eh.cul <<'EOF'
+          fn boom() { throw "kaboom" }
+          fn worker() { defer { println("deferred ran") }; boom() }
+          try { worker() } catch e { println("caught: " + e) }
+          println("done")
+          EOF
+          echo "=== culebra --jit jit_eh.cul ==="
+          rc=0
+          timeout 60 ./build-win-jit/culebra.exe --jit jit_eh.cul > eh.out || rc=$?
+          cat eh.out
+          if (( rc != 0 )) || [[ "$(tr -d '\r' < eh.out)" != $'deferred ran\ncaught: kaboom\ndone' ]]; then
+            echo "JIT_EH_FAIL rc=$rc"; fail=1
+          else
+            echo "JIT_EH_PASS"
+          fi
           cat > jit_abort.cul <<'EOF'
           fn worker() {
             defer { println("defer worker") }
@@ -157,28 +171,23 @@ jobs:
           worker()
           println("after")
           EOF
-          objdump -p build-win-jit/culebra.exe | grep -iE 'DLL Name|abort' || true
+          # The root's std::abort is the UCRT's abort(), which ends the process
+          # by __fastfail: exit code 0xC0000409, as a plain C program's abort()
+          # does (3 only with _CALL_REPORTFAULT cleared). MSYS2 gives an
+          # NTSTATUS it has no signal for as 127, with or without timeout. Then
+          # the lines: the defers in order on stdout, then the root's line
+          # naming CulebraEffAbort on stderr.
           for lane in --vm --jit; do
-            ./build-win-jit/culebra.exe $lane jit_abort.cul; echo "BASH culebra $lane rc=$?"
-            timeout 60 ./build-win-jit/culebra.exe $lane jit_abort.cul; echo "BASH+timeout culebra $lane rc=$?"
-            timeout 60 ./build-win-jit/culebra.exe $lane jit_abort.cul > a.out 2> a.err; echo "BASH+timeout+redirect culebra $lane rc=$?"
-            cat a.out a.err
+            echo "=== culebra $lane jit_abort.cul ==="
+            rc=0
+            timeout 60 ./build-win-jit/culebra.exe $lane jit_abort.cul > abort.out 2> abort.err || rc=$?
+            cat abort.out abort.err
+            if (( rc != 127 )) \
+               || [[ "$(tr -d '\r' < abort.out)" != $'defer try\ndefer worker\ndefer main' ]] \
+               || ! grep -q '^uncaught foreign exception: CulebraEffAbort' abort.err; then
+              echo "ABORT_${lane#--}_FAIL rc=$rc"; fail=1
+            else
+              echo "ABORT_${lane#--}_PASS rc=$rc"
+            fi
           done
-
-      - name: culebra abort (pwsh, raw exit code)
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          foreach ($lane in '--vm','--jit') {
-            & .\build-win-jit\culebra.exe $lane jit_abort.cul
-            "PWSH culebra $lane LASTEXITCODE=$LASTEXITCODE hex=0x{0:X8}" -f $LASTEXITCODE
-          }
-          $global:LASTEXITCODE = 0
-
-      - name: culebra abort (cmd)
-        timeout-minutes: 5
-        shell: cmd
-        run: |
-          build-win-jit\culebra.exe --vm jit_abort.cul
-          echo CMD culebra --vm ERRORLEVEL=%ERRORLEVEL%
-          exit /b 0
+          exit $fail
