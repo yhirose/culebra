@@ -291,14 +291,15 @@ float insetAt(vec2 uv) {
 // not normalize (a zero one, NaN by here, fails l > 0) faces it. With the edge
 // inset, what faces the eye less than the alpha is past the edge, and the rest
 // faces it as a ball whose outline is where that facing is does: a ball's
-// facing squared falls evenly with the square of the way from its middle.
+// facing squared falls evenly with the square of the way from its middle, from
+// 1 there to 0 at its outline.
 float facing(vec4 tex) {
   if (edgeFade.z > 0.5 && edgeFade.z < 1.5) return tex.a;
   float l = length(fragNormal);
   float c = l > 0.0 ? abs(dot(fragNormal / l, normalize(-fragEye))) : 1.0;
   if (edgeFade.z < 1.5) return c;
   float at = insetAt(fragUV);
-  return sqrt(max(c * c - at * at, 0.0));
+  return at < 1.0 ? sqrt(max(c * c - at * at, 0.0) / (1.0 - at * at)) : 0.0;
 }
 #ifdef DISCARD
 // Edge fade: the share of the pixels kept goes from none at facing `gone` to

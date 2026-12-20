@@ -1106,15 +1106,18 @@ shot('cover')
 let covered = range(4).map(|i| column(i)).collect()
 println("any alpha above 0 covers: {covered[0] > 0.99 && covered[1] > 0.99 && covered[2] > 0.99 && covered[3] == 0.0}")
 # inset, the alpha is read between the texels' middles, point filtered or not:
-# from 0 in the second column to 255 in the third the edge is part way in
+# from 0 in the second column to 255 in the third the edge is part way in (the
+# card leant back to face the eye by 0.9)
 let step = Scene.Image.new(4, 1)
 for x, a in [0, 0, 255, 255].enumerate() {
   step.pixel(x, 0, 255, 255, 255, a)
 }
 card_mat.texture(view.texture(step, false, false).filter("point")).edge_fade(0.5, 0.55, inset: true)
+card.pitch(Math.pi / 2.0 - 0.451)
 shot('between')
 let between = range(4).map(|i| column(i)).collect()
 println("inset, its edge runs between the texels: {between[1] > 0.99 && between[2] > 0.1 && between[2] < 0.6 && between[3] == 0.0}")
+card.pitch(Math.pi / 2.0)
 card_mat.edge_fade(0.0, 0.0, alpha: true)
 let refused = |f| try {
   f()

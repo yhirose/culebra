@@ -6952,13 +6952,13 @@ let card = view.add_material().unlit().cutout(0.5).edge_fade(0.1, 0.4, alpha: tr
 `edge_fade`'s `inset` gives a rounded mesh an edge of any shape inside its own
 outline, seen from anywhere: the texture's alpha is the facing (0 to 255 for 0
 to 1) the edge stands at there. What faces the eye less is gone, and the rest
-fades by `√(facing² − alpha²)`, which on a ball of radius `R` is the facing of
-the smaller ball the edge is the outline of: for an edge `d` from its middle
-the alpha is `√(1 − (d / R)²)`. A cloud's ball drawn as large as its billows
-reach, a noise in its alpha, has their ragged outline from every side, its
-vertices where they were. The alpha is read between the texels' middles
-whatever the texture's filter, so the edge runs smooth past colours read
-`"point"`.
+fades by `√((facing² − alpha²) / (1 − alpha²))`, which on a ball of radius `R`
+is the facing of the smaller ball the edge is the outline of: for an edge `d`
+from its middle the alpha is `√(1 − (d / R)²)`. A cloud's ball drawn as large
+as its billows reach, a noise in its alpha, has their ragged outline from every
+side, its vertices where they were. The alpha is read between the texels'
+middles whatever the texture's filter, so the edge runs smooth past colours
+read `"point"`.
 
 A surface is drawn by a shader that holds only what its material asks for.
 The shader of an `unlit()` material has no lighting, shadow or reflection in
