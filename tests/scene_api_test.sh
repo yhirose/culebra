@@ -1043,6 +1043,17 @@ mat.edge_fade(0.0, 0.6)
 shot('faded')
 let (middle, outline) = (share(0.0, 0.5, 128), share(0.85, 0.97, 128))
 println("faced squarely it is whole, toward its outline it thins: {middle > 0.99 && outline > 0.1 && outline < 0.85}")
+# inset: a ball whose alpha is where its edge stands, 0.6 of the facing (153),
+# is drawn as one 0.8 of its radius, whole to near there and nothing past it;
+# at 0, as without
+let inset = |a| mat.texture(view.texture(Scene.Image.new(1, 1).fill(255, 255, 255, a), false, false)).edge_fade(0.0, 0.2, inset: true)
+inset(153)
+shot('inset')
+println("inset, its edge stands where the alpha says: {share(0.0, 0.75, 128) > 0.99 && share(0.82, 0.97, 128) == 0.0}")
+inset(0)
+shot('inset0')
+println("inset by 0, at its outline: {share(0.0, 0.95, 128) > 0.99}")
+mat.texture(nil)
 mat.edge_fade(0.0, 0.0)
 shot('off')
 println("equal is off: {share(0.85, 0.97, 128) > 0.99}")
@@ -1094,6 +1105,17 @@ card_mat.edge_fade(0.0, 0.0, alpha: true)
 shot('cover')
 let covered = range(4).map(|i| column(i)).collect()
 println("any alpha above 0 covers: {covered[0] > 0.99 && covered[1] > 0.99 && covered[2] > 0.99 && covered[3] == 0.0}")
+# inset, the alpha is read between the texels' middles, point filtered or not:
+# from 0 in the second column to 255 in the third the edge is part way in
+let step = Scene.Image.new(4, 1)
+for x, a in [0, 0, 255, 255].enumerate() {
+  step.pixel(x, 0, 255, 255, 255, a)
+}
+card_mat.texture(view.texture(step, false, false).filter("point")).edge_fade(0.5, 0.55, inset: true)
+shot('between')
+let between = range(4).map(|i| column(i)).collect()
+println("inset, its edge runs between the texels: {between[1] > 0.99 && between[2] > 0.1 && between[2] < 0.6 && between[3] == 0.0}")
+card_mat.edge_fade(0.0, 0.0, alpha: true)
 let refused = |f| try {
   f()
   'no'
@@ -1102,6 +1124,7 @@ let refused = |f| try {
 }
 println("gone past whole: {refused(|| mat.edge_fade(0.6, 0.2))}")
 println("whole past 1: {refused(|| mat.edge_fade(0.0, 1.5))}")
+println("alpha and inset: {refused(|| mat.edge_fade(0.0, 0.5, alpha: true, inset: true))}")
 let white = view.texture(Scene.Image.new(4, 4).fill(255, 255, 255), false, false)
 let masked = |m| m.detail(white, 1.0, 1.0, masked: true)
 let mirror = |m| m.reflect_sky(strength: 1.0, masked: true)
@@ -2937,9 +2960,11 @@ run_pair rsky "steeply down keeps the colour, grazing takes the sky: true" "mask
 run_pair cutrt "a kept cutout is opaque in a target: true"
 run_pair edge "the ball is drawn whole: true" \
   "faced squarely it is whole, toward its outline it thins: true" "equal is off: true" \
+  "inset, its edge stands where the alpha says: true" "inset by 0, at its outline: true" \
   "k 0 is off: true" "backlit, the outline takes the rim, the middle not: true" \
   "the alpha is the facing, not coverage: true" "any alpha above 0 covers: true" \
-  "gone past whole: ValueError" "whole past 1: ValueError" \
+  "inset, its edge runs between the texels: true" \
+  "gone past whole: ValueError" "whole past 1: ValueError" "alpha and inset: ValueError" \
   "with a masked detail: ValueError ValueError" "with a masked reflect_sky: ValueError ValueError" \
   "a rim with no way, or k under 0: ValueError ValueError" \
   "a surface keeps none of the one drawn before's: true"

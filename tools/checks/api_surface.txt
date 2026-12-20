@@ -710,7 +710,7 @@ mat.opacity(a) -> Material
 mat.cutout(threshold) -> Material
 mat.alpha_to_coverage(on = true) -> Material
 mat.distance_fade(gone, whole) -> Material
-mat.edge_fade(gone, whole, alpha = false) -> Material
+mat.edge_fade(gone, whole, alpha = false, inset = false) -> Material
 mat.rim(dx, dy, dz, r, g, b, k = 1.0) -> Material
 mat.blend(name) -> Material
 mat.emissive(r, g, b, k = 1.0) -> Material

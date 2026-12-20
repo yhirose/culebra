@@ -261,8 +261,8 @@ float coverThreshold() {
   return fract(ditherAt() + fine / 16.0 + float(gl_PrimitiveID) * 0.6180339887);
 }
 #endif
-// edge_fade: (gone, whole, 1 when the facing is the texture's alpha); gone ==
-// whole: none.
+// edge_fade: (gone, whole, 1 when the facing is the texture's alpha, 2 when
+// the alpha is the facing the edge stands at); gone == whole: none.
 uniform vec3 edgeFade;
 // rim: the way its light goes (from the light into the scene), its share k
 // (w), and the colour it adds; black: none.
@@ -272,14 +272,33 @@ out vec4 finalColor;
 // Every program's: unlit ones read it for edge_fade and rim.
 in vec3 fragNormal;
 
+// The facing the edge stands at, with the edge inset: texture0's alpha
+// between its texels' middles, whatever its own filter. The surface turns from
+// pixel to pixel, so an alpha that stepped at a texel's side would step the
+// edge there.
+float insetAt(vec2 uv) {
+  vec2 size = vec2(textureSize(texture0, 0));
+  vec2 p = uv * size - 0.5;
+  vec2 i = floor(p), f = p - i;
+  return mix(mix(textureLod(texture0, (i + vec2(0.5, 0.5)) / size, 0.0).a,
+                 textureLod(texture0, (i + vec2(1.5, 0.5)) / size, 0.0).a, f.x),
+             mix(textureLod(texture0, (i + vec2(0.5, 1.5)) / size, 0.0).a,
+                 textureLod(texture0, (i + vec2(1.5, 1.5)) / size, 0.0).a, f.x), f.y);
+}
 // How squarely the surface faces the eye, 0 seen edge-on to 1 head on: from
 // the mesh's normals, or the texture's alpha where edge_fade says so (a card
 // carrying the facing of what it pictures). A normal the vertex shader could
-// not normalize (a zero one, NaN by here, fails l > 0) faces it.
+// not normalize (a zero one, NaN by here, fails l > 0) faces it. With the edge
+// inset, what faces the eye less than the alpha is past the edge, and the rest
+// faces it as a ball whose outline is where that facing is does: a ball's
+// facing squared falls evenly with the square of the way from its middle.
 float facing(vec4 tex) {
-  if (edgeFade.z > 0.5) return tex.a;
+  if (edgeFade.z > 0.5 && edgeFade.z < 1.5) return tex.a;
   float l = length(fragNormal);
-  return l > 0.0 ? abs(dot(fragNormal / l, normalize(-fragEye))) : 1.0;
+  float c = l > 0.0 ? abs(dot(fragNormal / l, normalize(-fragEye))) : 1.0;
+  if (edgeFade.z < 1.5) return c;
+  float at = insetAt(fragUV);
+  return sqrt(max(c * c - at * at, 0.0));
 }
 #ifdef DISCARD
 // Edge fade: the share of the pixels kept goes from none at facing `gone` to
@@ -437,8 +456,9 @@ void main() {
   // (worked out only for a material that reads it: a uniform branch)
   float c = edgeFade.x != edgeFade.y || rimColor != vec3(0.0) ? facing(tex) : 1.0;
   bool masked = detailMasked > 0.5 || skyReflect.z > 0.5;
-  // an alpha that is the facing covers its texel whole wherever it is above 0
-  float cover = opacity * (masked ? 1.0 : edgeFade.z > 0.5 ? step(1e-6, tex.a) : tex.a);
+  // an alpha that is the facing covers its texel whole wherever it is above 0,
+  // one that is where the edge stands wherever it is
+  float cover = opacity * (masked || edgeFade.z > 1.5 ? 1.0 : edgeFade.z > 0.5 ? step(1e-6, tex.a) : tex.a);
   // Added about grey 128, so a pattern averaging it — as its far mip levels
   // do — leaves the colour's mean alone.
   if (detailStrength != 0.0) {
@@ -1385,7 +1405,7 @@ class Material : public std::enable_shared_from_this<Material> {
   float cutoff = 0.0f;
   bool alpha_cover_ = false;   // alpha_to_coverage: the vertex alpha is the share kept
   Vector2 fade_{0, 0};   // (gone, whole) distances; equal: none
-  Vector3 edge_{0, 0, 0};   // edge_fade: (gone, whole, 1: the facing is the alpha)
+  Vector3 edge_{0, 0, 0};   // edge_fade: (gone, whole, 1: the facing is the alpha, 2: the edge's is)
   Vector3 rim_dir_{0, -1, 0}, rim_color_{0, 0, 0};   // rim: its light's way, its colour
   float rim_k_ = 0.0f;                                // rim: its share; 0: none
   Vector3 emissive_{0, 0, 0};
@@ -1457,14 +1477,17 @@ class Material : public std::enable_shared_from_this<Material> {
   }
   // Dither the surface away by how squarely it faces the eye (|n . v|, from
   // the mesh's normals, or the texture's alpha): none of it at `gone`, all of
-  // it at `whole`.
-  Material& edge_fade(double gone, double whole, bool alpha) {
+  // it at `whole`. `inset`: the texture's alpha is the facing its edge stands
+  // at, and the facing is counted from there.
+  Material& edge_fade(double gone, double whole, bool alpha, bool inset) {
     if (!(gone >= 0.0 && gone <= whole && whole <= 1.0))
       throw culebra::CulebraError("ValueError",
                                   "mat.edge_fade: gone and whole must be 0 <= gone <= whole <= 1",
                                   0, 0);
-    if (alpha && (detail_masked || sky_reflect_.z > 0.5f)) alpha_taken("mat.edge_fade");
-    edge_ = Vector3{(float)gone, (float)whole, alpha ? 1.0f : 0.0f};
+    if (alpha && inset)
+      throw culebra::CulebraError("ValueError", "mat.edge_fade: alpha and inset both read the texture's alpha", 0, 0);
+    if ((alpha || inset) && (detail_masked || sky_reflect_.z > 0.5f)) alpha_taken("mat.edge_fade");
+    edge_ = Vector3{(float)gone, (float)whole, inset ? 2.0f : alpha ? 1.0f : 0.0f};
     return *this;
   }
   // Colour added to a share of the pixels seen edge-on with the light behind
@@ -4096,7 +4119,7 @@ const bool registered = [] {
       .borrowed_method<&gfx::Material::cutout>("cutout", {"threshold"})
       .borrowed_method<&gfx::Material::alpha_to_coverage>("alpha_to_coverage", {{"on", true}})
       .borrowed_method<&gfx::Material::distance_fade>("distance_fade", {"gone", "whole"})
-      .borrowed_method<&gfx::Material::edge_fade>("edge_fade", {"gone", "whole", {"alpha", false}})
+      .borrowed_method<&gfx::Material::edge_fade>("edge_fade", {"gone", "whole", {"alpha", false}, {"inset", false}})
       .borrowed_method<&gfx::Material::rim>("rim", {"dx", "dy", "dz", "r", "g", "b", {"k", 1.0}})
       .borrowed_method<&gfx::Material::emissive>("emissive", {"r", "g", "b", {"k", 1.0}})
       .borrowed_method<&gfx::Material::unlit>("unlit", {{"on", true}})

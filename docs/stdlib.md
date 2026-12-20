@@ -6834,7 +6834,7 @@ setters, so one reads as a single expression:
 | `mat.cutout(threshold) -> Material` | discard where coverage (opacity × texture alpha) is below it (a leaf card); 0 turns it off |
 | `mat.alpha_to_coverage(on = true) -> Material` | keep the share of the surface's pixels its vertex colours' alpha says, by the dither of `distance_fade`, each triangle reading it shifted by its own amount: the surface stays opaque (below); `false` turns it off; the shadow passes ignore it |
 | `mat.distance_fade(gone, whole) -> Material` | dither the surface away with its distance from the eye: none of its pixels at `gone`, all of them at `whole`, a 4×4 ordered dither between; `gone` beyond `whole` fades it out going away (below); equal turns it off (default `0, 0`; the shadow passes ignore it); a lines node's segments fade the same way |
-| `mat.edge_fade(gone, whole, alpha = false) -> Material` | dither the surface away by how squarely it faces the eye, its facing `\|n · v\|` (1 head on, 0 edge-on, from the mesh's normals): none of its pixels at facing `gone`, all of them at `whole`, the same dither as `distance_fade`; `alpha` takes the facing from the texture's alpha instead, and any alpha above 0 then covers its texel whole (below); `0 <= gone <= whole <= 1`; equal turns the fade off (default `0, 0`), though `alpha: true` still makes the alpha the facing; the shadow passes and a lines node ignore it |
+| `mat.edge_fade(gone, whole, alpha = false, inset = false) -> Material` | dither the surface away by how squarely it faces the eye, its facing `\|n · v\|` (1 head on, 0 edge-on, from the mesh's normals): none of its pixels at facing `gone`, all of them at `whole`, the same dither as `distance_fade`; `alpha` takes the facing from the texture's alpha instead, and any alpha above 0 then covers its texel whole (below); `inset` takes from the texture's alpha the facing the edge stands at (below), every texel then covered whole; not both; `0 <= gone <= whole <= 1`; equal turns the fade off (default `0, 0`), though `alpha: true` still makes the alpha the facing; the shadow passes and a lines node ignore it |
 | `mat.rim(dx, dy, dz, r, g, b, k = 1.0) -> Material` | the colour added to a share of the pixels, `k × (1 − facing)² × toward⁴` of them, by the same dither: the more as the surface is seen edge-on and the eye looks toward the light, which goes the way `(dx, dy, dz)` (from the light into the scene, as `view.sun` takes it); the facing is `edge_fade`'s; lit or unlit; `k` 0 turns it off, and a material never given one has none; a lines node ignores it |
 | `mat.blend(name) -> Material` | how a transparent surface meets what is behind it: `"over"` (default), `"add"` (lamps, glows), `"multiply"`, `"screen"` |
 | `mat.emissive(r, g, b, k = 1.0) -> Material` | light the surface gives off, added after lighting (it feeds the bloom) |
@@ -6948,6 +6948,17 @@ let body = view.add_material().unlit().edge_fade(0.1, 0.4)    # a mesh with norm
 let card = view.add_material().unlit().cutout(0.5).edge_fade(0.1, 0.4, alpha: true)
   .rim(sun[0], sun[1], sun[2], 60, 55, 40, 0.8)
 ```
+
+`edge_fade`'s `inset` gives a rounded mesh an edge of any shape inside its own
+outline, seen from anywhere: the texture's alpha is the facing (0 to 255 for 0
+to 1) the edge stands at there. What faces the eye less is gone, and the rest
+fades by `√(facing² − alpha²)`, which on a ball of radius `R` is the facing of
+the smaller ball the edge is the outline of: for an edge `d` from its middle
+the alpha is `√(1 − (d / R)²)`. A cloud's ball drawn as large as its billows
+reach, a noise in its alpha, has their ragged outline from every side, its
+vertices where they were. The alpha is read between the texels' middles
+whatever the texture's filter, so the edge runs smooth past colours read
+`"point"`.
 
 A surface is drawn by a shader that holds only what its material asks for.
 The shader of an `unlit()` material has no lighting, shadow or reflection in
