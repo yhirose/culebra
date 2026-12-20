@@ -47,7 +47,14 @@ static void culebra_raudio_trace(int level, const char* fmt, ...) {
 // here skips the copy's implementation. vendor/miniaudio's implementation then
 // follows raudio.c, after raudio's own <windows.h> prelude, as raudio's include
 // would have placed it, with the options raudio.c defined.
+//
+// Its null backend is left out: where no other backend starts, miniaudio falls
+// back to it and reports a device, which plays to nobody.
+#define MA_NO_NULL
 #include "../../vendor/miniaudio/miniaudio.h"
+#ifdef MA_HAS_NULL
+#error "miniaudio's null backend is in, so a machine with no audio reports a device"
+#endif
 #define miniaudio_c
 #include "../../vendor/raylib/src/raudio.c"
 #undef miniaudio_c
