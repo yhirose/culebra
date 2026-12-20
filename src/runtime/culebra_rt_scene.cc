@@ -1425,11 +1425,12 @@ class Material : public std::enable_shared_from_this<Material> {
   Vector3 sky_reflect_{0, 0, 0};   // (F0, strength, masked); strength 0: none
 
   Material& rgb(int64_t r, int64_t g, int64_t b) { color = col(r, g, b); return *this; }
-  // edge_fade's alpha is the facing, so nothing else may read the alpha.
+  // The alpha is edge_fade's (the facing, or the edge's), so nothing else may
+  // read it.
   [[noreturn]] static void alpha_taken(const char* who) {
     throw culebra::CulebraError(
         "ValueError",
-        std::string(who) + ": edge_fade's alpha and a masked detail or reflect_sky both read the texture's alpha",
+        std::string(who) + ": edge_fade and a masked detail or reflect_sky both read the texture's alpha",
         0, 0);
   }
   // A tangent-space normal map (Scene.Image.to_normal makes one); nil removes it.
