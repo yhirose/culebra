@@ -2501,15 +2501,15 @@ if(CULEBRA_ENABLE_JIT)
   # rule, so the walk that checks every lowered function cannot quietly stop
   # seeing one. Its cases are IR text, hence the assembly parser.
   if(llvm_libs STREQUAL "LLVM")
-    set(_call_area_rule_test_libs LLVM)
+    set(_ir_text_test_libs LLVM)
   else()
-    llvm_map_components_to_libnames(_call_area_rule_test_libs asmparser)
-    list(APPEND _call_area_rule_test_libs ${llvm_libs})
+    llvm_map_components_to_libnames(_ir_text_test_libs asmparser)
+    list(APPEND _ir_text_test_libs ${llvm_libs})
   endif()
   add_executable(jit_call_area_rule_test tests/jit_call_area_rule_test.cc)
   target_compile_features(jit_call_area_rule_test PRIVATE cxx_std_23)
   target_include_directories(jit_call_area_rule_test PRIVATE include)
-  target_link_libraries(jit_call_area_rule_test ${_call_area_rule_test_libs})
+  target_link_libraries(jit_call_area_rule_test ${_ir_text_test_libs})
   add_test(NAME jit_call_area_rule_test COMMAND jit_call_area_rule_test)
   # An error's trace through JIT code on each object format the JIT emits,
   # from any host (tests/jit_trace_dwarf_test.cc). jit/trace_dwarf.h needs
@@ -2519,6 +2519,16 @@ if(CULEBRA_ENABLE_JIT)
   target_include_directories(jit_trace_dwarf_test PRIVATE include)
   target_link_libraries(jit_trace_dwarf_test ${llvm_libs})
   add_test(NAME jit_trace_dwarf_test COMMAND jit_trace_dwarf_test)
+  # Every graph the JIT links within reach of every other
+  # (include/jit/code_window.h), linked for real. POSIX mappings push the
+  # graphs apart; Windows keeps the invariant with its own mapper.
+  if(NOT WIN32)
+    add_executable(jit_code_window_test tests/jit_code_window_test.cc)
+    target_compile_features(jit_code_window_test PRIVATE cxx_std_23)
+    target_include_directories(jit_code_window_test PRIVATE include)
+    target_link_libraries(jit_code_window_test ${_ir_text_test_libs})
+    add_test(NAME jit_code_window_test COMMAND jit_code_window_test)
+  endif()
 endif()
 
 # GC unit tests — the standalone collector (include/rt/gc.h) validated in

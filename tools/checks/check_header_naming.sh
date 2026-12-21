@@ -77,10 +77,11 @@ hits=$(src_grep -Il -E 'grammar_blob\.h([^a-z]|$)' -- . "${EXCEPT[@]}")
 # jit_trace_dwarf_test compiles it without the runtime, and included from
 # jit.h alone. call_area_rule.h too: jit.h's rule for the memory a compiled
 # frame hands its calls, split out for jit_call_area_rule_test, and included
-# from jit.h alone.
+# from jit.h alone. code_window.h too: where jit.h has JITLink put its code,
+# split out for jit_code_window_test, and included from jit.h alone.
 LLVM_OK=(include/jit/jit.h include/jit/lowering.h include/jit/baked_address.h
          include/jit/trace_dwarf.h include/jit/call_area_rule.h
-         include/stdlib/bindings.h)
+         include/jit/code_window.h include/stdlib/bindings.h)
 mapfile -t llvm_users < <(
   src_grep -Il -E '(#include *<llvm/)|llvm::' -- include | sort)
 for f in "${llvm_users[@]}"; do

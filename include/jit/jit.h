@@ -64,6 +64,7 @@
 #include "llvm/Bitcode/BitcodeReader.h"  // a snapshot, read back by Reoptimizer
 #include "llvm/Bitcode/BitcodeWriter.h"  // a snapshot, written
 #include "jit/trace_dwarf.h"  // an error's trace through the JIT's code
+#include "jit/code_window.h"  // where JITLink puts the code
 #include "jit/call_area_rule.h"  // the call area's rule, read off the IR
 
 #ifdef _WIN32
@@ -1315,6 +1316,8 @@ struct JIT {
           layer->registerJITEventListener(trace_listener);
           return layer;
         });
+#else
+    code_window::use(lb);  // every graph within reach of every other
 #endif
     auto jit = cantFail(lb.create());
 #ifndef _WIN32
