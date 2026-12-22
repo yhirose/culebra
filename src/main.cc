@@ -714,6 +714,7 @@ struct BuildOptions {
   string licenses;   // file to write the notices of what was linked to
   bool emit_llvm = false;
   bool keep_symbols = false;  // skip the symbol strip (for debugging)
+  bool error_trace = false;   // carry the table an error's trace reads
   // Per kFeatureAxes row: its variant's flag was given (--no-tls, --llama-cpu).
   bool variant[std::size(kFeatureAxes)] = {};
   int opt_level = 2;
@@ -828,6 +829,10 @@ void print_build_usage(ostream& os) {
         "                     the output (for debugging)\n"
         "  --keep-symbols     Keep the symbol table in the output (default:\n"
         "                     stripped). Use for debugging.\n"
+        "  --error-trace      List the calls that led to an error in its\n"
+        "                     report and in `e.trace`, as `culebra` does. The\n"
+        "                     binary carries a table for it, larger the more\n"
+        "                     code there is. Default: the first line alone.\n"
         "  --with <ns,...>    Also link these stdlib namespaces, for a source\n"
         "                     the program runs with Isolate.spawn_source (it\n"
         "                     links what the program names, e.g. Synth,Audio).\n"
@@ -940,6 +945,8 @@ bool parse_build_command_line(int argc, const char** argv, BuildOptions& opts,
       opts.emit_llvm = true;
     } else if (arg == "--keep-symbols") {
       opts.keep_symbols = true;
+    } else if (arg == "--error-trace") {
+      opts.error_trace = true;
     } else if (arg == "--licenses") {
       if (i + 1 >= argc) {
         err = "--licenses requires a file to write";
@@ -1184,13 +1191,15 @@ int run_build(const BuildOptions& opts) {
   // preamble lives in those archives, so the same predicate decides whether
   // the program object may refer to it or has to lower the modules itself.
   bool host_build = opts.rt_lib.empty() && !cross;
-  // The table an error's trace reads the program by, an object linked beside
-  // it (Lowering::build_trace_object).
-  auto trace_obj =
-      (tmpdir / std::format("{}.trace.{}.o", stem,
-                            static_cast<unsigned>(::getpid())))
-          .string();
-  scratch.add(trace_obj);
+  // --error-trace: the table an error's trace reads the program by, an object
+  // linked beside it (Lowering::build_trace_object).
+  std::string trace_obj;
+  if (opts.error_trace) {
+    trace_obj = (tmpdir / std::format("{}.trace.{}.o", stem,
+                                      static_cast<unsigned>(::getpid())))
+                    .string();
+    scratch.add(trace_obj);
+  }
   int rc = culebra::vm::build_object_from_modules(
       modules, obj, opts.opt_level, opts.emit_llvm, opts.target,
       /*preamble_from_source=*/!host_build, trace_obj);
@@ -1442,7 +1451,7 @@ int run_build(const BuildOptions& opts) {
   // hands them over as they are, where a quote would be part of a filename.
   std::vector<std::string> args;
   args.push_back(obj);
-  args.push_back(trace_obj);
+  if (!trace_obj.empty()) args.push_back(trace_obj);
   if (!assets_obj.empty()) args.push_back(assets_obj);
   if (!resources.empty()) args.push_back(resources);
   args.insert(args.end(), core_objs.begin(), core_objs.end());

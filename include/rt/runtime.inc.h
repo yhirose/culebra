@@ -1186,41 +1186,59 @@ inline void TraceCodeMap::add_later(TraceCode* code) {
   any_.store(true, std::memory_order_relaxed);
 }
 
-// An AOT binary's program, as `culebra build` read its line table
-// (trace_dwarf::trace_table, jit/jit.h): `fns`, the program object's
-// functions (`__culebra_trace_fns`); `words`, the counts of functions, rows
-// and calls, then each function's size, where each one's rows begin (one past
-// the last too), the rows as {offset, first call, calls}, and the calls as
-// {file, function, line, column, continues}, the names offsets into
-// `strings` (~0u: library code).
+// An AOT binary's program, as `culebra build --error-trace` read its line
+// table (trace_dwarf::trace_table, jit/jit.h). A row is where a function's
+// code changes what a return address stands for, and there are about as many
+// as calls in the program, so a row is two small steps from the row before
+// and what it stands for is written once however many rows name it.
 struct TraceTable {
-  static constexpr size_t kRowWords = 3;   // {offset, first call, calls}
-  static constexpr size_t kCallWords = 5;  // {file, function, line, column,
-                                           //  continues}
-  const void* const* fns;
-  const uint32_t* words;
+  // A function of the program's object. No blocks up to the next one's: a
+  // function with no line table.
+  struct Fn {
+    uint32_t size, block;  // block: its first
+  };
+  // Up to kBlockRows rows of one function, which are read in order: `offset`,
+  // where in the function the block starts; `rows`, where in the row bytes.
+  // Each row is two LEB128 numbers, the step to its offset and the step to its
+  // call (zigzag, from 0 at a block's start).
+  struct Block {
+    uint32_t offset, rows;
+  };
+  static constexpr uint32_t kBlockRows = 64;
+  // A call and the one it is inlined in, `caller`. Calls are numbered from 1:
+  // 0 is no call. `col_flag`: the column, doubled, + 1 where it continues.
+  struct Call {
+    uint32_t names, line, col_flag, caller;
+    friend auto operator<=>(const Call&, const Call&) = default;
+  };
+  static constexpr uint32_t kNoNames = UINT32_MAX;  // Call::names: library code
+  struct Names {
+    uint32_t file, function;  // offsets into `strings`
+    friend auto operator<=>(const Names&, const Names&) = default;
+  };
+
+  const void* const* addrs;  // of each function (`__culebra_trace_fns`)
+  const Fn* fns;             // n_fns, and one more that ends the last's blocks
+  const Block* blocks;       // and one more that ends the last's rows
+  const uint8_t* rows;
+  const Call* calls;
+  const Names* names;
   const char* strings;
+  uint32_t n_fns, n_names;
 };
 class TraceTableCode final : public TraceCode {
  public:
-  explicit TraceTableCode(const TraceTable& t)
-      : t_(t),
-        n_fns_(t.words[0]),
-        sizes_(t.words + 3),
-        row_begin_(sizes_ + n_fns_),
-        rows_(row_begin_ + n_fns_ + 1),
-        calls_(rows_ + TraceTable::kRowWords * size_t{t.words[1]}) {}
+  explicit TraceTableCode(const TraceTable& t) : t_(t) {}
 
   std::vector<std::pair<uintptr_t, uintptr_t>> ranges() override {
     uintptr_t lo = UINTPTR_MAX, hi = 0;
-    for (uint32_t i = 0; i < n_fns_; ++i) {
-      auto at = reinterpret_cast<uintptr_t>(t_.fns[i]);
-      by_addr_.push_back({at, at + sizes_[i], i});
+    for (uint32_t i = 0; i < t_.n_fns; ++i) {
+      auto at = reinterpret_cast<uintptr_t>(t_.addrs[i]);
+      by_addr_.push_back({at, at + t_.fns[i].size, i});
       lo = std::min(lo, at);
-      hi = std::max(hi, at + sizes_[i]);
+      hi = std::max(hi, at + t_.fns[i].size);
     }
-    // qsort, not std::sort: every AOT binary carries this, and std::sort's
-    // instances for one call cost 6 KB of it (check_aot_feature_axes).
+    // qsort, not std::sort, whose instances for one call cost a binary 6 KB.
     std::qsort(by_addr_.data(), by_addr_.size(), sizeof(Fn),
                [](const void* a, const void* b) {
                  const uintptr_t x = static_cast<const Fn*>(a)->start;
@@ -1232,56 +1250,67 @@ class TraceTableCode final : public TraceCode {
   }
 
   void calls_at(uintptr_t pc, std::vector<Call>& out) override {
-    constexpr size_t kRow = TraceTable::kRowWords;
     const Fn* f = trace_range_at(by_addr_, pc);
-    const uint32_t* first = f ? rows_ + kRow * size_t{row_begin_[f->fn]} : nullptr;
-    const uint32_t* last = f ? rows_ + kRow * size_t{row_begin_[f->fn + 1]} : nullptr;
-    if (first == last) {
+    const TraceTable::Fn* fn = f ? t_.fns + f->fn : nullptr;
+    if (!fn || fn[0].block == fn[1].block) {
       out.push_back(kLibraryCall);  // no line table
       return;
     }
+    const TraceTable::Block* first = t_.blocks + fn[0].block;
+    const TraceTable::Block* last = t_.blocks + fn[1].block;
     const uint64_t offset = pc - f->start;
-    // The last row at or before the offset.
-    const uint32_t* row = nullptr;
-    for (size_t lo = 0, hi = static_cast<size_t>(last - first) / kRow; lo < hi;) {
-      size_t mid = (lo + hi) / 2;
-      if (first[kRow * mid] <= offset) {
-        row = first + kRow * mid;
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
+    // The last block that starts at or before the offset, and in it the last
+    // row that does.
+    const auto* block = std::upper_bound(
+        first, last, offset,
+        [](uint64_t o, const TraceTable::Block& b) { return o < b.offset; });
+    if (block == first) return;
+    --block;
+    uint32_t call = 0;
+    uint64_t at = block->offset;
+    const uint8_t* end = t_.rows + block[1].rows;
+    for (const uint8_t* p = t_.rows + block->rows; p < end;) {
+      at += leb128(p);
+      if (at > offset) break;
+      const uint32_t step = leb128(p);
+      call += (step >> 1) ^ (0 - (step & 1));
     }
-    if (!row) return;
-    for (uint32_t k = 0; k < row[2]; ++k) {
-      const uint32_t* c = calls_ + TraceTable::kCallWords * (size_t{row[1]} + k);
-      const culebra::TraceNames* names = nullptr;
-      if (c[0] != UINT32_MAX) {
-        // Each call of the table its names, interned at its first raise.
-        if (!names_)
-          names_ = std::make_unique<const culebra::TraceNames*[]>(t_.words[2]);
-        const culebra::TraceNames*& cached = names_[size_t{row[1]} + k];
-        if (!cached)
-          cached =
-              culebra::intern_trace_names(t_.strings + c[0], t_.strings + c[1]);
-        names = cached;
-      }
-      out.push_back({names, c[2], c[3], c[4] != 0});
+    while (call) {
+      const TraceTable::Call& c = t_.calls[call - 1];
+      out.push_back(c.names == TraceTable::kNoNames
+                        ? kLibraryCall
+                        : Call{names(c.names), c.line, c.col_flag >> 1,
+                               (c.col_flag & 1) != 0});
+      call = c.caller;
     }
   }
 
  private:
+  static uint32_t leb128(const uint8_t*& p) {
+    uint32_t v = 0;
+    for (int shift = 0;; shift += 7) {
+      const uint8_t b = *p++;
+      v |= uint32_t{b & 0x7fu} << shift;
+      if (b < 0x80) return v;
+    }
+  }
+  // Interned at the first raise that shows them.
+  const culebra::TraceNames* names(uint32_t i) {
+    if (!names_)
+      names_ = std::make_unique<const culebra::TraceNames*[]>(t_.n_names);
+    if (!names_[i])
+      names_[i] = culebra::intern_trace_names(t_.strings + t_.names[i].file,
+                                              t_.strings + t_.names[i].function);
+    return names_[i];
+  }
+
   TraceTable t_;
-  uint32_t n_fns_;
-  const uint32_t *sizes_, *row_begin_, *rows_, *calls_;
   struct Fn {
     uintptr_t start, end;
     uint32_t fn;
   };
   std::vector<Fn> by_addr_;  // sorted by start
-  // By call, once read (null till then): an array, not a map or a vector,
-  // since every AOT binary carries this (check_aot_feature_axes).
-  std::unique_ptr<const culebra::TraceNames*[]> names_;
+  std::unique_ptr<const culebra::TraceNames*[]> names_;  // by TraceTable::names
 };
 
 // A frame's entry at or past the gate: refresh the gate from the current
@@ -1338,7 +1367,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_recursion_restore(
   if (depth >= 0) _jit_thread.depth = depth;
 }
 
-// The constructor `culebra build` emits beside the program
+// The constructor `culebra build --error-trace` emits beside the program
 // (Lowering::build_trace_object) hands its table here, before main.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_register_trace_table(
     const TraceTable* table) {

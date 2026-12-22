@@ -14,7 +14,8 @@ mkdir -p "$OUT"
 
 for f in "$@"; do
   name=$(basename "$f" .cul)
-  if ! "$BIN" build "$f" -o "$OUT/$name" > "$OUT/$name.build.err" 2>&1; then
+  flags=(); grep -q "\.trace\b" "$f" && flags=(--error-trace)  # as the lane
+  if ! "$BIN" build ${flags[@]+"${flags[@]}"} "$f" -o "$OUT/$name" > "$OUT/$name.build.err" 2>&1; then
     echo "FAIL $name (build)"
     tail -10 "$OUT/$name.build.err"
     continue

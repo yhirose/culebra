@@ -144,6 +144,7 @@ covers that.
 | `-O<level>` | Optimization level 0–3 (default 2). |
 | `--emit-llvm` | Also write the program's LLVM IR (for debugging). |
 | `--keep-symbols` | Keep the symbol table in the output, for debugging (see [Symbol stripping](#symbol-stripping) below). |
+| `--error-trace` | List the calls that led to an error, in its report and in `e.trace` (see [Error traces](#error-traces) below). |
 | `--licenses <file>` | Also write the licenses of the third-party code the output carries (see [Licenses](#licenses) below). |
 | `--no-tls` | Link `Http` without OpenSSL. ~3.9 MB smaller; `https://` and `wss://` then raise `HttpError` (see [Building Http without TLS](#building-http-without-tls) below). |
 | `--llama-cpu` | Link `Llama` without its GPU backend: about 42 MB smaller, models run on the CPU only (see [Binaries that run a model](#binaries-that-run-a-model) below). |
@@ -381,6 +382,25 @@ both. Pass `--keep-symbols` to skip both for debugging. Cross-compiled
 outputs (`--target`) stop after the link step, since the host's
 `strip` does not read a foreign object format; a `strip` missing from
 `PATH` is likewise not an error.
+
+### Error traces
+
+By default a built binary reports an uncaught error by its first line,
+`Kind: message at LINE:COL.`, and a caught one's `e.trace` is `nil`. The
+line, column and message are the same either way.
+
+`--error-trace` adds the calls that led to it, in the report and in
+`e.trace`, as `culebra` and `culebra --jit` give them
+([language.md §15](language.md#15-error-handling)):
+
+```sh
+culebra build app.cul -o app --error-trace
+```
+
+The calls are read from a table the binary then carries, which grows with
+the program's compiled code: 8 KB for a `print("a")`, about 1 MB for the
+`kauai` command (Linux x86-64). A program that reads `e.trace` and may be
+built without the flag has to take `nil` for it (`e.trace ?? []`).
 
 ### Cross-compilation
 
@@ -1103,9 +1123,9 @@ An uncaught error's report lists the calls that led to it (the `  at`
 lines, and `e.trace`) only if the binary carries the table they are read
 from: pass `build_object` a sixth argument, a path for it to write that
 table's object to (`build_object(modules, "prog.o", 2, false, "",
-"prog.trace.o")`), and link the object beside `prog.o`. `culebra build`
-does both. A binary built without it reports each error by its first line
-alone.
+"prog.trace.o")`), and link the object beside `prog.o`. `culebra build
+--error-trace` does both. A binary built without it reports each error by
+its first line alone, and its `e.trace` is `nil`.
 
 Rather than transcribing these rules, run the driver once with
 `CULEBRA_VERBOSE=1 culebra build prog.cul -o prog` — it prints the exact

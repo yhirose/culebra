@@ -4815,6 +4815,9 @@ shutdownパターン）は、`Signal.notify`でチャネルを登録します（
 構文エラーが示すパスと同じです。区切りはWindowsも含めどのOSでも`/`です。
 `trace`は`e.trace`として読むもので、エラーのキーではありません。エラーの
 表示、`keys()`、`==`、`e['trace']`、分解のパターンが見るのは上の4つです。
+`culebra build`で作ったバイナリが呼び出しを持つのは、`--error-trace`を
+付けてビルドしたときだけで（[`deployment.ja.md`](deployment.ja.md#エラーのtrace)）、
+付けなければ`e.trace`は`nil`です。
 
 ```culebra
 fn inner(x) {
@@ -4936,7 +4939,8 @@ unionとしての順位で、`Object`より下です。
 未catchのエラーは`Kind: message at LINE:COL.`形式の行と、そこに至った
 呼び出し（`e.trace`）を表示し、終了コード1で終了します（未catchのCtrl+Cは
 `interrupted`を表示して130）。`culebra`でも`culebra build`で作った
-バイナリでも同じです:
+バイナリでも同じですが、バイナリが呼び出しを表示するのは`--error-trace`を
+付けてビルドしたときだけです:
 
     TypeError: type error: 'size' is not a method of Nil at 2:3.
       at lib.cul:2:3 in inner
@@ -7835,7 +7839,7 @@ VM・JIT・AOTすべてのビルドで同一が保証されます:
 * **エラー報告.** §15に列挙された各`kind`は両backendで同じ
   条件で発生し、`e.message` / `e.line` / `e.col` / `e.trace`にも同じ値が
   入ります。未捕捉エラーは`Kind: message at L:C.`の形式と同じtraceで
-  表示されます。
+  表示されます。AOTビルドがtraceを持つのは`--error-trace`を付けたときだけです（§15）。
 * **`class`構文 (§10)、`static`メソッド、不変な`self`、
   自動合成される`parameters()`リフレクション。**
 * **モジュールスコープ評価.** 文の実行順、トップレベルclosure、

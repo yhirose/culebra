@@ -1234,7 +1234,9 @@ _run-tests BACKEND:
             f="$1"; d="$2"; out_dir="$3"
             name=$(basename "$f" .cul)
             bin="$out_dir/$name"
-            if ! cul build "$f" -o "$bin" 2> "$d/$name.build.err"; then
+            # The build users get, but for a file that reads `e.trace`.
+            flags=(); grep -q "\.trace\b" "$f" && flags=(--error-trace)
+            if ! cul build ${flags[@]+"${flags[@]}"} "$f" -o "$bin" 2> "$d/$name.build.err"; then
                 {
                     echo "build failed: $f"
                     cat "$d/$name.build.err"

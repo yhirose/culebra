@@ -21,6 +21,7 @@
 #include <filesystem>  // the object cache's directory
 #include <map>  // trace_dwarf
 #include <mutex>
+#include <ranges>  // trace_table
 #include <thread>  // Reoptimizer's compiler
 #include <unordered_map>  // trace_dwarf
 
@@ -44,6 +45,7 @@
 #include "llvm/Support/Path.h"
 #include "llvm/ADT/StringExtras.h"  // toHex (the object cache's keys)
 #include "llvm/Support/BLAKE3.h"  // the digest of a module's text
+#include "llvm/Support/LEB128.h"  // trace_table
 #include "llvm/Support/Process.h"  // the object cache's temporary file names
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Support/TargetSelect.h"
@@ -154,14 +156,17 @@ class TraceCodeSink final : public Sink {
   std::unordered_map<const LinkedObject*, std::unique_ptr<TraceObject>> readers_;
 };
 
-// `culebra build`'s side: the table TraceTable spells (rt/runtime.inc.h),
-// read off the program's object. `fns` are the object's functions in the
-// order of the program's `__culebra_trace_fns`, by the names the object
-// spells them with. Each function's rows are where its line table changes
-// what a return address stands for, by offset; a function with no line table
-// has none.
+// `culebra build --error-trace`'s side: the table TraceTable spells
+// (rt/runtime.inc.h), read off the program's object. `fns` are the object's
+// functions in the order of the program's `__culebra_trace_fns`, by the names
+// the object spells them with. A function with no line table has no blocks.
+// Each array is TraceTable's of the same name.
 struct TraceTableData {
-  std::vector<uint32_t> words;
+  std::vector<TraceTable::Fn> fns;
+  std::vector<TraceTable::Block> blocks;
+  std::vector<TraceTable::Call> calls;
+  std::vector<TraceTable::Names> names;
+  llvm::SmallVector<char, 0> rows;
   std::string strings;
 };
 inline bool trace_table(llvm::MemoryBufferRef object,
@@ -170,58 +175,75 @@ inline bool trace_table(llvm::MemoryBufferRef object,
   using namespace llvm;
   auto lines = ObjectLines::read(object, /*with_symbols=*/true);
   if (!lines) return false;
-  std::unordered_map<std::string, uint32_t> interned;
-  auto str = [&](std::string_view s) {
-    auto [it, fresh] = interned.try_emplace(std::string(s),
-                                           static_cast<uint32_t>(out.strings.size()));
-    if (fresh) {
-      out.strings.append(s);
-      out.strings.push_back('\0');
-    }
+  // Where in `table` the entry `e` is, put there the first time.
+  auto intern = [](auto& seen, auto& table, const auto& e) {
+    auto [it, fresh] = seen.try_emplace(e, static_cast<uint32_t>(table.size()));
+    if (fresh) table.push_back(e);
     return it->second;
   };
-  constexpr size_t kRow = TraceTable::kRowWords, kCall = TraceTable::kCallWords;
-  std::vector<uint32_t> sizes, row_begin, rows, calls;
+  std::unordered_map<std::string, uint32_t> strings;
+  auto str = [&](const std::string& s) {
+    auto [it, fresh] =
+        strings.try_emplace(s, static_cast<uint32_t>(out.strings.size()));
+    if (fresh) out.strings.append(s).push_back('\0');
+    return it->second;
+  };
+  std::map<TraceTable::Names, uint32_t> names;
+  std::map<TraceTable::Call, uint32_t> calls;
+  // The number of the innermost of `at`, 0 for none.
+  auto number = [&](const std::vector<Call>& at) {
+    uint32_t caller = 0;
+    for (const auto& c : at | std::views::reverse) {
+      const uint32_t who =
+          c.library ? TraceTable::kNoNames
+                    : intern(names, out.names,
+                             TraceTable::Names{str(c.file), str(c.function)});
+      caller = 1 + intern(calls, out.calls,
+                          TraceTable::Call{
+                              .names = who,
+                              .line = static_cast<uint32_t>(c.line),
+                              .col_flag = static_cast<uint32_t>(c.col) * 2 +
+                                          (c.continues ? 1 : 0),
+                              .caller = caller});
+    }
+    return caller;
+  };
+  raw_svector_ostream rows(out.rows);
+  auto n_blocks = [&] { return static_cast<uint32_t>(out.blocks.size()); };
   std::vector<Call> at;
   for (const auto& name : fns) {
-    row_begin.push_back(static_cast<uint32_t>(rows.size() / kRow));
     auto it = lines->syms.find(name);
-    if (it == lines->syms.end()) {
-      sizes.push_back(0);
-      continue;
-    }
+    const bool found = it != lines->syms.end();
+    out.fns.push_back({.size = found ? static_cast<uint32_t>(it->second.size) : 0,
+                       .block = n_blocks()});
+    if (!found) continue;
     const auto& sym = it->second;
-    sizes.push_back(static_cast<uint32_t>(sym.size));
-    const auto table = lines->dw->getLineInfoForAddressRange(
-        {sym.addr, sym.section}, sym.size);
-    std::vector<uint32_t> last;
-    bool any = false;
-    for (const auto& [addr, info] : table) {
+    uint32_t n = 0, last = 0, offset = 0;
+    for (const auto& [addr, info] : lines->dw->getLineInfoForAddressRange(
+             {sym.addr, sym.section}, sym.size)) {
       at.clear();
       trace_dwarf::calls_at(*lines->dw, {addr, sym.section}, at);
-      std::vector<uint32_t> encoded;
-      for (const auto& c : at) {
-        encoded.push_back(c.library ? UINT32_MAX : str(c.file));
-        encoded.push_back(c.library ? UINT32_MAX : str(c.function));
-        encoded.push_back(static_cast<uint32_t>(c.line));
-        encoded.push_back(static_cast<uint32_t>(c.col));
-        encoded.push_back(c.continues ? 1 : 0);
+      const uint32_t call = number(at);
+      if (n && call == last) continue;  // the row before says the same
+      const auto here = static_cast<uint32_t>(addr - sym.addr);
+      if (n++ % TraceTable::kBlockRows == 0) {
+        out.blocks.push_back(
+            {.offset = here, .rows = static_cast<uint32_t>(out.rows.size())});
+        offset = here;
+        last = 0;
       }
-      if (any && encoded == last) continue;  // the row before says the same
-      any = true;
-      rows.push_back(static_cast<uint32_t>(addr - sym.addr));
-      rows.push_back(static_cast<uint32_t>(calls.size() / kCall));
-      rows.push_back(static_cast<uint32_t>(at.size()));
-      calls.insert(calls.end(), encoded.begin(), encoded.end());
-      last = std::move(encoded);
+      const auto step = static_cast<int32_t>(call - last);
+      encodeULEB128(here - offset, rows);
+      encodeULEB128((static_cast<uint32_t>(step) << 1) ^
+                        static_cast<uint32_t>(step >> 31),
+                    rows);
+      offset = here;
+      last = call;
     }
   }
-  row_begin.push_back(static_cast<uint32_t>(rows.size() / kRow));
-  out.words = {static_cast<uint32_t>(fns.size()),
-               static_cast<uint32_t>(rows.size() / kRow),
-               static_cast<uint32_t>(calls.size() / kCall)};
-  for (auto* part : {&sizes, &row_begin, &rows, &calls})
-    out.words.insert(out.words.end(), part->begin(), part->end());
+  out.fns.push_back({.size = 0, .block = n_blocks()});
+  out.blocks.push_back(
+      {.offset = 0, .rows = static_cast<uint32_t>(out.rows.size())});
   return true;
 }
 

@@ -152,6 +152,25 @@ expect_output() {  # expect_output <binary> <expected stdout>
   fi
 }
 
+expect_report() {  # expect_report <binary> <expected stdout+stderr> <why>
+  checks=$((checks + 1))
+  local got
+  got=$("$work/$1" 2>&1 || true)
+  if [[ "$got" != "$2" ]]; then
+    echo "check_aot_feature_axes FAIL: $1 reports ($3):" >&2
+    diff <(echo "$2") <(echo "$got") >&2 || true
+    fail=1
+  fi
+}
+expect_size() {  # expect_size <what> <bytes> <ceiling>
+  checks=$((checks + 1))
+  echo "aot-feature-axes: $1 is $2 bytes stripped (ceiling $3)"
+  if (( $2 > $3 )); then
+    echo "check_aot_feature_axes FAIL: $1 is $2 bytes stripped, over the ceiling $3" >&2
+    fail=1
+  fi
+}
+
 # The standard library's formatter, by its entry points: the visitor and
 # vformat rather than `__format` alone, since <charconv> — which
 # culebra::format uses too — shares that namespace on some libraries.
@@ -279,19 +298,48 @@ expect_output none "none"
 # carries: growth past the ceiling is a decision made here, not drift. Linux
 # x86-64 only, the CI lane the ceiling was measured on.
 if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
-  none_ceiling=523600
+  none_ceiling=511280
   none_size=$("$bin" build "$work/none.cul" -o "$work/none-stripped" > /dev/null 2>&1 &&
               wc -c < "$work/none-stripped" | tr -d ' ') || none_size=""
   if [[ -z "$none_size" ]]; then
     echo "check_aot_feature_axes FAIL: could not build and measure the stripped none" >&2
     fail=1
   else
-    echo "aot-feature-axes: none is $none_size bytes stripped (ceiling $none_ceiling)"
-    if (( none_size > none_ceiling )); then
-      echo "check_aot_feature_axes FAIL: none is $none_size bytes stripped, over the ceiling $none_ceiling" >&2
-      fail=1
-    fi
+    expect_size none "$none_size" "$none_ceiling"
   fi
+fi
+# The table an error's trace is read from (rt/runtime.inc.h, TraceTable) and
+# its reader link only under --error-trace, whose report is then `culebra`'s
+# own; without it an error is its first line and its `e.trace` is nil.
+trace_syms='culebra_runtime_register_trace_table|TraceTableCode'
+# Enough code for the table's size to show: 20 functions of a dozen calls.
+trace_prog=$(for i in {1..20}; do
+  printf 'fn f%d(x) {\n' "$i"
+  printf '  let a%d = "{x}".size() + "{x + 1}".size()\n' 1 2 3 4 5 6
+  printf '  a1 + a2 + a3 + a4 + a5 + a6 + (x > 2 ? x.none() : f%d(x + 1))\n}\n' \
+    $(( i > 1 ? i - 1 : 1 ))
+done
+printf 'let e = try { f20(0) } catch e { e }\n'
+printf 'IO.eprintln(e.trace == nil)\nIO.eprintln("{e.message}")\nthrow e\n')
+build untraced "$trace_prog"
+build traced "$trace_prog" --error-trace
+expect_absent none "$trace_syms" "the trace table's reader, no --error-trace"
+expect_absent untraced "$trace_syms" "the trace table's reader, no --error-trace"
+expect_present traced 'culebra_runtime_register_trace_table' "--error-trace"
+trace_want=$("$bin" --vm "$work/traced.cul" 2>&1 || true)
+[[ "$trace_want" == *"  at "*" in f20"* ]] || {
+  echo "check_aot_feature_axes FAIL: the trace probe has no trace to compare" >&2
+  fail=1
+}
+expect_report traced "$trace_want" "--error-trace: what culebra reports"
+expect_report untraced "$(sed -e '/^  at /d' -e 's/^false$/true/' <<<"$trace_want")" \
+  "no --error-trace: the first line, and e.trace nil"
+# What the table costs, for code of a fixed size: written out at every row
+# instead of once, its calls take four times this.
+if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
+  for f in traced untraced; do strip -o "$work/$f-stripped" "$work/$f"; done
+  expect_size "the table --error-trace adds" \
+    $(( $(wc -c < "$work/traced-stripped") - $(wc -c < "$work/untraced-stripped") )) 45000
 fi
 # The namespace groups (stdlib_rt.h ns_groups()): a namespace's dispatch rows
 # and adapters link only when the program names it. No axis, no choke — the

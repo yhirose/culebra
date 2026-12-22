@@ -5047,6 +5047,9 @@ file lies below it, and as written otherwise, the same path a syntax error
 names; its separators are `/` on every OS, Windows' included. `trace` is
 read as `e.trace` and is not one of the error's keys: printing the error,
 `keys()`, `==`, `e['trace']` and a destructuring pattern see the four above.
+A `culebra build` binary keeps the calls only when it was built with
+`--error-trace` ([`deployment.md`](deployment.md#error-traces)); without it
+`e.trace` is `nil`.
 
 ```culebra
 fn inner(x) {
@@ -5168,7 +5171,8 @@ listed.
 Uncaught errors print as `Kind: message at LINE:COL.`, followed by the
 calls that led there (`e.trace`), and exit with status 1 (an uncaught
 Ctrl+C prints `interrupted` and exits with 130), from `culebra` and from a
-`culebra build` binary alike:
+`culebra build` binary alike, the binary listing the calls only when built
+with `--error-trace`:
 
     TypeError: type error: 'size' is not a method of Nil at 2:3.
       at lib.cul:2:3 in inner
@@ -8168,7 +8172,8 @@ builds:
 * **Error reporting.** Every `kind` listed in §15 fires under the
   same trigger condition on both backends; `e.message`, `e.line`,
   `e.col` and `e.trace` are populated identically. Uncaught errors print
-  as `Kind: message at L:C.` and the same trace.
+  as `Kind: message at L:C.` and the same trace. An AOT build has a trace
+  only with `--error-trace` (§15).
 * **Class sugar (§10), `static` methods, immutable `self`, and the
   auto-synthesized `parameters()` reflection.**
 * **Module-scope evaluation.** Statement order, top-level closures,

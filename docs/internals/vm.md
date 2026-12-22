@@ -2071,10 +2071,19 @@ optimizer folded away still shows. The JIT keeps each object it links, with
 where the linker placed each piece of its code, and reads its DWARF at the
 first error through that code (`jit/trace_dwarf.h`, `TraceCodeMap`): a
 return address maps back to its own byte of the object, never through a
-symbol, which a linker may drop while it keeps the code. `culebra build`
-reads it into a table linked beside the program (`build_trace_object`),
-since a binary keeps no line table to read.
-Both read the same code the same way (`trace_scope_step`): a function's
+symbol, which a linker may drop while it keeps the code. A binary keeps no
+line table to read, so `culebra build --error-trace` reads it into a table
+linked beside the program (`build_trace_object`); without the flag the
+lowering writes no line table, no table or reader is linked, and an error
+has no trace. The table (`TraceTable`) has a row where a function's code
+changes what a return address stands for. Rows are as many as the calls in
+the code while what they say repeats, so each call is written once, with the
+call it is inlined in, and a row is two LEB128 steps from the row before: to
+its offset and to its call's number. Every 64th row starts a block with an
+offset of its own, which a lookup finds by halves, so it decodes at most one
+block however long the function.
+The executor's walk and the line table read a chunk's code the same way
+(`trace_scope_step`): a function's
 frame counts from its `RecEnter` on (a default expression's bracket
 included), so a prologue's checks show no frame of their own, and chunk 0
 belongs to the module whose `ModuleEnter` came last, an op that runs no

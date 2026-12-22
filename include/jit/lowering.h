@@ -288,7 +288,7 @@ struct Lowering {
   // JIT::build_object's tail, over bytecode. `trace_path`, when given, is
   // where the table an error's trace reads the program by goes: an object of
   // its own (build_trace_object), linked beside the program's. Without it the
-  // binary's errors name no calls.
+  // object has no line table and the binary's errors name no calls.
   static int build_object(const VmProgram& p, const std::string& out_path,
                           int opt_level, bool emit_llvm,
                           const std::string& target_triple,
@@ -445,19 +445,29 @@ struct Lowering {
       return new GlobalVariable(mod, init->getType(), true,
                                 GlobalValue::PrivateLinkage, init, name);
     };
-    auto* fnsRef = mod.getOrInsertGlobal("__culebra_trace_fns", ptrTy);
-    static_assert(sizeof(TraceTable) == 3 * sizeof(void*));
-    auto* tableTy = StructType::get(ctx, {ptrTy, ptrTy, ptrTy});
+    // An array of one of TraceTable's records, each all uint32_t.
+    auto words = [&]<class T>(const std::vector<T>& v, const char* name) {
+      std::vector<uint32_t> w(v.size() * (sizeof(T) / sizeof(uint32_t)));
+      std::memcpy(w.data(), v.data(), w.size() * sizeof(uint32_t));
+      return constant(ConstantDataArray::get(ctx, ArrayRef<uint32_t>(w)), name);
+    };
+    auto bytes = [&](StringRef v, const char* name) {
+      return constant(ConstantDataArray::getRaw(v, v.size(), Type::getInt8Ty(ctx)),
+                      name);
+    };
+    auto* i32Ty = Type::getInt32Ty(ctx);
+    // TraceTable's fields, in its order.
+    static_assert(sizeof(TraceTable) == 7 * sizeof(void*) + 2 * sizeof(uint32_t));
     auto* table = constant(
-        ConstantStruct::get(
-            tableTy,
-            {fnsRef,
-             constant(ConstantDataArray::get(ctx, ArrayRef<uint32_t>(data.words)),
-                      ".trace.words"),
-             constant(ConstantDataArray::getRaw(data.strings,
-                                                data.strings.size(),
-                                                Type::getInt8Ty(ctx)),
-                      ".trace.strings")}),
+        ConstantStruct::getAnon(
+            ctx,
+            {mod.getOrInsertGlobal("__culebra_trace_fns", ptrTy),
+             words(data.fns, ".trace.fns"), words(data.blocks, ".trace.blocks"),
+             bytes(StringRef(data.rows.data(), data.rows.size()), ".trace.rows"),
+             words(data.calls, ".trace.calls"), words(data.names, ".trace.names"),
+             bytes(data.strings, ".trace.strings"),
+             ConstantInt::get(i32Ty, fns.size()),
+             ConstantInt::get(i32Ty, data.names.size())}),
         ".trace.table");
     auto* registerFn = Function::Create(
         FunctionType::get(Type::getVoidTy(ctx), {ptrTy}, false),

@@ -6,8 +6,8 @@
 // of it runs while the code does. The JIT keeps each object it links, with
 // where each piece of its code was placed, and reads the line table when an
 // error is first raised through that code (LinkedObject; LinkPlugin under
-// JITLink, LoadListener under RuntimeDyld). `culebra build` reads the
-// program's at build time into the table the binary carries (trace_table in
+// JITLink, LoadListener under RuntimeDyld). `culebra build --error-trace` reads
+// the program's at build time into the table the binary carries (trace_table in
 // jit.h), since a binary keeps no line table of its own.
 //
 // A return address is mapped to the object's own address of its instruction,

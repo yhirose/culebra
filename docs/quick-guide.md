@@ -429,7 +429,7 @@ inspect(try {
 ```
 
 `e.trace` lists the calls that led there, innermost first; an uncaught
-error prints them.
+error prints them. AOT builds need `--error-trace` (else `nil`).
 
 `defer` runs on every exit path from the enclosing block, in LIFO
 order. An Object with a no-arg `__drop__` property has it called when the

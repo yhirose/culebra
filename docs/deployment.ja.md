@@ -135,6 +135,7 @@ MSYS2ツールチェーンを必要とします。[`CONTRIBUTING.md`](../CONTRIB
 | `-O<level>` | 最適化レベル0–3（デフォルト2） |
 | `--emit-llvm` | プログラムのLLVM IRも書き出す（デバッグ用） |
 | `--keep-symbols` | デバッグ用にシンボルテーブルを出力に残す（詳細は後述の[シンボルの除去](#シンボルの除去)を参照） |
+| `--error-trace` | エラーに至った呼び出しを、エラーの報告と`e.trace`に並べる（後述の[エラーのtrace](#エラーのtrace)を参照） |
 | `--licenses <file>` | 出力に入る第三者のコードのライセンスも書き出す（後述の[ライセンス](#ライセンス)を参照） |
 | `--no-tls` | `Http`をOpenSSL抜きでリンクする。約3.9 MB小さくなるが、`https://`と`wss://`は`HttpError`になる（後述の[TLS抜きでHttpをビルドする](#tls抜きでhttpをビルドする)を参照） |
 | `--llama-cpu` | `Llama`をGPUのバックエンドなしでリンクする。約42MB小さくなるが、モデルはCPUだけで動く（後述の[モデルを動かすバイナリ](#モデルを動かすバイナリ)を参照） |
@@ -334,6 +335,25 @@ VMと`--jit`は常にTLSを持ちます（どちらもOpenSSLを積んだ`culebr
 Linux x86-64で0.41 MBから0.34 MBになります。ローダが必要とする動的シンボルは、どちらの段階でも残ります。
 デバッグ用に両方を飛ばすには`--keep-symbols`を渡します。クロスコンパイル（`--target`）の出力はリンク段階で止まります
 （ホストの`strip`は他形式のオブジェクトを読めないため）。`PATH`に`strip`が無い場合も同様で、エラーにはなりません。
+
+### エラーのtrace
+
+ビルドしたバイナリは、既定では、捕まらなかったエラーを最初の1行
+（`Kind: message at LINE:COL.`）だけで報告し、捕まえたエラーの`e.trace`は
+`nil`です。行、列、メッセージはどちらでも同じです。
+
+`--error-trace`を付けると、そこに至った呼び出しが、報告と`e.trace`に
+`culebra`や`culebra --jit`と同じ形で並びます
+（[language.ja.md §15](language.ja.md#15-エラー処理)）:
+
+```sh
+culebra build app.cul -o app --error-trace
+```
+
+呼び出しは、このときバイナリが持つ表から読みます。表の大きさは
+コンパイルされたコードの量とともに増えます（Linux x86-64で、`print("a")`なら
+8 KB、`kauai`コマンドなら約1 MB）。`e.trace`を読むプログラムを、このフラグなしでもビルドするなら、`nil`を
+受けられるようにします（`e.trace ?? []`）。
 
 ### クロスコンパイル
 
@@ -1037,8 +1057,9 @@ Mach-Oなら`-Wl,-force_load,<archive>`、ELFなら`-Wl,--whole-archive <archive
 並べるのは、それを読む表をバイナリが持っているときだけです。`build_object`に
 6番目の引数として、その表のオブジェクトを書く先のパスを渡し
 （`build_object(modules, "prog.o", 2, false, "", "prog.trace.o")`）、
-そのオブジェクトを`prog.o`の隣にリンクします。`culebra build`はどちらも
-行います。それなしで作ったバイナリは、各エラーを最初の1行だけで報告します。
+そのオブジェクトを`prog.o`の隣にリンクします。`culebra build --error-trace`は
+どちらも行います。それなしで作ったバイナリは、各エラーを最初の1行だけで
+報告し、`e.trace`は`nil`です。
 
 これらの規則を書き写すより、ドライバを一度`CULEBRA_VERBOSE=1 culebra build prog.cul -o prog`で走らせるほうが早いです。
 実際に使った`link:`コマンドラインが機能archive込みでそのまま表示され、embedderに必要なのも同じ形です。
