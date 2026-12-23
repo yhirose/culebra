@@ -1000,6 +1000,35 @@ mat.detail(white, 1.0, 1.0, strength: 1.0, masked: true, outside: 0.5)
 shot('outside')
 let (land, water) = halves(100)
 println("the alpha 0 half takes the outside strength: {water > 115 && water < 140 && land > 55 && land < 75}")
+# the sun in it, of the light's red 200 and green 100, on the black plane: low
+# ahead, its path runs to the eye; behind the eye or under the plane, none
+mat.detail(nil, 1.0, 1.0).reflect_sky(strength: 0.0, sun: 50.0)
+let green = |x, y| (Canvas.get_pixel(x, y) >> 8) & 255
+fn lit(name, dy, dz) {
+  view.sun(0.0, dy, dz, 1.0, 200, 100, 0)
+  shot(name)
+  range(glancing + 2, 120).map(|y| red(80, y)).reduce(0, Math.max)
+}
+let ahead = lit('sun', -0.3, -1.0)
+let row = range(glancing + 2, 120).find(|y| red(80, y) == ahead) ?? 0
+println("the sun ahead glints in its colour, no brighter: {ahead > 190 && ahead <= 201 && Math.abs(green(80, row) - 100) < 6}")
+let (behind, under) = (lit('behind', -0.3, 1.0), lit('under', 0.3, -1.0))
+println("behind the eye or under the plane it does not: {behind < 8 && under < 8}")
+mat.reflect_sky(strength: 0.0, masked: true, sun: 50.0)
+lit('sunmask', -0.3, -1.0)
+# (the halves meet at the middle, where the path is)
+let beside = range(120).map(|y| (red(76, y), red(84, y))).filter(|(a, b)| Math.max(a, b) > 150).collect()
+println("masked, the alpha 0 half has no sun: {!beside.empty() && beside.all(|(a, b)| Math.min(a, b) < 30)}")
+println("a sun or a ripple under 0, or no waves: {refused(|| mat.reflect_sky(sun: -1.0))} {refused(|| mat.reflect_sky(sun: 1.0, ripple: -1.0))} {refused(|| mat.reflect_sky(sun: 1.0, waves: 0.0))}")
+# a dark detail of no strength of its own dims the path only by the ripple
+let dark = view.texture(Scene.Image.new(4, 4).fill(64, 64, 64), false, false)
+mat.texture(nil).rgb(0, 0, 0).detail(dark, 1.0, 1.0, strength: 0.001)
+fn path(name, ripple) {
+  mat.reflect_sky(strength: 0.0, sun: 0.2, ripple:)
+  lit(name, -0.3, -1.0)
+}
+let (smooth, broken) = (path('smooth', 0.0), path('broken', 12.0))
+println("the ripple breaks the path where the detail is dark: {smooth > 40 && broken < smooth / 2}")
 EOF
 
 cat > scene_edge.cul <<'EOF'
@@ -2959,7 +2988,10 @@ echo "OK: point_mipmap keeps near texels sharp and averages far ones; point_cove
 run_pair pmaj "majority rounds the texel: true"
 run_pair dmaj "a detail texture's majority keeps near texels pure and averages far: true"
 run_pair rsky "steeply down keeps the colour, grazing takes the sky: true" "masked, the alpha 0 half reflects none: true" \
-  "strength 0 reflects none: true" "strength 0 masks nothing: true" "f0 past 1: ValueError" "outside under 0: ValueError" "the alpha 0 half takes the outside strength: true"
+  "strength 0 reflects none: true" "strength 0 masks nothing: true" "f0 past 1: ValueError" "outside under 0: ValueError" "the alpha 0 half takes the outside strength: true" \
+  "the sun ahead glints in its colour, no brighter: true" "behind the eye or under the plane it does not: true" \
+  "masked, the alpha 0 half has no sun: true" "a sun or a ripple under 0, or no waves: ValueError ValueError ValueError" \
+  "the ripple breaks the path where the detail is dark: true"
 run_pair cutrt "a kept cutout is opaque in a target: true"
 run_pair edge "the ball is drawn whole: true" \
   "faced squarely it is whole, toward its outline it thins: true" "equal is off: true" \

@@ -6573,7 +6573,7 @@ lights.build()
 | `mat.uv(us, vs, uo = 0.0, vo = 0.0) -> Material` | テクスチャ座標の拡縮とオフセット（路面のタイル。`us`に`-1.0`で左右反転） |
 | `mat.normal_map(tex, strength = 1.0) -> Material` | タンジェント空間の法線マップ（`Scene.Image.to_normal`が作る）。タンジェント枠はピクセルごとに導出するのでメッシュにタンジェントは不要。`nil`で外す |
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | 細部のテクスチャ。`tex`をメッシュ自身のUVで`us` × `vs`回繰り返して貼り（`uv()`では動かない）、テクスチャの色に灰色128を中心として`strength`倍で足す。`masked`でテクスチャのαが効く所を決め、`outside`はαが0の所の強さ（下記）。`nil`で外す |
-| `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false) -> Material` | 面が映す向きの空の色（`view.sky`のグラデーション。太陽は入らない）を、見る角度の浅さで混ぜる。Schlickのフレネルで、真上からは`f0`（既定は水の0.02）、すれすれでは全部、それに`strength`を掛ける。`masked`でテクスチャのαが効く所を決める（下記）。`strength`が0で切る |
+| `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material` | 面が映す向きの空の色（`view.sky`のグラデーション）を、見る角度の浅さで混ぜる。Schlickのフレネルで、真上からは`f0`（既定は水の0.02）、すれすれでは全部、それに`strength`を掛ける。`masked`でテクスチャのαが効く所を決める（下記）。`strength`が0で切る。`sun`は、傾きの分散が`waves`の波に散った`view.sun`の照り返しを足す（下記） |
 | `mat.opacity(a) -> Material` | 0–255。255未満で透過面になる |
 | `mat.cutout(threshold) -> Material` | 被覆（opacity × テクスチャalpha）がこれ未満のピクセルを捨てる（葉のカード）。0でoff |
 | `mat.alpha_to_coverage(on = true) -> Material` | 面の画素のうち、頂点の色のalphaが言う割合を、`distance_fade`のディザで残す。三角形ごとに自分の量だけずらして読む。面は不透明のまま（下）。`false`でoff。影のパスは無視する |
@@ -6610,10 +6610,17 @@ let shadow = view.add_material().rgb(0, 0, 0).opacity(110).unlit().depth_write(f
 `reflect_sky`は、光を受ける面にも`unlit()`の面にも、映す空を与えます。空は`view.sky`の
 グラデーション（`backdrop: false`なら景色の後ろには描かない）で、Schlickの近似のフレネルで
 混ぜるので、真下に見る水は自分の色のまま、地平線へ向かうほど空の色になります。面の向きは
-画素の隣との差から求めるので、メッシュに法線は要らず、太陽は入りません。`masked`のときは、
+画素の隣との差から求めるので、メッシュに法線は要りません。`masked`のときは、
 `masked`の細部のテクスチャと同じく、テクスチャのαがその画素の受ける量（地面の画像の水）になり、
-被覆ではなくなります。`strength`が0なら映さず、αも被覆のままです。光を受ける面は`pbr`でも同じ空を
-映すので、それに重なります。霞より先に混ぜます。
+被覆ではなくなります。`strength`と`sun`がどちらも0なら映さず、αも被覆のままです。光を受ける面は
+`pbr`でも同じ空を映すので、それに重なります。霞より先に混ぜます。
+
+`sun`で太陽が入ります。水の上で太陽の方へ伸びる光の道を、描くには小さすぎる波で散らしたものです。
+`waves`は波の傾きの分散で、開けた水面では0.003 + 0.005 × 風速（m/s）。大きいほど広く淡くなります。
+面は`view.sun`の色（強さを掛けたもの）へ寄り、それより明るくならないので、`sun`を1より大きくしても、
+白く飛ばずに道が広がります。`ripple`は、細部のテクスチャで道を割ります（細部の強さにはよりません）。
+テクスチャの灰色128からの差（−0.5〜0.5）に`ripple`を掛けたものが、光に掛ける倍率の指数です。12なら、
+0.1明るい模様で3倍になります。太陽に背を向けた面には無く、影で消えることもありません。
 
 ```culebra
 # doctest: skip
@@ -6621,7 +6628,7 @@ let ripples = view.texture(Scene.Image.new(64, 64).fill(128, 128, 128).noise(1, 
 let ground = view.add_material().unlit()
   .texture(tile)                                # 水の所はα 255
   .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true, outside: 0.2)
-  .reflect_sky(strength: 0.8, masked: true)     # 水が空を映す
+  .reflect_sky(strength: 0.8, masked: true, sun: 0.4, ripple: 12.0)  # 水が空と太陽を映す
 ```
 
 距離のフェードは、1つの物の2つの細かさの段を、線で切り替えずに帯の中で混ぜます。

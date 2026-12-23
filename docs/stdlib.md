@@ -6829,7 +6829,7 @@ setters, so one reads as a single expression:
 | `mat.uv(us, vs, uo = 0.0, vo = 0.0) -> Material` | scale and offset the texture coordinates (tiling a road; `-1.0` in `us` mirrors) |
 | `mat.normal_map(tex, strength = 1.0) -> Material` | a tangent-space normal map (`Scene.Image.to_normal` makes one); the tangent frame is derived per pixel, so a mesh needs no tangents; `nil` removes it |
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | a detail texture: `tex` repeated `us` × `vs` times across the mesh's own UVs (`uv()` does not move it) and added to the texture's colour about grey 128, times `strength`; `masked` makes the texture's alpha where it applies, and `outside` the strength where that alpha is 0 (below); `nil` removes it |
-| `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false) -> Material` | mix in the colour of the sky (`view.sky`'s gradient, no sun) in the direction the surface mirrors, by how glancing it is seen: Schlick's Fresnel, `f0` head on (water's 0.02 by default), all of it at grazing, times `strength`; `masked` makes the texture's alpha where (below); `strength` 0 turns it off |
+| `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material` | mix in the colour of the sky (`view.sky`'s gradient) in the direction the surface mirrors, by how glancing it is seen: Schlick's Fresnel, `f0` head on (water's 0.02 by default), all of it at grazing, times `strength`; `masked` makes the texture's alpha where (below); `strength` 0 turns it off; `sun` adds `view.sun`'s glint off the surface's waves, whose slopes have variance `waves` (below) |
 | `mat.opacity(a) -> Material` | 0–255; below 255 the surface is transparent |
 | `mat.cutout(threshold) -> Material` | discard where coverage (opacity × texture alpha) is below it (a leaf card); 0 turns it off |
 | `mat.alpha_to_coverage(on = true) -> Material` | keep the share of the surface's pixels its vertex colours' alpha says, by the dither of `distance_fade`, each triangle reading it shifted by its own amount: the surface stays opaque (below); `false` turns it off; the shadow passes ignore it |
@@ -6871,12 +6871,23 @@ coverage: the surface is as opaque as its opacity, and `cutout` reads that alone
 gradient of `view.sky` (with `backdrop: false` it is not drawn behind the
 scene), mixed in by Schlick's approximation of the Fresnel term, so water
 seen steeply down keeps its colour and toward the horizon takes the sky's. Its
-plane is worked out from each pixel's neighbours, so a mesh needs no normals,
-and the sun is not in it. With `masked`, as under a `masked` detail texture,
-the texture's alpha is how much of it a pixel takes (a ground image's water)
-and no longer its coverage; with `strength` 0 it is none and masks nothing.
+plane is worked out from each pixel's neighbours, so a mesh needs no normals.
+With `masked`, as under a `masked` detail texture, the texture's alpha is how
+much of it a pixel takes (a ground image's water) and no longer its coverage;
+with `strength` and `sun` both 0 it is none and masks nothing.
 A lit surface already mirrors that sky by its `pbr`, and this adds to it. It
 comes before the fog.
+
+The sun is in it by `sun`: the path of light on water toward the sun, spread
+by waves too small to draw. `waves` is the variance of their slopes, 0.003 +
+0.005 × the wind in m/s on open water; the larger, the wider and the fainter.
+The surface goes toward `view.sun`'s colour (times its intensity) and no
+brighter, so `sun` past 1 widens the path instead of burning it out. `ripple`
+breaks it up by the detail texture, whatever that one's strength: `ripple`
+times how far the texture is from its grey 128 (−0.5 to 0.5) is the exponent
+of what the light is multiplied by, so at 12 a pattern 0.1 lighter triples it.
+A surface turned away from the sun has none,
+and nothing shadows it.
 
 ```culebra
 # doctest: skip
@@ -6884,7 +6895,7 @@ let ripples = view.texture(Scene.Image.new(64, 64).fill(128, 128, 128).noise(1, 
 let ground = view.add_material().unlit()
   .texture(tile)                                # alpha 255 on water
   .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true, outside: 0.2)
-  .reflect_sky(strength: 0.8, masked: true)     # the water mirrors the sky
+  .reflect_sky(strength: 0.8, masked: true, sun: 0.4, ripple: 12.0)  # the water mirrors the sky and the sun
 ```
 
 A distance fade crossfades two levels of detail of one thing in a band

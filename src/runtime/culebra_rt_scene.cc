@@ -237,6 +237,16 @@ uniform vec3 skyBot;      // horizon colour
 // reflect_sky: (F0, strength, masked); strength 0 = none. Masked, texture0's
 // alpha is where the surface reflects, not its coverage.
 uniform vec3 skyReflect;
+// The sun in what reflect_sky mirrors: its strength (0: none), the variance of
+// the slopes of the waves that spread it, and how the detail texture breaks it.
+uniform vec3 skySun;
+uniform vec3 lightDir;     // the way the sun's light goes, and its colour
+uniform vec3 lightColor;
+
+// reflect_sky's Fresnel (Schlick's) at cosine `c`
+float skyFresnel(float c) {
+  return skyReflect.x + (1.0 - skyReflect.x) * pow(1.0 - clamp(c, 0.0, 1.0), 5.0);
+}
 
 // The gradient sky view.sky gives, in direction `dir`: what surfaces mirror.
 vec3 skyGradient(vec3 dir) {
@@ -324,8 +334,6 @@ uniform sampler2D normalMap;
 uniform float normalStrength;   // 0 = no normal map
 uniform mat4 lightVP0;
 uniform mat4 lightVP1;
-uniform vec3 lightDir;
-uniform vec3 lightColor;
 uniform vec3 ambient;
 uniform float metallic;   // 0 dielectric .. 1 metal
 uniform float roughness;  // 0 glossy .. 1 matte
@@ -462,9 +470,11 @@ void main() {
   float cover = opacity * (masked || edgeFade.z > 1.5 ? 1.0 : edgeFade.z > 0.5 ? step(1e-6, tex.a) : tex.a);
   // Added about grey 128, so a pattern averaging it — as its far mip levels
   // do — leaves the colour's mean alone.
+  float wave = 0.0;   // the detail texture about its mean grey
   if (detailStrength != 0.0) {
     float k = detailMasked > 0.5 ? mix(detailOutside, detailStrength, tex.a) : detailStrength;
     vec3 d = filtered(detailMap, fragDetailUV, detailFilter, detailBias, detailAniso).rgb - 128.0 / 255.0;
+    wave = dot(d, vec3(1.0 / 3.0));
     tex.rgb = clamp(tex.rgb + d * k, 0.0, 1.0);
   }
 #ifdef DISCARD
@@ -536,18 +546,30 @@ void main() {
   // The sky the surface mirrors, by Schlick's Fresnel of the angle it is seen
   // at: F0 head on, all of it at grazing. The surface's plane comes from the
   // pixel's neighbours (fragEye's, which stay precise far from the origin),
-  // so an unlit mesh needs no normals; the sky is the gradient alone, with
-  // no sun in it. The neighbours are read before the branch on the mask, as
-  // derivatives must be; where it is 0 the rest is skipped.
-  if (skyReflect.y > 0.0) {
+  // so an unlit mesh needs no normals; the sky is the gradient alone, the
+  // sun coming after it (skySun). The neighbours are read before the branch on
+  // the mask, as derivatives must be; where it is 0 the rest is skipped.
+  if (skyReflect.y > 0.0 || skySun.x > 0.0) {
     vec3 n = cross(dFdx(fragEye), dFdy(fragEye));
-    float w = skyReflect.y * (skyReflect.z > 0.5 ? tex.a : 1.0);
+    float w = skyReflect.z > 0.5 ? tex.a : 1.0;
     if (w > 0.0) {
       vec3 P = normalize(n);
       vec3 V = normalize(-fragEye);
       if (dot(P, V) < 0.0) P = -P;
-      float F = skyReflect.x + (1.0 - skyReflect.x) * pow(1.0 - clamp(dot(P, V), 0.0, 1.0), 5.0);
-      col = mix(col, skyGradient(reflect(-V, P)), clamp(F * w, 0.0, 1.0));
+      col = mix(col, skyGradient(reflect(-V, P)), clamp(skyFresnel(dot(P, V)) * skyReflect.y * w, 0.0, 1.0));
+      // The sun off the waves (Cox and Munk): the share of their slopes, a
+      // normal spread about the plane, that turn it to the eye. It takes the
+      // surface toward the sun's own colour and no brighter, and breaks up
+      // where the detail texture is dark. None under the horizon.
+      if (skySun.x > 0.0) {
+        vec3 L = -normalize(lightDir);
+        vec3 H = normalize(V + L);
+        float c2 = max(dot(P, H) * dot(P, H), 1e-4);
+        float D = exp((1.0 - 1.0 / c2) / skySun.y) / (skySun.y * c2 * c2);
+        float g = skySun.x * smoothstep(0.0, 0.06, dot(P, L)) * skyFresnel(dot(V, H)) * D /
+                  (4.0 * max(dot(P, V), 0.05)) * exp(skySun.z * wave);
+        col = mix(col, lightColor, (1.0 - exp(-g)) * w);
+      }
     }
   }
   // The rim: a share of the pixels takes its colour, the more as the surface
@@ -870,7 +892,7 @@ struct SurfaceShader {
   Uniform<1> metallic, rough, cutoff, alpha_cover, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso;
   Uniform<1> fogon, alphamode, opacity;
   Uniform<2> fade, fogto;
-  Uniform<3> emissive, sky_reflect, edge_fade, rim_color;
+  Uniform<3> emissive, sky_reflect, sky_sun, edge_fade, rim_color;
   Uniform<4> uv, detail_uv, rim_dir;
   OptionalMap normal_map, detail_map;
 
@@ -889,6 +911,7 @@ struct SurfaceShader {
     detail_uv.loc = at("detailXform"), detail_k.loc = at("detailStrength");
     detail_masked.loc = at("detailMasked"), detail_filter.loc = at("detailFilter");
     detail_outside.loc = at("detailOutside"), sky_reflect.loc = at("skyReflect");
+    sky_sun.loc = at("skySun");
     detail_bias.loc = at("detailBias"), detail_aniso.loc = at("detailAniso");
     edge_fade.loc = at("edgeFade"), rim_dir.loc = at("rimDir"), rim_color.loc = at("rimColor");
     fogon.loc = fin.fogon, fogto.loc = fin.fogto;
@@ -1423,6 +1446,7 @@ class Material : public std::enable_shared_from_this<Material> {
   float detail_outside = 0.0f;   // masked: the strength where the alpha is 0
   bool detail_masked = false;
   Vector3 sky_reflect_{0, 0, 0};   // (F0, strength, masked); strength 0: none
+  Vector3 sky_sun_{0, 0, 0};       // the sun in it: (strength, the waves' slope variance, ripple)
 
   Material& rgb(int64_t r, int64_t g, int64_t b) { color = col(r, g, b); return *this; }
   // The alpha is edge_fade's (the facing, or the edge's), so nothing else may
@@ -1455,14 +1479,25 @@ class Material : public std::enable_shared_from_this<Material> {
   }
   // The sky's colour in the direction the surface mirrors, mixed in by
   // Schlick's Fresnel of the angle it is seen at (`f0` head on, all of it at
-  // grazing) times `strength`; `masked`: the texture's alpha is where.
-  Material& reflect_sky(double f0, double strength, bool masked) {
+  // grazing) times `strength`; `masked`: the texture's alpha is where. `sun`:
+  // the strength of the sun in it, off waves whose slopes have variance
+  // `waves`, broken up by the detail texture as much as `ripple` says.
+  Material& reflect_sky(double f0, double strength, bool masked, double sun, double waves,
+                        double ripple) {
     if (!(f0 >= 0.0 && f0 <= 1.0))
       throw culebra::CulebraError("ValueError", "mat.reflect_sky: f0 must be 0 to 1", 0, 0);
     if (!(strength >= 0.0))
       throw culebra::CulebraError("ValueError", "mat.reflect_sky: strength must be 0 or more", 0, 0);
-    if (strength > 0.0 && masked && edge_.z > 0.5f) alpha_taken("mat.reflect_sky");
-    sky_reflect_ = Vector3{(float)f0, (float)strength, strength > 0.0 && masked ? 1.0f : 0.0f};
+    if (!(sun >= 0.0))
+      throw culebra::CulebraError("ValueError", "mat.reflect_sky: sun must be 0 or more", 0, 0);
+    if (!(waves > 0.0))
+      throw culebra::CulebraError("ValueError", "mat.reflect_sky: waves must be more than 0", 0, 0);
+    if (!(ripple >= 0.0))
+      throw culebra::CulebraError("ValueError", "mat.reflect_sky: ripple must be 0 or more", 0, 0);
+    bool mask = masked && (strength > 0.0 || sun > 0.0);
+    if (mask && edge_.z > 0.5f) alpha_taken("mat.reflect_sky");
+    sky_reflect_ = Vector3{(float)f0, (float)strength, mask ? 1.0f : 0.0f};
+    sky_sun_ = Vector3{(float)sun, (float)waves, (float)ripple};
     return *this;
   }
   Material& pbr(double m, double r) { metallic = (float)m; roughness = (float)r; return *this; }
@@ -3404,6 +3439,8 @@ class View {
     s.detail_outside.set(s.sh, &doutside);
     Vector3 sky_reflect = m ? m->sky_reflect_ : Vector3{0, 0, 0};
     s.sky_reflect.set(s.sh, &sky_reflect.x);
+    Vector3 sky_sun = m ? m->sky_sun_ : Vector3{0, 0, 0};
+    s.sky_sun.set(s.sh, &sky_sun.x);
     s.detail_filter.set(s.sh, &dfilter);
     s.detail_bias.set(s.sh, &dbias);
     s.detail_aniso.set(s.sh, &daniso);
@@ -4135,7 +4172,7 @@ const bool registered = [] {
       .borrowed_method<&gfx::Material::uv>("uv", {"us", "vs", {"uo", 0.0}, {"vo", 0.0}})
       .borrowed_method<&gfx::Material::normal_map>("normal_map", {"tex", {"strength", 1.0}})
       .borrowed_method<&gfx::Material::detail>("detail", {"tex", "us", "vs", {"strength", 1.0}, {"masked", false}, {"outside", 0.0}})
-      .borrowed_method<&gfx::Material::reflect_sky>("reflect_sky", {{"f0", 0.02}, {"strength", 1.0}, {"masked", false}});
+      .borrowed_method<&gfx::Material::reflect_sky>("reflect_sky", {{"f0", 0.02}, {"strength", 1.0}, {"masked", false}, {"sun", 0.0}, {"waves", 0.02}, {"ripple", 0.0}});
 
   culebra::wrap<gfx::Node>("Scene", "Node")
       .borrowed_method<&gfx::Node::move>("move", {"x", "y", "z"})
