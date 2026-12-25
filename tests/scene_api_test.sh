@@ -849,6 +849,111 @@ println("centre red {r}")
 println("a kept cutout is opaque in a target: {r >= 250}")
 EOF
 
+# view.sun_shadows on a ground whose colour holds the sun's light
+# (mat.baked_sun), seen from straight above in a target: a box in a sun 45
+# degrees up on the left throws its shadow 4 m to the right. The maps are kept
+# while nothing they hold changes, the same box twice in one place included,
+# and drawn anew when a box moves.
+cat > scene_sunsh.cul <<'EOF'
+let view = Scene.View.new(160, 120, "scene sunsh")
+view.background(0, 0, 0)
+view.post_process(false)
+view.sun(1.0, -1.0, 0.0, 1.0, 255, 255, 255)
+let ground = view.add_material().rgb(200, 200, 200).unlit().fog(false).casts_shadow(false)
+view.add_plane(60.0, 60.0).material(ground)
+let wall = view.add_material().rgb(0, 0, 255).unlit().fog(false)
+let box = view.add_box(2.0, 4.0, 2.0).move(0.0, 2.0, 0.0).material(wall)
+let target = view.render_target(160, 120)
+Canvas.init(160, 120)
+fn render() {
+  view.render_to(target, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 60.0)
+}
+fn shot(name) {
+  render()
+  view.begin_2d()
+  view.sprite(target, 0.0, 0.0, 160.0, 120.0)
+  view.screenshot("sunsh_{name}.png")
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read("sunsh_{name}.png")).draw(0, 0)
+}
+# the ground's red at (x, z) metres, some 5.2 pixels each
+let red = |x, z| Canvas.get_pixel(to_long(80.0 + x * 5.196), to_long(60.0 + z * 5.196)) & 255
+let near = |a, b| Math.abs(a - b) <= 3
+let settle = || range(40).for_each(|_| render())
+ground.baked_sun(0.4, 0.0, 0.5)
+view.sun_shadows(100.0, 1024, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+shot('on')
+println("the box's shade keeps the floor, the sun's side its colour: {near(red(3.0, 0.0), 80) && near(red(-3.0, 0.0), 200)}")
+let drawn = view.shadow_triangles()
+settle()
+println("kept while nothing changes: {drawn > 0 && view.shadow_triangles() == drawn}")
+box.move(0.0, 2.0, 6.0)
+settle()
+shot('moved')
+println("the shadow follows its box: {near(red(3.0, 0.0), 200) && near(red(3.0, 6.0), 80)}")
+let twin = view.add_box(2.0, 4.0, 2.0).move(0.0, 2.0, 6.0).material(wall)
+settle()
+let twice = view.shadow_triangles()
+settle()
+println("a box twice in one place is kept too: {view.shadow_triangles() == twice}")
+view.remove(twin)
+ground.baked_sun(0.4, 0.0, 0.5, deep: 0.2)
+shot('deep')
+println("deep darkens the shade alone: {near(red(3.0, 6.0), 40) && near(red(-3.0, 0.0), 200)}")
+# a wall built again and again between two frames, as many triangles each time
+let panel = view.add_mesh().material(wall)
+fn raise(h) {
+  for (y, z) in [(0.0, -1.0), (0.0, 1.0), (h, 1.0), (h, -1.0)] {
+    panel.vertex(0.0, y, z, 1.0, 0.0, 0.0)
+  }
+  panel.tri(0, 1, 2)
+  panel.tri(0, 2, 3)
+  panel.build()
+}
+raise(4.0)
+settle()
+shot('raised')
+let up = near(red(3.0, 0.0), 40)
+raise(1.0)
+raise(0.5)
+settle()
+shot('lowered')
+println("a mesh built anew takes its shadow along: {up && near(red(3.0, 0.0), 200)}")
+view.remove(panel)
+wall.casts_shadow(false)
+settle()
+shot('none')
+println("a surface that casts none has none: {near(red(3.0, 6.0), 200)}")
+wall.casts_shadow(true)
+view.sun_shadows(0.0, 1024, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+shot('off')
+let back = near(red(3.0, 6.0), 200)
+# deep and all, on ground turned from its sun
+view.sun(0.0, 1.0, 0.0, 1.0, 255, 255, 255)
+shot('offdeep')
+println("reach 0 is off: {back && near(red(3.0, 6.0), 200)}")
+# the sun a black ground mirrors, wide over it, is gone in the box's shadow
+ground.rgb(0, 0, 0).reflect_sky(strength: 0.0, sun: 50.0)
+view.sun(0.3, -1.0, 0.0, 1.0, 255, 255, 255)
+view.sun_shadows(100.0, 1024, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+box.move(-7.0, 2.0, 0.0)
+settle()
+shot('glint')
+println("no sun mirrored in the shadow: {red(-5.5, 0.0) < 20 && red(-5.5, 4.0) > 100}")
+let refused = |f| try {
+  f()
+  'no'
+} catch e {
+  e.kind
+}
+fn shadows(reach, size) {
+  view.sun_shadows(reach, size, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+}
+println("a reach under 0, no texels: {refused(|| shadows(-1.0, 1024))} {refused(|| shadows(100.0, 0))}")
+println("no floor, lo not under hi, deep past 1: {refused(|| ground.baked_sun(0.0, 0.0, 1.0))} {refused(|| ground.baked_sun(0.4, 1.0, 1.0))} {refused(|| ground.baked_sun(0.4, 0.0, 1.0, deep: 1.5))}")
+EOF
+
 # point_majority: one black texel in a white 8x8 texture, seen from straight
 # above and magnified some 15 pixels a texel. point draws it a square;
 # point_majority keeps the pixels where it holds more than half the bilinear
@@ -3036,6 +3141,14 @@ run_pair rsky "steeply down keeps the colour, grazing takes the sky: true" "mask
   "the sun ahead glints in its colour, no brighter: true" "behind the eye or under the plane it does not: true" \
   "masked, the alpha 0 half has no sun: true" "a sun or a ripple under 0, or no waves: ValueError ValueError ValueError" \
   "the ripple breaks the path where the detail is dark: true"
+run_pair sunsh "the box's shade keeps the floor, the sun's side its colour: true" \
+  "kept while nothing changes: true" "the shadow follows its box: true" \
+  "a box twice in one place is kept too: true" "deep darkens the shade alone: true" \
+  "a mesh built anew takes its shadow along: true" \
+  "a surface that casts none has none: true" "reach 0 is off: true" \
+  "no sun mirrored in the shadow: true" "a reach under 0, no texels: ValueError ValueError" \
+  "no floor, lo not under hi, deep past 1: ValueError ValueError ValueError"
+echo "OK: the sun's shadows fall on baked colours, their maps kept while nothing in them changes"
 run_pair cutrt "a kept cutout is opaque in a target: true"
 run_pair edge "the ball is drawn whole: true" \
   "faced squarely it is whole, toward its outline it thins: true" "equal is off: true" \

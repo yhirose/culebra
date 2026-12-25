@@ -46,12 +46,15 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <limits>
+#include <unordered_set>
 #include <vector>
 
 #include "raylib.h"     // vendored: vendor/raylib/src (added to include path by CMake)
 #include "raymath.h"
 #include "rlgl.h"       // FBO / shader / matrix stack for shadows
 #include "external/glad.h"  // glPolygonOffset and others rlgl doesn't wrap (glad lives in libraylib.a)
+#include "base/packable.h"      // fixed_hash_bytes
 #include "stdlib/keynames.h"    // key / pad names, shared with the Canvas backend
 #include "stdlib/os_window.h"   // fullscreen as the OS has it, shared with Canvas
 #include "culebra_joystick.h"   // generic joysticks, shared with the Canvas backend
@@ -252,6 +255,38 @@ float skyFresnel(float c) {
 vec3 skyGradient(vec3 dir) {
   return mix(skyBot, skyTop, clamp(dir.y, 0.0, 1.0));
 }
+#ifndef LIT
+// view.sun_shadows: the sun's depth over four slices of the view, near to far,
+// each slice's texel in metres; and mat.baked_sun: a surface whose colours hold
+// the sun's light already, by how squarely it faces it.
+uniform sampler2DArrayShadow sunMap;
+uniform mat4 sunVP[4];
+uniform vec4 sunTexel;    // metres a texel, a slice; x 0: no shadows
+uniform vec4 sunLayer;    // where each slice lies in sunMap
+uniform vec3 sunKeep;     // the sun's light and the sky's, as the colours hold them
+uniform vec3 skyKeep;
+uniform vec4 bakedSun;    // mat.baked_sun: (floor, lo, hi, the floor it is given); w 0: none
+
+// The share of the sun's light that reaches `world`, of a surface facing `n`:
+// a filtered read of the finest slice that holds it, the surface moved
+// off itself by its texel, none beyond the last.
+float sunlit(vec3 world, vec3 n, vec3 toSun) {
+  for (int i = 0; i < 4; i++) {
+    vec3 at = world + (n * 1.5 + toSun) * sunTexel[i];
+    vec3 q = (sunVP[i] * vec4(at, 1.0)).xyz * 0.5 + 0.5;
+    vec2 off = abs(q.xy - 0.5);
+    float edge = max(off.x, off.y);
+    if (edge > 0.49 || q.z <= 0.0 || q.z >= 1.0) continue;
+    float lit = texture(sunMap, vec4(q.xy, sunLayer[i], q.z));
+    return i < 3 ? lit : mix(lit, 1.0, smoothstep(0.40, 0.49, edge));
+  }
+  return 1.0;
+}
+// The light a baked surface holds: `least` of it all in shade, and `sun` of the rest.
+vec3 bakedLight(float least, float sun) {
+  return skyKeep * least + sunKeep * (1.0 - least) * sun;
+}
+#endif
 #ifdef DISCARD
 // Per-material (see Material): the coverage a surface drops fragments by.
 uniform float cutoff;     // > 0: discard where coverage is below it (leaf cards)
@@ -485,6 +520,7 @@ void main() {
   if (alphaCover > 0.5 && floor(fragColor.a * 255.0 + 0.5) <= coverThreshold() * 255.0) discard;
 #endif
   vec3 base = fragColor.rgb * colDiffuse.rgb * tex.rgb;
+  float sunHere = 1.0;   // the share of the sun's light that gets here (view.sun_shadows)
 #ifdef LIT
   vec3 N = normalize(fragNormal);
   if (normalStrength > 0.0) {
@@ -542,6 +578,15 @@ void main() {
 #else
   // Unlit: the base colour as is, no light, shadow or reflection.
   vec3 col = base;
+  if (bakedSun.w > 0.0 && sunTexel.x > 0.0) {
+    vec3 n = normalize(cross(dFdx(fragEye), dFdy(fragEye)));
+    if (dot(n, fragEye) > 0.0) n = -n;
+    vec3 toSun = -normalize(lightDir);
+    float facing = dot(n, toSun);
+    sunHere = facing > 0.0 ? sunlit(fragWorld, n, toSun) * smoothstep(0.0, 0.06, facing) : 0.0;
+    float t = clamp((facing - bakedSun.y) / (bakedSun.z - bakedSun.y), 0.0, 1.0);
+    col *= bakedLight(bakedSun.w, t * sunHere) / max(bakedLight(bakedSun.x, t), vec3(1e-4));
+  }
 #endif
   // The sky the surface mirrors, by Schlick's Fresnel of the angle it is seen
   // at: F0 head on, all of it at grazing. The surface's plane comes from the
@@ -568,7 +613,7 @@ void main() {
         float D = exp((1.0 - 1.0 / c2) / skySun.y) / (skySun.y * c2 * c2);
         float g = skySun.x * smoothstep(0.0, 0.06, dot(P, L)) * skyFresnel(dot(V, H)) * D /
                   (4.0 * max(dot(P, V), 0.05)) * exp(skySun.z * wave);
-        col = mix(col, lightColor, (1.0 - exp(-g)) * w);
+        col = mix(col, lightColor, (1.0 - exp(-g)) * w * sunHere);
       }
     }
   }
@@ -876,6 +921,9 @@ struct OptionalMap {
   }
 };
 
+// The texture unit of view.sun_shadows' maps, past those DrawMesh binds.
+constexpr int kSunUnit = 14;
+
 // The surface shader's four programs, by what a material asks of it (kVS).
 enum : unsigned { kSurfLit = 1, kSurfDiscard = 2, kSurfVariants = 4 };
 
@@ -894,8 +942,9 @@ struct SurfaceShader {
   Uniform<1> metallic, rough, cutoff, alpha_cover, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso;
   Uniform<1> fogon, alphamode, opacity;
   Uniform<2> fade, fogto;
-  Uniform<3> emissive, sky_reflect, sky_sun, edge_fade, rim_color;
-  Uniform<4> uv, detail_uv, rim_dir;
+  Uniform<3> emissive, sky_reflect, sky_sun, edge_fade, rim_color, sun_keep, sky_keep;
+  Uniform<4> uv, detail_uv, rim_dir, baked_sun, sun_texel, sun_layer;
+  int sunvp = -1;
   OptionalMap normal_map, detail_map;
 
   void load(unsigned variant) {
@@ -916,6 +965,12 @@ struct SurfaceShader {
     sky_sun.loc = at("skySun");
     detail_bias.loc = at("detailBias"), detail_aniso.loc = at("detailAniso");
     edge_fade.loc = at("edgeFade"), rim_dir.loc = at("rimDir"), rim_color.loc = at("rimColor");
+    baked_sun.loc = at("bakedSun");
+    sunvp = at("sunVP"), sun_texel.loc = at("sunTexel"), sun_layer.loc = at("sunLayer");
+    sun_keep.loc = at("sunKeep"), sky_keep.loc = at("skyKeep");
+    // a unit of its own always: a shadow sampler may not share texture0's
+    int unit = kSunUnit;
+    SetShaderValue(sh, at("sunMap"), &unit, SHADER_UNIFORM_INT);
     fogon.loc = fin.fogon, fogto.loc = fin.fogto;
     alphamode.loc = fin.alphamode, opacity.loc = fin.opacity;
     // DrawMesh binds maps[i] to shader.locs[MAP_DIFFUSE + i]; raylib fills the
@@ -943,6 +998,28 @@ void main() {
   vec4 e = vec4(d, fract(d * 255.0), fract(d * 65025.0), fract(d * 16581375.0));
   e -= e.yzww * vec4(1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0, 0.0);
   c = e;
+}
+)";
+
+// The sun's depth pass (view.sun_shadows): a surface's own distance fade, by
+// the eye's distance, keeps the shadow of what the eye sees of it.
+static const char* kVS_SUN = R"(#version 330
+in vec3 vertexPosition;
+uniform mat4 mvp;
+uniform mat4 matModel;
+out vec3 fragWorld;
+void main() {
+  fragWorld = (matModel * vec4(vertexPosition, 1.0)).xyz;
+  gl_Position = mvp * vec4(vertexPosition, 1.0);
+}
+)";
+static const char* kFS_SUN = R"(#version 330
+in vec3 fragWorld;
+uniform vec3 viewPos;
+uniform vec2 fade;
+void main() {
+  if (fade.x != fade.y &&
+      (length(fragWorld - viewPos) - fade.x) / (fade.y - fade.x) < 0.5) discard;
 }
 )";
 
@@ -1507,6 +1584,7 @@ class Material : public std::enable_shared_from_this<Material> {
   float detail_strength = 0.0f;
   float detail_outside = 0.0f;   // masked: the strength where the alpha is 0
   bool detail_masked = false;
+  Vector4 baked_sun_{0, 0, 1, 0};   // (floor, lo, hi, the floor it is given); that one 0: none
   Vector3 sky_reflect_{0, 0, 0};   // (F0, strength, masked); strength 0: none
   Vector3 sky_sun_{0, 0, 0};       // the sun in it: (strength, the waves' slope variance, ripple)
 
@@ -1560,6 +1638,20 @@ class Material : public std::enable_shared_from_this<Material> {
     if (mask && edge_.z > 0.5f) alpha_taken("mat.reflect_sky");
     sky_reflect_ = Vector3{(float)f0, (float)strength, mask ? 1.0f : 0.0f};
     sky_sun_ = Vector3{(float)sun, (float)waves, (float)ripple};
+    return *this;
+  }
+  // The sun's light is in the surface's colours already: `floor` of the whole
+  // light in shade, the rest as it faces the sun at cosine `lo` to `hi`. Where
+  // view.sun_shadows says the sun does not reach, that rest is taken away.
+  // `deep`: the floor it is given instead, 0 for the one it has.
+  Material& baked_sun(double floor, double lo, double hi, double deep) {
+    if (!(floor > 0.0 && floor <= 1.0))
+      throw culebra::CulebraError("ValueError", "mat.baked_sun: floor must be more than 0, to 1", 0, 0);
+    if (!(lo < hi))
+      throw culebra::CulebraError("ValueError", "mat.baked_sun: lo must be less than hi", 0, 0);
+    if (!(deep >= 0.0 && deep <= 1.0))
+      throw culebra::CulebraError("ValueError", "mat.baked_sun: deep must be 0 to 1", 0, 0);
+    baked_sun_ = Vector4{(float)floor, (float)lo, (float)hi, (float)(deep > 0.0 ? deep : floor)};
     return *this;
   }
   Material& pbr(double m, double r) { metallic = (float)m; roughness = (float)r; return *this; }
@@ -2004,6 +2096,7 @@ class Node : public std::enable_shared_from_this<Node> {
   bool mesh_built = false;
   ::Mesh mesh_{};   // GL ids + indices — see build(); the vertex data is ours
   uint64_t mesh_epoch_ = 0;   // the GL context mesh_ was uploaded under
+  uint64_t mesh_upload_ = 0;  // which upload mesh_ is, of all: a GL id is used again
   float mesh_radius_ = 0;     // farthest vertex of the uploaded mesh, for culling (adopt())
 
   // 3D-line accumulation (shape == Lines): two ends' xyz and one rgba a
@@ -2552,6 +2645,7 @@ class Node : public std::enable_shared_from_this<Node> {
 
   // Built by the script (vertices or segments), not a unit primitive scaled to the shape.
   bool own_mesh() const { return shape == Shape::Mesh || shape == Shape::Lines; }
+  uint64_t mesh_upload() const { return mesh_upload_; }   // 0: a primitive's shared mesh
   // Drawn to a width on the screen (a line: in pixels, or worked out there
   // from world units), not as a surface in the world: no shadow, the
   // transparent pass, its own depth test (View::emit).
@@ -2671,6 +2765,8 @@ class Node : public std::enable_shared_from_this<Node> {
     if (mesh_built) unload_mesh();   // rebuilt: drop the older upload
     mesh_ = m;
     mesh_epoch_ = gl_epoch();
+    static uint64_t uploads = 0;
+    mesh_upload_ = ++uploads;
     mesh_built = true;
     cur_color_ = WHITE;
   }
@@ -2790,6 +2886,13 @@ class View {
     post_ = LoadShaderFromMemory(0, with_lut(kFS_POST).c_str());   // default 2D VS + our composite FS
     post_lut_ = LutLocs::of(post_);
     box_ = LoadShaderFromMemory(0, kFS_BOX);
+    sun_ = LoadShaderFromMemory(kVS_SUN, kFS_SUN);
+    loc_sun_view_ = GetShaderLocation(sun_, "viewPos");
+    sun_fade_.loc = GetShaderLocation(sun_, "fade");
+    sun_mat_ = LoadMaterialDefault();
+    sun_mat_.shader = sun_;
+    sun_mat_.maps[MATERIAL_MAP_DIFFUSE].texture = {};   // read by none: not bound a draw
+    size_sun_maps(1);
     loc_ssfactor_ = GetShaderLocation(box_, "ssFactor");
     loc_aascale_ = GetShaderLocation(post_, "aaScale");
     set_aa_uniform();
@@ -2840,6 +2943,8 @@ class View {
       UnloadShader(post_);
       UnloadShader(grade_);
       UnloadShader(box_);
+      UnloadShader(sun_);
+      free_sun_maps();
       culebra::os_window::typed_text().unwatch();
       CloseWindow();
     }
@@ -2850,6 +2955,7 @@ class View {
     // block above owns and has already unloaded.
     for (SurfaceShader& s : surf_) MemFree(s.mat.maps);
     MemFree(depth_mat_.maps);
+    MemFree(sun_mat_.maps);
     MemFree(line_mat_.maps);
   }
 
@@ -3243,7 +3349,8 @@ class View {
   // texture is drawn there. Shadows are the cascades the last render_3d()
   // fitted around the main camera, which a mirror looking back down the same
   // road shares — its own two depth passes per frame would cost more than the
-  // mirror is worth. `tex` is const: rendering into it changes GL state, not
+  // mirror is worth — but on the surfaces of mat.baked_sun, whose shadows are
+  // view.sun_shadows' own, brought up to date here. `tex` is const: rendering into it changes GL state, not
   // the handle, and a mutable parameter would stale the caller's borrows.
   void render_to(const Texture& tex, double px, double py, double pz, double tx, double ty, double tz,
                  double ux, double uy, double uz, double fov) {
@@ -3268,9 +3375,260 @@ class View {
     // sprite() of it (or anything else blending by alpha) must see the image
     // as opaque, not as 0.4% of itself.
     int n = tex.supersample();
+    sun_pass(cam);
     lit_target(Pass{tex.draw_target(), /*depth_in_alpha=*/false, (float)n * tex.line_scale}, cam, std::log2((float)n));
     if (n > 1) resolve(tex, n);
     set_view_pos(cam_.position);
+  }
+
+  // The sun's shadows on what mat.baked_sun says holds its light, for every
+  // render_to that follows: to `reach` metres from the eye, four maps of
+  // `size` texels a side, the sun's and the sky's light as the colours hold
+  // them; reach 0 turns them off. The sun is view.sun's.
+  void sun_shadows(double reach, int64_t size, double sr, double sg, double sb,
+                   double kr, double kg, double kb) {
+    if (!(reach >= 0.0 && std::isfinite(reach)))
+      throw culebra::CulebraError("ValueError", "view.sun_shadows: reach must be 0 or more", 0, 0);
+    GLint most = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &most);
+    if (reach > 0.0 && (size < 1 || size > most))
+      throw culebra::CulebraError("ValueError", "view.sun_shadows: size must be 1 to " + std::to_string(most), 0, 0);
+    sun_reach_ = (float)reach;
+    sun_keep_ = Vector3{(float)sr, (float)sg, (float)sb};
+    sky_keep_ = Vector3{(float)kr, (float)kg, (float)kb};
+    if (reach > 0.0) size_sun_maps((int)size);
+  }
+  // The sun's maps, `size` texels a side and empty, on their unit. A View has
+  // them from the start, of one texel: a program that samples them wants a
+  // texture there whether it reads it or not (macOS's driver says so).
+  void size_sun_maps(int size) {
+    if (size == sun_size_) return;
+    free_sun_maps();
+    sun_size_ = size;
+    glGenTextures(1, &sun_tex_);
+    bind_sun_maps();
+    glActiveTexture(GL_TEXTURE0 + kSunUnit);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, size, size, kSunSlices + 1, 0,
+                 GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glActiveTexture(GL_TEXTURE0);
+    glGenFramebuffers(1, &sun_fbo_);
+    for (int i = 0; i < kSunSlices; i++) sun_slices_[i] = {}, sun_slices_[i].layer = i;
+    sun_draft_ = {};
+    sun_draft_.slice.layer = kSunSlices;
+  }
+  void bind_sun_maps() const {
+    glActiveTexture(GL_TEXTURE0 + kSunUnit);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, sun_tex_);
+    glActiveTexture(GL_TEXTURE0);
+  }
+  void free_sun_maps() {
+    if (sun_tex_) glDeleteTextures(1, &sun_tex_);
+    if (sun_fbo_) glDeleteFramebuffers(1, &sun_fbo_);
+    sun_tex_ = sun_fbo_ = 0;
+  }
+  // The triangles drawn into the sun's maps since the view opened.
+  int64_t shadow_triangles() const { return sun_tris_; }
+
+  // One of the sun's maps: a square of the light's plane round where the eye
+  // was, kept as drawn until the eye nears its edge or its casters change.
+  static constexpr int kSunSlices = 4;
+  static constexpr double kSunShare[kSunSlices] = {0.05, 0.16, 0.45, 1.0};   // how far each reaches, of it all
+  static constexpr double kSunMargin = 0.25;     // how far the eye goes from its centre, of its reach
+  static constexpr int64_t kSunTriangles = 250000;   // drawn anew a frame, about
+  // Casters are looked for this high over a slice, along no more than this much
+  // of a low sun's way.
+  static constexpr double kSunCasterRise = 700.0, kSunCasterWay = 6000.0;
+  struct SunSlice {
+    Matrix vp{};
+    Vector3 eye{};         // where the eye was
+    double reach = 0;      // 0: never drawn
+    float texel = 0;       // metres
+    int layer = 0;         // of sun_tex_
+    std::unordered_set<uint64_t> casters;   // those drawn into it (caster_key)
+  };
+  // The slice being drawn anew, a share of its casters a frame: it takes slice
+  // `of`'s place once whole. Its layer is always the one no slice is read from.
+  struct SunDraft {
+    int of = -1;   // -1: none
+    SunSlice slice;
+  };
+
+  // What a caster's shadow hangs on: which mesh, as uploaded when, where, and
+  // the distances it fades at.
+  static uint64_t caster_key(const DrawItem& it, const Mesh& mesh) {
+    struct Key {
+      uint64_t upload;
+      Matrix draw;
+      Vector2 fade;
+      uint64_t vao;
+    } key{it.node->mesh_upload(), it.draw, it.mat->fade_, mesh.vaoId};
+    static_assert(sizeof key == 88, "no padding to hash");
+    return culebra::fixed_hash_bytes(reinterpret_cast<const uint8_t*>(&key), sizeof key);
+  }
+  // The casters inside `vp`, into items_. Those of Node::render but for a
+  // cutout, whose texture this pass does not read, and a node of no material.
+  void collect_sun_casters(const Matrix& vp, const Camera3D& cam) {
+    Frustum fr = Frustum::from(vp);
+    items_.clear();
+    auto ctx = pass_ctx();
+    for (const auto& n : roots_) n->collect(MatrixIdentity(), ctx, cam, MatrixIdentity(), &fr, items_);
+    std::erase_if(items_, [](const DrawItem& it) {
+      return !it.mat || !it.mat->casts_shadow_ || it.transparent;   // a line is transparent
+    });
+  }
+  bool sun_casters_changed(const SunSlice& s, const Camera3D& cam) {
+    collect_sun_casters(s.vp, cam);
+    auto ctx = pass_ctx();
+    std::unordered_set<uint64_t> now;
+    now.reserve(items_.size());
+    for (const DrawItem& it : items_) now.insert(caster_key(it, *it.node->mesh_for(ctx)));
+    return now != s.casters;
+  }
+
+  // pass_triangles_: end the pass (glFlush) before the `tris` that would take
+  // the `in_pass` drawn in it past the limit, bounding a tiler's memory (docs:
+  // view.pass_triangles).
+  void split_pass(int64_t& in_pass, int64_t tris) const {
+    if (pass_triangles_ <= 0) return;
+    if (in_pass > 0 && in_pass + tris > pass_triangles_) {
+      rlDrawRenderBatchActive();
+      glFlush();
+      in_pass = 0;
+    }
+    in_pass += tris;
+  }
+
+  // An empty slice round the eye: `reach` metres and the margin each way.
+  SunSlice sun_slice(double reach, Vector3 eye, int layer) const {
+    // the light's axes, in doubles: the centre is snapped to whole texels tens
+    // of kilometres from the origin
+    struct D3 { double x, y, z; };
+    auto dot = [](D3 a, D3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    auto unit = [&](D3 a) { double l = std::sqrt(dot(a, a)); return D3{a.x / l, a.y / l, a.z / l}; };
+    auto cross = [](D3 a, D3 b) {
+      return D3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    };
+    D3 z = unit({-dir_.x, -dir_.y, -dir_.z});
+    D3 x = unit(cross(std::abs(z.y) > 0.99 ? D3{1, 0, 0} : D3{0, 1, 0}, z));
+    D3 y = cross(z, x);
+    D3 c{eye.x, eye.y, eye.z};
+    double rad = reach * (1.0 + kSunMargin), step = 2.0 * rad / sun_size_;
+    double cx = std::round(dot(c, x) / step) * step, cy = std::round(dot(c, y) / step) * step, cz = dot(c, z);
+    // casters toward the sun, up to a tower's height over the slice
+    double up = rad + std::min(kSunCasterRise / std::max(z.y, 0.05), kSunCasterWay), down = rad;
+    double sz = 2.0 / (up + down);
+    // depth runs from the sun (-1) down: -(p.z - cz - up) * sz - 1
+    Matrix m{};
+    m.m0 = (float)(x.x / rad), m.m4 = (float)(x.y / rad), m.m8 = (float)(x.z / rad), m.m12 = (float)(-cx / rad);
+    m.m1 = (float)(y.x / rad), m.m5 = (float)(y.y / rad), m.m9 = (float)(y.z / rad), m.m13 = (float)(-cy / rad);
+    m.m2 = (float)(-z.x * sz), m.m6 = (float)(-z.y * sz), m.m10 = (float)(-z.z * sz), m.m14 = (float)((cz + up) * sz - 1.0);
+    m.m15 = 1.0f;
+    return SunSlice{m, eye, reach, (float)step, layer, {}};
+  }
+
+  // Draw into the draft the casters it still wants, `most` triangles or just
+  // over; whole, it takes its slice's place.
+  void draw_sun_draft(int64_t most, const Camera3D& cam) {
+    SunSlice& to = sun_draft_.slice;
+    collect_sun_casters(to.vp, cam);
+    rlDrawRenderBatchActive();
+    glBindFramebuffer(GL_FRAMEBUFFER, sun_fbo_);
+    glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, sun_tex_, 0, to.layer);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    rlViewport(0, 0, sun_size_, sun_size_);
+    rlDisableColorBlend();
+    rlEnableDepthTest();
+    rlEnableDepthMask();
+    rlDisableBackfaceCulling();
+    set_depth_bias(Vector2{1.5f, 4.0f});
+    if (to.casters.empty()) glClear(GL_DEPTH_BUFFER_BIT);
+    rlSetMatrixProjection(to.vp);
+    rlSetMatrixModelview(MatrixIdentity());
+    // one eye a map, however many frames it takes
+    SetShaderValue(sun_, loc_sun_view_, &to.eye, SHADER_UNIFORM_VEC3);
+    auto ctx = pass_ctx();
+    bool whole = true;
+    int64_t in_pass = 0;
+    for (const DrawItem& it : items_) {
+      const Mesh* mesh = it.node->mesh_for(ctx);
+      uint64_t key = caster_key(it, *mesh);
+      if (to.casters.contains(key)) continue;
+      if (most <= 0) { whole = false; break; }
+      to.casters.insert(key);
+      split_pass(in_pass, mesh->triangleCount);
+      most -= mesh->triangleCount;
+      sun_tris_ += mesh->triangleCount;
+      sun_fade_.set(sun_, &it.mat->fade_.x);
+      DrawMesh(*mesh, sun_mat_, it.draw);
+    }
+    set_depth_bias(Vector2{0, 0});
+    rlEnableBackfaceCulling();
+    rlDisableDepthTest();
+    rlEnableColorBlend();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    rlViewport(0, 0, rlGetFramebufferWidth(), rlGetFramebufferHeight());
+    if (!whole) return;
+    std::swap(sun_slices_[sun_draft_.of], to);
+    sun_draft_.of = -1;
+  }
+  void start_sun_draft(int i, const Camera3D& cam) {
+    sun_draft_ = {i, sun_slice(kSunShare[i] * sun_reach_, cam.position, sun_draft_.slice.layer)};
+  }
+
+  // The sun's maps brought up to date before a render_to. A slice the eye has
+  // left, or that another sun drew, is drawn whole at once. Else one at a time
+  // is drawn anew, a share a frame: the nearest whose margin the eye has used
+  // up, or, looked at in turn, one whose casters have changed.
+  void sun_pass(const Camera3D& cam) {
+    Vector4 texel{0, 0, 0, 0}, layer{0, 0, 0, 0};
+    std::array<Matrix, kSunSlices> vps{};
+    if (sun_reach_ > 0.0f) {
+      bool moved = dir_.x != sun_was_.x || dir_.y != sun_was_.y || dir_.z != sun_was_.z;
+      sun_was_ = dir_;
+      int worn = -1;
+      for (int i = 0; i < kSunSlices; i++) {
+        const SunSlice& s = sun_slices_[i];
+        double reach = kSunShare[i] * sun_reach_, off = Vector3Distance(cam.position, s.eye) / reach;
+        if (moved || s.reach != reach || off > 1.0) {
+          start_sun_draft(i, cam);
+          draw_sun_draft(std::numeric_limits<int64_t>::max(), cam);
+        } else if (worn < 0 && off > kSunMargin) {
+          worn = i;
+        }
+      }
+      if (sun_draft_.of < 0) {
+        if (worn < 0) {
+          int i = (int)(sun_turn_++ % kSunSlices);
+          if (sun_casters_changed(sun_slices_[i], cam)) worn = i;
+        }
+        if (worn >= 0) start_sun_draft(worn, cam);
+      }
+      if (sun_draft_.of >= 0) draw_sun_draft(kSunTriangles, cam);
+      bind_sun_maps();   // another View's may be there
+      for (int i = 0; i < kSunSlices; i++) {
+        vps[i] = sun_slices_[i].vp;
+        (&texel.x)[i] = sun_slices_[i].texel;
+        (&layer.x)[i] = (float)sun_slices_[i].layer;
+      }
+    }
+    for (SurfaceShader& s : surf_) {
+      s.sun_texel.set(s.sh, &texel.x);
+      if (s.sunvp < 0 || sun_reach_ <= 0.0f) continue;
+      s.sun_layer.set(s.sh, &layer.x);
+      s.sun_keep.set(s.sh, &sun_keep_.x);
+      s.sky_keep.set(s.sh, &sky_keep_.x);
+      rlEnableShader(s.sh.id);
+      // the array at once: where its later elements lie is the driver's to say
+      rlSetUniformMatrices(s.sunvp, vps.data(), kSunSlices);
+      rlDisableShader();
+    }
   }
 
   // Average a supersampled target's n x n blocks into the texture it is read
@@ -3422,20 +3780,10 @@ class View {
     // The pass's depth is off its target, in the line shader's hands
     // (read_depth): from the first line that tests depth to the next surface.
     bool depth_read = false;
-    // pass_triangles_: end the pass (glFlush) before the item that would take
-    // it past the limit, bounding a tiler's memory (docs: view.pass_triangles).
     int64_t in_pass = 0;
     for (const DrawItem& it : items) {
       const Material* m = it.mat;
-      if (pass_triangles_ > 0) {
-        int64_t tris = it.node->mesh_for(ctx)->triangleCount;   // collect keeps only nodes with one
-        if (in_pass > 0 && in_pass + tris > pass_triangles_) {
-          rlDrawRenderBatchActive();
-          glFlush();
-          in_pass = 0;
-        }
-        in_pass += tris;
-      }
+      split_pass(in_pass, it.node->mesh_for(ctx)->triangleCount);   // collect keeps only nodes with one
       // A line tests depth in its shader, never below its axis, and writes none; its
       // quad faces the eye whichever way its segment runs.
       bool surface = !it.node->screen_space();
@@ -3532,6 +3880,8 @@ class View {
     s.sky_reflect.set(s.sh, &sky_reflect.x);
     Vector3 sky_sun = m ? m->sky_sun_ : Vector3{0, 0, 0};
     s.sky_sun.set(s.sh, &sky_sun.x);
+    Vector4 baked = m ? m->baked_sun_ : Vector4{0, 0, 1, 0};
+    s.baked_sun.set(s.sh, &baked.x);
     s.detail_filter.set(s.sh, &dfilter);
     s.detail_bias.set(s.sh, &dbias);
     s.detail_aniso.set(s.sh, &daniso);
@@ -4145,6 +4495,17 @@ class View {
   int loc_line_target_ = 0, loc_line_halfwidth_ = 0, loc_line_worldhalf_ = 0, loc_line_widest_ = 0, loc_line_near_ = 0;
   int loc_line_dtest_ = 0, loc_line_dbias_ = 0, loc_line_fade_ = 0;
   int loc_line_facing_ = 0;
+  Shader sun_{};   // view.sun_shadows' depth pass
+  int loc_sun_view_ = -1, sun_size_ = 0;
+  Uniform<2> sun_fade_;
+  ::Material sun_mat_{};
+  unsigned sun_tex_ = 0, sun_fbo_ = 0;
+  float sun_reach_ = 0.0f;
+  int64_t sun_tris_ = 0, sun_turn_ = 0;
+  std::array<SunSlice, kSunSlices> sun_slices_{};
+  SunDraft sun_draft_;
+  Vector3 sun_was_{0, 0, 0};
+  Vector3 sun_keep_{1, 1, 1}, sky_keep_{1, 1, 1};
   Shader box_{};   // the supersampled-target resolve
   int loc_ssfactor_ = 0;
   ::Material depth_mat_{}, line_mat_{};   // raylib's (gfx::Material is the script's)
@@ -4263,7 +4624,8 @@ const bool registered = [] {
       .borrowed_method<&gfx::Material::uv>("uv", {"us", "vs", {"uo", 0.0}, {"vo", 0.0}})
       .borrowed_method<&gfx::Material::normal_map>("normal_map", {"tex", {"strength", 1.0}})
       .borrowed_method<&gfx::Material::detail>("detail", {"tex", "us", "vs", {"strength", 1.0}, {"masked", false}, {"outside", 0.0}})
-      .borrowed_method<&gfx::Material::reflect_sky>("reflect_sky", {{"f0", 0.02}, {"strength", 1.0}, {"masked", false}, {"sun", 0.0}, {"waves", 0.02}, {"ripple", 0.0}});
+      .borrowed_method<&gfx::Material::reflect_sky>("reflect_sky", {{"f0", 0.02}, {"strength", 1.0}, {"masked", false}, {"sun", 0.0}, {"waves", 0.02}, {"ripple", 0.0}})
+      .borrowed_method<&gfx::Material::baked_sun>("baked_sun", {"floor", "lo", "hi", {"deep", 0.0}});
 
   culebra::wrap<gfx::Node>("Scene", "Node")
       .borrowed_method<&gfx::Node::move>("move", {"x", "y", "z"})
@@ -4386,6 +4748,8 @@ const bool registered = [] {
       .method<&gfx::View::screenshot>("screenshot", {"path"})
       .method<&gfx::View::sun>("sun", {"dx", "dy", "dz", "intensity", "r", "g", "b"})
       .method<&gfx::View::ambient>("ambient", {"intensity", "r", "g", "b"})
+      .method<&gfx::View::sun_shadows>("sun_shadows", {"reach", "size", "sr", "sg", "sb", "kr", "kg", "kb"})
+      .method<&gfx::View::shadow_triangles>("shadow_triangles")
       .method<&gfx::View::add_material>("add_material")
       .method<&gfx::View::texture>("texture", {"img", {"mipmaps", true}, {"repeat", true}})
       .method<&gfx::View::texture_mips>("texture_mips", {"levels", {"repeat", true}})

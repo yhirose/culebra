@@ -6861,6 +6861,7 @@ setters, so one reads as a single expression:
 | `mat.normal_map(tex, strength = 1.0) -> Material` | a tangent-space normal map (`Scene.Image.to_normal` makes one); the tangent frame is derived per pixel, so a mesh needs no tangents; `nil` removes it |
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | a detail texture: `tex` repeated `us` × `vs` times across the mesh's own UVs (`uv()` does not move it) and added to the texture's colour about grey 128, times `strength`; `masked` makes the texture's alpha where it applies, and `outside` the strength where that alpha is 0 (below); `nil` removes it |
 | `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material` | mix in the colour of the sky (`view.sky`'s gradient) in the direction the surface mirrors, by how glancing it is seen: Schlick's Fresnel, `f0` head on (water's 0.02 by default), all of it at grazing, times `strength`; `masked` makes the texture's alpha where (below); `strength` 0 turns it off; `sun` adds `view.sun`'s glint off the surface's waves, whose slopes have variance `waves` (below) |
+| `mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material` | an `unlit()` surface whose colours already hold the sun's light: `floor` of the whole light in shade, the rest as the cosine between its normal and the sun goes from `lo` to `hi`; `view.sun_shadows` takes that rest away where the sun does not reach. `deep` is the floor it is given instead (0, the default: the one it has) |
 | `mat.opacity(a) -> Material` | 0–255; below 255 the surface is transparent |
 | `mat.cutout(threshold) -> Material` | discard where coverage (opacity × texture alpha) is below it (a leaf card); 0 turns it off |
 | `mat.alpha_to_coverage(on = true) -> Material` | keep the share of the surface's pixels its vertex colours' alpha says, by the dither of `distance_fade`, each triangle reading it shifted by its own amount: the surface stays opaque (below); `false` turns it off; the shadow passes ignore it |
@@ -6917,8 +6918,8 @@ brighter, so `sun` past 1 widens the path instead of burning it out. `ripple`
 breaks it up by the detail texture, whatever that one's strength: `ripple`
 times how far the texture is from its grey 128 (−0.5 to 0.5) is the exponent
 of what the light is multiplied by, so at 12 a pattern 0.1 lighter triples it.
-A surface turned away from the sun has none,
-and nothing shadows it.
+A surface turned away from the sun has none; `render_3d()`'s
+shadows leave it, `view.sun_shadows`' hide it.
 
 ```culebra
 # doctest: skip
@@ -7092,6 +7093,22 @@ The window's own targets (at `view.supersample(n)`) and the two 2048 × 2048
 shadow cascades are made by the first `render_3d()`: a view that draws only
 through `render_to` holds none of them.
 
+`view.sun_shadows` gives such a view shadows over a large, mostly still scene
+whose colours have the sun baked in. Four maps cover 5, 16, 45 and 100% of
+`reach`, and a fifth is where one of them is drawn anew, some 250,000 triangles
+a frame, before it takes the old one's place: 4 bytes a texel, 84 MB at a
+`size` of 2048. A map is kept while the eye stays within a quarter of its reach
+of where it was drawn and the meshes in it stay as they are, so a still scene
+costs nothing more. A caster that moves, or a mesh that appears, has its shadow
+some frames later; one that never stops moving keeps the maps being drawn.
+Every surface with a material casts unless it is transparent or
+`casts_shadow(false)`, and one with a `distance_fade` casts where more than half
+of it is drawn. A caster is looked
+for to 700 m over the ground a map covers, and under a low sun no farther than
+6 km toward it. The sun `reflect_sky` mirrors is hidden by these shadows too, on
+a `baked_sun` surface. `render_3d()`
+shows the maps as the last `render_to` left them.
+
 ```culebra
 # doctest: skip
 let mirror = view.render_target(512, 256)
@@ -7194,6 +7211,8 @@ Lighting is set on the view:
 | `view.sky(tr,tg,tb, br,bg,bb, backdrop = true)` | zenith → horizon gradient: the reflected environment, and with `backdrop` drawn behind the scene |
 | `view.sun(dx,dy,dz, intensity, r,g,b)` | directional light (two-cascade shadows); `(0, 0, 0)` names no direction and is refused |
 | `view.ambient(intensity, r, g, b)` | fill light |
+| `view.sun_shadows(reach, size, sr, sg, sb, kr, kg, kb)` | shadows from `view.sun` in every `render_to` that follows, on the surfaces of `mat.baked_sun`, to `reach` metres from the eye (0 turns them off); `size` is the side of its maps in texels, `(sr, sg, sb)` and `(kr, kg, kb)` the sun's and the sky's light as the colours hold them (below) |
+| `view.shadow_triangles() -> Long` | the triangles drawn into those maps since the view opened |
 | `view.fog(start, end, r, g, b)` | distance fog: surfaces fade to the colour between `start` and `end` metres (a `blend` other than `"over"` fades out instead, as Materials, lighting, textures says); `height_fog` does the same |
 | `view.height_fog(density, falloff, r, g, b)` | exponential height fog: the density at world height `y` is `density * exp(-falloff * y)` per metre (`y = 0` is sea level), and a surface fades by `1 - exp(-tau)`, `tau` being that density integrated along the line from the eye. It pools near the ground and thins with altitude, so looking down from high up stays clear while a far horizontal view hazes. `falloff = 0` is a uniform fog. Replaces `fog()` until `fog()` is called again; a negative or non-finite argument is logged and the fog is unchanged |
 | `view.screenshot(path)` | save the frame being drawn to a PNG — call it after `render_3d()` / `begin_2d()` and before `present()`; afterwards the shown buffer is gone and the shot would be a frame or two stale |

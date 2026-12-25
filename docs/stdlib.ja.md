@@ -6602,6 +6602,7 @@ lights.build()
 | `mat.normal_map(tex, strength = 1.0) -> Material` | タンジェント空間の法線マップ（`Scene.Image.to_normal`が作る）。タンジェント枠はピクセルごとに導出するのでメッシュにタンジェントは不要。`nil`で外す |
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | 細部のテクスチャ。`tex`をメッシュ自身のUVで`us` × `vs`回繰り返して貼り（`uv()`では動かない）、テクスチャの色に灰色128を中心として`strength`倍で足す。`masked`でテクスチャのαが効く所を決め、`outside`はαが0の所の強さ（下記）。`nil`で外す |
 | `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material` | 面が映す向きの空の色（`view.sky`のグラデーション）を、見る角度の浅さで混ぜる。Schlickのフレネルで、真上からは`f0`（既定は水の0.02）、すれすれでは全部、それに`strength`を掛ける。`masked`でテクスチャのαが効く所を決める（下記）。`strength`が0で切る。`sun`は、傾きの分散が`waves`の波に散った`view.sun`の照り返しを足す（下記） |
+| `mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material` | 色に日の光を焼き込んである`unlit()`の面だと伝える。日陰では光全体の`floor`、残りは面の法線と太陽の向きの余弦が`lo`から`hi`へ上がるにつれて加わっている。`view.sun_shadows`は、日の届かない所からこの残りを取り除く。`deep`は代わりに与える日陰の明るさ（既定の0なら`floor`のまま） |
 | `mat.opacity(a) -> Material` | 0–255。255未満で透過面になる |
 | `mat.cutout(threshold) -> Material` | 被覆（opacity × テクスチャalpha）がこれ未満のピクセルを捨てる（葉のカード）。0でoff |
 | `mat.alpha_to_coverage(on = true) -> Material` | 面の画素のうち、頂点の色のalphaが言う割合を、`distance_fade`のディザで残す。三角形ごとに自分の量だけずらして読む。面は不透明のまま（下）。`false`でoff。影のパスは無視する |
@@ -6648,7 +6649,7 @@ let shadow = view.add_material().rgb(0, 0, 0).opacity(110).unlit().depth_write(f
 面は`view.sun`の色（強さを掛けたもの）へ寄り、それより明るくならないので、`sun`を1より大きくしても、
 白く飛ばずに道が広がります。`ripple`は、細部のテクスチャで道を割ります（細部の強さにはよりません）。
 テクスチャの灰色128からの差（−0.5〜0.5）に`ripple`を掛けたものが、光に掛ける倍率の指数です。12なら、
-0.1明るい模様で3倍になります。太陽に背を向けた面には無く、影で消えることもありません。
+0.1明るい模様で3倍になります。太陽に背を向けた面には無く、`render_3d()`の影では消えません（`view.sun_shadows`の影では消えます）。
 
 ```culebra
 # doctest: skip
@@ -6793,6 +6794,17 @@ canvasと同じく、メッシュ上でも`sprite`でも`uv()`越しでも正し
 ウィンドウの描画先（`view.supersample(n)`の倍率）と2048×2048の影の描画先2枚は、
 最初の`render_3d()`が作ります。`render_to`だけで描くビューは、どれも持ちません。
 
+`view.sun_shadows`は、そのようなビューで、色に日の光を焼き込んだ、広くてほとんど動かない景色に
+影を付けます。4枚の地図が`reach`の5、16、45、100%までを受け持ち、5枚目は描き直しに使います。
+1フレームに約25万三角形ずつ描き、描き終わると古い1枚と入れ替わります。1テクセル4バイトで、
+`size`が2048なら84 MBです。目が、描いた場所から届く距離の4分の1の内にいて、中のメッシュが
+変わらない間は、地図をそのまま使うので、動かない景色では追加の描画がありません。動いた物や
+現れたメッシュの影は数フレーム遅れて付き、動き続ける物があると、地図を描き直し続けます。
+マテリアルのある面は、透過面と`casts_shadow(false)`を除いて影を落とし、`distance_fade`の面は
+半分より多く描かれる所で落とします。影を落とす物は、地図の範囲から高さ700 mまで、太陽が低いときは太陽の方へ6 kmまでを探します。
+`baked_sun`の面では、`reflect_sky`が映す太陽も、この影の中で消えます。
+`render_3d()`は、直前の`render_to`が残した地図をそのまま使います。
+
 ```culebra
 # doctest: skip
 let mirror = view.render_target(512, 256)
@@ -6892,6 +6904,8 @@ let road = view.add_material().texture(view.texture(asphalt)).pbr(0.0, 0.9)
 | `view.sky(tr,tg,tb, br,bg,bb, backdrop = true)` | 天頂 → 地平のグラデーション。反射環境で、`backdrop`なら景色の後ろにも描く |
 | `view.sun(dx,dy,dz, intensity, r,g,b)` | 指向性ライト（2カスケード影）。`(0, 0, 0)`は方向を指さないので拒否される |
 | `view.ambient(intensity, r, g, b)` | フィルライト |
+| `view.sun_shadows(reach, size, sr, sg, sb, kr, kg, kb)` | 以後の`render_to`で、`mat.baked_sun`の面に`view.sun`の影を落とす。届くのは目から`reach`メートルまで（0で切る）。`size`は影の地図の1辺のテクセル数、`(sr, sg, sb)`と`(kr, kg, kb)`は、色に焼き込んだ太陽の光と空の光（下記） |
+| `view.shadow_triangles() -> Long` | ビューを開いてからその地図に描いた三角形の数 |
 | `view.fog(start, end, r, g, b)` | 距離フォグ。`start`から`end`メートルにかけて色へ溶ける（`"over"`以外の`blend`は消えていく。「マテリアル・ライティング・テクスチャ」を参照）。`height_fog`も同じ |
 | `view.height_fog(density, falloff, r, g, b)` | 指数の高さフォグ。世界の高さ`y`での密度は1メートルあたり`density * exp(-falloff * y)`（`y = 0`が海面）で、面は`1 - exp(-tau)`の割合で色へ寄る。`tau`はその密度を目からの直線に沿って積分した量。地表近くに溜まり、高さとともに薄くなるので、上空から真下を見ると澄み、遠い水平方向は霞む。`falloff = 0`なら一様なフォグ。`fog()`を後から呼ぶまで`fog()`の代わりに効く。負の値や有限でない値はログに出して、フォグは変えない |
 | `view.screenshot(path)` | 描いている途中のフレームをPNGに保存 — `render_3d()` / `begin_2d()`の後、`present()`の前に呼ぶ。後では表示済みバッファは既に無く、1〜2フレーム古い絵になる |

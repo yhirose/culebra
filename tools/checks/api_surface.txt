@@ -707,6 +707,7 @@ mat.uv(us, vs, uo = 0.0, vo = 0.0) -> Material
 mat.normal_map(tex, strength = 1.0) -> Material
 mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material
 mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material
+mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material
 mat.opacity(a) -> Material
 mat.cutout(threshold) -> Material
 mat.alpha_to_coverage(on = true) -> Material
@@ -782,6 +783,8 @@ view.background(r, g, b)
 view.sky(tr,tg,tb, br,bg,bb, backdrop = true)
 view.sun(dx,dy,dz, intensity, r,g,b)
 view.ambient(intensity, r, g, b)
+view.sun_shadows(reach, size, sr, sg, sb, kr, kg, kb)
+view.shadow_triangles() -> Long
 view.fog(start, end, r, g, b)
 view.height_fog(density, falloff, r, g, b)
 view.screenshot(path)
