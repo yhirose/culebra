@@ -2130,6 +2130,64 @@ println("unbiased: the ground shows through: {plain[0] > 0}")
 view.drop()
 EOS
 
+# Depth far from a node's origin: a green wall 0.15 m in front of a red one,
+# each a mesh whose corners lie 70 km from its node, seen from 330 to 680 m
+# off, a way round it a few frames long, into the 4x window: no red ever
+# shows. With the green one taken away, the red does.
+cat > scene_far.cul <<'EOS'
+let view = Scene.View.new(64, 48, "scene far")
+view.background(0, 0, 0)
+view.post_process(false)
+view.supersample(4)
+view.clip_planes(2.0, 120000.0)
+let (cx, cy, cz) = (-40175.67, 230.0, -58590.49)
+let wall = |r, g, back| {
+  let m = view.add_mesh().material(view.add_material().rgb(r, g, 0).unlit())
+  for (x, y) in [(-18.0, -8.0), (18.0, -8.0), (18.0, 8.0), (-18.0, 8.0)] {
+    m.vertex_uv(cx + x, cy + y, cz - back, 0.0, 0.0, 1.0, 0.0, 0.0)
+  }
+  m.tri(0, 1, 2)
+  m.tri(0, 2, 3)
+  m.build()
+}
+wall(255, 0, 0.15)
+let front = wall(0, 255, 0.0)
+Canvas.init(64, 48)
+# [red, green] pixels of the window over the way round
+fn counts() {
+  mut r = 0
+  mut g = 0
+  for k in 0..24 {
+    let far = 680.0 - 350.0 * k / 23.0
+    let turn = -0.7 + 1.4 * k / 23.0
+    view.camera(
+      cx + far * Math.sin(turn), cy + far * 0.25, cz + far * Math.cos(turn),
+      cx, cy, cz, 0.0, 1.0, 0.0, 6.0,
+    )
+    view.render_3d()
+    view.screenshot("far.png")
+    view.present()
+    Canvas.clear(Canvas.rgba(0, 0, 0))
+    Canvas.Sprite.from_png(FS.read("far.png")).draw(0, 0)
+    # inside the walls' edges, where a pixel may hold some of both
+    for y in 22..26 {
+      for x in 28..36 {
+        let v = Canvas.get_pixel(x, y)
+        r += 1 if (v & 255) > 0
+        g += 1 if ((v >> 8) & 255) > 0
+      }
+    }
+  }
+  [r, g]
+}
+let both = counts()
+println("far from the origin: the wall in front only: {both[0] == 0 && both[1] == 24 * 32}")
+front.hide()
+let bare = counts()
+println("without it, the one behind: {bare[0] == 24 * 32 && bare[1] == 0}")
+view.drop()
+EOS
+
 # distance_fade: two coplanar squares seen from 100 above, the near level
 # fading out from 115 to 135 and the far one in, a pair with the distances
 # swapped. At 1x every pixel is wholly one or the other (none empty, so the
@@ -3217,6 +3275,8 @@ run_pair tss "a 4x target is 16.0x16.0 to its readers: true" "1x is the default:
 echo "OK: a supersampled render target averages its edges and keeps the output's mip levels"
 run_pair bias "biased: the marking only: true" "unbiased: the ground shows through: true"
 echo "OK: depth_bias keeps a coplanar marking in front, near, far and grazing"
+run_pair far "far from the origin: the wall in front only: true" "without it, the one behind: true"
+echo "OK: a mesh far from its node's origin keeps its depth to centimetres"
 run_pair fade "1x: each pixel wholly one of the pair, both in the band: true" \
   "near, the first; far, the second: true" \
   "4x: the far one's share is the distance's place in the band: true" \

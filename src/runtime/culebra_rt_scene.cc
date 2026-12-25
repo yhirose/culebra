@@ -98,7 +98,7 @@ static void trace_log(int level, const char* text, va_list args) {
 }
 
 // The surface shader: one directional sun + flat ambient, Lambert diffuse.
-// raylib provides mvp / matModel / matNormal / colDiffuse; we add lightDir,
+// raylib provides mvp / matProjection / matModel / matNormal / colDiffuse; we add lightDir,
 // lightColor, ambient. GLSL 330 (raylib's desktop GL backend).
 //
 // The fragment shader is one source and four programs (SurfaceShader): LIT is
@@ -116,12 +116,17 @@ static void trace_log(int level, const char* text, va_list args) {
 // plane (a marking on its runway, a cutout layer over its ground) may be
 // drawn by two of the programs, and their vertices must land on the same
 // bits or the samples along the edge go to the wrong one.
+//
+// The depth comes of w and the lens's two numbers (z = B - A w, a perspective's,
+// which every pass drawn with it has), not of mvp's own row for z: the two
+// round apart far from the node's origin, and a wall behind shows through.
 static const char* kVS = R"(#version 330
 in vec3 vertexPosition;
 in vec3 vertexNormal;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
 uniform mat4 mvp;
+uniform mat4 matProjection;
 uniform mat4 matModel;
 uniform mat4 matNormal;
 uniform vec4 uvXform;     // per-material UV scale.xy + offset.zw (tiling, flips)
@@ -143,6 +148,7 @@ void main() {
   fragDetailUV = vertexTexCoord * detailXform.xy + detailXform.zw;
   fragColor = vertexColor;
   gl_Position = mvp * vec4(vertexPosition, 1.0);
+  gl_Position.z = matProjection[3][2] - matProjection[2][2] * gl_Position.w;
 }
 )";
 
