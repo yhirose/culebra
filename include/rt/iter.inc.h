@@ -2332,11 +2332,13 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_step_by(
 inline void _iter_chunk_by_fast_fn(JitIter* it, bool* done,
                                    int8_t* out_tag, int64_t* out_data) {
   auto& held = it->own(1);
-  auto& ended = it->own(2).data;
+  auto& parked = it->own(2).data;  // whether `held` holds one: it may be nil
+  auto& ended = it->own(3).data;
   JitValue first;
-  if (held.tag != TAG_NIL) {
+  if (parked) {
     first = held;
     held = {TAG_NIL, 0};  // its +1 transfers to us
+    parked = 0;
   } else {
     int8_t tag;
     int64_t data;
@@ -2366,6 +2368,7 @@ inline void _iter_chunk_by_fast_fn(JitIter* it, bool* done,
     JitOwnedVal k2_guard(k2);
     if (!_culebra_value_equal(k2.tag, k2.data, key.tag, key.data)) {
       held = cand.consume();  // park it (its +1 moves in)
+      parked = 1;
       break;
     }
     auto cand_v = cand.consume();
@@ -2381,7 +2384,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_chunk_by(
   JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto fn = _iter_callback(ft, fd, 1, "chunk_by", "f", line, col);
   return _iter_wrap_fast<&_iter_chunk_by_fast_fn>(
-      {walk.take_ref()}, {fn, {TAG_NIL, 0}, {TAG_BOOL, 0}},
+      {walk.take_ref()}, {fn, {}, {TAG_BOOL, 0}, {TAG_BOOL, 0}},
       {line, col});
 }
 
