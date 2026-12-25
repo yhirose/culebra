@@ -23,6 +23,9 @@ fn add(a,b){
   # leading inside block
   return a+b
 }
+let t=( ... p,3 )
+let u=(...f( 1 ), )
+let v=[... p,...a+b]
 
 
 
@@ -35,6 +38,9 @@ fn add(a, b) {
   # leading inside block
   return a + b
 }
+let t = (...p, 3)
+let u = (...f(1),)
+let v = [...p, ...a + b]
 
 if x > 0 {
   inspect("hi")

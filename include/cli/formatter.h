@@ -1383,7 +1383,7 @@ class Printer {
         std::ranges::all_of(elems, [](auto& e) { return is_number(*e); })) {
       std::vector<std::string> cells;
       for (auto& e : elems)
-        cells.push_back(doc_render(print_elem(*e), /*width=*/1 << 20));
+        cells.push_back(doc_render(print(*e), /*width=*/1 << 20));
       // The elements that share the first one's source line.
       const size_t eol = src_.find('\n', elems[0]->position);
       const size_t first_row =
@@ -1396,7 +1396,7 @@ class Printer {
       }));
     }
     std::vector<DocP> items;
-    for (auto& e : elems) items.push_back(print_elem(*e));
+    for (auto& e : elems) items.push_back(print(*e));
     return print_delimited("[", std::move(items), "]");
   }
 
@@ -1406,12 +1406,6 @@ class Printer {
                            e.nodes.size() == 2;
     const peg::Ast& n = is_signed ? *e.nodes[1] : e;
     return n.name == "NUMBER" || n.name == "FLOAT";
-  }
-
-  DocP print_elem(const peg::Ast& e) {
-    if (e.original_name == "SPREAD_ELEM")
-      return doc_concat({doc_text("..."), print(*e.nodes[0])});
-    return print(e);
   }
 
   // True when a comment sits anywhere inside `node`'s brace pair — its own
@@ -1472,8 +1466,7 @@ class Printer {
   }
 
   DocP print_object_property(const peg::Ast& p) {
-    if (p.original_name == "SPREAD_ELEM")
-      return doc_concat({doc_text("..."), print(*p.nodes[0])});
+    if (p.name == "SPREAD_ELEM") return print(p);
     auto ov = view_object_property(p);
     // Non-identifier literal keys slice verbatim; identifiers use the token.
     DocP keyd = (ov.key->name == "IDENTIFIER") ? doc_text(std::string(ov.key->token))
@@ -2068,6 +2061,9 @@ class Printer {
       return doc_concat({doc_text("("), d, doc_text(")")});
     }
     if (n == "TUPLE") return print_tuple(node);
+    // By `name`: an Array's or a Tuple's comes folded out of its SEQ_ELEM.
+    if (n == "SPREAD_ELEM")
+      return doc_concat({doc_text("..."), print(*node.nodes[0])});
 
     return own_source(node);
   }
