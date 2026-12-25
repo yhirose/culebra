@@ -1060,6 +1060,7 @@ inline constexpr auto object_set_ic       = "culebra_runtime_object_set_ic";
 inline constexpr auto object_set_any      = "culebra_runtime_object_set_any";
 inline constexpr auto object_get_any      = "culebra_runtime_object_get_any";
 inline constexpr auto prop_wr             = "culebra_runtime_prop_wr";
+inline constexpr auto prop_co             = "culebra_runtime_prop_co";
 inline constexpr auto object_get_for_coalesce
     = "culebra_runtime_object_get_for_coalesce";
 inline constexpr auto register_packable   = "culebra_runtime_register_packable";

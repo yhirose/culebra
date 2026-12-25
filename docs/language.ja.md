@@ -1923,8 +1923,8 @@ importしたモジュールの要素で、モジュールをimportしたとこ�
   `obj.name`と`obj.name()`の両表記はVM・JIT・AOTで同一に発火します。
 
   setterの書き方は無く、getterの名前には書き込めません。外からでも
-  `self`経由でも、`=`の代入は`ImmutableError`です（同名のfieldはgetterを
-  隠すため）。書き込みはメソッド（`set_radius(r)`）にし、getterが返す
+  `self`経由でも、代入（`=`、`+=`、`??=`）はgetterが返す値によらず
+  `ImmutableError`です（同名のfieldはgetterを隠すため）。書き込みはメソッド（`set_radius(r)`）にし、getterが返す
   fieldには別の名前を付けます。
 
       c.area = 10              # ImmutableError

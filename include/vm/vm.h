@@ -256,12 +256,13 @@ enum class Op : uint8_t {
                // stamp). The hit is a raw retained view (+1), never bound.
                // `d` is Chunk::PropWrOperand.
   PropCo,      // regs[a] = current value for `o.k ??= v`: receiver gate,
-               // then the nc receiver-kind rejects (Shared view / packed
-               // field, at the statement), then a plain property read — a
-               // miss is nil (the JumpIfNotNil write test), and a closed
-               // namespace's unknown member raises its AttributeError at
-               // the DOT node (consts[d], the interp's
-               // reject_namespace_write anchor) before the RHS ever runs.
+               // then the site cache, else culebra_runtime_prop_co: the
+               // rejects (Shared view / packed field / getter, at the
+               // statement), then a plain read — a miss is nil (the
+               // JumpIfNotNil write test), and a closed namespace's
+               // unknown member raises its AttributeError at the DOT node
+               // (consts[d], the interp's reject_namespace_write anchor)
+               // before the RHS ever runs.
   NsWrChk,     // the plain `o.k = v` namespace-typo check: when regs[a] is
                // an Object, culebra_runtime_check_namespace_write raises
                // AttributeError at this instruction's position (the DOT
@@ -4093,8 +4094,8 @@ inline const char* trace_scope_module(const Chunk& c, const TraceScope& s) {
 }
 
 // A property read the way emit_property_get's IR makes it, for the executor
-// arms that read through it (PropVal with a declared tag, PropRaw, MethGate,
-// PropCo): the site cache's own answer, then its proto answer, and on a miss
+// arms that read through it (PropVal with a declared tag, PropRaw,
+// MethGate): the site cache's own answer, then its proto answer, and on a miss
 // or a receiver that is no Object, the runtime's prop_get, which answers
 // everything else and primes the cache. A borrowed view. `pos` gives the
 // (line, col) a miss's errors anchor at. `as_callee` marks a method call's
@@ -20223,33 +20224,15 @@ struct Exec {
           const Chunk::PropSite& site = c.prop_sites[in.c];
           auto pos = [&c, pc = VM_PC] { return chunk_pos_at(c, pc); };
           vm_require_object_recv(recv, c.prop_sites[in.c].key, pos);
-          // The nc receiver-kind rejects fire ahead of the read (the JIT's
-          // nc DOT dispatch — only the Shared-view kind is constructible in
-          // the slice, but the mirror keeps the arm 1:1).
-          switch (culebra_runtime_nc_receiver_kind(recv.data)) {
-            case 2: {
-              auto [line, col] = pos();
-              culebra_runtime_throw_error("ImmutableError",
-                                          "Shared values are immutable", line,
-                                          col);
-              break;
-            }
-            case 4: {
-              auto [line, col] = pos();
-              culebra_runtime_throw_error(
-                  "TypeError", "`?" "?=` is not supported on a packed field",
-                  line, col);
-              break;
-            }
-            default:
-              break;
+          auto* obj = reinterpret_cast<JitObject*>(recv.data);
+          JitValue view;
+          if (auto* hit = _ic_own_hit(obj, site.get)) {
+            view = *hit;
+          } else {
+            auto [line, col] = pos();
+            view = culebra_runtime_prop_co(obj, site.key, &site.get, line, col,
+                                           c.consts[in.d].data);
           }
-          // A plain read: a dict miss is nil (the JumpIfNotNil write test);
-          // a namespace's unknown member raises AttributeError at the DOT
-          // node (consts[d]) — before the RHS ever runs.
-          JitValue view = vm_prop_get(recv, site, [&] {
-            return culebra::unpack_pos(c.consts[in.d].data);
-          });
           _culebra_value_retain_impl(static_cast<int8_t>(view.tag),
                                        view.data);
           regs[in.a] = view;

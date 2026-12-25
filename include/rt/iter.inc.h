@@ -3674,6 +3674,24 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int8_t culebra_runtime_nc_receiver_kind(
   return 0;
 }
 
+// What both read halves below ask first of a receiver that is no view: its own
+// slot, presence and value in one lookup, or null. Only this primes the site,
+// so its cache holds a plain Object's shape, which no view shares: the shape
+// test the executor and the JIT make ahead of the call is enough. A getter's
+// name is refused here: no write follows the read, whatever the getter would
+// answer.
+inline const JitValue* _jit_own_slot_to_write(JitObject* obj, JitKeyName key,
+                                              JitPropIC* ic, int64_t line,
+                                              int64_t col) {
+  auto idx = obj->find_slot(key);
+  if (idx != static_cast<size_t>(-1)) {
+    ic->prime_own(obj->shape, idx);
+    return &obj->slots[idx].value;
+  }
+  if (_jit_names_getter(obj, key)) _jit_throw_getter_write(obj, key, line, col);
+  return nullptr;
+}
+
 // The read half of `o.k op= v` (Op::PropWr): the cache miss of the executor
 // and the JIT alike. The Shared-view reject runs ahead of the existence
 // check (the interp's order) at the statement; the miss anchors at the DOT
@@ -3686,22 +3704,41 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_prop_wr(
   if (kind == 2)
     culebra_runtime_throw_error("ImmutableError", "Shared values are immutable",
                                 line, col);
-  // An own slot of a receiver that is no view answers presence and value in
-  // one lookup. Only this arm primes the site, so its cache holds a plain
-  // Object's shape, which no view shares: the JIT's shape test is enough.
-  if (kind == 0) {
-    auto idx = obj->find_slot(JitKeyName::source(key));
-    if (idx != static_cast<size_t>(-1)) {
-      ic->prime_own(obj->shape, idx);
-      return obj->slots[idx].value;
-    }
-  }
+  if (kind == 0)
+    if (auto* own = _jit_own_slot_to_write(obj, JitKeyName::source(key), ic,
+                                           line, col))
+      return *own;
   if (!culebra_runtime_object_has(obj, key)) {
     auto [dline, dcol] = _jit_unpack_pos(dot_pos);
     culebra::throw_compound_missing_property_at(dline, dcol);
   }
   JitPropIC unprimed{};
   return culebra_runtime_object_get_ic(obj, key, &unprimed, line, col);
+}
+
+// The read half of `o.k ??= v` (Op::PropCo), the same way: the rejects at the
+// statement, then a plain read, whose miss is nil and whose unknown member of
+// a namespace raises at the DOT node.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_prop_co(
+    JitObject* obj, const char* key, JitPropIC* ic, int64_t line, int64_t col,
+    int64_t dot_pos) {
+  int8_t kind =
+      culebra_runtime_nc_receiver_kind(reinterpret_cast<int64_t>(obj));
+  if (kind == 2)
+    culebra_runtime_throw_error("ImmutableError", "Shared values are immutable",
+                                line, col);
+  if (kind == 4)
+    culebra_runtime_throw_error(
+        "TypeError", "`?" "?=` is not supported on a packed field", line, col);
+  if (kind == 0)
+    if (auto* own = _jit_own_slot_to_write(obj, JitKeyName::source(key), ic,
+                                           line, col))
+      return *own;
+  auto [dline, dcol] = _jit_unpack_pos(dot_pos);
+  JitPropIC unprimed{};
+  return culebra_runtime_prop_get(TAG_OBJECT, reinterpret_cast<int64_t>(obj),
+                                  key, &unprimed, dline, dcol,
+                                  /*own_receiver=*/false, /*as_callee=*/false);
 }
 
 // True if a TAG_OBJECT receiver is a builtin stdlib namespace (IO, Sys, ...).

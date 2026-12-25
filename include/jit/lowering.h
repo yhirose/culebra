@@ -4768,17 +4768,20 @@ struct Lowering {
           b.SetInsertPoint(mergeBB);
           break;
         }
-        case Op::PropWr: {
+        case Op::PropWr:
+        case Op::PropCo: {
           auto recv = load_slot(in.b);
           auto tag = j.extract_tag(recv);
-          require_object_recv(tag, in.c, "pwr");
+          const bool co = in.op == Op::PropCo;
+          require_object_recv(tag, in.c, co ? "pco" : "pwr");
           auto objPtr = b.CreateIntToPtr(j.extract_data(recv), ptrTy);
           auto* nm = c.prop_sites[in.c].key;
           auto i8Ty = b.getInt8Ty();
-          auto po = Chunk::decode_prop_wr(in.d);
+          auto po = co ? Chunk::PropWrOperand{in.d, 0}
+                       : Chunk::decode_prop_wr(in.d);
           auto [icTy, icGlobal] = j.emit_prop_ic_global();
-          // The read's own-slot arm: prop_wr primes the cache from plain
-          // Objects only, whose shapes no view shares.
+          // The read's own-slot arm: prop_wr and prop_co prime the cache from
+          // plain Objects only, whose shapes no view shares.
           auto probe = j.emit_ic_probe(objPtr, icTy, icGlobal);
           auto fastBB = BasicBlock::Create(j.ctx_, "pwr.fast", fn);
           auto slowBB = BasicBlock::Create(j.ctx_, "pwr.slow", fn);
@@ -4792,8 +4795,9 @@ struct Lowering {
 
           b.SetInsertPoint(slowBB);
           auto slowView = j.emit_value_call(
-              j.module_->getOrInsertFunction(rt::prop_wr, j.valueType_, ptrTy,
-                                             ptrTy, ptrTy, i64Ty, i64Ty, i64Ty),
+              j.module_->getOrInsertFunction(co ? rt::prop_co : rt::prop_wr,
+                                             j.valueType_, ptrTy, ptrTy, ptrTy,
+                                             i64Ty, i64Ty, i64Ty),
               {objPtr, j.get_or_create_global_str(nm, ".vm.propname"),
                icGlobal, j.current_line_val(), j.current_column_val(),
                b.getInt64(c.consts[po.pos_const].data)},
@@ -4815,51 +4819,6 @@ struct Lowering {
           if (po.tag != 0) view = j.emit_field_type_guard(view, po.tag, nm);
           j.emit_value_retain(view);
           b.CreateStore(view, slots[in.a]);
-          break;
-        }
-        case Op::PropCo: {
-          auto recv = load_slot(in.b);
-          auto tag = j.extract_tag(recv);
-          require_object_recv(tag, in.c, "pco");
-          auto objData = j.extract_data(recv);
-          // The nc receiver-kind rejects ahead of the read (the JIT's nc
-          // DOT dispatch: Shared view / packed field), at the statement.
-          auto kind = j.emit_call(
-              j.module_->getOrInsertFunction(rt::nc_receiver_kind,
-                                             b.getInt8Ty(), i64Ty),
-              {objData}, "pco.kind");
-          auto svBB = BasicBlock::Create(j.ctx_, "pco.sverr", fn);
-          auto pkBB = BasicBlock::Create(j.ctx_, "pco.packederr", fn);
-          auto readBB = BasicBlock::Create(j.ctx_, "pco.read", fn);
-          auto sw = b.CreateSwitch(kind, readBB, 2);
-          sw->addCase(b.getInt8(2), svBB);
-          sw->addCase(b.getInt8(4), pkBB);
-          b.SetInsertPoint(svBB);
-          j.emit_throw_error("ImmutableError", "Shared values are immutable",
-                             j.current_line_, j.current_column_);
-          b.CreateUnreachable();
-          b.SetInsertPoint(pkBB);
-          j.emit_throw_error("TypeError",
-                             "`?" "?=` is not supported on a packed field",
-                             j.current_line_, j.current_column_);
-          b.CreateUnreachable();
-          b.SetInsertPoint(readBB);
-          {
-            // Pin the read at the DOT node (consts[d]): a namespace's
-            // unknown member raises its AttributeError there, the interp's
-            // reject_namespace_write anchor. A dict miss stays nil.
-            auto* nm = c.prop_sites[in.c].key;
-            int64_t pk = c.consts[in.d].data;
-            auto sl = j.current_line_;
-            auto sc = j.current_column_;
-            j.current_line_ = static_cast<size_t>(pk >> 32);
-            j.current_column_ = static_cast<size_t>(pk & 0xffffffff);
-            auto view = j.emit_property_get(recv, nm);
-            j.current_line_ = sl;
-            j.current_column_ = sc;
-            j.emit_value_retain(view);
-            b.CreateStore(view, slots[in.a]);
-          }
           break;
         }
         case Op::Jump:

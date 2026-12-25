@@ -2019,9 +2019,9 @@ Semantics:
   method. Both spellings (`obj.name` and `obj.name()`) invoke the getter
   identically on the VM, the JIT, and AOT.
 
-  There is no setter form, and a getter's name cannot be written: `=`
-  to it, from outside or through `self`, is an `ImmutableError`,
-  since a field of that name would hide the getter. Write a method
+  There is no setter form, and a getter's name cannot be written: an
+  assignment to it (`=`, `+=`, `??=`), from outside or through `self`, is an
+  `ImmutableError` whatever the getter would answer, since a field of that name would hide the getter. Write a method
   (`set_radius(r)`), and give the field a getter hands on a name of its own.
 
       c.area = 10              # ImmutableError

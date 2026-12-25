@@ -127,7 +127,13 @@ let key = 'destination'
 for write in [|| f.destination = 'TEB', || f[key] = 'TEB', || f.hide('TEB')] {
   assert_eq(error_of(write), refused)
 }
-assert_ne(error_of(|| f.destination += '!'), 'no error')
+// a compound one is told the same way, whatever the getter answers
+for g in [f, Flight.new(nil)] {
+  assert_eq(error_of(|| g.destination += '!'), refused)
+  assert_eq(error_of(|| g[key] += '!'), refused)
+  assert_eq(error_of(|| g.destination ??= 'TEB'), refused)
+  assert_eq(error_of(|| g[key] ??= 'TEB'), refused)
+}
 assert_eq(f.destination, 'JFK')
 f.retarget('4N1')
 assert_eq(f.destination, '4N1')
@@ -169,3 +175,39 @@ assert_eq(Isolate.spawn(fn (x) {
     e.kind
   }
 }, f).join(), 'ImmutableError')
+
+// a class that takes subscripts itself keeps `o['name'] op= v`
+class Table {
+  new() {
+    self.rows = {mut a: 1}
+  }
+  get total() {
+    self.rows.values().sum()
+  }
+  __index__(k) {
+    self.rows[k == 'total' ? 'a' : k]
+  }
+  __setindex__(k, v) {
+    self.rows[k == 'total' ? 'a' : k] = v
+  }
+}
+let table = Table.new()
+table['total'] += 4
+assert_eq(table.total, 5)
+
+// a value, whose fields are closed, names the getter too
+@value
+class Pair {
+  a: Long
+  new(@a) {}
+  get twice() {
+    @a * 2
+  }
+}
+let pair = Pair.new(1)
+for write in [|| pair.twice = 4, || pair.twice += 4, || pair.twice ??= 4] {
+  assert_eq(
+    error_of(write),
+    "ImmutableError: cannot assign to 'twice': class `Pair` has a getter of that name",
+  )
+}

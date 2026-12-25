@@ -4767,23 +4767,28 @@ inline bool _jit_names_getter(JitObject* obj, JitKeyName key) {
          _jit_is_getter(meta->slots[idx].value);
 }
 
-// Refuses a property `obj` may not gain: any, when its fields are closed, and
-// one its class has a getter of. The releasing form, for the append branches
+[[noreturn]] inline void _jit_throw_getter_write(JitObject* obj, JitKeyName key,
+                                                 int64_t line, int64_t col) {
+  throw culebra::CulebraError(
+      "ImmutableError",
+      culebra::getter_write_message(key.view(), _jit_derived_class_tag(obj)),
+      line, col);
+}
+
+// Refuses a property `obj` may not gain: one its class has a getter of, and
+// any, when its fields are closed. The releasing form, for the append branches
 // that own the caller's +1 on the value — the same contract the
 // immutable-slot throw beside them keeps.
 inline void _jit_reject_value_add(JitObject* obj, JitKeyName key,
                                   int8_t tag, int64_t data, int64_t line,
                                   int64_t col, bool is_init) {
+  if (_jit_names_getter(obj, key)) [[unlikely]] {
+    _culebra_value_release_impl(tag, data);
+    _jit_throw_getter_write(obj, key, line, col);
+  }
   if (_jit_value_add_refused(obj, is_init)) {
     _culebra_value_release_impl(tag, data);
     _jit_throw_value_add(obj, key, line, col);
-  }
-  if (_jit_names_getter(obj, key)) [[unlikely]] {
-    _culebra_value_release_impl(tag, data);
-    throw culebra::CulebraError(
-        "ImmutableError",
-        culebra::getter_write_message(key.view(), _jit_derived_class_tag(obj)),
-        line, col);
   }
 }
 

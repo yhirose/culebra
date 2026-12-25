@@ -1028,8 +1028,10 @@ inline bool culebra_runtime_object_get_named(JitObject* obj,
          _jit_named_slot(obj, name, out_tag, out_data);
 }
 
+// `write`: the read under `obj[key] op= v`, whose miss on a getter's name is
+// the write's error, unless a `__setindex__` would take the write.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_get_any(
-    JitObject* obj, int8_t key_tag, int64_t key_data,
+    JitObject* obj, int8_t key_tag, int64_t key_data, bool write,
     int8_t* out_tag, int64_t* out_data, int64_t line, int64_t col) {
   // The receiver is borrowed; the key is consumed on every path. One guard
   // releases it on every throw here: the direct failures (bad-key TypeError,
@@ -1114,6 +1116,10 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_get_any(
   }
   // A key that could never be stored is a TypeError, not a missing key.
   if (unhashable.tag != TAG_NIL) _jit_throw_unhashable(unhashable);
+  if (write && name && _jit_names_getter(obj, *name) &&
+      !_lookup_special(TAG_OBJECT, reinterpret_cast<int64_t>(obj),
+                       Special::SetIndex))
+    _jit_throw_getter_write(obj, *name, line, col);
   throw culebra::CulebraError("KeyError", "key not present", line, col);
 }
 
@@ -2674,7 +2680,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_index_get(
     // caller's register keeps its own.
     culebra_runtime_value_retain(key_tag, key_data);
     culebra_runtime_object_get_any(reinterpret_cast<JitObject*>(recv_data),
-                                   key_tag, key_data, &t, &d, line, col);
+                                   key_tag, key_data, write, &t, &d, line, col);
     return {t, d};
   }
   culebra_runtime_type_error_typed(line, col, "Array", recv_tag);
