@@ -7867,6 +7867,33 @@ file actually named `-` is still reachable by spelling the path, e.g. `./-`.
 | `-h`, `--help` | Print the option / command summary and exit.              |
 | `--version`    | Print the version, the commit a development build came from, and the available backends, then exit. A build of a release tag with a clean checkout prints the bare version. |
 
+### Keeping what `--jit` compiled: `CULEBRA_JIT_CACHE`
+
+`--jit` compiles every function of the program before it starts, so a
+large program takes a while to begin, and by default it does so on every
+run. Set `CULEBRA_JIT_CACHE` in the environment and the compiled code is
+kept on disk; a later run of the same program loads it instead:
+
+```bash
+export CULEBRA_JIT_CACHE=auto
+culebra --jit prog.cul      # compiles, and keeps the code
+culebra --jit prog.cul      # loads it: the start is much shorter
+```
+
+| Value | Where the code is kept |
+|---|---|
+| unset, `off`, `0` | Nowhere (the default). |
+| `auto`, `on`, `1` | In `culebra/jit` under the user's cache directory (`$XDG_CACHE_HOME` or `~/.cache` on Linux). |
+| anything else | In the directory of that name, created if need be. |
+
+The first run is not made shorter, and neither is one after the program,
+an imported module, the options or the `culebra` binary changed: that run
+compiles again, so the cache never has to be cleared by hand. What the
+program does and prints is the same either way. The directory is kept under
+512 MB (`CULEBRA_JIT_CACHE_MAX_MB` sets another limit), the code unused
+the longest going first, and can be deleted at any time. The code in it
+is run as it is, so name a directory that only you can write to.
+
 ### Subcommands
 
 The binary carries the toolchain as well. The development subcommands

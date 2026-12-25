@@ -81,6 +81,7 @@
 21. Decorators > Why `@` doesn't collide with the matmul operator
 22. Command-line interface > CLI-installed globals
 22. Command-line interface > Flags
+22. Command-line interface > Keeping what `--jit` compiled: `CULEBRA_JIT_CACHE`
 22. Command-line interface > Subcommands
 23. Known limitations
 # a doctest block is one file, which imports nothing: tests/test_import_members.cul runs it
