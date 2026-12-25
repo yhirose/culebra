@@ -24,3 +24,12 @@ println((10, 20)[1])
 try { println(a[9]) } catch e { println(e.kind) }
 try { println(o['zz']) } catch e { println(e.kind) }
 println(o.zz)
+
+# a spread's items take their place in the literal
+let two = (1, 2)
+println([0, ...two, 3])
+println((0, ...two, 3))
+println((...[4, 5], ...two))
+println((...two,) == two)
+println((...[],).size())
+println({(...two, 3): 'k'}[(1, 2, 3)])

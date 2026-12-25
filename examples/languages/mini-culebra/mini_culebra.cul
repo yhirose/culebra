@@ -143,7 +143,7 @@
 #
 # The syntax batch adds: statement modifiers (`stmt if c` / `unless`),
 # `//` and `/* */` comments, `let mut`, typed `let`, `for k, v in`,
-# `**=` / `??=`, spread in array and object literals, object shorthand,
+# `**=` / `??=`, spread in array, tuple and object literals, object shorthand,
 # `fn` as the running function, the class members `static NAME = v`,
 # `static m()`, `get m()`, and declared fields (typed ones start at the
 # type's zero), bare `x = v` bindings, names a nested function resolves
@@ -319,8 +319,8 @@ let grammar = `
   okey       <- pname / str_sq / dq_key / nskey
   dq_key     <- '"' < [^"{\\]* > '"' _
   nskey      <- float / number / true_l / false_l / nil_l / tuple
-  tuple      <- '(' nl expr (nl ',' nl expr)+ (nl ',')? nl ')' _ /
-                '(' nl expr nl ',' nl ')' _                 { no_ast_opt }
+  tuple      <- '(' nl aitem (nl ',' nl aitem)+ (nl ',')? nl ')' _ /
+                '(' nl aitem nl ',' nl ')' _                { no_ast_opt }
   lambda     <- '|' _ params '|' nl expr
   paren      <- '(' nl expr nl ')' _
   closure    <- 'fn' _ '(' nl fparams nl ')' _ ret_ann? nl block
@@ -7981,7 +7981,7 @@ fn scan_expr(node, f) {
     },
     {name: 'call'} => scan_call(node, f),
     {name: 'assign_e'} => scan_stmt(node, f),
-    {name: 'array_lit'} => {
+    {name: 'array_lit' | 'tuple'} => {
       for e in node.nodes {
         cond {
           e.name == 'spread' => scan_expr(e.nodes[0], f),
@@ -7991,7 +7991,7 @@ fn scan_expr(node, f) {
     },
     {name: 'spread'} => fail(
       node,
-      'spread is only allowed inside an array literal',
+      'spread is only allowed inside an array or a tuple literal',
     ),
     {name: 'range_lit', nodes} => {
       for c in nodes {
@@ -8000,11 +8000,6 @@ fn scan_expr(node, f) {
           c.name == 'step' => scan_expr(c.nodes[0], f),
           _ => scan_expr(c, f),
         }
-      }
-    },
-    {name: 'tuple'} => {
-      for e in node.nodes {
-        scan_expr(e, f)
       }
     },
     {name: 'shorthand'} => {
@@ -9847,6 +9842,51 @@ fn emit_try(m, node, f) {
   ir.make_try(rs.var_slot(r.v), b, wrapped, node)
 }
 
+# The items of an array or a tuple literal, gathered in an array:
+# runs of plain items become literals; each spread appends its
+# source's items, so [a, ...xs, b] is concat(concat([a], xs), [b])
+fn emit_items(m, node, f) {
+  let (pl, pc) = pos_args(m, node)
+  mut acc = nil
+  mut run = []
+  fn flush() {
+    if run.size() > 0 || acc == nil {
+      let lit = ir.array_lit(run, node)
+      acc = cond {
+        acc == nil => lit,
+        _ => call_pre(m, f, '__concat', [acc, lit], node),
+      }
+      run = []
+    }
+  }
+  for e in node.nodes {
+    cond {
+      e.name == 'spread' => {
+        flush()
+        acc = call_pre(
+          m,
+          f,
+          '__concat',
+          [
+            acc,
+            call_pre(
+              m,
+              f,
+              '__spread_items',
+              [emit_expr(m, e.nodes[0], f), pl, pc],
+              e,
+            ),
+          ],
+          node,
+        )
+      },
+      _ => run.push(emit_expr(m, e, f)),
+    }
+  }
+  flush()
+  acc
+}
+
 fn emit_expr(m, node, f) {
   match node {
     {name: 'number'} => ir.literal(parse_int_token(node.token), node),
@@ -9897,49 +9937,7 @@ fn emit_expr(m, node, f) {
     },
     {name: 'call'} => emit_call(m, node, f),
     {name: 'assign_e'} => emit_assign_expr(m, node, f),
-    {name: 'array_lit'} => {
-      # runs of plain items become literals; each spread appends its
-      # source's items, so [a, ...xs, b] is concat(concat([a], xs), [b])
-      let (pl, pc) = pos_args(m, node)
-      mut acc = nil
-      mut run = []
-      fn flush() {
-        if run.size() > 0 || acc == nil {
-          let lit = ir.array_lit(run, node)
-          acc = cond {
-            acc == nil => lit,
-            _ => call_pre(m, f, '__concat', [acc, lit], node),
-          }
-          run = []
-        }
-      }
-      for e in node.nodes {
-        cond {
-          e.name == 'spread' => {
-            flush()
-            acc = call_pre(
-              m,
-              f,
-              '__concat',
-              [
-                acc,
-                call_pre(
-                  m,
-                  f,
-                  '__spread_items',
-                  [emit_expr(m, e.nodes[0], f), pl, pc],
-                  e,
-                ),
-              ],
-              node,
-            )
-          },
-          _ => run.push(emit_expr(m, e, f)),
-        }
-      }
-      flush()
-      acc
-    },
+    {name: 'array_lit'} => emit_items(m, node, f),
     {name: 'range_lit', nodes} => {
       let (pl, pc) = pos_args(m, node)
       let open_start = nodes[0].name == 'range_op'
@@ -9995,12 +9993,7 @@ fn emit_expr(m, node, f) {
       }
     },
     {name: 'tuple'} => {
-      mut ids = []
-      for e in node.nodes {
-        ids.push(emit_expr(m, e, f))
-      }
-      let items = ir.array_lit(ids, node)
-      call_pre(m, f, '__mk_tuple', [items], node)
+      call_pre(m, f, '__mk_tuple', [emit_items(m, node, f)], node)
     },
     {name: 'object_lit'} => {
       let kv = []
