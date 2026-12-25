@@ -162,11 +162,16 @@ expect_report() {  # expect_report <binary> <expected stdout+stderr> <why>
     fail=1
   fi
 }
+# What a probe's sections hold (text + data), which leaves the symbol table
+# out. Not the file's length: that moves a page at a time.
+held_bytes() {  # held_bytes <binary>
+  size "$work/$1" | awk 'NR == 2 { print $1 + $2 }'
+}
 expect_size() {  # expect_size <what> <bytes> <ceiling>
   checks=$((checks + 1))
-  echo "aot-feature-axes: $1 is $2 bytes stripped (ceiling $3)"
+  echo "aot-feature-axes: $1 is $2 bytes (ceiling $3)"
   if (( $2 > $3 )); then
-    echo "check_aot_feature_axes FAIL: $1 is $2 bytes stripped, over the ceiling $3" >&2
+    echo "check_aot_feature_axes FAIL: $1 is $2 bytes, over the ceiling $3" >&2
     fail=1
   fi
 }
@@ -294,19 +299,12 @@ expect_absent none "$openssl_syms" "OpenSSL"
 expect_absent none "$audio_syms" "raylib's audio module"
 expect_absent none ' _?culebra_preamble___DirTrait$' "the Dir trait's defaults, which no value of it can reach"
 expect_output none "none"
-# ...and its size as `culebra build` ships it (stripped), which every binary
-# carries: growth past the ceiling is a decision made here, not drift. Linux
-# x86-64 only, the CI lane the ceiling was measured on.
+# ...and its size, which every binary carries: growth past the ceiling is a
+# decision made here, not drift. Linux x86-64 only, the CI lane the ceiling was
+# measured on.
 if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
-  none_ceiling=511280
-  none_size=$("$bin" build "$work/none.cul" -o "$work/none-stripped" > /dev/null 2>&1 &&
-              wc -c < "$work/none-stripped" | tr -d ' ') || none_size=""
-  if [[ -z "$none_size" ]]; then
-    echo "check_aot_feature_axes FAIL: could not build and measure the stripped none" >&2
-    fail=1
-  else
-    expect_size none "$none_size" "$none_ceiling"
-  fi
+  none_size=$(held_bytes none)
+  expect_size none "$none_size" 502890
 fi
 # The table an error's trace is read from (rt/runtime.inc.h, TraceTable) and
 # its reader link only under --error-trace, whose report is then `culebra`'s
@@ -337,9 +335,9 @@ expect_report untraced "$(sed -e '/^  at /d' -e 's/^false$/true/' <<<"$trace_wan
 # What the table costs, for code of a fixed size: written out at every row
 # instead of once, its calls take four times this.
 if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
-  for f in traced untraced; do strip -o "$work/$f-stripped" "$work/$f"; done
-  expect_size "the table --error-trace adds" \
-    $(( $(wc -c < "$work/traced-stripped") - $(wc -c < "$work/untraced-stripped") )) 45000
+  traced_size=$(held_bytes traced)
+  untraced_size=$(held_bytes untraced)
+  expect_size "the table --error-trace adds" $(( traced_size - untraced_size )) 45000
 fi
 # The namespace groups (stdlib_rt.h ns_groups()): a namespace's dispatch rows
 # and adapters link only when the program names it. No axis, no choke — the
