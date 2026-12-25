@@ -2845,15 +2845,30 @@ struct Pass {
   float px_scale;
 };
 
+// The window has four samples a pixel, which smooth the edges of the 2D shapes
+// drawn in it; the 3D passes have their own targets (supersample()). Where the
+// display has no such framebuffer, the window opens without.
+static void open_window(int w, int h, const char* title) {
+  // the first try's FATAL is no news while a second follows
+  SetTraceLogLevel(LOG_NONE);
+  SetConfigFlags(FLAG_MSAA_4X_HINT);
+  InitWindow(w, h, title);
+  // Quiet raylib's INFO/WARNING chatter (verbose GL/asset logs, and the
+  // per-call gamepad-vibration "not available" warning on backends without
+  // haptics). Keep errors only.
+  SetTraceLogLevel(LOG_ERROR);
+  ClearWindowState(FLAG_MSAA_4X_HINT);  // not for the second try, nor a later window
+  if (IsWindowReady()) return;
+  // raylib leaves the window whose context failed; os_window::the() wants one
+  SDL_Quit();
+  InitWindow(w, h, title);
+}
+
 class View {
  public:
   View(int64_t w, int64_t h, std::string title) {
-    // Quiet raylib's INFO/WARNING chatter (verbose GL/asset logs, and the
-    // per-call gamepad-vibration "not available" warning on backends without
-    // haptics). Keep errors only.
-    SetTraceLogLevel(LOG_ERROR);
     SetTraceLogCallback(trace_log);  // keep a FATAL from exiting (see there)
-    InitWindow((int)w, (int)h, title.c_str());
+    open_window((int)w, (int)h, title.c_str());
     // No window, no Scene: unlike Canvas (whose meaning lives in the CPU
     // framebuffer and which has a declared headless mode), every observable
     // thing a View does needs the GPU. wrap maps this to a RuntimeError the

@@ -7222,6 +7222,9 @@ Lighting is set on the view:
 After `render_3d()` (or `begin_2d()`) these draw on top, for a HUD — and into
 an open `canvas()`, which is how a texture gets drawn. Coordinates are window
 points, angles are degrees, and every call takes the shared `alpha()`.
+In the window the shapes' edges are smoothed (four samples a pixel, where the
+display has them, some 115 MB of GPU memory in a 1920 × 1080 window); in a
+`canvas()` they are not.
 
 | Method | Effect |
 | --- | --- |

@@ -226,7 +226,11 @@ view.present()
 let fills = Scene.Image.from_png(FS.read("scene_api_fills.png"))
 let dots = fills.width() / view.width()  # a HiDPI framebuffer's pixels a point
 let inside = [(30, 40), (80, 20), (25, 75), (75, 75), (30, 108), (70, 108)]
-println("fills drawn: {inside.map(|(x, y)| fills.get(to_long(x * dots), to_long(y * dots)) >> 24 == 255)}")
+fn fill_at(x, y) { fills.get(to_long(x * dots), to_long(y * dots)) >> 24 }
+println("fills drawn: {inside.map(|(x, y)| fill_at(x, y) == 255)}")
+# a slanted edge takes values between the shape's and the ground's
+let edge = (12..28).flat_map(|y| (10..50).map(|x| fill_at(x, y)))
+println("2D edges smoothed: {edge.any(|v| v > 0 && v < 255)}")
 let nofont = try {
   view.font("no/such/font.ttf", 12)
   "accepted"
@@ -3103,35 +3107,39 @@ for i, z in sizes.enumerate() {
 }
 EOS
 
-# pass_triangles: eight square grids of 64,800 triangles, each at a height of
-# its own (no two surfaces tie in depth), seen from above at an angle in a
-# 3840 x 2160 target, drawn a grid a pass and then all in one. The picture is
-# the same to the byte; on the Mac, whose GPU sorts a pass's triangles into
-# tiles in memory its driver keeps at the largest pass, the one pass holds
-# more than the eight: 21 to 23 MB more, where without the split's glFlush it
-# is 7 (M1 Pro). That memory never shrinks, so the split is drawn first.
+# pass_triangles: square grids of 64,800 triangles (32 on the Mac), each at a
+# height of its own (no two surfaces tie in depth), seen from above at an angle
+# in a 3840 x 2160 target: one grid alone, then all of them a grid a pass, then
+# all in one pass. The last two pictures are the same to the byte. The Mac's
+# GPU sorts a pass's triangles into tiles in memory its driver may keep at the
+# largest pass: the split holds little more than the one grid does, 19 to 62
+# MB, where all in one pass can hold 138 to 158 (M1 Pro). It need not: in a
+# window of four samples a pixel it mostly holds what the split does, so the
+# two are not compared. That memory never shrinks, so the least is drawn first.
 # Linux's resident set counts no such memory.
 cat > scene_passes.cul <<'EOS'
 let view = Scene.View.new(64, 48, "scene passes")
 view.background(0, 0, 0)
 let target = view.render_target(960, 540, supersample: 4)
-# one grid of n x n vertices, two triangles a cell, loaded eight times
+let mac = FS.exists("/System/Library/CoreServices")
+let count = mac ? 32 : 8  # the picture needs few, the memory many
+# one grid of n x n vertices, two triangles a cell, loaded `count` times
 let n = 181
 let pos = String.pack("f32", range(n * n).flat_map(|v| [to_float(v / n), 0.0, to_float(v % n)]).collect())
 let idx = String.pack("u16", range((n - 1) * (n - 1)).flat_map(fn (c) {
   let a = (c / (n - 1)) * n + c % (n - 1)
   [a, a + 1, a + n, a + 1, a + n + 1, a + n]
 }).collect())
-for k in 0..8 {
-  let m = view.add_mesh().material(view.add_material().rgb(30 * k, 255 - 30 * k, 128).unlit())
+let grids = iota(count).map(fn (k) {
+  let m = view.add_mesh().material(view.add_material().rgb(7 * k, 255 - 7 * k, 128).unlit())
   m.load(pos, idx)
   # each grid over most of the one below it and a step along, so an edge of
   # each shows; the top one is drawn first, so the depth written before a
   # split hides what is drawn after it
-  m.move(4.0 * k, 2.0 * k, -4.0 * k).order(8 - k)
-}
+  m.move(4.0 * k, 2.0 * k, -4.0 * k).order(count - k)
+})
 fn shot(name) {
-  for _ in 0..3 {
+  for _ in 0..(mac ? 3 : 1) {
     view.render_to(target, 90.0, 140.0, 330.0, 140.0, 0.0, 40.0, 0.0, 1.0, 0.0, 60.0)
     view.begin_2d()
     view.present()
@@ -3143,12 +3151,14 @@ fn shot(name) {
   Sys.memory_footprint()
 }
 view.pass_triangles(70_000)
+for g in grids[1..] { g.hide() }
+let one = shot("one.png")
+for g in grids[1..] { g.show() }
 let split = shot("split.png")
 view.pass_triangles(0)
-let whole = shot("whole.png")
+shot("whole.png")
 println("split or not, the same picture: {FS.read("split.png") == FS.read("whole.png")}")
-let mac = FS.exists("/System/Library/CoreServices")
-println("a split pass holds less on the Mac: {!mac || whole - split > 14 * 1_048_576}")
+println("a split pass holds little on the Mac: {!mac || split - one < 100 * 1_048_576}")
 try {
   view.pass_triangles(-1)
 } catch e {
@@ -3345,9 +3355,9 @@ run_pair textw "size 8: the ink spans text_width: true" "size 8: text_height is 
   "size 20: the ink spans text_width: true" "size 20: text_height is the drawn size: true" \
   "size 25: the ink spans text_width: true" "size 25: text_height is the drawn size: true"
 echo "OK: the built-in font's text_width and text_height are the box DrawText's rule draws"
-run_pair passes "split or not, the same picture: true" "a split pass holds less on the Mac: true" \
+run_pair passes "split or not, the same picture: true" "a split pass holds little on the Mac: true" \
   "ValueError: view.pass_triangles: n must be 0 (no limit) or more, got -1"
-echo "OK: a lit pass split by pass_triangles draws the same picture in less of the tiler's memory"
+echo "OK: a lit pass split by pass_triangles draws the same picture in little of the tiler's memory"
 
 for engine in "--vm" "--jit"; do
   if ! CULEBRA_CANVAS_HEADLESS=1 "$CULEBRA" "$engine" scene_api.cul "$TTF" > "out${engine}.txt" 2> "out${engine}.err"; then
@@ -3400,6 +3410,7 @@ expect "culling invisible: true"
 expect "missing font: RuntimeError | no bytes: RuntimeError"
 expect "2d frame drew: true"
 expect "fills drawn: [true, true, true, true, true, true]"
+expect "2D edges smoothed: true"
 expect "clip cut: true"
 expect "texture(material): TypeError"
 expect "material(texture): TypeError"
