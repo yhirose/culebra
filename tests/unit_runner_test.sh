@@ -7,7 +7,8 @@
 set -u
 CULEBRA="${1:?usage: unit_runner_test.sh <culebra-binary>}"
 [[ "$CULEBRA" = /* ]] || CULEBRA="$PWD/$CULEBRA"
-TMP=$(mktemp -d)
+# Physical: macOS keeps its temp dir behind a symlink the runner resolves.
+TMP=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$TMP"' EXIT
 fail=0
 
