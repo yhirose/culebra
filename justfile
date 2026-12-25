@@ -14,8 +14,11 @@ nice_cmd := "nice -n " + env_var_or_default("CULEBRA_NICE", "10")
 # session blocked. Wraps every build but `dev` (each compiles translation
 # units of 4-7 GB), the C++ docs examples and the gate itself — never
 # `dev`/`test-dev`, which must stay responsive while a gate runs.
-# CULEBRA_GATE_LOCK=0 opts out (see misc/one_at_a_time.sh).
+# A dev build is up to 7 GB too, so those queue among themselves, under a lock
+# of their own: one waits for another worktree's dev build, never for a gate.
+# CULEBRA_GATE_LOCK=0 opts out of both (see misc/one_at_a_time.sh).
 lock_cmd := justfile_directory() / "misc/one_at_a_time.sh"
+dev_lock_cmd := lock_cmd + ' --lock "$(git rev-parse --git-common-dir 2>/dev/null || echo "${TMPDIR:-/tmp}")/culebra-dev-build.lock" --wait-msg "waiting: another dev build is running…"'
 
 # Parallel compile jobs for every build recipe: one per 2 GB of RAM, at most
 # one per core (misc/jobs_within.sh says why). CULEBRA_BUILD_JOBS overrides
@@ -90,7 +93,7 @@ dev *extra:
     @misc/gen_preambles.sh
     mkdir -p build-dev
     cd build-dev && cmake -DCMAKE_BUILD_TYPE=Release -DCULEBRA_ENABLE_JIT=ON -DCULEBRA_LTO=OFF -DCULEBRA_DEV_NO_RT=ON -DCULEBRA_DEV_O1=ON {{llvm_dir}} {{extra}} .. > /dev/null
-    cd build-dev && {{nice_cmd}} make -j{{build_jobs}} culebra
+    cd build-dev && {{dev_lock_cmd}} {{nice_cmd}} make -j{{build_jobs}} culebra
 
 # Gate build for `just test`: Release + JIT like `just build`, but LTO OFF.
 # LTO is a pure link-time optimization — every test phase's output is identical
@@ -561,7 +564,7 @@ build-scene *extra:
 dev-llama *extra:
     mkdir -p build-dev-llama
     cd build-dev-llama && cmake -DCMAKE_BUILD_TYPE=Release -DCULEBRA_ENABLE_JIT=ON -DCULEBRA_LTO=OFF -DCULEBRA_DEV_NO_RT=ON -DCULEBRA_DEV_O1=ON -DCULEBRA_ENABLE_LLAMA=ON {{extra}} .. > /dev/null
-    cd build-dev-llama && {{nice_cmd}} make -j{{build_jobs}} culebra
+    cd build-dev-llama && {{dev_lock_cmd}} {{nice_cmd}} make -j{{build_jobs}} culebra
 
 # Install the Release binary (`just build`) into PREFIX/bin, with sudo only when
 # that directory isn't already writable. PREFIX is positional: a system-wide

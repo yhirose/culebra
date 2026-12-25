@@ -107,7 +107,8 @@ assert が本当に compile-in されたかを binary 内の assert 文字列 gr
 `coverage-build`／`asan`）、C++ 埋め込み例のコンパイル（`check-docs-cpp`）、`just test` は
 **machine-wide ロックで直列化**される（`misc/one_at_a_time.sh`）。2 本目は "waiting: another culebra
 build/gate holds this machine…" と出して待つ。重いレーンの並走は実測 2.4〜2.8 倍遅くなるので、待つほうが
-速く終わる。`just dev` / `just test-dev` / `just doctest` は**ロックしない**（他人のゲート中でも即動く）。
+速く終わる。`just dev` / `just test-dev` / `just doctest` は**このロックを取らない**（他人のゲート中でも即動く）。
+`just dev` のビルドどうしだけは別のロックで直列化する（1 本で最大 6.9 GB）。
 `CULEBRA_GATE_LOCK=0` で解除可。
 
 ## 最重要要件

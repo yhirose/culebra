@@ -14,7 +14,8 @@
 # The lock is advisory. By default it's one file in TMPDIR, shared by every
 # worktree; CULEBRA_LOCK_PATH overrides the path for every heavy lane. A lock
 # of another kind is named with --lock (`just land` points it under the shared
-# .git dir, so it's the same file regardless of each session's own TMPDIR);
+# .git dir, so it's the same file regardless of each session's own TMPDIR, and
+# `just dev` queues behind other dev builds alone);
 # an option rather than the variable, because the command it wraps inherits
 # the environment and may take the heavy-lane lock itself. It is held only for
 # the wrapped command and released when it exits, including on Ctrl-C —
@@ -37,9 +38,9 @@
 # jobs and lets a waiting build go first.
 #
 # Escape hatch: CULEBRA_GATE_LOCK=0 (or "off") runs unlocked. The fast inner
-# loop (`just dev` / `just test-dev`) is deliberately NOT wrapped: it has to
-# stay responsive even while someone else's gate — or a `just land` — is
-# running.
+# loop (`just dev` / `just test-dev`) deliberately does NOT take this lock: it
+# has to stay responsive even while someone else's gate is running. Its build
+# waits only for another dev build, a `just land`'s included.
 #
 # Usage: one_at_a_time.sh [--lock <path>] [--wait-msg <text>] <command> [args...]
 #        one_at_a_time.sh [--lock <path>] --waiters
