@@ -67,8 +67,6 @@ if found != SELFTEST:
     sys.exit(1)
 
 # Why a hold is sound.
-RUNNING = ("the running closure's own state: the runtime made it and a step "
-           "entered again raises (iter.inc.h _iter_run_step)")
 GUARDED = ("a runtime-built closure's captures, read after its fn_ptr says "
            "which one it is")
 NO_CODE = 'the calls between run no program code'
@@ -93,12 +91,6 @@ ALLOWED = {
         (1, NO_CODE + ' (trait conformance is a table lookup)'),
     ('R3', 'include/rt/iter.inc.h', '_arr_minmax', 'run_best'):
         (1, 'only a Long, Float or String, none of which a release frees'),
-    ('R3', 'include/rt/iter.inc.h', '_iter_la_take', 'state_cell'):
-        (1, GUARDED + ' (an iterator with a fast step)'),
-    ('R3', 'include/rt/iter.inc.h', '_iter_flatten_step', 'inner_v'): (1, RUNNING),
-    ('R3', 'include/rt/iter.inc.h', '_jit_obj_snapshot_next', 'arr'): (1, RUNNING),
-    ('R3', 'include/rt/iter.inc.h', '_jit_obj_snapshot_next', 'idx_cell'): (1, RUNNING),
-    ('R3', 'include/rt/iter.inc.h', '_jit_obj_snapshot_next', 'obj'): (1, RUNNING),
     ('R3', 'include/rt/iter.inc.h', 'culebra_runtime_object_remove_any', 'value'):
         (1, 'taken out of the table before the call, so the function owns it'),
     ('R3', 'include/rt/runtime.inc.h', '_culebra_tuple_order', 'x'):

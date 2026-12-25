@@ -41,14 +41,6 @@ inline JitClosure* _culebra_expect_callback(int8_t fn_tag, int64_t fn_data,
                                             const char* method_name,
                                             const char* param_name,
                                             int64_t line, int64_t col);
-// Forward-declared so the lazy iterator combinators (defined above the
-// definition) can validate + normalize their callback eagerly.
-inline JitClosure* _culebra_capture_callback(int8_t fn_tag, int64_t fn_data,
-                                             size_t expected_arity,
-                                             const char* method_name,
-                                             const char* param_name,
-                                             int64_t line, int64_t col);
-
 // Acquire a callback for an EAGER/terminal HOF and own it on every exit —
 // the callee-consumes side of the HOF contract. The codegen hands the
 // callback value at `+1`; `_culebra_expect_callback` normalizes it (a plain
@@ -56,8 +48,7 @@ inline JitClosure* _culebra_capture_callback(int8_t fn_tag, int64_t fn_data,
 // becomes a fresh `+1` adapter that absorbed the instance's `+1` into its
 // capture cell) and this wrapper releases the normalized closure on any
 // exit, including a throw from the per-element call. The lazy combinators
-// take the same `+1` into a capture cell via `_culebra_capture_callback`
-// instead. A JitHeldMethod that adopts that +1 (the one type for "a Function
+// keep the same `+1` in their iterator (_iter_callback). A JitHeldMethod that adopts that +1 (the one type for "a Function
 // the runtime calls without its caller's count"), so the call sites read it
 // as a JitClosure*.
 struct JitHofCallback : JitHeldMethod {
@@ -90,6 +81,102 @@ inline JitHeldMethod _iter_next_closure(JitValue iter_val) {
   return _iter_method_closure(iter_val, "next");
 }
 
+// Where a built-in iterator is between steps. `has_next()` pulls one value
+// ahead, which `next()` then hands over without pulling again.
+enum class JitIterState : uint8_t {
+  Empty,    // nothing in hand: pull on demand
+  Ahead,    // `ahead` holds a pulled value (+1)
+  Drained,  // the step reported the end; has_next stays false
+  Running,  // a step is running (_iter_run_step)
+};
+
+// An iterator another pulls from, among that one's values: the iterator, and
+// the has_next / next it is walked by (_iter_walk_methods), resolved once.
+struct JitIterUp {
+  JitValue iter, has_next, next;
+  // Walk `iv` from here on, taking over its +1, in place of what this held.
+  // One that is no iterator leaves nils, which the first pull reports.
+  void open(JitValue iv);
+  // The next value, as _iter_advance_raw gives it.
+  bool pull(int8_t* out_tag, int64_t* out_data) const;
+};
+static_assert(sizeof(JitIterUp) == 3 * sizeof(JitValue));
+
+// A built-in iterator: the step that makes its values and the values that
+// step keeps, in `v` (a +1 on each): a lazy one's upstreams (JitIterUp), then
+// the iterator's own.
+struct JitIter final : JitHandle {
+  // The room after the object for `v`.
+  struct Slots {
+    size_t n;
+  };
+  static constexpr size_t kUpSlots = sizeof(JitIterUp) / sizeof(JitValue);
+
+  const JitIterFastFn step;
+  void (*const close)(JitIter*);  // what `dispose` does; null: nothing to
+  const _JitPos pos;  // the call that made it: a callback's site, an error's
+  const uint32_t n_ups;
+  const uint32_t n;
+  JitIterState state = JitIterState::Empty;
+  JitValue ahead{TAG_NIL, 0};
+  JitValue* const v;
+
+  JitIter(JitIterFastFn step, void (*close)(JitIter*), _JitPos pos,
+          size_t n_ups, size_t n)
+      : JitHandle(Kind::Iter), step(step), close(close), pos(pos),
+        n_ups(static_cast<uint32_t>(n_ups)), n(static_cast<uint32_t>(n)),
+        v(reinterpret_cast<JitValue*>(this + 1)) {
+    std::uninitialized_fill_n(v, n, JitValue{TAG_NIL, 0});
+  }
+  JitIterUp& up(size_t i) {
+    assert(i < n_ups);
+    return reinterpret_cast<JitIterUp&>(v[i * kUpSlots]);
+  }
+  JitValue& own(size_t i) {
+    assert(n_ups * kUpSlots + i < n);
+    return v[n_ups * kUpSlots + i];
+  }
+  // An iterator it opened itself, held in the kUpSlots own values from `i`:
+  // walked as an upstream is, and not one its `close` closes.
+  JitIterUp& own_up(size_t i) {
+    assert(n_ups * kUpSlots + i + kUpSlots <= n);
+    return reinterpret_cast<JitIterUp&>(own(i));
+  }
+
+  std::string show() const override { return "[Iterator]"; }
+  std::string what() const override { return "an Iterator"; }
+  bool same(const JitHandle&) const override { return false; }
+  void each_value(Visit visit, void* ctx) override {
+    for (size_t i = 0; i < n; i++) visit(ctx, v[i]);
+    visit(ctx, ahead);
+  }
+
+  static void* operator new(size_t size, Slots slots) {
+    return ::operator new(size + slots.n * sizeof(JitValue));
+  }
+  static void operator delete(void* p) { ::operator delete(p); }
+  static void operator delete(void* p, Slots) { ::operator delete(p); }
+};
+static_assert(alignof(JitIter) >= alignof(JitValue));
+
+// The built-in iterator `v` is, or null.
+inline JitIter* _jit_iter_of(JitValue v) {
+  if (v.tag != TAG_OBJECT) return nullptr;
+  auto* h = reinterpret_cast<JitObject*>(v.data)->handle_of();
+  return h && h->kind == JitHandle::Kind::Iter ? static_cast<JitIter*>(h)
+                                               : nullptr;
+}
+
+// The has_next / next an iterator is walked by: none for a built-in one, which
+// is stepped directly (_iter_advance_raw).
+struct JitIterMethods {
+  JitHeldMethod has_next, next;
+};
+inline JitIterMethods _iter_walk_methods(JitValue iv) {
+  if (_jit_iter_of(iv)) return {};
+  return {_iter_has_next_closure(iv), _iter_next_closure(iv)};
+}
+
 // Open the iterator protocol on `iter`: validate the contract
 // (docs/language.md §18.5) and hand back both closures. Every protocol
 // open — the for-in head, the inlined iterator HOFs — goes through here,
@@ -97,16 +184,16 @@ inline JitHeldMethod _iter_next_closure(JitValue iter_val) {
 // own. `_iter_method_closure` already rejects a non-Function member, so a
 // broken `has_next` can never reach a call through its payload.
 // The interp twin is `_check_iter_protocol`; both raise the shared errors.
-// Both closures come back at +1: the walk keeps them, and the iterator can
+// Both closures come back at +1 (null for a built-in iterator): the walk keeps them, and the iterator can
 // replace its own `next` while it is walked (the cursor's slots release them).
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_iter_protocol_open(
     int8_t tag, int64_t data, int64_t line, int64_t col,
     JitClosure** out_has_next, JitClosure** out_next) {
   JitValue iter_val{tag, data};
   if (tag != TAG_OBJECT) culebra::throw_iter_not_object(line, col);
-  auto has_next = _iter_has_next_closure(iter_val);
-  auto next = _iter_next_closure(iter_val);
-  if (!has_next || !next) culebra::throw_iter_missing_protocol(line, col);
+  auto [has_next, next] = _iter_walk_methods(iter_val);
+  if (!_jit_iter_of(iter_val) && (!has_next || !next))
+    culebra::throw_iter_missing_protocol(line, col);
   *out_has_next = has_next.take();
   *out_next = next.take();
 }
@@ -127,6 +214,11 @@ inline JitValue _for_call_member(const JitHeldMethod& cls, int8_t tag,
 // TypeError the head reports at `line`:`col`.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_for_call_iter(
     int8_t tag, int64_t data, int64_t line, int64_t col) {
+  if (_jit_iter_of({tag, data})) {  // its `iter` answers itself
+    culebra_runtime_set_call_site(line, col);
+    culebra_runtime_value_retain(tag, data);
+    return {tag, data};
+  }
   JitPropIC ic{};  // per-call scratch
   JitValue fn = culebra_runtime_prop_get(tag, data, "iter", &ic, line, col,
                                          /*own_receiver=*/false,
@@ -145,6 +237,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_for_call_iter(
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_for_dispose(
     int8_t tag, int64_t data, int64_t swallow, int64_t line, int64_t col) {
   if (tag != TAG_OBJECT) return;
+  if (auto* it = _jit_iter_of({tag, data}); it && !it->close) return;
   if (!culebra_runtime_object_has(reinterpret_cast<JitObject*>(data),
                                   "dispose"))
     return;
@@ -195,70 +288,6 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_shared_for_next(
   *out_tag = static_cast<int8_t>(v.tag);
   *out_data = v.data;
   return 1;
-}
-
-// Where a built-in iterator is between steps. `has_next()` pulls one value
-// ahead, which `next()` then hands over without pulling again.
-enum class JitIterState : uint8_t {
-  Empty,    // nothing in hand: pull on demand
-  Ahead,    // `ahead` holds a pulled value (+1)
-  Drained,  // the step reported the end; has_next stays false
-  Running,  // a step is running (_iter_run_step)
-};
-
-// A built-in iterator: the step that makes its values and the values that
-// step keeps, in `v` (a +1 on each). A lazy one's upstreams come first, each
-// as three: the iterator, and the has_next / next it is walked by, resolved
-// once (nil for a built-in one, stepped directly). What is the iterator's own
-// follows them (`own`).
-struct JitIter final : JitHandle {
-  // The room after the object for `v`.
-  struct Slots {
-    size_t n;
-  };
-  static constexpr size_t kUpSlots = 3;
-
-  const JitIterFastFn step;
-  void (*const close)(JitIter*);  // what `dispose` does; null: nothing to
-  const _JitPos pos;  // the call that made it: a callback's site, an error's
-  const uint32_t n_ups;
-  const uint32_t n;
-  JitIterState state = JitIterState::Empty;
-  JitValue ahead{TAG_NIL, 0};
-  JitValue* const v;
-
-  JitIter(JitIterFastFn step, void (*close)(JitIter*), _JitPos pos,
-          size_t n_ups, size_t n)
-      : JitHandle(Kind::Iter), step(step), close(close), pos(pos),
-        n_ups(static_cast<uint32_t>(n_ups)), n(static_cast<uint32_t>(n)),
-        v(reinterpret_cast<JitValue*>(this + 1)) {
-    std::uninitialized_fill_n(v, n, JitValue{TAG_NIL, 0});
-  }
-  JitValue* up(size_t i) { return v + i * kUpSlots; }
-  JitValue& own(size_t i) { return v[n_ups * kUpSlots + i]; }
-
-  std::string show() const override { return "[Iterator]"; }
-  std::string what() const override { return "an Iterator"; }
-  bool same(const JitHandle&) const override { return false; }
-  void each_value(Visit visit, void* ctx) override {
-    for (size_t i = 0; i < n; i++) visit(ctx, v[i]);
-    visit(ctx, ahead);
-  }
-
-  static void* operator new(size_t size, Slots slots) {
-    return ::operator new(size + slots.n * sizeof(JitValue));
-  }
-  static void operator delete(void* p) { ::operator delete(p); }
-  static void operator delete(void* p, Slots) { ::operator delete(p); }
-};
-static_assert(alignof(JitIter) >= alignof(JitValue));
-
-// The built-in iterator `v` is, or null.
-inline JitIter* _jit_iter_of(JitValue v) {
-  if (v.tag != TAG_OBJECT) return nullptr;
-  auto* h = reinterpret_cast<JitObject*>(v.data)->handle_of();
-  return h && h->kind == JitHandle::Kind::Iter ? static_cast<JitIter*>(h)
-                                               : nullptr;
 }
 
 // Out of line: the call site is a thread-local read, kept off every step.
@@ -352,40 +381,16 @@ inline bool _iter_advance_raw(JitClosure* has_next_cls, JitClosure* next_cls,
   return true;
 }
 
-// Pull the next value from an iterator using pre-cached `has_next` +
-// `next` closures. Returns true with `out_v` holding a +1-retained
-// Value on success; false on done. Uses the raw fast path when
-// available (see `_iter_advance_raw`).
-inline bool _iter_pull(JitClosure* has_next_cls, JitClosure* next_cls,
-                       JitValue iter_val, JitValue& out_v) {
-  // out_tag is i8 (the IR alloca ABI); JitValue::tag is now i64, so write
-  // through an i8 temp and widen.
-  int8_t tag;
-  bool ok = _iter_advance_raw(has_next_cls, next_cls, iter_val, &tag,
-                              &out_v.data);
-  out_v.tag = tag;
-  return ok;
+inline void JitIterUp::open(JitValue iv) {
+  auto m = _iter_walk_methods(iv);
+  JitValue hn = m.has_next.take_value(), nx = m.next.take_value();
+  _jit_replace_value(iter, static_cast<int8_t>(iv.tag), iv.data);
+  _jit_replace_value(has_next, static_cast<int8_t>(hn.tag), hn.data);
+  _jit_replace_value(next, static_cast<int8_t>(nx.tag), nx.data);
 }
-
-// The upstream `iv` (borrowed) in the three values it is walked by
-// (JitIter::v), in place of what they held: `iv`'s +1 is taken over. One that
-// is no iterator leaves nils, which the first pull reports.
-inline void _iter_set_up(JitValue* up, JitValue iv) {
-  JitHeldMethod has_next, next;
-  if (!_jit_iter_of(iv)) {
-    has_next = _iter_has_next_closure(iv);
-    next = _iter_next_closure(iv);
-  }
-  JitValue hn = has_next.take_value(), nx = next.take_value();
-  _jit_replace_value(up[0], static_cast<int8_t>(iv.tag), iv.data);
-  _jit_replace_value(up[1], static_cast<int8_t>(hn.tag), hn.data);
-  _jit_replace_value(up[2], static_cast<int8_t>(nx.tag), nx.data);
-}
-// The next value of an upstream so held, as _iter_advance_raw gives it.
-inline bool _iter_pull_up(const JitValue* up, int8_t* out_tag,
-                          int64_t* out_data) {
-  return _iter_advance_raw(reinterpret_cast<JitClosure*>(up[1].data),
-                           reinterpret_cast<JitClosure*>(up[2].data), up[0],
+inline bool JitIterUp::pull(int8_t* out_tag, int64_t* out_data) const {
+  return _iter_advance_raw(reinterpret_cast<JitClosure*>(has_next.data),
+                           reinterpret_cast<JitClosure*>(next.data), iter,
                            out_tag, out_data);
 }
 
@@ -397,9 +402,7 @@ inline void _iter_dispose(JitValue iter) {
   }
   auto dispose_cls = _iter_method_closure(iter, "dispose");
   if (!dispose_cls || dispose_cls->arity != 0) return;
-  culebra_runtime_value_retain(iter.tag, iter.data);  // the callee consumes it
-  JitBorrowedCallSite site;  // an implicit entry, at the op
-  auto r = _jit_invoke(dispose_cls, iter, 0, nullptr);
+  auto r = _culebra_invoke_method0(dispose_cls, iter);
   _culebra_value_release_impl(r.tag, r.data);
 }
 
@@ -412,7 +415,7 @@ inline void _iter_close_upstreams(JitIter* it) {
   std::exception_ptr first;
   for (size_t i = 0; i < it->n_ups; i++) {
     try {
-      _iter_dispose(it->up(i)[0]);
+      _iter_dispose(it->up(i).iter);
     } catch (const culebra::Interrupted&) {
       throw;  // a press outranks a dispose's error: it is no error at all
     } catch (...) {
@@ -484,7 +487,7 @@ inline JitObject* _iter_new(JitIterFastFn step, void (*close)(JitIter*),
   auto* it = new (JitIter::Slots{n}) JitIter(step, close, pos, ups.size(), n);
   auto obj = _jit_make_handle(it, _jit_iter_meta(close != nullptr));
   for (size_t i = 0; i < ups.size(); i++)
-    _iter_set_up(it->up(i), ups.begin()[i]);
+    it->up(i).open(ups.begin()[i]);
   for (size_t i = 0; i < own.size(); i++) it->own(i) = own.begin()[i];
   return reinterpret_cast<JitObject*>(obj.data);
 }
@@ -526,8 +529,11 @@ inline JitObject* _iter_wrap_fast(std::initializer_list<JitValue> ups,
   bool closes = false;
   for (const auto& up : ups) {
     auto* it = _jit_iter_of(up);
-    closes = closes || (it ? it->close != nullptr
-                           : bool(_iter_method_closure(up, "dispose")));
+    closes = closes ||
+             (it ? it->close != nullptr
+                 : up.tag == TAG_OBJECT &&
+                       _has_protocol_member(
+                           reinterpret_cast<JitObject*>(up.data), "dispose"));
   }
   return _iter_new(&_iter_guarded_step<Step>,
                    closes ? &_iter_close_upstreams : nullptr, ups, own, pos);
@@ -579,13 +585,18 @@ struct JitIterWalk {
     v = fresh->borrow();
     (void)guard.consume();
   }
+  // At a +1 of its own, for the iterator a lazy method makes over it.
+  JitValue take_ref() const {
+    culebra_runtime_value_retain(v.tag, v.data);
+    return v;
+  }
 };
 
 // Owns one terminal drain over an iterator (docs §18.5): resolves the
 // protocol closures once, pulls via `next()`, and guarantees the iterator's
 // dispose() runs exactly once on every exit — drain, early exit, or unwind.
 // Every terminal goes through this (the ratchet in tools/checks/check_iter_wiring.sh
-// pins raw `_iter_pull` loops to the audited set), so the runtime helper is
+// pins raw `_iter_advance_raw` loops to the audited set), so the runtime helper is
 // the single choke point covering all call shapes for all three backends.
 //
 // Protocol: construct FIRST in the helper (before the JitHofCallback / any
@@ -606,8 +617,7 @@ class JitIterDrive {
       : held_(held),
         walk_(it, id, line, col),
         iter_(walk_.v),
-        has_next_cls_(_iter_has_next_closure(iter_)),
-        next_cls_(_iter_next_closure(iter_)),
+        methods_(_iter_walk_methods(iter_)),
         uncaught_(std::uncaught_exceptions()) {
     (void)held_.consume();
   }
@@ -618,9 +628,12 @@ class JitIterDrive {
   // iterator is drained. A terminal hands it on with consume() or lets it go
   // at the end of the loop body, so a step that throws never strands it.
   std::optional<JitOwnedVal> next() {
-    JitValue v;
-    if (!_iter_pull(has_next_cls_, next_cls_, iter_, v)) return std::nullopt;
-    return JitOwnedVal(v);
+    int8_t tag;
+    int64_t data;
+    if (!_iter_advance_raw(methods_.has_next, methods_.next, iter_, &tag,
+                           &data))
+      return std::nullopt;
+    return JitOwnedVal(JitValue{tag, data});
   }
 
   // Dispose eagerly on the normal path (drain or early exit); a throw here
@@ -661,8 +674,7 @@ class JitIterDrive {
   JitOwnedVal held_;  // first: it covers everything the ctor opens
   JitIterWalk walk_;  // it outlives the dispose the dtor runs
   JitValue iter_;
-  JitHeldMethod has_next_cls_;
-  JitHeldMethod next_cls_;
+  JitIterMethods methods_;
   int uncaught_;
   bool done_ = false;
 };
@@ -1079,48 +1091,41 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_iter_max_by(
 // the +1 of every value it is handed. One with a callback keeps it as its
 // first own value.
 
-// A lazy method's receiver, at the +1 its iterator takes.
-inline JitValue _iter_receiver_iterator(JitValue walk) {
-  culebra_runtime_value_retain(walk.tag, walk.data);
-  return walk;
-}
-
 // The callback handed to a factory, checked and normalized, as the value its
 // iterator keeps (+1).
 inline JitValue _iter_callback(int8_t ft, int64_t fd, size_t arity,
                                const char* method, const char* param,
                                int64_t line, int64_t col) {
-  return {TAG_FUNC, reinterpret_cast<int64_t>(_culebra_capture_callback(
+  return {TAG_FUNC, reinterpret_cast<int64_t>(_culebra_expect_callback(
                         ft, fd, arity, method, param, line, col))};
 }
 inline JitClosure* _iter_fn(JitIter* it) {
   return reinterpret_cast<JitClosure*>(it->own(0).data);
 }
-// The site a callback is called from: its factory's, since the bare closure
-// ABI carries none, and a builtin handed in as a value
-// (`[..].iter().map(to_long)`) would throw with no position.
-inline void _iter_publish_call_site(const JitIter* it) {
-  culebra_runtime_set_call_site(it->pos.line, it->pos.col);
+// Call the callback on `v` (consumed), at the factory's own site: the bare
+// closure ABI carries none, so a builtin handed in as a value
+// (`[..].iter().map(to_long)`) would throw with no position, and a previous
+// call's body has moved it.
+inline JitValue _iter_call(JitIter* it, JitValue v) {
+  return _culebra_invoke1_at(_iter_fn(it), v, it->pos.line, it->pos.col);
 }
 // Whether the callback accepts `v` (borrowed).
 inline bool _iter_test(JitIter* it, JitValue v) {
   culebra_runtime_value_retain(v.tag, v.data);  // the call consumes one
-  _iter_publish_call_site(it);
-  auto r = _culebra_invoke1(_iter_fn(it), v);
+  auto r = _iter_call(it, v);
   JitOwnedVal rg(r);
   return (r.tag == TAG_BOOL || r.tag == TAG_LONG) && r.data != 0;
 }
 
 // map: keeps fn. A deep map/filter/take stack steps through
-// _iter_pull_up, with no allocation per iteration.
+// JitIterUp::pull, with no allocation per iteration.
 inline void _iter_map_fast_fn(JitIter* it, bool* done,
                               int8_t* out_tag, int64_t* out_data) {
   int8_t tag;
   int64_t data;
-  *done = !_iter_pull_up(it->up(0), &tag, &data);
+  *done = !it->up(0).pull(&tag, &data);
   if (*done) return;
-  _iter_publish_call_site(it);
-  auto mapped = _culebra_invoke1(_iter_fn(it), {tag, data});
+  auto mapped = _iter_call(it, {tag, data});
   *out_tag = mapped.tag;
   *out_data = mapped.data;
 }
@@ -1129,7 +1134,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_map(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
   JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto fn = _iter_callback(ft, fd, 1, "map", "f", line, col);
-  return _iter_wrap_fast<&_iter_map_fast_fn>({_iter_receiver_iterator(walk.v)},
+  return _iter_wrap_fast<&_iter_map_fast_fn>({walk.take_ref()},
                                              {fn}, {line, col});
 }
 
@@ -1139,7 +1144,7 @@ inline void _iter_filter_fast_fn(JitIter* it, bool* done,
   for (;;) {
     int8_t tag;
     int64_t data;
-    *done = !_iter_pull_up(it->up(0), &tag, &data);
+    *done = !it->up(0).pull(&tag, &data);
     if (*done) return;
     JitOwnedVal vg(JitValue{tag, data});  // the pulled +1
     if (_iter_test(it, vg.borrow())) {
@@ -1157,21 +1162,21 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_filter(
   JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto fn = _iter_callback(ft, fd, 1, "filter", "p", line, col);
   return _iter_wrap_fast<&_iter_filter_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {fn}, {line, col});
+      {walk.take_ref()}, {fn}, {line, col});
 }
 
 // take: keeps how many remain.
 inline void _iter_take_fast_fn(JitIter* it, bool* done,
                                int8_t* out_tag, int64_t* out_data) {
   auto& remaining = it->own(0).data;
-  *done = remaining <= 0 || !_iter_pull_up(it->up(0), out_tag, out_data);
+  *done = remaining <= 0 || !it->up(0).pull(out_tag, out_data);
   if (!*done) remaining--;
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_take(
     int8_t it, int64_t id, int64_t n) {
   JitIterWalk walk(it, id, 0, 0);
-  return _iter_wrap_fast<&_iter_take_fast_fn>({_iter_receiver_iterator(walk.v)},
+  return _iter_wrap_fast<&_iter_take_fast_fn>({walk.take_ref()},
                                               {{TAG_LONG, n}});
 }
 
@@ -1182,18 +1187,18 @@ inline void _iter_skip_fast_fn(JitIter* it, bool* done,
   while (remaining > 0) {
     int8_t t;
     int64_t d;
-    *done = !_iter_pull_up(it->up(0), &t, &d);
+    *done = !it->up(0).pull(&t, &d);
     if (*done) return;
     _culebra_value_release_impl(t, d);
     remaining--;
   }
-  *done = !_iter_pull_up(it->up(0), out_tag, out_data);
+  *done = !it->up(0).pull(out_tag, out_data);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_skip(
     int8_t it, int64_t id, int64_t n) {
   JitIterWalk walk(it, id, 0, 0);
-  return _iter_wrap_fast<&_iter_skip_fast_fn>({_iter_receiver_iterator(walk.v)},
+  return _iter_wrap_fast<&_iter_skip_fast_fn>({walk.take_ref()},
                                               {{TAG_LONG, n}});
 }
 
@@ -1203,7 +1208,7 @@ inline void _iter_take_while_fast_fn(JitIter* it, bool* done,
   auto& stopped = it->own(1).data;
   int8_t tag;
   int64_t data;
-  *done = stopped || !_iter_pull_up(it->up(0), &tag, &data);
+  *done = stopped || !it->up(0).pull(&tag, &data);
   if (*done) return;
   JitOwnedVal vg(JitValue{tag, data});  // the pulled +1
   if (!_iter_test(it, vg.borrow())) {
@@ -1221,7 +1226,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_take_while(
   JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto fn = _iter_callback(ft, fd, 1, "take_while", "p", line, col);
   return _iter_wrap_fast<&_iter_take_while_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {fn, {TAG_BOOL, 0}}, {line, col});
+      {walk.take_ref()}, {fn, {TAG_BOOL, 0}}, {line, col});
 }
 
 // skip_while: keeps the predicate and a "still skipping" flag. Once the
@@ -1233,7 +1238,7 @@ inline void _iter_skip_while_fast_fn(JitIter* it, bool* done,
   for (;;) {
     int8_t tag;
     int64_t data;
-    *done = !_iter_pull_up(it->up(0), &tag, &data);
+    *done = !it->up(0).pull(&tag, &data);
     if (*done) return;
     JitOwnedVal vg(JitValue{tag, data});  // the pulled +1
     if (skipping && _iter_test(it, vg.borrow()))
@@ -1251,7 +1256,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_skip_while(
   JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto fn = _iter_callback(ft, fd, 1, "skip_while", "p", line, col);
   return _iter_wrap_fast<&_iter_skip_while_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {fn, {TAG_BOOL, 1}}, {line, col});
+      {walk.take_ref()}, {fn, {TAG_BOOL, 1}}, {line, col});
 }
 
 // chunks: keeps the size. Each step pulls up to `size` values into a fresh
@@ -1264,7 +1269,7 @@ inline void _iter_chunks_fast_fn(JitIter* it, bool* done,
   for (int64_t i = 0; i < size; i++) {
     int8_t tag;
     int64_t data;
-    if (!_iter_pull_up(it->up(0), &tag, &data)) break;
+    if (!it->up(0).pull(&tag, &data)) break;
     culebra_runtime_array_push(out, tag, data);
   }
   *done = out->size == 0;
@@ -1281,7 +1286,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_chunks(
   }
   JitIterWalk walk(it, id, line, col);
   return _iter_wrap_fast<&_iter_chunks_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {{TAG_LONG, n}});
+      {walk.take_ref()}, {{TAG_LONG, n}});
 }
 
 // windows: keeps the size and a buffer Array (the current window's
@@ -1295,7 +1300,7 @@ inline void _iter_windows_fast_fn(JitIter* it, bool* done,
   while (static_cast<int64_t>(buf->size) < size) {
     int8_t tag;
     int64_t data;
-    if (!_iter_pull_up(it->up(0), &tag, &data)) {
+    if (!it->up(0).pull(&tag, &data)) {
       *done = true;
       return;
     }
@@ -1325,7 +1330,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_windows(
   JitValue buf{TAG_ARRAY,
                reinterpret_cast<int64_t>(culebra_runtime_array_new())};
   return _iter_wrap_fast<&_iter_windows_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {{TAG_LONG, n}, buf});
+      {walk.take_ref()}, {{TAG_LONG, n}, buf});
 }
 
 // enumerate: keeps the index.
@@ -1333,7 +1338,7 @@ inline void _iter_enumerate_fast_fn(JitIter* it, bool* done,
                                     int8_t* out_tag, int64_t* out_data) {
   int8_t tag;
   int64_t data;
-  *done = !_iter_pull_up(it->up(0), &tag, &data);
+  *done = !it->up(0).pull(&tag, &data);
   if (*done) return;
   // Yield `(index, value)` as a Tuple. tuple_push takes ownership of the
   // value's +1, so no extra retain.
@@ -1351,7 +1356,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_enumerate(
     int8_t it, int64_t id) {
   JitIterWalk walk(it, id, 0, 0);
   return _iter_wrap_fast<&_iter_enumerate_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {{TAG_LONG, 0}});
+      {walk.take_ref()}, {{TAG_LONG, 0}});
 }
 
 // chain: two upstreams, and whether the second is being walked.
@@ -1360,10 +1365,10 @@ inline void _iter_chain_fast_fn(JitIter* it, bool* done,
   auto& second = it->own(0).data;
   *done = false;
   if (!second) {
-    if (_iter_pull_up(it->up(0), out_tag, out_data)) return;
+    if (it->up(0).pull(out_tag, out_data)) return;
     second = 1;
   }
-  *done = !_iter_pull_up(it->up(1), out_tag, out_data);
+  *done = !it->up(1).pull(out_tag, out_data);
 }
 
 inline JitObject* _iter_from_array_obj(int8_t at, int64_t ad);
@@ -1543,7 +1548,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_chain(
   JitIterWalk w1(it1, id1, line, col);
   auto second = _iter_coerce_iterable(it2, id2, line, col);
   return _iter_wrap_fast<&_iter_chain_fast_fn>(
-      {_iter_receiver_iterator(w1.v), second}, {{TAG_LONG, 0}});
+      {w1.take_ref(), second}, {{TAG_LONG, 0}});
 }
 
 // zip: two upstreams.
@@ -1551,9 +1556,9 @@ inline void _iter_zip_fast_fn(JitIter* it, bool* done,
                               int8_t* out_tag, int64_t* out_data) {
   int8_t t1, t2;
   int64_t d1, d2;
-  *done = !_iter_pull_up(it->up(0), &t1, &d1);
+  *done = !it->up(0).pull(&t1, &d1);
   if (*done) return;
-  if (!_iter_pull_up(it->up(1), &t2, &d2)) {
+  if (!it->up(1).pull(&t2, &d2)) {
     _culebra_value_release_impl(t1, d1);
     *done = true;
     return;
@@ -1571,7 +1576,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_zip(
   JitIterWalk w1(it1, id1, line, col);  // see iter_chain, for the order
   auto second = _iter_coerce_iterable(it2, id2, line, col);
   return _iter_wrap_fast<&_iter_zip_fast_fn>(
-      {_iter_receiver_iterator(w1.v), second}, {});
+      {w1.take_ref(), second}, {});
 }
 
 // --- String iterator wrappers --------------------------------------------
@@ -1580,20 +1585,20 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_zip(
 // String lazily — one decode per next() step — mirroring the interp
 // behaviour in `string_builtins()`.
 
-// One step of a code point walk: the scalar at the offset `cls` has reached
+// One step of a code point walk: the scalar at the offset `it` has reached
 // (culebra::utf8_scalar_at, so an invalid byte is one U+FFFD), with that
 // offset in `at`; false at the end.
 inline bool _iter_code_point_step(JitIter* it, char32_t& cp,
                                   int64_t& at) {
-  auto* off_slot = &it->v[1];
   const char* s = reinterpret_cast<const char*>(it->v[0].data);
+  auto& off = it->v[1].data;
   int64_t len = it->v[2].data;
-  at = off_slot->data;
+  at = off;
   if (at >= len) return false;
   size_t bytes;
   cp = culebra::utf8_scalar_at(std::string_view(s, static_cast<size_t>(len)),
                                static_cast<size_t>(at), bytes);
-  off_slot->data = at + static_cast<int64_t>(bytes);
+  off = at + static_cast<int64_t>(bytes);
   return true;
 }
 
@@ -1631,10 +1636,10 @@ inline void _iter_code_point_indices_fast_fn(JitIter* it, bool* done,
 // Lifetime is documented in §16.
 extern "C++" template <JitIterFastFn FastFn>
 inline JitObject* _iter_str_walk(const char* s) {
-  JitValue buf_slot{TAG_STRING, reinterpret_cast<int64_t>(s)};
-  JitValue off_slot{TAG_LONG, 0};
-  JitValue len_slot{TAG_LONG, static_cast<int64_t>(_str_len(s))};
-  return _iter_wrap_source<FastFn>({buf_slot, off_slot, len_slot});
+  return _iter_wrap_source<FastFn>(
+      {{TAG_STRING, reinterpret_cast<int64_t>(s)},
+       {TAG_LONG, 0},
+       {TAG_LONG, static_cast<int64_t>(_str_len(s))}});
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_code_points(
@@ -1652,20 +1657,13 @@ culebra_runtime_str_code_point_indices(const char* s) {
 // `bytes` entry in string_builtins().
 inline void _iter_bytes_fast_fn(JitIter* it, bool* done,
                                  int8_t* out_tag, int64_t* out_data) {
-  auto* buf_slot = &it->v[0];
-  auto* off_slot = &it->v[1];
-  auto* len_slot = &it->v[2];
-  const char* s = reinterpret_cast<const char*>(buf_slot->data);
-  int64_t off = off_slot->data;
-  int64_t len = len_slot->data;
-  if (off >= len) {
-    *done = true;
-    return;
-  }
-  off_slot->data = off + 1;
-  *done = false;
+  const char* s = reinterpret_cast<const char*>(it->v[0].data);
+  auto& off = it->v[1].data;
+  int64_t len = it->v[2].data;
+  *done = off >= len;
+  if (*done) return;
   *out_tag = TAG_LONG;
-  *out_data = static_cast<unsigned char>(s[off]);
+  *out_data = static_cast<unsigned char>(s[off++]);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_bytes(
@@ -1678,20 +1676,14 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_bytes(
 // copy). Invalid bytes yield as one-byte views (docs §17.1).
 inline void _iter_str_scalars_fast_fn(JitIter* it, bool* done,
                                       int8_t* out_tag, int64_t* out_data) {
-  auto* buf_slot = &it->v[0];
-  auto* off_slot = &it->v[1];
-  auto* len_slot = &it->v[2];
-  const char* s = reinterpret_cast<const char*>(buf_slot->data);
-  int64_t off = off_slot->data;
-  int64_t len = len_slot->data;
-  if (off >= len) {
-    *done = true;
-    return;
-  }
+  const char* s = reinterpret_cast<const char*>(it->v[0].data);
+  auto& off = it->v[1].data;
+  int64_t len = it->v[2].data;
+  *done = off >= len;
+  if (*done) return;
   size_t bytes = culebra::utf8_scalar_len(std::string_view(s, len), off);
   auto* v = _culebra_heap_view(s + off, bytes, s);
-  off_slot->data = off + static_cast<int64_t>(bytes);
-  *done = false;
+  off += static_cast<int64_t>(bytes);
   *out_tag = TAG_STRINGVIEW;
   *out_data = reinterpret_cast<int64_t>(v);
 }
@@ -1708,331 +1700,171 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitStringView* culebra_runtime_str_scalar_view
   return _culebra_heap_view(s + off, static_cast<uint64_t>(len), s);
 }
 
-// graphemes: lazy walk yielding Extended Grapheme Cluster boundaries (UAX
-// #29) as zero-copy StringViews — one user-perceived character per step.
-// Streaming `graphemes` (the shape string_builtins
-// `"graphemes"sv`): decode just enough of the source into a rolling window
-// of codepoints to confirm the next cluster boundary, so `.take(n)` on a
-// multi-MB string only touches the prefix it consumes.
+// graphemes / words / sentences: a lazy walk over UAX #29 segments. Each step
+// decodes just enough of the source into a rolling window of code points to
+// confirm the next boundary, so `.take(n)` on a multi-MB string only touches
+// the prefix it consumes.
 //
-// The window buffer is a traced-only String (TAG_STRING, GC-tracked, no
-// manual free — see the traced-only-strings barrier work) reinterpreted as
-// a char32_t[]. Growing it allocates a fresh buffer via `_str_alloc` and
-// leaves the old one for the collector, the same mechanism transient String
-// allocations already use; this sidesteps the "no cell tag owns delete of a
-// non-trivial C++ type" limitation that kept the original implementation
-// eager.
-inline constexpr int64_t kGraphemeWindowExtendChunk = 16;
+// The window is a traced-only String reinterpreted as a char32_t[]: growing it
+// allocates another and leaves the old one to the collector, as a transient
+// String is left.
+enum : size_t {
+  kSegSrc,     // the source, rooted for the iterator's lifetime
+  kSegSrcLen,  // its bytes
+  kSegSrcOff,  // the byte offset decoded up to
+  kSegStart,   // the byte offset the window starts at
+  kSegCount,   // the code points in the window
+  kSegCap,     // the code points it has room for; 0: not yet allocated
+  kSegWin,     // the window
+};
+inline constexpr int64_t kSegWindowChunk = 16;
 
-// Grow/refill the window so it holds at least `target` codepoints (or the
-// source is exhausted), decoding further UTF-8 scalars from `s` as needed.
-inline void _grapheme_window_extend(const char* s, int64_t src_len,
-                                    JitValue* src_off_slot,
-                                    JitValue* win_cap_slot,
-                                    JitValue* win_buf_slot,
-                                    JitValue* win_count_slot, int64_t target) {
-  int64_t count = win_count_slot->data;
-  int64_t cap = win_cap_slot->data;
-  auto* win = reinterpret_cast<char32_t*>(win_buf_slot->data);
-  int64_t src_off = src_off_slot->data;
-  while (count < target && src_off < src_len) {
+inline const char32_t* _seg_window(const JitIter* it) {
+  return reinterpret_cast<const char32_t*>(it->v[kSegWin].data);
+}
+
+// Refill the window to at least `target` code points, or to the source's end.
+inline void _seg_window_extend(JitIter* it, int64_t target) {
+  std::string_view src(reinterpret_cast<const char*>(it->v[kSegSrc].data),
+                       static_cast<size_t>(it->v[kSegSrcLen].data));
+  auto& off = it->v[kSegSrcOff].data;
+  auto& count = it->v[kSegCount].data;
+  auto& cap = it->v[kSegCap].data;
+  auto* win = reinterpret_cast<char32_t*>(it->v[kSegWin].data);
+  while (count < target && off < static_cast<int64_t>(src.size())) {
     if (count >= cap) {
-      int64_t new_cap = cap == 0 ? kGraphemeWindowExtendChunk : cap * 2;
-      char* new_buf = _str_alloc(static_cast<uint64_t>(new_cap) *
-                                 sizeof(char32_t));
-      if (count > 0) {
-        std::memcpy(new_buf, win, static_cast<size_t>(count) * sizeof(char32_t));
-      }
-      win = reinterpret_cast<char32_t*>(new_buf);
-      *win_buf_slot = JitValue{TAG_STRING, reinterpret_cast<int64_t>(new_buf)};
-      cap = new_cap;
-      win_cap_slot->data = cap;
+      cap = cap == 0 ? kSegWindowChunk : cap * 2;
+      char* grown = _str_alloc(static_cast<uint64_t>(cap) * sizeof(char32_t));
+      if (count > 0)
+        std::memcpy(grown, win, static_cast<size_t>(count) * sizeof(char32_t));
+      win = reinterpret_cast<char32_t*>(grown);
+      it->v[kSegWin] = {TAG_STRING, reinterpret_cast<int64_t>(grown)};
     }
     size_t bytes;
-    win[count] = culebra::utf8_scalar_at(
-        std::string_view(s, static_cast<size_t>(src_len)),
-        static_cast<size_t>(src_off), bytes);
-    count++;
-    src_off += static_cast<int64_t>(bytes);
+    win[count++] =
+        culebra::utf8_scalar_at(src, static_cast<size_t>(off), bytes);
+    off += static_cast<int64_t>(bytes);
   }
-  win_count_slot->data = count;
-  src_off_slot->data = src_off;
 }
 
-inline void _iter_graphemes_fast_fn(JitIter* it, bool* done,
-                                    int8_t* out_tag, int64_t* out_data) {
-  auto* buf_slot = &it->v[0];
-  auto* src_len_slot = &it->v[1];
-  auto* src_off_slot = &it->v[2];
-  auto* win_start_slot = &it->v[3];
-  auto* win_count_slot = &it->v[4];
-  auto* win_cap_slot = &it->v[5];
-  auto* win_buf_slot = &it->v[6];
-
-  const char* s = reinterpret_cast<const char*>(buf_slot->data);
-  int64_t src_len = src_len_slot->data;
-
-  _grapheme_window_extend(s, src_len, src_off_slot, win_cap_slot, win_buf_slot,
-                          win_count_slot, win_count_slot->data + 1);
-  if (win_count_slot->data == 0) {
-    *done = true;
-    return;
-  }
-
-  // Grow the window until `grapheme_length` returns strictly less than the
-  // available codepoints (a boundary is confirmed inside the buffer) or the
-  // source is exhausted — without lookahead a `len == avail` return could
-  // still be truncated by a continuation codepoint (matches the interp).
-  int64_t cluster_len;
+// The code points of the segment the window starts with, 0 at the source's
+// end. The window grows until the boundary falls inside it, or the source is
+// exhausted: a segment as long as the window could go on past it.
+extern "C++" template <size_t (*Length)(const char32_t*, size_t)>
+inline int64_t _seg_length(JitIter* it) {
+  _seg_window_extend(it, it->v[kSegCount].data + 1);
   for (;;) {
-    int64_t avail = win_count_slot->data;
-    auto* win = reinterpret_cast<char32_t*>(win_buf_slot->data);
-    size_t len = unicode::grapheme_length(win, static_cast<size_t>(avail));
+    int64_t count = it->v[kSegCount].data;
+    if (count == 0) return 0;
+    auto len = static_cast<int64_t>(
+        Length(_seg_window(it), static_cast<size_t>(count)));
     if (len == 0) len = 1;
-    cluster_len = static_cast<int64_t>(len);
-    if (cluster_len < avail || src_off_slot->data >= src_len) break;
-    _grapheme_window_extend(s, src_len, src_off_slot, win_cap_slot,
-                            win_buf_slot, win_count_slot,
-                            avail + kGraphemeWindowExtendChunk);
+    if (len < count || it->v[kSegSrcOff].data >= it->v[kSegSrcLen].data)
+      return len;
+    _seg_window_extend(it, count + kSegWindowChunk);
   }
-
-  // Re-walk the confirmed cluster's codepoints from the window's start byte
-  // offset to find its byte span in the ORIGINAL buffer, so it can be
-  // yielded as a zero-copy StringView (matches interp — type StringView).
-  // Cheap: cluster_len is almost always 1, rarely more than a handful for
-  // ZWJ / regional-indicator sequences.
-  std::string_view src(s, static_cast<size_t>(src_len));
-  int64_t byte_off = win_start_slot->data;
-  for (int64_t i = 0; i < cluster_len; i++) {
-    byte_off += culebra::utf8_scalar_len(src, byte_off);
-  }
-
-  auto* v = _culebra_heap_view(s + win_start_slot->data,
-                               byte_off - win_start_slot->data, s);
-
-  // Drop the consumed cluster_len codepoints from the front of the window.
-  auto* win = reinterpret_cast<char32_t*>(win_buf_slot->data);
-  int64_t remaining = win_count_slot->data - cluster_len;
-  if (remaining > 0) {
-    std::memmove(win, win + cluster_len,
-                 static_cast<size_t>(remaining) * sizeof(char32_t));
-  }
-  win_count_slot->data = remaining;
-  win_start_slot->data = byte_off;
-
-  *done = false;
-  *out_tag = TAG_STRINGVIEW;
-  *out_data = reinterpret_cast<int64_t>(v);
 }
 
+// Take the window's first `len` code points as a StringView over the bytes of
+// the source they came from (+1).
+inline JitValue _seg_take(JitIter* it, int64_t len) {
+  const char* s = reinterpret_cast<const char*>(it->v[kSegSrc].data);
+  std::string_view src(s, static_cast<size_t>(it->v[kSegSrcLen].data));
+  auto& start = it->v[kSegStart].data;
+  int64_t end = start;
+  for (int64_t i = 0; i < len; i++) end += culebra::utf8_scalar_len(src, end);
+  auto* view = _culebra_heap_view(s + start, end - start, s);
+  start = end;
+  auto& count = it->v[kSegCount].data;
+  count -= len;
+  if (count > 0) {
+    auto* win = reinterpret_cast<char32_t*>(it->v[kSegWin].data);
+    std::memmove(win, win + len, static_cast<size_t>(count) * sizeof(char32_t));
+  }
+  return {TAG_STRINGVIEW, reinterpret_cast<int64_t>(view)};
+}
+
+extern "C++" template <JitIterFastFn FastFn>
+inline JitObject* _iter_seg_walk(const char* s) {
+  return _iter_wrap_source<FastFn>(
+      {{TAG_STRING, reinterpret_cast<int64_t>(s)},
+       {TAG_LONG, static_cast<int64_t>(_str_len(s))},
+       {TAG_LONG, 0},
+       {TAG_LONG, 0},
+       {TAG_LONG, 0},
+       {TAG_LONG, 0},
+       {TAG_STRING, 0}});
+}
+
+// A step yielding each segment itself.
+extern "C++" template <size_t (*Length)(const char32_t*, size_t)>
+inline void _iter_segments_fast_fn(JitIter* it, bool* done, int8_t* out_tag,
+                                   int64_t* out_data) {
+  int64_t len = _seg_length<Length>(it);
+  *done = len == 0;
+  if (*done) return;
+  auto view = _seg_take(it, len);
+  *out_tag = static_cast<int8_t>(view.tag);
+  *out_data = view.data;
+}
+
+// graphemes: Extended Grapheme Clusters, one user-perceived character a step.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_graphemes(
     const char* s) {
-  // buf_slot roots the source for the iterator's lifetime, same reasoning as
-  // code_points/bytes/scalars above. win_buf_slot holds the rolling
-  // codepoint window as a traced-only String (grown via _str_alloc, no
-  // leak); win_cap_slot==0 / win_buf_slot.data==0 means "not yet allocated".
-  JitValue buf_slot{TAG_STRING, reinterpret_cast<int64_t>(s)};
-  JitValue src_len_slot{TAG_LONG, static_cast<int64_t>(_str_len(s))};
-  JitValue src_off_slot{TAG_LONG, 0};
-  JitValue win_start_slot{TAG_LONG, 0};
-  JitValue win_count_slot{TAG_LONG, 0};
-  JitValue win_cap_slot{TAG_LONG, 0};
-  JitValue win_buf_slot{TAG_STRING, 0};
-  return _iter_wrap_source<&_iter_graphemes_fast_fn>(
-      {buf_slot, src_len_slot, src_off_slot, win_start_slot, win_count_slot,
-       win_cap_slot, win_buf_slot});
+  return _iter_seg_walk<&_iter_segments_fast_fn<&unicode::grapheme_length>>(s);
 }
 
-// words: lazy walk yielding UAX #29 word boundary segments as `(text,
-// is_word)` tuples. Every run between two word boundaries is its own
-// segment — including whitespace/punctuation runs — so `is_word` flags
-// whether the segment holds actual word content (at least one alphabetic
-// or numeric scalar), the same heuristic Rust's `unicode_words()` and JS's
-// `Intl.Segmenter` `isWordLike` use. Streaming shape mirrors `graphemes`
-// above — see its comment for the windowing rationale; `_grapheme_window_
-// extend` is boundary-agnostic so it is reused as-is.
+// words: `(text, is_word)` tuples. Every run between two word boundaries is
+// its own segment, whitespace and punctuation included, so `is_word` tells
+// whether it holds an alphabetic or numeric scalar, the rule Rust's
+// `unicode_words()` and JS's `Intl.Segmenter` `isWordLike` use.
 inline void _iter_words_fast_fn(JitIter* it, bool* done,
                                 int8_t* out_tag, int64_t* out_data) {
-  auto* buf_slot = &it->v[0];
-  auto* src_len_slot = &it->v[1];
-  auto* src_off_slot = &it->v[2];
-  auto* win_start_slot = &it->v[3];
-  auto* win_count_slot = &it->v[4];
-  auto* win_cap_slot = &it->v[5];
-  auto* win_buf_slot = &it->v[6];
-
-  const char* s = reinterpret_cast<const char*>(buf_slot->data);
-  int64_t src_len = src_len_slot->data;
-
-  _grapheme_window_extend(s, src_len, src_off_slot, win_cap_slot, win_buf_slot,
-                          win_count_slot, win_count_slot->data + 1);
-  if (win_count_slot->data == 0) {
-    *done = true;
-    return;
-  }
-
-  int64_t seg_len;
-  for (;;) {
-    int64_t avail = win_count_slot->data;
-    auto* win = reinterpret_cast<char32_t*>(win_buf_slot->data);
-    size_t len = unicode::word_length(win, static_cast<size_t>(avail));
-    if (len == 0) len = 1;
-    seg_len = static_cast<int64_t>(len);
-    if (seg_len < avail || src_off_slot->data >= src_len) break;
-    _grapheme_window_extend(s, src_len, src_off_slot, win_cap_slot,
-                            win_buf_slot, win_count_slot,
-                            avail + kGraphemeWindowExtendChunk);
-  }
-
-  auto* win = reinterpret_cast<char32_t*>(win_buf_slot->data);
-  bool is_word = false;
-  for (int64_t i = 0; i < seg_len; i++) {
-    if (unicode::is_alphabetic(win[i]) || unicode::is_number(win[i])) {
-      is_word = true;
-      break;
-    }
-  }
-
-  std::string_view src(s, static_cast<size_t>(src_len));
-  int64_t byte_off = win_start_slot->data;
-  for (int64_t i = 0; i < seg_len; i++) {
-    byte_off += culebra::utf8_scalar_len(src, byte_off);
-  }
-
-  auto* v = _culebra_heap_view(s + win_start_slot->data,
-                               byte_off - win_start_slot->data, s);
-
-  int64_t remaining = win_count_slot->data - seg_len;
-  if (remaining > 0) {
-    std::memmove(win, win + seg_len,
-                 static_cast<size_t>(remaining) * sizeof(char32_t));
-  }
-  win_count_slot->data = remaining;
-  win_start_slot->data = byte_off;
-
+  int64_t len = _seg_length<&unicode::word_length>(it);
+  *done = len == 0;
+  if (*done) return;
+  auto* win = _seg_window(it);
+  bool is_word = std::any_of(win, win + len, [](char32_t c) {
+    return unicode::is_alphabetic(c) || unicode::is_number(c);
+  });
+  auto view = _seg_take(it, len);
   // tuple_push takes ownership of the value's +1 (same as enumerate above).
   auto* pair = culebra_runtime_tuple_new(2);
-  culebra_runtime_tuple_push(pair, TAG_STRINGVIEW, reinterpret_cast<int64_t>(v));
+  culebra_runtime_tuple_push(pair, static_cast<int8_t>(view.tag), view.data);
   culebra_runtime_tuple_push(pair, TAG_BOOL, is_word ? 1 : 0);
-
-  *done = false;
   *out_tag = TAG_TUPLE;
   *out_data = reinterpret_cast<int64_t>(pair);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_words(
     const char* s) {
-  JitValue buf_slot{TAG_STRING, reinterpret_cast<int64_t>(s)};
-  JitValue src_len_slot{TAG_LONG, static_cast<int64_t>(_str_len(s))};
-  JitValue src_off_slot{TAG_LONG, 0};
-  JitValue win_start_slot{TAG_LONG, 0};
-  JitValue win_count_slot{TAG_LONG, 0};
-  JitValue win_cap_slot{TAG_LONG, 0};
-  JitValue win_buf_slot{TAG_STRING, 0};
-  return _iter_wrap_source<&_iter_words_fast_fn>(
-      {buf_slot, src_len_slot, src_off_slot, win_start_slot, win_count_slot,
-       win_cap_slot, win_buf_slot});
+  return _iter_seg_walk<&_iter_words_fast_fn>(s);
 }
 
-// sentences: lazy walk yielding UAX #29 sentence boundary segments as
-// zero-copy StringViews — one sentence per step, trailing whitespace stays
-// attached to the sentence before it. Identical shape to `graphemes`
-// above, just a different boundary predicate.
-inline void _iter_sentences_fast_fn(JitIter* it, bool* done,
-                                    int8_t* out_tag, int64_t* out_data) {
-  auto* buf_slot = &it->v[0];
-  auto* src_len_slot = &it->v[1];
-  auto* src_off_slot = &it->v[2];
-  auto* win_start_slot = &it->v[3];
-  auto* win_count_slot = &it->v[4];
-  auto* win_cap_slot = &it->v[5];
-  auto* win_buf_slot = &it->v[6];
-
-  const char* s = reinterpret_cast<const char*>(buf_slot->data);
-  int64_t src_len = src_len_slot->data;
-
-  _grapheme_window_extend(s, src_len, src_off_slot, win_cap_slot, win_buf_slot,
-                          win_count_slot, win_count_slot->data + 1);
-  if (win_count_slot->data == 0) {
-    *done = true;
-    return;
-  }
-
-  int64_t seg_len;
-  for (;;) {
-    int64_t avail = win_count_slot->data;
-    auto* win = reinterpret_cast<char32_t*>(win_buf_slot->data);
-    size_t len = unicode::sentence_length(win, static_cast<size_t>(avail));
-    if (len == 0) len = 1;
-    seg_len = static_cast<int64_t>(len);
-    if (seg_len < avail || src_off_slot->data >= src_len) break;
-    _grapheme_window_extend(s, src_len, src_off_slot, win_cap_slot,
-                            win_buf_slot, win_count_slot,
-                            avail + kGraphemeWindowExtendChunk);
-  }
-
-  std::string_view src(s, static_cast<size_t>(src_len));
-  int64_t byte_off = win_start_slot->data;
-  for (int64_t i = 0; i < seg_len; i++) {
-    byte_off += culebra::utf8_scalar_len(src, byte_off);
-  }
-
-  auto* v = _culebra_heap_view(s + win_start_slot->data,
-                               byte_off - win_start_slot->data, s);
-
-  auto* win = reinterpret_cast<char32_t*>(win_buf_slot->data);
-  int64_t remaining = win_count_slot->data - seg_len;
-  if (remaining > 0) {
-    std::memmove(win, win + seg_len,
-                 static_cast<size_t>(remaining) * sizeof(char32_t));
-  }
-  win_count_slot->data = remaining;
-  win_start_slot->data = byte_off;
-
-  *done = false;
-  *out_tag = TAG_STRINGVIEW;
-  *out_data = reinterpret_cast<int64_t>(v);
-}
-
+// sentences: trailing whitespace stays with the sentence before it.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_str_sentences(
     const char* s) {
-  JitValue buf_slot{TAG_STRING, reinterpret_cast<int64_t>(s)};
-  JitValue src_len_slot{TAG_LONG, static_cast<int64_t>(_str_len(s))};
-  JitValue src_off_slot{TAG_LONG, 0};
-  JitValue win_start_slot{TAG_LONG, 0};
-  JitValue win_count_slot{TAG_LONG, 0};
-  JitValue win_cap_slot{TAG_LONG, 0};
-  JitValue win_buf_slot{TAG_STRING, 0};
-  return _iter_wrap_source<&_iter_sentences_fast_fn>(
-      {buf_slot, src_len_slot, src_off_slot, win_start_slot, win_count_slot,
-       win_cap_slot, win_buf_slot});
+  return _iter_seg_walk<&_iter_segments_fast_fn<&unicode::sentence_length>>(s);
 }
 
 // Wrap a JitArray as a one-shot iterator Object. Used to drive
 // flat_map callbacks that return Arrays.
 inline void _iter_from_array_fast_fn(JitIter* it, bool* done,
                                      int8_t* out_tag, int64_t* out_data) {
-  auto* arr_slot = &it->v[0];
-  auto* idx_slot = &it->v[1];
-  auto* arr = reinterpret_cast<JitArray*>(arr_slot->data);
-  int64_t idx = idx_slot->data;
-  if (static_cast<size_t>(idx) >= arr->size) {
-    *done = true;
-    return;
-  }
-  auto v = arr->items[idx];
+  auto* arr = reinterpret_cast<JitArray*>(it->v[0].data);
+  auto& idx = it->v[1].data;
+  *done = static_cast<size_t>(idx) >= arr->size;
+  if (*done) return;
+  auto v = arr->items[idx++];
   culebra_runtime_value_retain(v.tag, v.data);
-  idx_slot->data = idx + 1;
-  *done = false;
   *out_tag = v.tag;
   *out_data = v.data;
 }
 
 inline JitObject* _iter_from_array_obj(int8_t at, int64_t ad) {
   culebra_runtime_value_retain(at, ad);
-  JitValue arr_slot{at, ad};
-  JitValue idx_slot{TAG_LONG, 0};
-  return _iter_wrap_source<&_iter_from_array_fast_fn>({arr_slot, idx_slot});
+  return _iter_wrap_source<&_iter_from_array_fast_fn>(
+      {{at, ad}, {TAG_LONG, 0}});
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_array_iter(
@@ -2106,15 +1938,15 @@ inline bool JitKeySnapshot::value(JitObject* obj, JitArray* keys,
 // snapshot to the next live entry — its key (borrowed from the snapshot) and
 // its value (+1) — or false at the end. No structural-mutation guard: keys
 // added during iteration are not in the snapshot (not visited), keys removed
-// are skipped, and the value is read live. Captures: the object, the keys,
-// the index, and — only when some key is not a String — the hashes.
+// are skipped, and the value is read live. Keeps the object, the keys, the
+// index, and — only when some key is not a String — the hashes.
 inline bool _jit_obj_snapshot_next(JitIter* it, JitValue* key,
                                    int8_t* out_tag, int64_t* out_data) {
   auto* obj = reinterpret_cast<JitObject*>(it->v[0].data);
   auto* arr = reinterpret_cast<JitArray*>(it->v[1].data);
-  auto* idx_slot = &it->v[2];
-  while (static_cast<size_t>(idx_slot->data) < arr->size) {
-    size_t i = static_cast<size_t>(idx_slot->data++);
+  auto& idx = it->v[2].data;
+  while (static_cast<size_t>(idx) < arr->size) {
+    size_t i = static_cast<size_t>(idx++);
     JitValue hashes = arr->items[i].tag == TAG_STRING ? JitValue{TAG_NIL, 0}
                                                       : it->v[3];
     if (JitKeySnapshot::value(obj, arr, hashes, i, out_tag, out_data)) {
@@ -2210,39 +2042,37 @@ culebra_runtime_object_iter_dispatch(JitObject* obj) {
 
 // The step both flat_map and flatten run: drain the inner iterator if one is
 // live, and when it ends, pull the next upstream element and open the inner
-// iterator it stands for. The inner one is held as an upstream is, in the
-// iterator's first own values. `to_inner` is what "stands for" means —
+// iterator it stands for. `to_inner` is what "stands for" means —
 // flatten coerces the element itself, flat_map coerces what its callback
 // returns. It consumes the element's +1 and returns the inner iterable's.
 template <typename ToInner>
-inline void _iter_flatten_step(JitIter* it, bool* done,
+inline void _iter_flatten_step(JitIter* it, JitIterUp& inner, bool* done,
                                int8_t* out_tag, int64_t* out_data,
                                ToInner&& to_inner) {
-  JitValue* inner = &it->own(0);
   *done = false;
   for (;;) {
-    if (inner->tag == TAG_OBJECT) {
-      if (_iter_pull_up(inner, out_tag, out_data)) return;
-      _iter_set_up(inner, {TAG_NIL, 0});
+    if (inner.iter.tag == TAG_OBJECT) {
+      if (inner.pull(out_tag, out_data)) return;
+      inner.open({TAG_NIL, 0});
     }
     int8_t tag;
     int64_t data;
-    if (!_iter_pull_up(it->up(0), &tag, &data)) {
+    if (!it->up(0).pull(&tag, &data)) {
       *done = true;
       return;
     }
-    _iter_set_up(inner, to_inner(tag, data));
+    inner.open(to_inner(tag, data));
   }
 }
 
 extern "C" {
 
-// flat_map: keeps the inner iterator, then fn.
+// flat_map: keeps fn, then the inner iterator.
 inline void _iter_flat_map_fast_fn(JitIter* it, bool* done,
                                    int8_t* out_tag, int64_t* out_data) {
   _iter_flatten_step(
-      it, done, out_tag, out_data, [&](int8_t tag, int64_t data) {
-        _iter_publish_call_site(it);
+      it, it->own_up(1), done, out_tag, out_data,
+      [&](int8_t tag, int64_t data) {
         // invoke1 consumes the pulled value's +1 (the callee frame takes
         // ownership on entry, per the calling convention) — do NOT release it
         // again here. An identity callback `fn(xs){xs}` returns that same heap
@@ -2250,9 +2080,7 @@ inline void _iter_flat_map_fast_fn(JitIter* it, bool* done,
         // the bug because releasing a Long is a no-op, and the
         // dispatch_arr_iter receiver leak masked it further by keeping the
         // heap alive.
-        auto mapped = _culebra_invoke1(
-            reinterpret_cast<JitClosure*>(
-                it->own(JitIter::kUpSlots).data), {tag, data});
+        auto mapped = _iter_call(it, {tag, data});
         auto iv = _iter_coerce_iterable(mapped.tag, mapped.data, it->pos.line,
                                         it->pos.col);
         _culebra_value_release_impl(mapped.tag, mapped.data);
@@ -2266,14 +2094,14 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_flat_map(
   JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto fn = _iter_callback(ft, fd, 1, "flat_map", "f", line, col);
   return _iter_wrap_fast<&_iter_flat_map_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {{}, {}, {}, fn}, {line, col});
+      {walk.take_ref()}, {fn, {}, {}, {}}, {line, col});
 }
 
 // flatten: flat_map's shape without the callback — the upstream element IS the
 // inner iterable.
 inline void _iter_flatten_fast_fn(JitIter* it, bool* done,
                                   int8_t* out_tag, int64_t* out_data) {
-  _iter_flatten_step(it, done, out_tag, out_data,
+  _iter_flatten_step(it, it->own_up(0), done, out_tag, out_data,
                      [&](int8_t tag, int64_t data) {
                        auto iv = _iter_coerce_iterable(
                            tag, data, it->pos.line, it->pos.col);
@@ -2286,7 +2114,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_flatten(
     int8_t it, int64_t id, int64_t line, int64_t col) {
   JitIterWalk walk(it, id, line, col);
   return _iter_wrap_fast<&_iter_flatten_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {{}, {}, {}}, {line, col});
+      {walk.take_ref()}, {{}, {}, {}}, {line, col});
 }
 
 // scan: keeps fn and the running value, yielding f(acc, x) each step.
@@ -2294,12 +2122,12 @@ inline void _iter_scan_fast_fn(JitIter* it, bool* done,
                                int8_t* out_tag, int64_t* out_data) {
   int8_t tag;
   int64_t data;
-  *done = !_iter_pull_up(it->up(0), &tag, &data);
+  *done = !it->up(0).pull(&tag, &data);
   if (*done) return;
-  _iter_publish_call_site(it);
   auto& acc = it->own(1);
   culebra_runtime_value_retain(acc.tag, acc.data);  // the call consumes one
-  auto next_acc = _culebra_invoke2(_iter_fn(it), acc, {tag, data});
+  auto next_acc = _culebra_invoke2_at(_iter_fn(it), acc, {tag, data},
+                                       it->pos.line, it->pos.col);
   // The iterator takes the +1 and drops the old running value.
   _jit_replace_value(acc, static_cast<int8_t>(next_acc.tag), next_acc.data);
   culebra_runtime_value_retain(next_acc.tag, next_acc.data);  // +1 for the yield
@@ -2317,7 +2145,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_scan(
   JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto fn = _iter_callback(ft, fd, 2, "scan", "f", line, col);
   return _iter_wrap_fast<&_iter_scan_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {fn, init_guard.consume()},
+      {walk.take_ref()}, {fn, init_guard.consume()},
       {line, col});
 }
 
@@ -2348,7 +2176,7 @@ inline void _iter_distinct_fast_fn(JitIter* it, bool* done,
   for (;;) {
     int8_t tag;
     int64_t data;
-    *done = !_iter_pull_up(it->up(0), &tag, &data);
+    *done = !it->up(0).pull(&tag, &data);
     if (*done) return;
     JitOwnedVal vg(JitValue{tag, data});
     if (!_distinct_admit(seen, vg.borrow(), it->pos.line, it->pos.col))
@@ -2365,7 +2193,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_distinct(
   JitIterWalk walk(it, id, line, col);
   JitValue seen{TAG_SET, reinterpret_cast<int64_t>(culebra_runtime_set_new())};
   return _iter_wrap_fast<&_iter_distinct_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {seen}, {line, col});
+      {walk.take_ref()}, {seen}, {line, col});
 }
 
 // An Array's `distinct()`: each element's first occurrence, as a fresh Array
@@ -2448,12 +2276,11 @@ inline void _iter_tap_fast_fn(JitIter* it, bool* done,
                               int8_t* out_tag, int64_t* out_data) {
   int8_t tag;
   int64_t data;
-  *done = !_iter_pull_up(it->up(0), &tag, &data);
+  *done = !it->up(0).pull(&tag, &data);
   if (*done) return;
   JitOwnedVal vg(JitValue{tag, data});     // the pulled +1
   culebra_runtime_value_retain(tag, data);  // an extra one for the call
-  _iter_publish_call_site(it);
-  auto r = _culebra_invoke1(_iter_fn(it), {tag, data});
+  auto r = _iter_call(it, {tag, data});
   _culebra_value_release_impl(r.tag, r.data);  // result discarded
   auto kept = vg.consume();
   *out_tag = kept.tag;
@@ -2464,7 +2291,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_tap(
     int8_t it, int64_t id, int8_t ft, int64_t fd, int64_t line, int64_t col) {
   JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto fn = _iter_callback(ft, fd, 1, "tap", "f", line, col);
-  return _iter_wrap_fast<&_iter_tap_fast_fn>({_iter_receiver_iterator(walk.v)},
+  return _iter_wrap_fast<&_iter_tap_fast_fn>({walk.take_ref()},
                                              {fn}, {line, col});
 }
 
@@ -2478,13 +2305,13 @@ inline void _iter_step_by_fast_fn(JitIter* it, bool* done,
     for (int64_t i = 1; i < step; i++) {
       int8_t tag;
       int64_t data;
-      *done = !_iter_pull_up(it->up(0), &tag, &data);
+      *done = !it->up(0).pull(&tag, &data);
       if (*done) return;
       _culebra_value_release_impl(tag, data);
     }
   }
   started = 1;
-  *done = !_iter_pull_up(it->up(0), out_tag, out_data);
+  *done = !it->up(0).pull(out_tag, out_data);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_step_by(
@@ -2495,7 +2322,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_step_by(
   }
   JitIterWalk walk(it, id, line, col);
   return _iter_wrap_fast<&_iter_step_by_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {{TAG_LONG, n}, {TAG_BOOL, 0}});
+      {walk.take_ref()}, {{TAG_LONG, n}, {TAG_BOOL, 0}});
 }
 
 // chunk_by: groups ADJACENT elements sharing a key (unlike the group_by
@@ -2504,7 +2331,6 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_step_by(
 // from what it already pulled.
 inline void _iter_chunk_by_fast_fn(JitIter* it, bool* done,
                                    int8_t* out_tag, int64_t* out_data) {
-  auto* fn_cls = _iter_fn(it);
   auto& held = it->own(1);
   auto& ended = it->own(2).data;
   JitValue first;
@@ -2514,7 +2340,7 @@ inline void _iter_chunk_by_fast_fn(JitIter* it, bool* done,
   } else {
     int8_t tag;
     int64_t data;
-    if (!ended) ended = !_iter_pull_up(it->up(0), &tag, &data);
+    if (!ended) ended = !it->up(0).pull(&tag, &data);
     *done = ended;
     if (*done) return;
     first = {tag, data};
@@ -2522,23 +2348,21 @@ inline void _iter_chunk_by_fast_fn(JitIter* it, bool* done,
   JitOwnedVal head(first);
   auto* run = culebra_runtime_array_new();
   JitOwnedVal run_guard(JitValue{TAG_ARRAY, reinterpret_cast<int64_t>(run)});
-  _iter_publish_call_site(it);
   culebra_runtime_value_retain(first.tag, first.data);  // for the key call
-  auto key = _culebra_invoke1(fn_cls, first);
+  auto key = _iter_call(it, first);
   JitOwnedVal key_guard(key);
   auto head_v = head.consume();
   culebra_runtime_array_push(run, head_v.tag, head_v.data);  // absorbs the +1
   for (;;) {
     int8_t nt;
     int64_t nd;
-    if (!_iter_pull_up(it->up(0), &nt, &nd)) {
+    if (!it->up(0).pull(&nt, &nd)) {
       ended = 1;
       break;
     }
     JitOwnedVal cand(JitValue{nt, nd});  // the pulled +1
     culebra_runtime_value_retain(nt, nd);  // an extra one for the key call
-    _iter_publish_call_site(it);  // the previous key's body moved it
-    auto k2 = _culebra_invoke1(fn_cls, {nt, nd});
+    auto k2 = _iter_call(it, {nt, nd});
     JitOwnedVal k2_guard(k2);
     if (!_culebra_value_equal(k2.tag, k2.data, key.tag, key.data)) {
       held = cand.consume();  // park it (its +1 moves in)
@@ -2557,7 +2381,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_chunk_by(
   JitIterWalk walk(it, id, line, col, /*held=*/{ft, fd});
   auto fn = _iter_callback(ft, fd, 1, "chunk_by", "f", line, col);
   return _iter_wrap_fast<&_iter_chunk_by_fast_fn>(
-      {_iter_receiver_iterator(walk.v)}, {fn, {TAG_NIL, 0}, {TAG_BOOL, 0}},
+      {walk.take_ref()}, {fn, {TAG_NIL, 0}, {TAG_BOOL, 0}},
       {line, col});
 }
 
@@ -2567,22 +2391,14 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_iter_chunk_by(
 // emits (compile_for_counted_range).
 inline void _math_range_fast_fn(JitIter* it, bool* done,
                                 int8_t* out_tag, int64_t* out_data) {
-  auto* current_slot = &it->v[0];
-  auto* exhausted_slot = &it->v[4];
-  culebra::RangeBounds b{current_slot->data,
-                         it->v[1].data,
-                         it->v[2].data,
-                         it->v[3].data != 0,
-                         exhausted_slot->data != 0};
-  if (b.done()) {
-    *done = true;
-    return;
-  }
-  *done = false;
+  culebra::RangeBounds b{it->v[0].data, it->v[1].data, it->v[2].data,
+                         it->v[3].data != 0, it->v[4].data != 0};
+  *done = b.done();
+  if (*done) return;
   *out_tag = TAG_LONG;
   *out_data = b.take();
-  current_slot->data = b.cur;
-  if (b.exhausted) exhausted_slot->data = 1;
+  it->v[0].data = b.cur;
+  if (b.exhausted) it->v[4].data = 1;
 }
 
 // Entry point called from for-in codegen (`rt::iter_advance`): returns
@@ -2614,13 +2430,11 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_range_step_check(
 inline JitObject* _range_iter_new(int64_t start, int64_t end, int64_t step,
                                   bool inclusive, int64_t line, int64_t col) {
   culebra_runtime_range_step_check(step, line, col);
-  JitValue current_slot{TAG_LONG, start};
-  JitValue end_slot{TAG_LONG, end};
-  JitValue step_slot{TAG_LONG, step};
-  JitValue incl_slot{TAG_BOOL, inclusive ? 1 : 0};
-  JitValue exhausted_slot{TAG_BOOL, 0};
-  return _iter_wrap_source<&_math_range_fast_fn>(
-      {current_slot, end_slot, step_slot, incl_slot, exhausted_slot});
+  return _iter_wrap_source<&_math_range_fast_fn>({{TAG_LONG, start},
+                                                  {TAG_LONG, end},
+                                                  {TAG_LONG, step},
+                                                  {TAG_BOOL, inclusive ? 1 : 0},
+                                                  {TAG_BOOL, 0}});
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_math_range(
@@ -2846,7 +2660,7 @@ inline JitClosure* _culebra_expect_callback(int8_t fn_tag, int64_t fn_data,
   };
   // Callee-consumes: the codegen hands the callback value at `+1` and never
   // releases it — this helper's caller (`JitHofCallback` for the eager
-  // drivers, `_culebra_capture_callback` for the lazy factories) owns it from
+  // drivers, `_iter_callback` for the lazy factories) owns it from
   // here on every exit. A rejection throw is the one edge where neither has
   // taken over yet, so the guard is the sole releaser there — all tags.
   JitUnwindRelease g{JitValue{fn_tag, fn_data}};
@@ -2889,28 +2703,6 @@ inline JitClosure* _culebra_expect_callback(int8_t fn_tag, int64_t fn_data,
         "type error: {} expects a {}-parameter function",
         method_name, expected_arity), line, col);
   }
-  return fn;
-}
-
-// Validate + normalize a callback for a LAZY iterator combinator (map/filter/
-// take_while/flat_map), which captures it in its wrapper and invokes it per
-// element. Callee-consumes the incoming `+1` and returns a +1-owned closure
-// for the combinator to capture: a plain Function (the incoming ref passes
-// through), or — for a callable class instance (Option A) — an adapter that
-// forwards to __call__ with `self` bound. Reuses _culebra_expect_callback
-// (the eager-HOF path / interp's as_callback) so all iterator HOFs accept a
-// callable identically. The caller transfers the returned reference into its
-// capture cell with no extra retain.
-inline JitClosure* _culebra_capture_callback(int8_t fn_tag, int64_t fn_data,
-                                             size_t expected_arity,
-                                             const char* method_name,
-                                             const char* param_name,
-                                             int64_t line, int64_t col) {
-  auto* fn = _culebra_expect_callback(fn_tag, fn_data, expected_arity,
-                                      method_name, param_name, line, col);
-  // Callee-consumes: _expect_callback hands back the incoming `+1` (a plain
-  // Function passes through; a callable instance becomes a fresh `+1`
-  // adapter), which the capture cell takes over directly.
   return fn;
 }
 

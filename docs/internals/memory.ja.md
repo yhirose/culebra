@@ -333,7 +333,7 @@ unwind edgeを持つ。
 | Callee-cleans-on-throw | ヘルパーの本体全体を覆うガード（`JitUnwindRelease`）。すべてのthrowが呼び手の一時値を解放する — user-dispatchウィンドウと直接エラーの両方 | 演算子の実装、not-a-functionエラーパス |
 | Callee-consumes-on-every-exit | ヘルパーの入口で宣言される所有引数ハンドル（`JitOwnedVal`）。通常returnとunwindの両方で解放する | すべてのnative closureが通る1つの入口（`_jit_native_entry`）。receiverとすべての引数を持ち、C++の本体は借りるだけ。高階関数のaccumulatorとcallback |
 | Borrow-neutral invoke | 呼び出し元がcalleeが消費する参照を作り他には一切触れないので、本体がreturnしてもthrowしても呼び出しはrefcount中立である | ユーザー定義dispatchが走るすべてのウィンドウ — 演算子オーバーロード、`eq`/`hash`/`cmp`、`__index__`、プロパティのgetter |
-| Transfer | 渡ってきた参照がそのまま返されるか、capture cellやslotに直接渡される | 遅延構築されるcombinatorのcapture cell |
+| Transfer | 渡ってきた参照がそのまま返されるか、capture cellやslotに直接渡される | 遅延combinatorのイテレータが持つコールバック |
 
 最後の2行は両側から見た同じ1つの規則であり、その分割には意味が
 ある: dispatchウィンドウはしばしば*コンテナ*が所有する値を渡さ

@@ -1220,7 +1220,7 @@ enum class BMeth : uint8_t {
   // Array(+iterator)-dual, callback-taking: the eager arm drains an Array in
   // place, the lazy arm (Map/Filter/FlatMap) hands back a new iterator
   // instead of draining. The callback's own type/arity check lives inside
-  // the runtime helper (JitHofCallback / _culebra_capture_callback), so no
+  // the runtime helper (JitHofCallback / _iter_callback), so no
   // param is declared here — see the BMethSpec rows below.
   // `AnyOf` (not `Any`): BMethSpec rows below bring both this enum and
   // BParam into scope with `using enum`, and BParam::Any would collide.

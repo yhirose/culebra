@@ -4,7 +4,7 @@
 # min_by/max_by/reduce/group_by/partition are Terminal on both arms.
 # sort_by/sorted_by are Array only — no such spelling exists in
 # iterator_builtins(). The callback's own type/arity error comes from inside
-# the runtime helper (JitHofCallback / _culebra_capture_callback), not a
+# the runtime helper (JitHofCallback / _iter_callback), not a
 # hand-written VM check.
 
 let a = [3, 1, 4, 1, 5]

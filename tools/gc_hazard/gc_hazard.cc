@@ -24,8 +24,9 @@
 // JitHeldMethod) is not a value type, so what it holds is owned. What a
 // runtime-built closure's body reads from its own `captures` (the running
 // closure: the JitClosure* a JitFn takes second), or an iterator's step from
-// its own values (the JitIter* a JitIterFastFn takes first), is what the
-// runtime made it with, and is not counted.
+// its iterator's `v` (the JitIter* it takes first), is what the runtime made
+// it with, and is not counted: no program can write it, and a step entered
+// again raises (iter.inc.h _iter_run_step).
 //
 // Not seen: the IR the JIT emits, and code main.cc's translation unit does
 // not include (the gate checks every file that calls in was analyzed).
@@ -233,7 +234,9 @@ class HazardFinder : public RecursiveASTVisitor<HazardFinder> {
       : ctx_(ctx), sm_(ctx.getSourceManager()), g_(g), root_(root),
         out_(out), seen_(seen) {
     jit_fn_ = pointee_of("JitFn");
-    fast_fn_ = pointee_of("JitIterFastFn");
+    if (auto step = pointee_of("JitIterFastFn"); !step.isNull())
+      if (auto* p = step->getAs<FunctionProtoType>())
+        iter_ = p->getParamType(0);
   }
   bool shouldVisitTemplateInstantiations() const { return true; }
 
@@ -254,13 +257,16 @@ class HazardFinder : public RecursiveASTVisitor<HazardFinder> {
           return p->getPointeeType();
     return QualType();
   }
-  // The parameter that is the running closure, when `f` is a closure body.
+  // The parameter that is the running closure, when `f` is a closure body, or
+  // the iterator a step (or a part of one) works for.
   const ParmVarDecl* running_closure(const FunctionDecl* f) {
     auto same = [&](QualType t) {
       return !t.isNull() && ctx_.hasSameType(f->getType(), t);
     };
     if (same(jit_fn_) && f->getNumParams() > 1) return f->getParamDecl(1);
-    if (same(fast_fn_) && f->getNumParams() > 0) return f->getParamDecl(0);
+    if (!iter_.isNull() && f->getNumParams() > 0 &&
+        ctx_.hasSameType(f->getParamDecl(0)->getType(), iter_))
+      return f->getParamDecl(0);
     return nullptr;
   }
 
@@ -348,13 +354,14 @@ class HazardFinder : public RecursiveASTVisitor<HazardFinder> {
       return false;
     }
   }
-  // A read of the running closure's own `captures`.
+  // A read of the running closure's own `captures`, or iterator's own `v`.
   bool running_capture(const Expr* e) {
     if (!running_) return false;
     for (;;) {
       e = strip(e);
       if (auto* m = dyn_cast<MemberExpr>(e)) {
-        if (m->getMemberDecl()->getName() == "captures") {
+        if (auto n = m->getMemberDecl()->getName();
+            n == "captures" || n == "v") {
           auto* d = dyn_cast<DeclRefExpr>(strip(m->getBase()));
           return d && d->getDecl() == running_;
         }
@@ -563,7 +570,7 @@ class HazardFinder : public RecursiveASTVisitor<HazardFinder> {
   std::string root_;
   std::set<std::string>& out_;
   std::set<std::string>& seen_;
-  QualType jit_fn_, fast_fn_;
+  QualType jit_fn_, iter_;
   const ParmVarDecl* running_ = nullptr;
 };
 

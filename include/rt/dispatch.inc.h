@@ -1642,8 +1642,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_set_arg_pos(
 // call site first so the callee prologue's typed-param position snapshot
 // (culebra_runtime_param_pos) never reads a stale position left by the
 // previous element's body — its inner calls overwrite the thread-locals.
-// The lazy combinators get the same per-element refresh from
-// _iter_publish_call_site / their stashed position cells.
+// A lazy method's step calls through it too (_iter_call), at the site that
+// made its iterator.
 inline JitValue _culebra_invoke1_at(JitClosure* fn, JitValue a,
                                     int64_t line, int64_t col) {
   culebra_runtime_set_call_site(line, col);

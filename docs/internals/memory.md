@@ -359,7 +359,7 @@ by construction:
 | Callee-cleans-on-throw | A guard covering the helper's whole body (`JitUnwindRelease`), so every throw releases the caller's temps — the user-dispatch window's and the direct error's alike | Operator implementations, the not-a-function error path |
 | Callee-consumes-on-every-exit | An owned-argument handle declared at the helper's entry (`JitOwnedVal`), releasing on both normal return and unwind | The one entry every native closure runs (`_jit_native_entry`), which holds the receiver and every argument while the C++ body only borrows them; higher-order-function accumulators and callbacks |
 | Borrow-neutral invoke | The invoker mints the reference the callee consumes and touches nothing else, so the call is refcount-neutral whether the body returns or throws | Every window where user-defined dispatch runs — operator overloads, `eq`/`hash`/`cmp`, `__index__`, property getters |
-| Transfer | The incoming reference is returned as-is, or handed directly into a capture cell or slot | A lazily-built combinator's capture cell |
+| Transfer | The incoming reference is returned as-is, or handed directly into a capture cell or slot | A callback a lazy combinator's iterator keeps |
 
 The last two rows are one rule seen from both sides, and the split
 matters: a dispatch window is often handed a value the *container*

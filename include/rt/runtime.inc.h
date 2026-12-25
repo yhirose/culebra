@@ -497,9 +497,8 @@ inline void _jit_backfill_op_pos(culebra::CulebraError& e) {
 }
 
 // culebra::pack_pos, under the names the runtime uses: a runtime call's
-// return (param_pos), a rodata entry (the codegen's .argpos array), a cell's
-// payload. (C++ aggregate return,
-// so outside the extern "C" block below; JIT'd code never calls these.)
+// return (param_pos), a rodata entry (the codegen's .argpos array). (C++
+// aggregate return, so outside the extern "C" block below; JIT'd code never calls these.)
 using _JitPos = culebra::LineCol;
 inline int64_t _jit_pack_pos(int64_t line, int64_t col) {
   return culebra::pack_pos(line, col);
@@ -3332,12 +3331,13 @@ static_assert(_jit_tuple_bytes(2) <= 64, "a pair Tuple stays in the 64-byte slab
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_tuple_new(int64_t n) {
   const size_t cap = n > 0 ? static_cast<size_t>(n) : 0;
-  auto* arr = ::new (_slab().alloc(_jit_tuple_bytes(cap))) JitArray();
+  auto& rt = culebra::current_runtime();  // once for both, as object_new does
+  auto* arr = ::new (_slab(rt).alloc(_jit_tuple_bytes(cap))) JitArray();
   arr->refcount = 1;
   arr->size = 0;
   arr->capacity = cap;
   arr->items = reinterpret_cast<JitValue*>(arr + 1);
-  _gc_register(arr, GC_TAG_TUPLE);
+  _gc_heap(rt).adopt(arr, sizeof(JitArray), GC_TAG_TUPLE);
   return arr;
 }
 
