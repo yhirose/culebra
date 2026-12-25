@@ -2153,6 +2153,15 @@ struct Lowering {
           b.CreateStore(j.make_nil(), slots[in.b]);
           break;
         }
+        case Op::TupleFromArray: {
+          auto arr = b.CreateIntToPtr(j.extract_data(load_slot(in.a)), ptrTy);
+          auto tup = j.emit_call(
+              j.module_->getOrInsertFunction(rt::array_into_tuple, ptrTy,
+                                             ptrTy),
+              {arr}, "tup");
+          b.CreateStore(j.make_tuple(tup), slots[in.a]);
+          break;
+        }
         case Op::ObjectNew: {
           auto obj = j.emit_call(
               j.module_->getOrInsertFunction(rt::object_new, ptrTy), {},

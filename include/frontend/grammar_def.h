@@ -307,9 +307,10 @@ const auto grammar_ = R"(
   SAFE_DOT                 <-  '?.' _ IDENTIFIER
   NONNULL                  <-  '!!'
 
-  # Array element list. SPREAD_ELEM (`...expr`) splices an iterable's
-  # elements into the literal (`[...a, x]`). SPREAD_ELEM is kept by the
-  # AstOptimizer so it doesn't collapse to its inner EXPRESSION.
+  # An Array's element list; a TUPLE takes the same elements. SPREAD_ELEM
+  # (`...expr`) splices an iterable's elements into the literal (`[...a, x]`).
+  # It is kept by the AstOptimizer so it doesn't collapse to its inner
+  # EXPRESSION.
   SEQUENCE                 <-  (SEQ_ELEM (_ ',' _ SEQ_ELEM)* _ ','?)?
   SEQ_ELEM                 <-  SPREAD_ELEM / EXPRESSION
   SPREAD_ELEM              <-  '...' _ EXPRESSION
@@ -464,8 +465,9 @@ const auto grammar_ = R"(
   HANDLE                   <-  handle _ BLOCK (_ with _ (RETURN_CLAUSE / HANDLE_CLAUSE))+
   RETURN_CLAUSE            <-  return _ PARAMETERS _ BLOCK
   HANDLE_CLAUSE            <-  IDENTIFIER _ PARAMETERS _ BLOCK
-  TUPLE                    <-  '(' _ EXPRESSION _ ',' _ EXPRESSION (_ ',' _ EXPRESSION)* _ ','? _ ')'
-                            /  '(' _ EXPRESSION _ ',' _ ')'
+  # The comma makes the Tuple, so a lone spread needs one too: `(...xs,)`.
+  TUPLE                    <-  '(' _ SEQ_ELEM _ ',' _ SEQ_ELEM (_ ',' _ SEQ_ELEM)* _ ','? _ ')'
+                            /  '(' _ SEQ_ELEM _ ',' _ ')'
   SET                      <-  '{' _ EXPRESSION _ ',' _ EXPRESSION (_ ',' _ EXPRESSION)* _ ','? _ '}'
                             /  '{' _ EXPRESSION _ ',' _ '}'
 

@@ -139,6 +139,8 @@ enum class Op : uint8_t {
                // alias ref. Positioned at the count expression's node.
   TupleNew,    // regs[a] = fresh empty Tuple (+1) with room for b elements
   TuplePush,   // append regs[b] into tuple regs[a]; regs[b] = nil (absorbed)
+  TupleFromArray, // regs[a], an Array nothing else holds, becomes the Tuple
+               // of its elements
   ObjectNew,   // regs[a] = fresh empty Object (+1)
   ObjectNewShaped, // regs[a] = fresh Object (+1) whose Shape and (nil,
                // immutable) slots are pre-built from
@@ -998,6 +1000,7 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::ArrayResize,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::TupleNew,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::TuplePush,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
+    {Op::TupleFromArray,   OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ObjectNew,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ObjectNewShaped,  OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ObjectSet,        OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
@@ -7238,6 +7241,13 @@ class Compiler {
     return r.slot;
   }
 
+  // A SEQUENCE or a TUPLE holding a `...x` has a size known only at run time.
+  static bool holds_spread(const peg::Ast& elems) {
+    using namespace peg::udl;
+    return std::ranges::any_of(
+        elems.nodes, [](const auto& e) { return e->tag == "SPREAD_ELEM"_; });
+  }
+
   // Append to the Array at `arr` what one element of a list holding a spread
   // puts there: a `...x` / `*x` spread's elements, or `e` itself. array_extend
   // borrows its source (no owned_src: a temp's +1 falls to the statement
@@ -12770,6 +12780,12 @@ class Compiler {
       }
       return true;
     }
+    auto elements_ok = [&](const peg::Ast& elems) {
+      return std::ranges::all_of(elems.nodes, [&](const auto& e) {
+        const peg::Ast& elem = e->tag == "SPREAD_ELEM"_ ? *e->nodes[0] : *e;
+        return value_boundary_ok(elem, w) || value_ref_ok(elem, w);
+      });
+    };
     if (node.tag == "ARRAY"_) {
       // The sized-array count/default (nodes[1..2]) are not element
       // positions — walked ordinarily, same as compile_expr treats them.
@@ -12777,19 +12793,9 @@ class Compiler {
         return false;
       if (node.nodes.size() > 2 && !value_ref_ok(*node.nodes[2], w))
         return false;
-      for (const auto& e : node.nodes[0]->nodes) {
-        const peg::Ast& elem =
-            e->tag == "SPREAD_ELEM"_ ? *e->nodes[0] : *e;
-        if (!value_boundary_ok(elem, w) && !value_ref_ok(elem, w))
-          return false;
-      }
-      return true;
+      return elements_ok(*node.nodes[0]);
     }
-    if (node.tag == "TUPLE"_) {
-      for (const auto& n : node.nodes)
-        if (!value_boundary_ok(*n, w) && !value_ref_ok(*n, w)) return false;
-      return true;
-    }
+    if (node.tag == "TUPLE"_) return elements_ok(node);
     if (node.tag == "OBJECT"_) {
       for (const auto& prop : node.nodes) {
         if (prop->tag == "SPREAD_ELEM"_) {
@@ -17248,23 +17254,18 @@ class Compiler {
           emit(Op::ArrayResize, t, count.slot, def.slot);
         }
         const auto& seq = *ast.nodes[0];
-        bool has_spread = false;
-        for (const auto& e : seq.nodes)
-          if (e->tag == "SPREAD_ELEM"_) has_spread = true;
+        if (holds_spread(seq)) {
+          // No index to append at: pure append. (A sized literal cannot reach
+          // here — the sized+spread mix is a parse-time SyntaxError.)
+          for (const auto& e : seq.nodes) emit_array_element(t, *e);
+          return {t, true};
+        }
         for (size_t i = 0; i < seq.nodes.size(); i++) {
+          // ArrayAppend absorbs a +1: owned_src retains a borrowed slot
+          // into a temp and drops a consumed temp from the sweep list.
           const auto& e = *seq.nodes[i];
-          if (has_spread) {
-            // A spread broke the index alignment: pure append, the JIT's
-            // has_spread switch. (A sized literal cannot reach here — the
-            // sized+spread mix is a parse-time SyntaxError.)
-            emit_array_element(t, e);
-          } else {
-            // ArrayAppend absorbs a +1: owned_src retains a borrowed slot
-            // into a temp and drops a consumed temp from the sweep list.
-            auto v = compile_expr(e);
-            emit(Op::ArrayAppend, t, static_cast<int32_t>(i),
-                 owned_src(e, v));
-          }
+          auto v = compile_expr(e);
+          emit(Op::ArrayAppend, t, static_cast<int32_t>(i), owned_src(e, v));
         }
         return {t, true};
       }
@@ -17273,6 +17274,12 @@ class Compiler {
         return compile_range(ast);
       case "TUPLE"_: {
         int32_t t = alloc_temp(ast);
+        if (holds_spread(ast)) {
+          emit(Op::ArrayNew, t);
+          for (const auto& n : ast.nodes) emit_array_element(t, *n);
+          emit(Op::TupleFromArray, t);
+          return {t, true};
+        }
         emit(Op::TupleNew, t, static_cast<int32_t>(ast.nodes.size()));
         for (const auto& n : ast.nodes) {
           auto v = compile_expr(*n);
@@ -17644,7 +17651,7 @@ inline const char* op_name(Op op) {
       "Eq",        "Ne",        "Lt",
       "Le",        "Gt",        "Ge",         "ArrayNew",     "ArrayAppend",
       "ArrayPush", "ArrayExtend", "ArrayResize",
-      "TupleNew",  "TuplePush",
+      "TupleNew",  "TuplePush", "TupleFromArray",
       "ObjectNew", "ObjectNewShaped", "ObjectSet", "SlotInit", "ObjectSetAny", "ObjectMerge",
       "ModReg",    "ModGet",
       "RangeNew",  "ChkLong",   "ChkNum",     "NilChk",
@@ -18934,7 +18941,7 @@ struct Exec {
         &&L_JumpIfSame, &&L_MatMul, &&L_BitAnd, &&L_BitOr, &&L_BitXor,
         &&L_Shl, &&L_Shr, &&L_UShr, &&L_BitNot, &&L_Eq, &&L_Ne, &&L_Lt,
         &&L_Le, &&L_Gt, &&L_Ge, &&L_ArrayNew, &&L_ArrayAppend, &&L_ArrayPush, &&L_ArrayExtend,
-        &&L_ArrayResize, &&L_TupleNew, &&L_TuplePush,
+        &&L_ArrayResize, &&L_TupleNew, &&L_TuplePush, &&L_TupleFromArray,
         &&L_ObjectNew, &&L_ObjectNewShaped, &&L_ObjectSet, &&L_SlotInit,
         &&L_ObjectSetAny, &&L_ObjectMerge, &&L_ModReg, &&L_ModGet,
         &&L_RangeNew, &&L_ChkLong, &&L_ChkNum, &&L_NilChk, &&L_Index,
@@ -19466,6 +19473,17 @@ struct Exec {
               reinterpret_cast<JitArray*>(regs[in.a].data),
               static_cast<int8_t>(regs[in.b].tag), regs[in.b].data);
           regs[in.b] = JitValue{TAG_NIL, 0};
+          ++ip;
+          break;
+        } while (0);
+        VM_NEXT();
+      L_TupleFromArray:
+        do {
+          [[maybe_unused]] const Insn& in = *ip;
+          regs[in.a] = JitValue{
+              TAG_TUPLE,
+              reinterpret_cast<int64_t>(culebra_runtime_array_into_tuple(
+                  reinterpret_cast<JitArray*>(regs[in.a].data)))};
           ++ip;
           break;
         } while (0);

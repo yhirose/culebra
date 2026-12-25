@@ -59,6 +59,9 @@ expect_syntax_message "missing operand"     'y = (1 +' \
   ", expecting an expression."
 expect_syntax_message "operator as operand" 'x = 1 +* 2' \
   ", unexpected '*', expecting an expression."
+# The comma makes a Tuple, so parentheses round a lone spread are no literal.
+expect_syntax_message "lone spread"         'let b = (...[1])' \
+  ", unexpected ')', expecting ','"
 expect_syntax_message "empty argument list" 'foo(' \
   ", expecting '**', '*', ')' or an expression."
 expect_syntax_message "dangling else"       'if x { 1 } else' \

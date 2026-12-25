@@ -2356,6 +2356,18 @@ An Array becomes one with `to_tuple()`, which is how a run of values whose
 count is not known until run time becomes a key: `xs.to_tuple()` hashes and
 compares as the literal Tuple of the same values does.
 
+**Spread.** A `...iterable` element splices another collection's elements
+into the literal, as in an Array literal (§9) and from the same sources. The
+comma is still what makes the Tuple: `(...xs,)` holds the elements of `xs`,
+however many, and `(...xs)` is a syntax error.
+
+```culebra
+let point = (3, 4)
+inspect((...point, 5))    # => (3, 4, 5)
+inspect((0, ...[1, 2]))   # => (0, 1, 2)
+inspect((...[7],))        # => (7,)
+```
+
 Iteration with `for x in t { ... }` walks the elements in order. Both
 backends implement these semantics identically.
 

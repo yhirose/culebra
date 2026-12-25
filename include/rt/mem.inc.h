@@ -792,6 +792,7 @@ inline constexpr auto set_remove          = "culebra_runtime_set_remove";
 inline constexpr auto set_to_array        = "culebra_runtime_set_to_array";
 inline constexpr auto tuple_to_array      = "culebra_runtime_tuple_to_array";
 inline constexpr auto array_to_tuple      = "culebra_runtime_array_to_tuple";
+inline constexpr auto array_into_tuple    = "culebra_runtime_array_into_tuple";
 inline constexpr auto tuple_contains      = "culebra_runtime_tuple_contains";
 inline constexpr auto json_stringify      = "culebra_runtime_json_stringify";
 inline constexpr auto json_parse          = "culebra_runtime_json_parse";

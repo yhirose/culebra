@@ -746,6 +746,7 @@ inspect(match 9 {
 | `mut i = start; while i < end { …; i += 1 }` | `for i in start..end { … }` |
 | `match n { k if k < 10 => … }` / `x >= lo && x < hi` | `match n { ..10 => … }`（範囲パターン）。判定だけなら`(lo..hi).contains(x)` |
 | `{k1: v1, k2: obj.k2, k3: obj.k3}`（1つ変えるために全フィールドを手コピー） | `{...obj, k1: v1}` |
+| `(p[0], p[1], z)` | `(...p, z)` |
 | `mut o = {}`から、1つを除く全キーをコピー | `let {password, ...safe} = user`。オブジェクトパターンの`...rest`が、名指ししなかったエントリを束縛する |
 | ブロックの中の呼び出しのたびに`Synth.` | ブロックの先頭に`let {*} = Synth`（Culebraで書いた標準ライブラリの名前空間） |
 | `if cond { stmt }` — `else`なしの単文 | `stmt if cond`（否定は`stmt unless cond`） |

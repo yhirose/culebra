@@ -16,6 +16,49 @@ assert_eq("{[...(1, 2), 3]}", "[1, 2, 3]")
 let s = Set(10, 20)
 assert_eq([...s].size(), 2)
 
+// --- Tuple spread ---
+let t = (1, 2)
+assert_eq((...t, 3), (1, 2, 3))
+assert_eq((0, ...t), (0, 1, 2))
+assert_eq((...t, ...a), (1, 2, 1, 2, 3))
+assert_eq((...Set(10, 20), 30), (10, 20, 30))
+// The comma makes the Tuple, whatever the spread holds.
+assert_eq((...a,), (1, 2, 3))
+assert_eq((...[],).size(), 0)
+// The source is left as it was, and the result is a key like any Tuple.
+let inner = ["x"]
+let src = [inner]
+let made = (...src, "y")
+src.push(1)
+assert_eq(made, (["x"], "y"))
+assert_eq({(...t, 3): "k"}[(1, 2, 3)], "k")
+// Of the targets' own count, it is still spread before it is unpacked.
+let (p, q) = (...[5], 6)
+assert_eq((p, q), (5, 6))
+// Left to right, and refused at the spread.
+let seen = []
+let note = |x| { seen.push(x); x }
+assert_eq((note(1), ...note([2]), note(3)), (1, 2, 3))
+assert_eq(seen, [1, [2], 3])
+assert_throws(
+  "TypeError",
+  || (1, ...5),
+  message: "cannot spread Long into an array (Array/Tuple/Set only)",
+)
+// A local of a flat value class, kept unboxed, is read as an instance here.
+@value
+class SpreadPoint {
+  x: Float
+  y: Float
+  new(@x, @y) {}
+}
+fn boxed(x, y) {
+  let v = SpreadPoint(x, y)
+  let made = (v, ...[v, v.x])
+  (made[0].y, made[1].x, made[2])
+}
+assert_eq(boxed(1.5, 2.5), (2.5, 1.5, 1.5))
+
 // Non-iterable spread errors.
 let e = try {
   let _ = [...5]

@@ -3568,6 +3568,17 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_to_tuple(
   return _jit_tuple_copy(arr, 0, arr->size);
 }
 
+// The same, moving the elements out of `arr` and consuming its one reference.
+CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_into_tuple(
+    JitArray* arr) {
+  auto* tup = culebra_runtime_tuple_new(static_cast<int64_t>(arr->size));
+  for (size_t i = 0; i < arr->size; i++)
+    culebra_runtime_tuple_push(tup, arr->items[i].tag, arr->items[i].data);
+  arr->size = 0;
+  culebra_runtime_value_release(TAG_ARRAY, reinterpret_cast<int64_t>(arr));
+  return tup;
+}
+
 // Tuple element search (linear). Returns 1 if `v` is present, 0 otherwise.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int8_t culebra_runtime_tuple_contains(
     JitArray* tup, int8_t tag, int64_t data) {

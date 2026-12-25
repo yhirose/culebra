@@ -760,6 +760,7 @@ single most common transfer mistake.
 | `mut i = start; while i < end { …; i += 1 }` | `for i in start..end { … }` |
 | `match n { k if k < 10 => … }` / `x >= lo && x < hi` | `match n { ..10 => … }` — a range pattern; `(lo..hi).contains(x)` for the test alone |
 | `{k1: v1, k2: obj.k2, k3: obj.k3}` (copy every field to change one) | `{...obj, k1: v1}` |
+| `(p[0], p[1], z)` | `(...p, z)` |
 | `mut o = {}` + copying every key but one | `let {password, ...safe} = user` — an object pattern's `...rest` binds the entries it did not name |
 | `Synth.` before every call in a block | `let {*} = Synth` at the block's head (a stdlib namespace written in Culebra) |
 | `if cond { stmt }` — single statement, no `else` | `stmt if cond` (`stmt unless cond` for the negation) |
