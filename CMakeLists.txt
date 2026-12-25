@@ -2385,6 +2385,20 @@ if(WIN32)
 endif()
 add_test(NAME net_test COMMAND net_test)
 
+# proc.h core test: a child with no pipe is reaped as it exits. POSIX alone
+# polls for that; a wait that sleeps to its limit runs into the TIMEOUT.
+if(NOT WIN32)
+  add_executable(proc_test test/proc_test.cc)
+  target_compile_features(proc_test PRIVATE cxx_std_23)
+  target_include_directories(proc_test PRIVATE include
+    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/cpp-unicodelib")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(proc_test Threads::Threads)
+  endif()
+  add_test(NAME proc_test COMMAND proc_test)
+  set_tests_properties(proc_test PROPERTIES TIMEOUT 300)
+endif()
+
 # fswatcher.h core test: drives create/modify/delete inside a temp directory and
 # pulls them back through fs_watch_next. Offline, no interpreter/JIT linkage.
 # Backed by FSEvents (macOS), inotify (Linux) or ReadDirectoryChangesW

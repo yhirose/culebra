@@ -409,7 +409,9 @@ vm_cases 192
 # 55 since jit_code_window_test (two graphs with C++ EH, linked with 3 GB
 # mapped between them, stay in one window, and a full window says so; POSIX
 # only; under 0.1 s).
-ctest.entries 55
+# 56 since proc_test (a child with no pipe is reaped as it exits, whatever the
+# load; POSIX only; under 0.1 s).
+ctest.entries 56
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.

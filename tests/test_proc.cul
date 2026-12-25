@@ -329,15 +329,6 @@ assert_true(slow.timed_out)
 let live = Proc.spawn(["sh", "-c", "echo out; exit 4"], stdout: "null")
 let done = live.wait()
 assert_eq([done.code, done.stdout], [4, ""])
-// A quick child with no pipe is reaped as it exits, not on the 100 ms tick:
-// reaped on the tick, no run could end sooner. Load only makes a run slower,
-// so one run under the tick among 20 tries is enough, and the first usually is.
-let under_tick = range(20).any(fn (_) {
-  let started = Time.monotonic()
-  Proc.run(["true"], stdin: "null", stdout: "null", stderr: "null")
-  Time.monotonic() - started < 0.1
-})
-assert_true(under_tick)
 // Proc.all's timeout reaches a child that closed its output and ran on.
 let closed = Proc.all([["sh", "-c", "exec >&- 2>&-; sleep 3"]], timeout: 300)
 assert_true(closed[0].timed_out)
