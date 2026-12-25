@@ -591,7 +591,9 @@ ctest.entries 55
 # §10, en and ja), one skipped block each: the error ends the program.
 # 1318 since a Tuple literal takes a `...` spread (the Tuples section, en and
 # ja), one block each that runs.
-docs.blocks 1318
+# 1320 since lines.segments (stdlib Scene, en and ja), one skipped block each:
+# it opens a window.
+docs.blocks 1320
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

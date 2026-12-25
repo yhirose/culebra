@@ -2101,6 +2101,51 @@ class Node : public std::enable_shared_from_this<Node> {
     lc.insert(lc.end(), {cur_color_.r, cur_color_.g, cur_color_.b, cur_color_.a});
     return *this;
   }
+  // Many segments at once from packed little-endian bytes (String.pack), added
+  // after those before them as segment() adds each: `ends` f32 x0 y0 z0 x1 y1
+  // z1, `colours` u8 rgba and `facings` f32 xyz a segment. An empty colours /
+  // facings is the one color() / facing() last set, for all of them.
+  Node& segments(std::string_view ends, std::string_view colours, std::string_view facings) {
+    static_assert(std::endian::native == std::endian::little, "segments() reads little-endian bytes");
+    if (shape != Shape::Lines) {
+      TraceLog(LOG_ERROR, "Scene: segments() on a node add_lines() did not make — ignored.");
+      return *this;
+    }
+    auto refuse = [](const char* what, size_t got, size_t unit, const char* of) {
+      throw culebra::CulebraError("ValueError",
+          culebra::format("lines.segments: {} is {} bytes, expected {} per segment ({})", what, got, unit, of), 0, 0);
+    };
+    if (ends.size() % 24) refuse("ends", ends.size(), 24, "6 x f32");
+    const size_t n = ends.size() / 24, had = lv.size() / 6;
+    if (!colours.empty() && colours.size() != n * 4) refuse("colours", colours.size(), 4, "rgba u8");
+    if (!facings.empty() && facings.size() != n * 12) refuse("facings", facings.size(), 12, "3 x f32");
+    // made whole before any of it is kept: a facing refused adds no segment
+    std::vector<float> faced(facings.size() / 4);
+    for (size_t i = 0; i < faced.size(); i += 3) {
+      float f[3];
+      std::memcpy(f, facings.data() + i * 4, sizeof f);
+      unit_facing(f[0], f[1], f[2], &faced[i]);
+    }
+    if (n == 0) return *this;
+    if (!faced.empty() || facing_set_) {
+      lf.resize(had * 3, 0.0f);   // segments before the first facing: both sides
+      if (faced.empty())
+        for (size_t i = 0; i < n; i++) lf.insert(lf.end(), cur_facing_, cur_facing_ + 3);
+      else
+        lf.insert(lf.end(), faced.begin(), faced.end());
+      facing_set_ = true;
+    }
+    lv.resize((had + n) * 6);
+    std::memcpy(&lv[had * 6], ends.data(), ends.size());
+    if (colours.empty()) {
+      for (size_t i = 0; i < n; i++)
+        lc.insert(lc.end(), {cur_color_.r, cur_color_.g, cur_color_.b, cur_color_.a});
+    } else {
+      lc.resize((had + n) * 4);
+      std::memcpy(&lc[had * 4], colours.data(), colours.size());
+    }
+    return *this;
+  }
   // The facing of the segments added from here on (sticky, as color(), and
   // both sides again once they are built): a segment is drawn only while the
   // eye is on the side (nx, ny, nz) points to of the plane through its start,
@@ -2112,16 +2157,20 @@ class Node : public std::enable_shared_from_this<Node> {
       TraceLog(LOG_ERROR, "Scene: facing() on a node add_lines() did not make — ignored.");
       return *this;
     }
+    unit_facing(nx, ny, nz, cur_facing_);
+    facing_set_ = true;
+    return *this;
+  }
+  // (nx, ny, nz) as a unit vector, a zero one left zero (both sides)
+  static void unit_facing(double nx, double ny, double nz, float* out) {
     if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz))
       throw culebra::CulebraError("ValueError",
           culebra::format("lines.facing: a direction of finite numbers, got ({}, {}, {})", nx, ny, nz), 0, 0);
     double len = std::hypot(nx, std::hypot(ny, nz));
     double k = len > 0 ? 1.0 / len : 0.0;
-    cur_facing_[0] = (float)(nx * k);
-    cur_facing_[1] = (float)(ny * k);
-    cur_facing_[2] = (float)(nz * k);
-    facing_set_ = true;
-    return *this;
+    out[0] = (float)(nx * k);
+    out[1] = (float)(ny * k);
+    out[2] = (float)(nz * k);
   }
   // A facing as the two numbers the line shader reads (octahedral, as Cigolle
   // et al.'s "A Survey of Efficient Representations for Independent Unit
@@ -4209,6 +4258,7 @@ const bool registered = [] {
       .borrowed_method<&gfx::Node::set_vertex_color>("color", {"r", "g", "b"})
       .borrowed_method<&gfx::Node::tri>("tri", {"a", "b", "c"})
       .borrowed_method<&gfx::Node::segment>("segment", {"x0", "y0", "z0", "x1", "y1", "z1"})
+      .borrowed_method<&gfx::Node::segments>("segments", {"ends", {"colours", ""}, {"facings", ""}})
       .borrowed_method<&gfx::Node::set_line_facing>("facing", {"nx", "ny", "nz"})
       .borrowed_method<&gfx::Node::load>("load", {"positions", "indices", {"normals", ""}, {"uvs", ""}, {"colours", ""}, {"positions_as", "f32"}})
       .borrowed_method<&gfx::Node::load_colours>("load_colours", {"colours"})

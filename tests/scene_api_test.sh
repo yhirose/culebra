@@ -2590,6 +2590,50 @@ plain.hide()
 stretched.hide()
 println("facing: before the first {before > 900}, after it {after == 0}, a node with none {unfaced > 900}, through a stretch {scaled > 900}")
 
+# Segments added packed draw what the same ones added one by one do: after
+# one pushed, each in its colour, one facing away; then, with neither given,
+# in the colour and the facing last set.
+let dots = [(-3.0, 40, 1.0), (-1.0, 90, -1.0), (1.0, 200, 1.0), (3.0, 250, 0.5)]
+fn pushed_first(l) {
+  l.color(120, 60, 30).segment(-5.0, 0.0, -10.0, -5.0, 0.0, -10.0)
+}
+fn picture() {
+  eye(t1, 0.0)
+  shot(t1)
+  iota(16).flat_map(|y| iota(16).flat_map(|x| [at(x, y, 0), at(x, y, 1)]))
+}
+let one = pushed_first(view.add_lines(2.0))
+for (x, r, nz) in dots { one.facing(0.0, 0.0, nz).color(r, 80, 10).segment(x, 0.0, -10.0, x, 1.0, -10.0) }
+one.build()
+let want = picture()
+one.hide()
+let ends = String.pack("f32", dots.flat_map(|(x, _, _)| [x, 0.0, -10.0, x, 1.0, -10.0]))
+let packed = pushed_first(view.add_lines(2.0)).segments(
+  ends,
+  colours: String.pack("u8", dots.flat_map(|(_, r, _)| [r, 80, 10, 255])),
+  facings: String.pack("f32", dots.flat_map(|(_, _, nz)| [0.0, 0.0, nz])),
+)
+packed.build()
+let got = picture()
+packed.hide()
+let same = view.add_lines(2.0).color(200, 0, 0).facing(0.0, 0.0, -1.0).segments(ends).build()
+let away_all = picture().sum()
+same.hide()
+let red = view.add_lines(2.0).color(200, 0, 0).segments(ends).build()
+eye(t1, 0.0)
+shot(t1)
+println("segments: as one by one {got == want && want.sum() > 0}, the facing last set {away_all == 0}, the colour last set {total(16, 16, 0) > 0 && total(16, 16, 1) == 0}, {red.vertex_count()} vertices")
+red.hide()
+fn told(f) {
+  try { f(); "no error" } catch e { "{e.kind}: {e.message}" }
+}
+let none = view.add_lines()
+println(told(|| none.segments("abc")))
+println(told(|| none.segments(ends, colours: "abc")))
+println(told(|| none.segments(ends, facings: "abc")))
+println(told(|| none.segments(ends, facings: String.pack("f32", dots.flat_map(|_| [0.0, Math.inf, 0.0])))))
+println("refused adds none: {none.vertex_count()}")
+
 # A light 10 m off, under the lower edge of a wall 5 m off, the edge coming
 # down across it a third of a sample at a time: above its axis it is tested at
 # its own pixels, so it goes through partly hidden, where testing at the axis
@@ -3097,6 +3141,12 @@ run_pair lines "4x: one pixel's worth a column, at every offset: true" \
   "a segment seen end on: a whole dot true, hidden behind a wall true" \
   "facing: toward the eye true, away true, turned with the node true, both sides again true" \
   "facing: before the first true, after it true, a node with none true, through a stretch true" \
+  "segments: as one by one true, the facing last set true, the colour last set true, 8 vertices" \
+  "ValueError: lines.segments: ends is 3 bytes, expected 24 per segment (6 x f32)" \
+  "ValueError: lines.segments: colours is 3 bytes, expected 4 per segment (rgba u8)" \
+  "ValueError: lines.segments: facings is 3 bytes, expected 12 per segment (3 x f32)" \
+  "ValueError: lines.facing: a direction of finite numbers, got (0, inf, 0)" \
+  "refused adds none: 0" \
   "an edge coming down hides a light by parts: true" "fog reaches a line: true" \
   "distance_fade on a line: fading in true, fading out true, equal true" \
   "dots by their own distance: the far one fading in true, the near one fading out true" \

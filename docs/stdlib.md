@@ -6794,6 +6794,26 @@ wall faces out of it: from behind the wall it is gone, even where it stands a
 little out of the wall and would show past its edge. The facing costs 8 bytes
 a vertex, and only in a node where `facing` was called.
 
+`l.segments(ends, colours = "", facings = "")` adds many at once from packed
+little-endian bytes (`String.pack`), after those already added and as
+`segment` adds each: `ends` holds six `f32` a segment (`x0`, `y0`, `z0`, `x1`,
+`y1`, `z1`), `colours` four `u8` (red, green, blue, alpha) and `facings` three
+`f32`. Leave the last two empty for the colour and the facing last set. The
+bytes can be packed on another thread (`Isolate`), so a frame that puts up
+hundreds of thousands of lights spends on them the copy and the upload, not a
+call each. A length that does not match the number of segments is a
+`ValueError`, and adds none.
+
+```culebra
+# doctest: skip — opens a window
+let row = view.add_lines()
+row.segments(
+  String.pack("f32", iota(100).flat_map(|i| [1.0 * i, 0.0, 0.0, 1.0 * i, 0.0, 0.0])),
+  colours: String.pack("u8", iota(100).flat_map(|_| [255, 220, 160, 255])),
+)
+row.build()
+```
+
 Lines read the depth the pass has drawn so far, so they cost least drawn
 together: a surface drawn between two lines (a transparent one that falls
 between them by distance, or one `node.order()` puts there) makes the pass
