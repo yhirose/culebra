@@ -1482,7 +1482,9 @@ the fields of a derived `cmp`, so a key or a field that is itself
 Comparable orders as `<` on the same pair does. Nothing outside the rule may name its last step (`_culebra_scalar_order`),
 and `check_value_order_door.sh` holds that. A Tuple's walk links through
 the same `JitEqWalk` chain as `==`'s, so an element's `cmp` finds the
-Tuples it came from retained.
+Tuples it came from retained. A sort lays keys that order without running
+user code out as columns first (`_SortColumns`): a Tuple's parts side by
+side, a `desc` as its column's direction, each pair still ordered by `<`.
 
 **A class with no declaration still has a meta.** `Range`, the variants
 the runtime returns from `try_recv` and `ws_receive`, and the C++ classes

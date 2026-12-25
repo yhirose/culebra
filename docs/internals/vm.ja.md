@@ -1398,7 +1398,9 @@ Comparableなら、同じ対に`<`が答えるのと同じ順序になる。規�
 （`_culebra_scalar_order`）の名前は規則の外に現れてはならず、
 `check_value_order_door.sh`がそれを保つ。Tupleの走査は`==`と同じ
 `JitEqWalk`の連結に繋がるので、要素の`cmp`が走るとき、その要素を持つ
-Tupleはretainされている。
+Tupleはretainされている。ユーザーのコードを走らせずに順序が決まるキーは、
+ソートが先に列へ並べる（`_SortColumns`）。Tupleの各部分を横に並べ、`desc`は
+その列の向きに変え、対の順序はやはり`<`が決める。
 
 **宣言を持たないクラスにもmetaがある。** `Range`、`try_recv`や
 `ws_receive`が返すバリアント、`wrap<T>`宣言で束ねたC++クラス — どれも

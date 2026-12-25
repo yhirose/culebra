@@ -64,8 +64,12 @@ population = [
     ('the four operators ask the door',
      len(re.findall(r'culebra_runtime_value_\w+_borrow\([^;{]*\)\s*\{\s*'
                     r'return _culebra_value_order\(Ord::', text[HOME])) == 4),
-    ('a keyed sort orders its keys by `<`',
-     asks('_keyed_sort', ITER, '_culebra_value_less(keys->items')),
+    ('a sort whose order shows orders its keys by `<`',
+     asks('_observable_order', ITER, '_culebra_value_less(keys->items')),
+    ('keys laid out in columns order by `<`',
+     (m := re.search(r'\n  bool less\([^;{]*\) const \{[\s\S]*?\n  \}\n',
+                     text[ITER])) is not None
+     and '_culebra_value_less(' in m.group(0)),
     ('min / max order by `<`',
      asks('_beats', ITER, '_culebra_value_less(')),
     ('a derived cmp orders its fields by `<`',

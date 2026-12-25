@@ -298,6 +298,34 @@ assert_eq([(1, 'x'), (2, 'z'), (1, 'y')].sorted_by(|p| desc(p[0])),
   [(2, 'z'), (1, 'x'), (1, 'y')])
 assert_eq([2, 3, 1].sorted_by(|x| desc(x), reverse: true), [1, 2, 3])
 assert_eq([3, 1, 2].min_by(|x| desc(x)), 3)
+// Each part has its own direction, whatever kinds the parts are.
+assert_eq([(true, 'a', 1), (false, 'b', 2.5), (true, 'b', 1), (true, 'b', 3)]
+  .sorted_by(|r| (desc(r[0]), r[1], desc(r[2]))),
+  [(true, 'a', 1), (true, 'b', 3), (true, 'b', 1), (false, 'b', 2.5)])
+assert_eq([(1, 2), (1, 3), (0, 9)].sorted_by(|r| (desc(desc(r[0])), desc(r[1]))),
+  [(0, 9), (1, 3), (1, 2)])
+// A key that differs in shape from the others is still the error `<` gives.
+assert_throws('TypeError', || [1, 2].sorted_by(|x| (x == 1 ? desc(x) : x, 0)))
+assert_throws('TypeError', || [1, 2].sorted_by(|x| x == 1 ? (x, 0) : (x, 0, 0)))
+// One `desc` that holds a NaN equals itself, so the next part decides.
+let desc_nan = desc(Math.nan)
+assert_eq([2, 1].sorted_by(|x| (desc_nan, x)), [1, 2])
+assert_eq([2, 1].sorted_by(|x| (desc(Math.nan), x)), [2, 1])
+// Whatever shape the keys have, a sort orders them as `<` does, and stably.
+let desc_cells = [(3, 'b', true, 0.5), (1, 'ab', false, 3), (3, 'a', true, 3),
+  (1, 'xab'.slice(1, 3), true, 0.5), (3, 'b', true, 0.5), (2, 'b', false, 3.0)]
+for key in [|r| r[3], |r| desc(r[1]), |r| (r[2], desc(r[3])),
+  |r| (desc(r[0]), r[1], desc(desc(r[2]))), |r| (r[1],), |r| ((r[0], r[1]), desc(r[3]))] {
+  for reverse in [false, true] {
+    let order = iota(desc_cells.size())
+      .sorted_by(|i| key(desc_cells[i]), reverse: reverse)
+    for k in 1..order.size() {
+      let (a, b) = (key(desc_cells[order[k - 1]]), key(desc_cells[order[k]]))
+      assert_true(reverse ? b <= a : a <= b)
+      assert_true(a != b || order[k - 1] < order[k])
+    }
+  }
+}
 assert_eq([desc(1), desc(3), desc(2)].sorted().map(|d| d.value), [3, 2, 1])
 assert_true(desc(1) == desc(1) && desc(1) != desc(2))
 assert_eq([type_of(desc(1)), desc('a').value], ['Desc', 'a'])

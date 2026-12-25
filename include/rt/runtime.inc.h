@@ -2873,10 +2873,6 @@ inline bool _culebra_items_equal(int8_t tag, JitArray* a, JitArray* b) {
   return a->size == b->size;
 }
 
-// Two `desc` values are equal when what they hold is (defined after
-// _culebra_value_equal, which it asks).
-inline bool _culebra_desc_equal(int64_t d1, int64_t d2);
-
 // The structure of two values, their elements compared by `==`'s rule. Strings
 // compare by contents; a Function by identity. Long↔Float cross-type uses
 // numeric equality (`1 == 1.0`). Only _culebra_value_equal calls this.
@@ -2935,10 +2931,6 @@ inline bool _culebra_structure_equal(int8_t t1, int64_t d1, int8_t t2,
       auto* a = reinterpret_cast<JitObject*>(d1);
       auto* b = reinterpret_cast<JitObject*>(d2);
       if (a == b) return true;
-      // The walk of the fields below would answer for two `desc` values too,
-      // the slow way, in every sort that has one in a Tuple key.
-      if (_jit_is_desc(t1, d1) && _jit_is_desc(t2, d2))
-        return _culebra_desc_equal(d1, d2);
       // A generator is where its body stands, which no slot shows.
       if (a->is_gen_frame || b->is_gen_frame) return false;
       // So is a handle where its C++ half points.
@@ -2966,12 +2958,18 @@ inline bool _culebra_structure_equal(int8_t t1, int64_t d1, int8_t t2,
 }
 
 // The first two steps of `==`, which only an Object can take: `__eq__` on
-// either side, then an `eq` stated on both (not a derived one). Most of
+// either side, then an `eq` stated on both (not a derived one). Two `desc`
+// values, which state neither, answer first, by what they hold. Most of
 // what a container holds has neither, so each name is looked up only once the
 // step before it has not answered — a dict pays a hash probe per name. Nullopt
 // when neither side answers, and structure decides.
 inline std::optional<bool> _culebra_user_equal(int8_t t1, int64_t d1,
                                                int8_t t2, int64_t d2) {
+  if (_jit_is_desc(t1, d1) && _jit_is_desc(t2, d2)) {
+    if (d1 == d2) return true;
+    const JitValue x = _jit_desc_value(d1), y = _jit_desc_value(d2);
+    return _culebra_value_equal(x.tag, x.data, y.tag, y.data);
+  }
   const SpecialLookup a = _special_lookup(t1, d1), b = _special_lookup(t2, d2);
   // `==` is commutative, so try either side's `__eq__`.
   if (auto f = a(Special::Eq)) return _culebra_ask_equal(f, {t1, d1}, {t2, d2});
@@ -2994,11 +2992,6 @@ inline std::optional<bool> _culebra_user_equal(int8_t t1, int64_t d1,
     if (auto e = _culebra_user_equal(t1, d1, t2, d2)) return *e;
   }
   return _culebra_structure_equal(t1, d1, t2, d2);
-}
-
-inline bool _culebra_desc_equal(int64_t d1, int64_t d2) {
-  const JitValue x = _jit_desc_value(d1), y = _jit_desc_value(d2);
-  return _culebra_value_equal(x.tag, x.data, y.tag, y.data);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_value_equal_borrow(

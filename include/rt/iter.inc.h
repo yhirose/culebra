@@ -2981,17 +2981,102 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_flat_map(
   return out;
 }
 
-// Comparison-class id for ordering_unobservable — mirrors the interpreter's
-// _orderable_kind: Long and Float share one (the mixed pair coerces to
-// double), String and StringView do not (that pair is a type error).
+// Comparison-class id for ordering_unobservable: two values of one class
+// order without a throw and without the program's code. Long and Float share
+// one, as String and StringView do.
 inline int _orderable_kind(const JitValue& v) {
   switch (v.tag) {
     case TAG_LONG:
     case TAG_FLOAT: return 1;
-    case TAG_STRING: return 2;
-    case TAG_STRINGVIEW: return 3;
+    case TAG_STRING:
+    case TAG_STRINGVIEW: return 2;
+    case TAG_BOOL: return 3;
     default: return 0;
   }
+}
+
+// Sort keys laid out flat: a Tuple key's elements side by side, a lone key as
+// one column, each `desc` replaced by its column's direction. Only for keys
+// whose order is unobservable (_orderable_kind). The cells are borrowed from
+// the keys.
+class _SortColumns {
+ public:
+  static std::optional<_SortColumns> of(const JitValue* keys, size_t n) {
+    // A lone key that is no `desc` is as flat as it gets.
+    if (n == 0 || (keys[0].tag != TAG_TUPLE && keys[0].tag != TAG_OBJECT))
+      return std::nullopt;
+    _SortColumns out;
+    const bool tuples = keys[0].tag == TAG_TUPLE;
+    auto row = [&](const JitValue& key) -> std::span<const JitValue> {
+      if (!tuples) return {&key, 1};
+      auto* t = reinterpret_cast<const JitArray*>(key.data);
+      return {t->items, static_cast<size_t>(t->size)};
+    };
+    const size_t width = row(keys[0]).size();
+    if (width == 0) return std::nullopt;
+    out.columns_.resize(width);
+    out.cells_.reserve(n * width);
+    for (size_t i = 0; i < n; i++) {
+      if ((keys[i].tag == TAG_TUPLE) != tuples) return std::nullopt;
+      const auto cells = row(keys[i]);
+      if (cells.size() != width) return std::nullopt;
+      for (size_t c = 0; c < width; c++) {
+        JitValue v = cells[c];
+        Column col;
+        for (; _jit_is_desc(v.tag, v.data); col.descs++)
+          v = _jit_desc_value(v.data);
+        col.kind = _orderable_kind(v);
+        // One `desc` holding a NaN equals itself, where the NaN does not.
+        if (col.kind == 0 || (v.tag == TAG_FLOAT &&
+                              std::isnan(_culebra_float_to_double(v.data))))
+          return std::nullopt;
+        if (i == 0) out.columns_[c] = col;
+        else if (!(out.columns_[c] == col)) return std::nullopt;
+        out.cells_.push_back(v);
+      }
+    }
+    return out;
+  }
+  std::vector<size_t> order(bool reverse) const {
+    return culebra::stable_sort_permutation(
+        cells_.size() / columns_.size(), [&](size_t a, size_t b) {
+          return reverse ? less(b, a) : less(a, b);
+        });
+  }
+
+ private:
+  struct Column {
+    int kind = 0;
+    size_t descs = 0;
+    bool operator==(const Column&) const = default;
+  };
+  // Row `a` before row `b`, by `<`'s rule for two Tuples
+  // (_culebra_tuple_order); equal last cells are not `<` either.
+  bool less(size_t a, size_t b) const {
+    const size_t width = columns_.size();
+    const JitValue* xs = cells_.data() + a * width;
+    const JitValue* ys = cells_.data() + b * width;
+    size_t c = 0;
+    while (c + 1 < width && _culebra_value_equal(xs[c].tag, xs[c].data,
+                                                 ys[c].tag, ys[c].data))
+      c++;
+    if (columns_[c].descs % 2) std::swap(xs, ys);
+    return _culebra_value_less(xs[c], ys[c], 0, 0);
+  }
+
+  std::vector<Column> columns_;
+  std::vector<JitValue> cells_;
+};
+
+// The stable order of the indices of `keys`, by `<`, whatever they are. The
+// caller keeps the keys alive while a `__lt__` / `cmp` runs.
+inline std::vector<size_t> _observable_order(const JitArray* keys, bool reverse,
+                                             int64_t line, int64_t col) {
+  return culebra::stable_sort_permutation(
+      keys->size, [&](size_t a, size_t b) {
+        return _culebra_value_less(keys->items[reverse ? b : a],
+                                   keys->items[reverse ? a : b], line, col);
+      });
 }
 
 // Reorder an array's slots into `perm` order. Each element's ref moves with
@@ -3056,7 +3141,7 @@ inline void _require_unchanged_during(const JitArray* arr,
 // computed once into a second heap Array (reached from this frame like the
 // snapshot, so a collection under a later key call sees every key — a String
 // key has no owner but that Array), and the stable order of the indices by
-// those keys. Mirrors the interpreter's _keyed_sort.
+// those keys.
 inline std::vector<size_t> _keyed_sort(const _ArraySnapshot& elems,
                                        JitHofCallback& fn, bool reverse,
                                        int64_t line, int64_t col) {
@@ -3069,11 +3154,9 @@ inline std::vector<size_t> _keyed_sort(const _ArraySnapshot& elems,
     auto k = _culebra_invoke1_at(fn, e, line, col);
     culebra_runtime_array_push(keys, k.tag, k.data);  // absorbs the +1
   }
-  return culebra::stable_sort_permutation(
-      elems.size(), [&](size_t a, size_t b) {
-        return _culebra_value_less(keys->items[reverse ? b : a],
-                                   keys->items[reverse ? a : b], line, col);
-      });
+  if (auto cols = _SortColumns::of(keys->items, keys->size))
+    return cols->order(reverse);
+  return _observable_order(keys, reverse, line, col);
 }
 
 // sort_by: evaluates the key function on each element once, stable-sorts
@@ -3120,13 +3203,13 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_sort(
                      });
     return;
   }
+  if (auto cols = _SortColumns::of(arr->items, arr->size)) {
+    _apply_sort_permutation(arr, cols->order(reverse));
+    return;
+  }
   // Observable: a `__lt__` / `cmp` runs, so compare over a snapshot.
   _ArraySnapshot elems(arr);
-  auto perm = culebra::stable_sort_permutation(
-      elems.size(), [&](size_t a, size_t b) {
-        return _culebra_value_less(elems[reverse ? b : a],
-                                   elems[reverse ? a : b], line, col);
-      });
+  auto perm = _observable_order(elems.arr, reverse, line, col);
   _require_unchanged_during(arr, elems, "sort", line, col);
   _apply_sort_permutation(arr, perm);
 }
