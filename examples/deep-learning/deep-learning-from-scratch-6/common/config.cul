@@ -58,7 +58,7 @@ fn parse_value(reference, text) {
 fn from_args(args) {
   # Object literal keys are immutable; spread inserts them at runtime, so
   # the overrides below can write to the copy.
-  mut cfg = {...args.contains('--full') ? book() : demo()}
+  mut cfg = {...(args.contains('--full') ? book() : demo())}
   for arg in args {
     continue if !arg.contains('=')
     let parts = arg.split('=')

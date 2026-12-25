@@ -496,7 +496,10 @@ fn read_measures(part, report, hits = false) {
             }),
             stops: tuplet_el("stop").size(),
             marks: [
-              ...c.find_all("notations/articulations/*").map(|a| ARTICULATIONS.get(a.tag, nil)).filter(|x| x != nil),
+              ...c
+                .find_all("notations/articulations/*")
+                .map(|a| ARTICULATIONS.get(a.tag, nil))
+                .filter(|x| x != nil),
               ...(c.find("notations/fermata") == nil ? [] : ["fermata"]),
             ],
             slur_starts: slurs("start") + grace_slurs.get(voice, 0),
@@ -1937,7 +1940,7 @@ fn brought(c, r, r0) {
       let shown = r.ms[runs[p][0]].key
       let written = [
         ...sec.bars,
-        ...(sec.endings.find(|e| e.number == passes[p].ending)?.bars ?? []),
+        ...sec.endings.find(|e| e.number == passes[p].ending)?.bars ?? [],
       ]
       # Its grooves where the section's bars have them, a `groove` line at
       # its start where the section played one by its name.
@@ -1983,7 +1986,7 @@ fn brought(c, r, r0) {
         split.push({name, mark: marked(p), content})
       }
     }
-    [...own, ...split.map(|s| ({name: s.name, ...s.content}))]
+    [...own, ...split.map(|s| {name: s.name, ...s.content})]
   })
 
   # The tempo, meter and swing the song starts with, the song's unless the

@@ -286,9 +286,15 @@ fn harmony_el(c, offset) {
       pitch_name_el("root", c.root),
       node("kind", [k.kind], {text: c.quality}),
       ...(c.bass == nil ? [] : [pitch_name_el("bass", c.bass)]),
-      ...k.degrees.map(|d| (
-      node("degree", [leaf("degree-value", d.value), leaf("degree-alter", d.alter), leaf("degree-type", d.type)], {"print-object": "no"})
-    )),
+      ...k.degrees.map(|d| node(
+        "degree",
+        [
+          leaf("degree-value", d.value),
+          leaf("degree-alter", d.alter),
+          leaf("degree-type", d.type),
+        ],
+        {"print-object": "no"},
+      )),
       ...at,
     ],
   )
@@ -512,7 +518,7 @@ fn with_pickup(events, len, notes, section) {
   [
     ...kept,
     ...rests_between(length_of(kept), cut),
-    ...notes.map(|e| ({...e, at: e.at + cut})),
+    ...notes.map(|e| {...e, at: e.at + cut}),
   ]
 }
 
@@ -562,7 +568,9 @@ fn measures_of(passes, names, hits) {
         bar: b,
         lines: [
           events_of(b.melody),
-          ...names.map(|n| b.parts.find(|p| p.name == n)?.notes).map(|notes| notes == nil ? nil : events_of(notes)),
+          ...names
+            .map(|n| b.parts.find(|p| p.name == n)?.notes)
+            .map(|notes| notes == nil ? nil : events_of(notes)),
           ...hits_line(b),
         ],
         mut merged: false,
@@ -1032,7 +1040,10 @@ fn tuplet_els(e) {
     ))
   [
     ...starts,
-    ...e.stops.sorted_by(|b| -b.number).map(|b| node("tuplet", [], {type: "stop", number: b.number})),
+    ...e
+      .stops
+      .sorted_by(|b| -b.number)
+      .map(|b| node("tuplet", [], {type: "stop", number: b.number})),
   ]
 }
 
@@ -1137,10 +1148,16 @@ fn note_els(e, acc) {
         ...accidental_els(p, acc, held),
         ...time_els(e),
         ...notations([
-        ...ties.map(|t| node("tied", [], {type: t})),
-        ...(k > 0 ? [] : [...e.slurs.map(|s| node("slur", [], {type: s, number: 1})), ...tuplet_els(e), ...mark_els(it.marks)]),
-        ...(it.arpeggio ? [node("arpeggiate", [])] : []),
-      ]),
+          ...ties.map(|t| node("tied", [], {type: t})),
+          ...(k > 0
+            ? []
+            : [
+              ...e.slurs.map(|s| node("slur", [], {type: s, number: 1})),
+              ...tuplet_els(e),
+              ...mark_els(it.marks),
+            ]),
+          ...(it.arpeggio ? [node("arpeggiate", [])] : []),
+        ]),
       ],
     )
   })
@@ -1718,9 +1735,7 @@ fn write(score) {
     let first = n == 0
     let attrs = [
       ...(first ? [leaf("divisions", WHOLE / 4)] : []),
-      ...(restate(|s| s.key)
-        ? [key_el(m.key, unpitched(line))]
-        : []),
+      ...(restate(|s| s.key) ? [key_el(m.key, unpitched(line))] : []),
       ...(restate(|s| s.meter) ? [time_el(m.meter)] : []),
       ...(first ? [clefs[line]] : []),
       ...(first && line == hits_line
@@ -1782,12 +1797,18 @@ fn write(score) {
   # The drums' instruments, and the General MIDI keys of those the kit names
   # (MusicXML counts the keys from 1).
   let instruments = [
-    ...kit.map(|d| node("score-instrument", [leaf("instrument-name", d.name)], {id: d.id})),
-    ...kit.filter(|d| d.key != nil).map(|d| node(
-      "midi-instrument",
-      [leaf("midi-channel", 10), leaf("midi-unpitched", d.key + 1)],
+    ...kit.map(|d| node(
+      "score-instrument",
+      [leaf("instrument-name", d.name)],
       {id: d.id},
     )),
+    ...kit
+      .filter(|d| d.key != nil)
+      .map(|d| node(
+        "midi-instrument",
+        [leaf("midi-channel", 10), leaf("midi-unpitched", d.key + 1)],
+        {id: d.id},
+      )),
   ]
   let part_list = node(
     "part-list",

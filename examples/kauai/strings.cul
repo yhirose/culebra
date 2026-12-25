@@ -56,7 +56,13 @@ fn bowed(notes, peaks) {
   # before to this one.
   let spectra = [
     (0.0, specs[0]),
-    ...iota(1, notes.size()).flat_map(|k| [(notes[k].at, specs[k - 1]), (notes[k].at + CHANGE, specs[k])]),
+    ...iota(
+      1,
+      notes.size(),
+    ).flat_map(|k| [
+      (notes[k].at, specs[k - 1]),
+      (notes[k].at + CHANGE, specs[k]),
+    ]),
   ].sorted_by(|(t, _)| t)
   # The controls turn at the bow's rise and fall and as each change settles
   # and its dip ends, and step at each note's start, where the vibrato
@@ -64,7 +70,10 @@ fn bowed(notes, peaks) {
   let corners = [
     attack,
     held,
-    ...iota(1, notes.size()).flat_map(|k| [notes[k].at + CHANGE, notes[k].at + DIP_LEN]),
+    ...iota(
+      1,
+      notes.size(),
+    ).flat_map(|k| [notes[k].at + CHANGE, notes[k].at + DIP_LEN]),
   ]
   let starts = iota(1, notes.size()).map(|k| (notes[k].at, k))
   let times = wave.control_times(seconds, starts, corners)

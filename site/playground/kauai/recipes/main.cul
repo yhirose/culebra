@@ -72,8 +72,16 @@ fn recipes_in(dir, under = NONE) {
     drum_find,
     drum,
     instruments: [
-      ...names.map(|n| {name: title(n), live: || engine.LivePlayer(recipe(n)), about: about("a recipe", made[n])}),
-      ...drum_names.map(|n| {name: title(n), live: nil, about: about("a drum", made_drums[n])}),
+      ...names.map(|n| {
+        name: title(n),
+        live: || engine.LivePlayer(recipe(n)),
+        about: about("a recipe", made[n]),
+      }),
+      ...drum_names.map(|n| {
+        name: title(n),
+        live: nil,
+        about: about("a drum", made_drums[n]),
+      }),
     ],
   }
 }

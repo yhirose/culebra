@@ -134,7 +134,10 @@ fn voice_parts(arrangement, played, names) {
       voice: v.voice,
       parts: [
         ...(v.plays.contains("melody") ? [0] : []),
-        ...v.parts.map(|p| names.slice(0, band_at).index_of(p)).filter(|i| i >= 0),
+        ...v
+          .parts
+          .map(|p| names.slice(0, band_at).index_of(p))
+          .filter(|i| i >= 0),
         ...(own < 0 ? [] : [band_at + own]),
       ],
     }

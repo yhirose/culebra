@@ -257,8 +257,18 @@ fn played_again(sum, rate, v, f0) {
   return [v] if k == nil
   let j = Math.round((k - 5) / 10.0)
   [
-    ...played_again(sum, rate, {s: v.s, e: v.s + j, semi: v.semi, from: v.from, to: "tongue"}, f0),
-    ...played_again(sum, rate, {s: v.s + j, e: v.e, semi: v.semi, from: "tongue", to: v.to}, f0),
+    ...played_again(
+      sum,
+      rate,
+      {s: v.s, e: v.s + j, semi: v.semi, from: v.from, to: "tongue"},
+      f0,
+    ),
+    ...played_again(
+      sum,
+      rate,
+      {s: v.s + j, e: v.e, semi: v.semi, from: "tongue", to: v.to},
+      f0,
+    ),
   ]
 }
 

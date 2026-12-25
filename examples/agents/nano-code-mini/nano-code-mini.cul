@@ -198,9 +198,9 @@ let TOOL_SCHEMA = TOOL_LIST.map(|t| {
 
 let HEADERS = {
   "anthropic-version": '2023-06-01',
-  ...use_openrouter
+  ...(use_openrouter
     ? {"Authorization": 'Bearer ' + openrouter_key}
-    : {"x-api-key": Sys.env('ANTHROPIC_API_KEY')},
+    : {"x-api-key": Sys.env('ANTHROPIC_API_KEY')}),
 }
 
 # Thinking is on by default on this model and `max_tokens` caps thinking plus

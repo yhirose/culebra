@@ -134,7 +134,10 @@ fn blow(notes) {
   # starts and settles; straight between.
   let turns = [
     ...iota(PARTIALS).map(|k| k == 0 ? 0.0 : 0.01 + 0.003 * k),
-    ...iota(1, notes.size()).flat_map(|k| [notes[k].at, notes[k].at + changes[k].settle]),
+    ...iota(
+      1,
+      notes.size(),
+    ).flat_map(|k| [notes[k].at, notes[k].at + changes[k].settle]),
   ]
   let bends = turns.filter(|t| t < seconds).sorted()
   # The rest of the controls, worked out often, at each corner one turns
@@ -143,7 +146,13 @@ fn blow(notes) {
   let corners = [
     attack,
     held,
-    ...iota(1, notes.size()).flat_map(|k| [notes[k].at + changes[k].settle, notes[k].at + changes[k].dip_len]),
+    ...iota(
+      1,
+      notes.size(),
+    ).flat_map(|k| [
+      notes[k].at + changes[k].settle,
+      notes[k].at + changes[k].dip_len,
+    ]),
   ]
   let starts = iota(1, notes.size()).map(|k| (notes[k].at, k))
   let times = wave.control_times(seconds, starts, corners)

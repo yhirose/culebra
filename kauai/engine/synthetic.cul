@@ -27,7 +27,10 @@ fn performance(cents = 0.0) {
     (0.0, sharp * 440.0),
     (1.52, sharp * 440.0),
     (1.52, sharp * 523.25),
-    ...iota(1, 191).map(|i| (
+    ...iota(
+      1,
+      191,
+    ).map(|i| (
       1.55 + i * 0.005,
       sharp *
         523.25 *
