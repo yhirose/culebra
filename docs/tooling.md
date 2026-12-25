@@ -198,6 +198,7 @@ culebra test --bail                # stop after the first failure
 culebra test --bail 3              # stop after 3 failures
 culebra test --list                # discover only; print test names
 culebra test --jobs 8 tests/       # a process per file, 8 at a time
+culebra test --slow 10 tests/      # end with the files that took over 10 s
 culebra test --doc docs            # run the doctests in markdown files
 culebra test --doc --vm docs       # ... on the bytecode VM (or --jit)
 culebra test --doc --jit --jobs 8 docs  # ... in 8 processes
@@ -226,6 +227,20 @@ A file whose process dies counts as an errored file (a `file_error` of
 kind `child_failed`). `--bail` and `--list` stay serial: "stop at the
 first failure" has no meaning across processes racing each other, and a
 listing runs nothing.
+
+`--slow <s>` ends the report with how long the run took and the files that
+took longer than `s` seconds, the slowest first. A file's time is from
+reading it to its last test. It changes no exit code: a time depends on what
+else the machine is doing.
+
+```
+41 passed, 0 failed
+took 12.4 s, 1 file(s) over 10 s
+  11.8 s  tests/test_search.cul
+```
+
+With `--reporter json` they are in `run_end`, as `seconds` and `slow`, an
+array of `{"source", "seconds"}`.
 
 A file's top level runs in a *session* scope rather than a script's.
 Scoping reads the same either way — a bare write inside a function is

@@ -1962,6 +1962,8 @@ void run_test_children(const std::vector<std::vector<std::string>>& cmds,
     summary.files += child.files;
     summary.failures.insert(summary.failures.end(), child.failures.begin(),
                             child.failures.end());
+    summary.times.insert(summary.times.end(), child.times.begin(),
+                         child.times.end());
     if (!counted) {
       child_failed("reported no counts (" +
                    culebra::proc::outcome_detail(outs[i]) + ")");
@@ -1976,6 +1978,7 @@ void run_test_children(const std::vector<std::vector<std::string>>& cmds,
 }
 
 int run_test(int argc, const char** argv) {
+  const auto started = std::chrono::steady_clock::now();
   culebra::install_sigint_handler();
   std::vector<std::string> roots;
   std::string filter;
@@ -1985,6 +1988,7 @@ int run_test(int argc, const char** argv) {
   bool doc_mode = false;
   bool only_skipped = false;
   int jobs = 1;
+  std::optional<double> slow_over;
   culebra::DocShard shard;
   bool child = false;
   auto engine = RunnerEngine::Vm;
@@ -2022,6 +2026,18 @@ int run_test(int argc, const char** argv) {
       return false;
     }
     out = n;
+    return true;
+  };
+  auto parse_slow = [&](const std::string& v) {
+    char* end = nullptr;
+    double s = std::strtod(v.c_str(), &end);
+    if (v.empty() || *end != '\0' || !std::isfinite(s) || s < 0) {
+      std::println(stderr,
+                   "culebra test: --slow needs a number of seconds, got '{}'",
+                   v);
+      return false;
+    }
+    slow_over = s;
     return true;
   };
   // `--child` (report counts to a --jobs parent, leave it the run_end) and
@@ -2066,6 +2082,9 @@ int run_test(int argc, const char** argv) {
                    "  --jobs <n>      run up to n processes at once: one per\n"
                    "                  test file, or n slices of the doc blocks\n"
                    "                  (not with --bail / --list)\n"
+                   "  --slow <s>      end with how long the run took and the\n"
+                   "                  files that took longer than s seconds\n"
+                   "                  (not with --doc / --list)\n"
                    "  --only-skipped  run the `# doctest: skip` blocks that give\n"
                    "                  no reason, and nothing else: a skip is\n"
                    "                  justified by the block not running\n"
@@ -2098,6 +2117,10 @@ int run_test(int argc, const char** argv) {
       if (!parse_count(arg.substr(7), "--jobs", jobs)) return 2;
     } else if (arg == "--jobs" && i + 1 < argc) {
       if (!parse_count(argv[++i], "--jobs", jobs)) return 2;
+    } else if (arg.starts_with("--slow=")) {
+      if (!parse_slow(arg.substr(7))) return 2;
+    } else if (arg == "--slow" && i + 1 < argc) {
+      if (!parse_slow(argv[++i])) return 2;
     } else if (arg.starts_with("--shard=")) {
       if (!parse_shard(arg.substr(8))) return 2;
     } else if (arg == "--shard" && i + 1 < argc) {
@@ -2129,6 +2152,11 @@ int run_test(int argc, const char** argv) {
   // binary drops is a gate measuring the wrong population.
   if (only_skipped && !doc_mode) {
     std::println(stderr, "culebra test: --only-skipped is for --doc blocks");
+    return 2;
+  }
+  if (slow_over && (doc_mode || list_only)) {
+    std::println(stderr, "culebra test: --slow times the test files a run "
+                         "runs, not --doc blocks or a --list");
     return 2;
   }
   if (shard.count > 1 && !doc_mode) {
@@ -2231,8 +2259,14 @@ int run_test(int argc, const char** argv) {
     culebra::print_child_counts(summary);
     return (summary.failed == 0 && summary.errored_files == 0) ? 0 : 1;
   }
+  std::optional<culebra::SlowReport> slow;
+  if (slow_over) {
+    std::chrono::duration<double> took =
+        std::chrono::steady_clock::now() - started;
+    slow = culebra::slow_report(summary, *slow_over, took.count());
+  }
   culebra::emit_run_end(summary, culebra::bailed_out(summary, bail_after),
-                        !doc_mode, reporter);
+                        !doc_mode, reporter, slow ? &*slow : nullptr);
   if (list_only) {
     return summary.errored_files == 0 ? 0 : 1;
   }
@@ -2249,6 +2283,12 @@ int run_test(int argc, const char** argv) {
                     summary.passed, summary.failed, summary.errored_files);
     } else {
       std::println("{} passed, {} failed", summary.passed, summary.failed);
+    }
+    if (slow) {
+      std::println("took {:.1f} s, {} file(s) over {} s", slow->seconds,
+                   slow->files.size(), slow->over);
+      for (const auto& f : slow->files)
+        std::println("  {:.1f} s  {}", f.seconds, f.source);
     }
   }
   return (summary.failed == 0 && summary.errored_files == 0) ? 0 : 1;

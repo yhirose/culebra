@@ -1,7 +1,10 @@
 #pragma once
 
 #include <base/read_rest.h>
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -223,6 +226,33 @@ struct TestRunSummary {
   // the run met them. The default reporter repeats them after the run, where
   // a reader of a long run looks, since each went by once among the oks.
   std::vector<std::string> failures;
+  // How long each file took, loading it included, in the order they ran.
+  struct FileTime {
+    std::string source;
+    double seconds;
+  };
+  std::vector<FileTime> times;
+};
+
+// Times a file into `times` from here to the end of the scope, whichever way
+// the runner leaves it.
+class FileTimer {
+ public:
+  FileTimer(TestRunSummary& summary, std::string source)
+      : summary_(summary), source_(std::move(source)) {}
+  ~FileTimer() {
+    std::chrono::duration<double> took =
+        std::chrono::steady_clock::now() - start_;
+    summary_.times.push_back({std::move(source_), took.count()});
+  }
+  FileTimer(const FileTimer&) = delete;
+  FileTimer& operator=(const FileTimer&) = delete;
+
+ private:
+  TestRunSummary& summary_;
+  std::string source_;
+  std::chrono::steady_clock::time_point start_ =
+      std::chrono::steady_clock::now();
 };
 
 // One entry of `failures`: where (the file, or a doc block's `file#line`)
@@ -240,14 +270,17 @@ inline std::string failure_line(const std::string& where,
 // How a `--jobs` child hands its report back: stderr lines (unbuffered, so
 // they arrive even from a child that dies after), and the parent can pass the
 // child's stdout through untouched whichever reporter is in use. The counts,
-// then the failures, one line each.
+// then the failures and the files' times, one line each.
 inline constexpr std::string_view kChildFailure = "culebra test: child failure ";
+inline constexpr std::string_view kChildTime = "culebra test: child time ";
 
 inline void print_child_counts(const TestRunSummary& s) {
   std::cerr << "culebra test: child counts passed=" << s.passed
             << " failed=" << s.failed << " errored=" << s.errored_files
             << " files=" << s.files << "\n";
   for (const auto& f : s.failures) std::cerr << kChildFailure << f << "\n";
+  for (const auto& t : s.times)
+    std::cerr << kChildTime << t.seconds << " " << t.source << "\n";
 }
 
 // Whether `line` is one print_child_counts writes, read into `s` if so: the
@@ -255,6 +288,13 @@ inline void print_child_counts(const TestRunSummary& s) {
 inline bool read_child_counts(const std::string& line, TestRunSummary& s) {
   if (line.starts_with(kChildFailure)) {
     s.failures.push_back(line.substr(kChildFailure.size()));
+    return true;
+  }
+  if (line.starts_with(kChildTime)) {
+    auto rest = line.substr(kChildTime.size());
+    auto space = rest.find(' ');
+    if (space == std::string::npos) return false;
+    s.times.push_back({rest.substr(space + 1), std::strtod(rest.c_str(), nullptr)});
     return true;
   }
   return std::sscanf(line.c_str(),
@@ -282,15 +322,44 @@ inline void report_file_error(TestRunSummary& summary, Reporter reporter,
   }
 }
 
-// A --doc run counts blocks, not files.
+// What `--slow <s>` asks of a run: how long the whole took, and the files that
+// took longer than `over`, the slowest first.
+struct SlowReport {
+  double over;
+  double seconds;
+  std::vector<TestRunSummary::FileTime> files;
+};
+
+inline SlowReport slow_report(const TestRunSummary& summary, double over,
+                              double seconds) {
+  SlowReport r{over, seconds, {}};
+  for (const auto& t : summary.times)
+    if (t.seconds > over) r.files.push_back(t);
+  std::ranges::stable_sort(r.files, std::ranges::greater{},
+                           &TestRunSummary::FileTime::seconds);
+  return r;
+}
+
+// A --doc run counts blocks, not files. `slow` is null without --slow.
 inline void emit_run_end(const TestRunSummary& summary, bool bailed,
-                         bool counts_files, Reporter reporter) {
+                         bool counts_files, Reporter reporter,
+                         const SlowReport* slow = nullptr) {
   if (reporter != Reporter::Json) return;
   std::cout << R"({"event":"run_end","passed":)" << summary.passed
             << R"(,"failed":)" << summary.failed;
   if (counts_files) std::cout << R"(,"files":)" << summary.files;
   std::cout << R"(,"errored_files":)" << summary.errored_files
-            << R"(,"bailed":)" << (bailed ? "true" : "false") << "}\n";
+            << R"(,"bailed":)" << (bailed ? "true" : "false");
+  if (slow) {
+    std::cout << R"(,"seconds":)" << slow->seconds << R"(,"slow":[)";
+    for (size_t i = 0; i < slow->files.size(); i++) {
+      std::cout << (i ? "," : "") << R"({"source":)"
+                << json_escape(slow->files[i].source) << R"(,"seconds":)"
+                << slow->files[i].seconds << "}";
+    }
+    std::cout << "]";
+  }
+  std::cout << "}\n";
 }
 
 // `--bail [n]`: whether the run has seen the failures it was told to stop at.
@@ -549,6 +618,7 @@ inline TestRunSummary run_tests(
 
   for (const auto& path : files) {
     auto path_str = path.string();
+    FileTimer timer(summary, path_str);
     std::ifstream ifs(path_str, std::ios::binary);
     if (!ifs) {
       report_file_error(summary, reporter, path_str,

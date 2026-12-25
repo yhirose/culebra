@@ -196,6 +196,7 @@ culebra test --bail                # 最初の失敗で停止
 culebra test --bail 3              # 3 件失敗したら停止
 culebra test --list                # 探索のみ。テスト名を表示
 culebra test --jobs 8 tests/       # ファイルごとに 1 プロセス、同時に 8 本まで
+culebra test --slow 10 tests/      # 10 秒を越えたファイルを最後に表示
 culebra test --doc docs            # markdown 中の doctest を実行
 culebra test --doc --vm docs       # ... をバイトコード VM で（--jit も可）
 culebra test --doc --jit --jobs 8 docs  # ... を 8 プロセスで
@@ -223,6 +224,19 @@ culebra test --doc --jit --jobs 8 docs  # ... を 8 プロセスで
 エラーになったファイル（種類が`child_failed`の`file_error`）として数えます。
 `--bail`と`--list`は逐次のままです。互いに競走するプロセス間では「最初の
 失敗で止める」が意味を持たず、列挙は何も実行しないためです。
+
+`--slow <s>`を付けると、全体にかかった時間と、`s`秒を越えたファイルを遅い順に
+レポートの最後に出します。ファイルの時間は、読み込みから最後のテストまでです。
+時間はマシンのほかの負荷で変わるので、終了コードは変えません。
+
+```
+41 passed, 0 failed
+took 12.4 s, 1 file(s) over 10 s
+  11.8 s  tests/test_search.cul
+```
+
+`--reporter json`では`run_end`の`seconds`と`slow`（`{"source", "seconds"}`の
+配列）に入ります。
 
 ファイルのトップレベルはスクリプトではなく**セッション**のスコープで走り
 ます。スコープの読み方はどちらでも同じで、関数の中の裸の代入は、既に何かが
