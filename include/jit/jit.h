@@ -4332,7 +4332,7 @@ struct JIT {
   // (len at data[-8]) exactly like a heap string. StringRef carries the
   // length, so embedded NUL bytes survive into .rodata. A Constant rather
   // than an instruction, so it also serves where a baked JitValue's data
-  // field needs one (Op::FieldsInit's zeros array).
+  // field needs one (Op::FieldsInit's starts array).
   llvm::Constant* emit_str_literal(std::string_view bytes) {
     auto i64Ty = builder_.getInt64Ty();
     llvm::StringRef raw(bytes.data(), bytes.size());

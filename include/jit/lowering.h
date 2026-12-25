@@ -5475,24 +5475,22 @@ struct Lowering {
         case Op::FieldsInit: {
           // The site's shape cache is a private global, filled on first
           // execution the same lazy way ObjectNewShaped's is (a Shape* is a
-          // per-process pointer); the zero values are an immutable
+          // per-process pointer); the starting values are an immutable
           // `[2n x i64]` of (tag, data) pairs, the C-side JitValue layout.
           const auto& spec = c.field_layout_specs[in.b];
           auto n = static_cast<int64_t>(spec.keys.size());
-          auto* cacheGlobal = new llvm::GlobalVariable(
-              *j.module_, ptrTy, /*isConstant=*/false,
-              llvm::GlobalValue::PrivateLinkage,
-              llvm::ConstantPointerNull::get(ptrTy),
-              ".fields.init.cache." + std::to_string(j.fields_init_counter_++));
-          std::vector<Constant*> keyPtrs;
-          for (const char* k : spec.keys)
-            keyPtrs.push_back(j.get_or_create_global_str(k, ".fields.init.key"));
-          auto keysArray = j.build_str_ptr_array(keyPtrs, ".fields.init.keys");
+          auto [cacheGlobal, keysArray] = j.build_shape_cache_globals(
+              spec.keys, ".fields.init", j.fields_init_counter_);
+          auto table = [&](Constant* init, const char* name) {
+            return new llvm::GlobalVariable(
+                *j.module_, init->getType(), /*isConstant=*/true,
+                llvm::GlobalValue::PrivateLinkage, init, name);
+          };
           std::vector<Constant*> words;
-          for (const auto& z : spec.zeros) {
+          for (const auto& z : spec.starts) {
             words.push_back(b.getInt64(z.tag));
-            // A `String` field's zero is the chunk's own `''`, whose data is
-            // an address in the compiling process — re-emit it as module
+            // A String is one of the chunk's own literals, whose data is an
+            // address in the compiling process — re-emit it as module
             // .rodata, exactly as LoadConst does, or the built binary reads
             // a pointer into a heap that no longer exists.
             words.push_back(
@@ -5503,18 +5501,13 @@ struct Lowering {
                           i64Ty)
                     : b.getInt64(z.data));
           }
-          auto zerosTy = ArrayType::get(i64Ty, words.size());
-          auto* zerosGlobal = new llvm::GlobalVariable(
-              *j.module_, zerosTy, /*isConstant=*/true,
-              llvm::GlobalValue::PrivateLinkage,
-              llvm::ConstantArray::get(zerosTy, words), ".fields.init.zeros");
-          std::vector<Constant*> typeBytes;
-          for (uint8_t t : spec.types) typeBytes.push_back(b.getInt8(t));
-          auto typesTy = ArrayType::get(b.getInt8Ty(), typeBytes.size());
-          auto* typesGlobal = new llvm::GlobalVariable(
-              *j.module_, typesTy, /*isConstant=*/true,
-              llvm::GlobalValue::PrivateLinkage,
-              llvm::ConstantArray::get(typesTy, typeBytes),
+          auto* startsGlobal = table(
+              llvm::ConstantArray::get(ArrayType::get(i64Ty, words.size()),
+                                       words),
+              ".fields.init.starts");
+          auto* typesGlobal = table(
+              llvm::ConstantDataArray::get(
+                  j.ctx_, llvm::ArrayRef<uint8_t>(spec.types)),
               ".fields.init.types");
           // A Named field's annotation, null for the others.
           std::vector<Constant*> annPtrs;
@@ -5523,13 +5516,27 @@ struct Lowering {
                 a ? j.get_or_create_global_str(a, ".fields.init.ann")
                   : static_cast<Constant*>(ConstantPointerNull::get(ptrTy)));
           auto annArray = j.build_str_ptr_array(annPtrs, ".fields.init.anns");
-          j.emit_call(
-              j.module_->getOrInsertFunction(rt::object_fields_init,
-                                             b.getVoidTy(), ptrTy, ptrTy,
-                                             ptrTy, i64Ty, ptrTy, ptrTy, ptrTy),
-              {b.CreateIntToPtr(j.extract_data(load_slot(in.a)), ptrTy),
-               cacheGlobal, keysArray, b.getInt64(n), zerosGlobal,
-               typesGlobal, annArray});
+          // The constructor arguments, borrowed, and the field of each.
+          std::vector<llvm::Value*> given;
+          for (const auto& from : spec.given_slots)
+            given.push_back(from.is_cell ? load_cell_value(load_slot(from.slot))
+                                         : load_slot(from.slot));
+          auto* givenGlobal =
+              table(llvm::ConstantDataArray::get(
+                        j.ctx_, llvm::ArrayRef<int32_t>(spec.given)),
+                    ".fields.init.given");
+          j.with_call_area(given, [&](llvm::Value* area) {
+            return j.emit_call(
+                j.module_->getOrInsertFunction(
+                    rt::object_fields_init, b.getVoidTy(), ptrTy, ptrTy, ptrTy,
+                    i64Ty, ptrTy, ptrTy, ptrTy, ptrTy, ptrTy, i64Ty, i64Ty,
+                    i64Ty),
+                {b.CreateIntToPtr(j.extract_data(load_slot(in.a)), ptrTy),
+                 cacheGlobal, keysArray, b.getInt64(n), startsGlobal,
+                 typesGlobal, annArray, area, givenGlobal,
+                 b.getInt64(static_cast<int64_t>(given.size())),
+                 j.current_line_val(), j.current_column_val()});
+          });
           break;
         }
         case Op::FieldInit: {

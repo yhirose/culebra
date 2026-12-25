@@ -583,10 +583,10 @@ enum class Op : uint8_t {
                // s = value_store_specs[d] — culebra_runtime_value_store.
                // PropSet's checks and errors, at this instruction's position
                // (the member's at s.dot).
-  FieldsInit,  // the declared, initializer-less fields of regs[a]'s class
+  FieldsInit,  // a run of regs[a]'s declared fields that need no code
                // (chunk.field_layout_specs[b]) appended in one step, each
-               // holding its type's zero — the run of `self.x = zero` stores
-               // a `new` body's prologue used to make one at a time. See
+               // holding its literal or its type's zero, then the
+               // constructor arguments the spec names (borrowed). See
                // culebra_runtime_object_fields_init.
   FieldInit,   // run the field-init closure regs[a] on receiver regs[b]
                // (run_field_init; both borrowed). Emitted at the top of a
@@ -3069,15 +3069,23 @@ struct Chunk {
   };
   std::vector<ValueStoreSpec> value_store_specs;
   // One entry per Op::FieldsInit site (emit_declared_field_layout): the
-  // declared field names in declaration order, each one's zero value
-  // (a scalar, or the borrowed `''` literal out of `consts`), and the Shape
+  // declared field names in declaration order, what each one starts as
+  // (a scalar, or a borrowed String literal out of `consts`), and the Shape
   // the site moves an instance to — resolved lazily on the first execution,
   // like ObjectShapeSpec's, and for the same reason (see
   // culebra_runtime_object_fields_init).
   struct FieldLayoutSpec {
     mutable void* shape = nullptr;
     std::vector<const char*> keys;
-    std::vector<JitValue> zeros;
+    std::vector<JitValue> starts;
+    // The fields a constructor argument fills (indices into `keys`), and
+    // where each argument is: its register, or the cell that register holds.
+    struct GivenSlot {
+      int32_t slot;
+      bool is_cell;
+    };
+    std::vector<int32_t> given;
+    std::vector<GivenSlot> given_slots;
     // Each field's declared type (culebra::FieldType), which the slot the
     // site creates carries from then on, and a Named one's annotation (a
     // `consts` string; null for the others).
@@ -7267,28 +7275,23 @@ class Compiler {
 
   // One `self.name = value` per declared field, declaration order, is_init
   // like the JIT's emit_object_set — an initializer that reached the property
-  // through a method call is overwritten regardless of its mut flag. Emitted
-  // either as the synthetic thunk's body or straight into a `new` body's
-  // prologue (see fields_need_a_thunk); one function so the two cannot drift.
+  // through a method call is overwritten regardless of its mut flag. The body
+  // of the synthetic thunk; a class whose fields all run no code puts its one
+  // layout in the `new` body's prologue instead (fields_need_a_thunk).
   //
-  // A maximal run of initializer-less fields is one Op::FieldsInit (their
-  // layout is static: names, order, zero values); a field with an
-  // initializer is its own store, in place, so declaration order — and what
-  // an initializer sees of the fields declared below it — is unchanged. A
-  // typed one takes a one-field Op::FieldsInit of its own just before that
-  // store, which is how its declared type reaches the slot.
+  // A maximal run of fields that run no code (field_runs_code) is one
+  // Op::FieldsInit: names, order and starting values are static. A field whose
+  // initializer runs code is its own store, in place, so declaration order —
+  // and what an initializer sees of the fields declared below it — is
+  // unchanged.
   //
-  // `provided` names the fields a field parameter (`new(@x)`) supplies: the
-  // slot (or cell) holding the argument, and whether it may be unfilled
-  // (`@x?`, or a thunk shared by several `new` overloads). A supplied value
-  // is stored at the field's own place in the order, after the same typed
-  // layout the zero would have taken, so the slot carries its declared type
-  // and the store is checked against it like every other write; an
-  // unfilled one falls back to what the declaration says.
+  // `provided` names the fields a field parameter (`new(@x)`) supplies and the
+  // slot (or cell) holding the argument: the layout puts it on the slot it
+  // made, checked against its declared type, and an unfilled one (`@x?`, or a
+  // thunk shared by several `new` overloads) leaves what the declaration says.
   struct ProvidedField {
     int32_t slot;
     bool is_cell;
-    bool optional;
   };
   using ProvidedFields = std::map<std::string, ProvidedField, std::less<>>;
 
@@ -7303,94 +7306,50 @@ class Compiler {
   void emit_declared_field_stores(const std::vector<const peg::Ast*>& fields,
                                   const ProvidedFields& provided) {
     std::vector<const peg::Ast*> run;
-    // The supplied fields of the run: laid out with it (their typed zero
-    // and type come from the one FieldsInit, so an untyped one never
-    // appends a slot of its own), then overwritten right after.
-    std::vector<std::pair<const peg::Ast*, const ProvidedField*>> pending;
     auto flush = [&] {
-      if (run.empty()) return;
-      emit_declared_field_layout(run);
+      if (!run.empty()) emit_declared_field_layout(run, provided);
       run.clear();
-      for (auto [f, pf] : pending) {
-        TempScope fts(*this);
-        int32_t v = emit_provided_read(*f, *pf);
-        size_t filled = 0, skip = 0;
-        if (pf->optional) {
-          filled = emit(Op::JumpIfFilled, v);
-          skip = emit(Op::Jump);  // left out: the zero already laid out
-          patch_to_here(filled);
-        }
-        emit(Op::ObjectSet, chunk_.self_slot, v,
-             name_const(std::string(culebra::view_method(*f).name)),
-             /*mut=*/1);
-        if (pf->optional) patch_to_here(skip);
-      }
-      pending.clear();
     };
     for (const auto* f : fields) {
       auto mv = culebra::view_method(*f);
-      auto pf = provided.find(mv.name);
-      bool supplied = pf != provided.end();
-      if (!mv.value) {
+      if (!culebra::field_runs_code(mv)) {
         run.push_back(f);
-        if (supplied) pending.emplace_back(f, &pf->second);
         continue;
       }
       flush();
       TempScope fts(*this);
-      if (!supplied) {
-        emit_declared_field_store(*f, mv);
-        continue;
-      }
-      // An initializer field is only ever supplied through `@x?` (or a
-      // thunk parameter): left out, the initializer runs as declared.
-      int32_t v = emit_provided_read(*f, pf->second);
-      size_t filled = 0, done = 0;
-      if (pf->second.optional) {
-        filled = emit(Op::JumpIfFilled, v);
-        emit_declared_field_store(*f, mv);
-        done = emit(Op::Jump);
-        patch_to_here(filled);
-      }
+      // A field with an initializer is only ever supplied through `@x?`
+      // (check_field_params): left out, the initializer runs as declared.
+      auto pf = provided.find(mv.name);
+      const bool supplied = pf != provided.end();
+      int32_t v = supplied ? emit_provided_read(*f, pf->second) : alloc_temp(*f);
+      const size_t filled = supplied ? emit(Op::JumpIfFilled, v) : 0;
+      // Each initializer is a scope of its own.
+      compile_scoped_expr_into(*mv.value, v);
+      if (supplied) patch_to_here(filled);
+      // A slot learns its declared type from the layout op, so a typed field
+      // takes its zero first and its own store is the overwrite every later
+      // write is — checked by the same rule. Emitted after the initializer,
+      // which must not see the field it defines.
       if (field_check(field_annotation(mv.type_annotation)).first !=
           culebra::FieldType::Any)
         emit_declared_field_layout({f});
       emit(Op::ObjectSet, chunk_.self_slot, v, name_const(std::string(mv.name)),
            /*mut=*/1);
-      if (pf->second.optional) patch_to_here(done);
+      forget_temp(v);  // ObjectSet absorbed the +1
     }
     flush();
   }
 
-  // One declared field from its declaration alone: the typed zero, or the
-  // initializer's value.
-  void emit_declared_field_store(const peg::Ast& f, const culebra::MethodView& mv) {
-    if (!mv.value) {
-      emit_declared_field_layout({&f});
-      return;
-    }
-    // Each initializer is a scope of its own.
-    int32_t v = alloc_temp(f);
-    compile_scoped_expr_into(*mv.value, v);
-    // A slot learns its declared type from the layout op, so a field with
-    // an initializer takes its typed zero first and its own store is the
-    // overwrite every later write is — checked by the same rule. Emitted
-    // after the initializer, which must not see the field it defines.
-    if (field_check(field_annotation(mv.type_annotation)).first !=
-        culebra::FieldType::Any)
-      emit_declared_field_layout({&f});
-    emit(Op::ObjectSet, chunk_.self_slot, v, name_const(std::string(mv.name)),
-         /*mut=*/1);
-    forget_temp(v);  // ObjectSet absorbed the +1
-  }
-
   // The slots for a run of fields as one Op::FieldsInit: the instance takes
   // the whole layout in one step instead of one appended slot per field,
-  // each holding its type's zero and carrying its declared type. Semantics
-  // are the per-field stores' to the letter; the runtime falls back to those
-  // very stores where its fast path does not apply. A field's initializer,
-  // if it has one, is the store that follows.
-  void emit_declared_field_layout(const std::vector<const peg::Ast*>& fields) {
+  // each holding its literal or its type's zero and carrying its declared
+  // type, and then the arguments `provided` has for them. Semantics are the
+  // per-field stores' to the letter; the runtime falls back to those very
+  // stores where its fast path does not apply. An initializer that runs code
+  // is the store that follows.
+  void emit_declared_field_layout(const std::vector<const peg::Ast*>& fields,
+                                  const ProvidedFields& provided = {}) {
     Chunk::FieldLayoutSpec spec;
     auto str = [&](std::string_view s) {
       return reinterpret_cast<const char*>(chunk_.consts[kconst_str(s)].data);
@@ -7399,7 +7358,11 @@ class Compiler {
       auto mv = culebra::view_method(*f);
       spec.keys.push_back(str(mv.name));
       auto declared = field_annotation(mv.type_annotation);
-      spec.zeros.push_back(chunk_.consts[zero_const(declared)]);
+      spec.starts.push_back(chunk_.consts[start_const(mv, declared)]);
+      if (auto pf = provided.find(mv.name); pf != provided.end()) {
+        spec.given.push_back(static_cast<int32_t>(spec.keys.size() - 1));
+        spec.given_slots.push_back({pf->second.slot, pf->second.is_cell});
+      }
       auto [type, annotation] = field_check(declared);
       spec.types.push_back(static_cast<uint8_t>(type));
       spec.annotations.push_back(annotation.empty() ? nullptr : str(annotation));
@@ -7434,6 +7397,21 @@ class Compiler {
     auto checked = culebra::field_checked_annotation(annotation);
     if (checked.empty()) return {culebra::FieldType::Any, {}};
     return {culebra::FieldType::Named, std::move(checked)};
+  }
+
+  // The constant a field's slot starts as: its literal, or its type's zero
+  // (which the store of an initializer that runs code replaces).
+  int32_t start_const(const culebra::MethodView& mv, std::string_view declared) {
+    if (!mv.value || culebra::field_runs_code(mv)) return zero_const(declared);
+    switch (*culebra::literal_kind(*mv.value)) {
+      case culebra::ZeroKind::String: {
+        std::string text;
+        culebra::_ast_literal_string(*mv.value, text);
+        return kconst_str(text);
+      }
+      case culebra::ZeroKind::Nil: return kconst({TAG_NIL, 0});
+      default: return kconst(literal_scalar(*mv.value).value());
+    }
   }
 
   // The constant a typed field with no initializer starts as (the shared
@@ -9299,16 +9277,12 @@ class Compiler {
     // The field-init thunk is compiled — and bound under its hidden name —
     // before the `new` body, whose capture list fn_analysis already points
     // at it. A `new` body that reaches it pays a culebra frame per
-    // construction, so it has to earn that: an initializer expression has to
-    // be evaluated somewhere, and a plain `x: Float` does not. (A class with
+    // construction, so it has to earn that: an initializer that runs code has
+    // to run somewhere, and a plain `x: Float` or `x = 0` does not. (A class with
     // no `new` body needs the thunk regardless — build_class_instance
     // invokes it, there being nothing else to do the stores.) fn_analysis
-    // decides the hidden capture on this same question; keep the two
-    // answers together.
-    const bool fields_need_a_thunk =
-        std::any_of(fields.begin(), fields.end(), [](const peg::Ast* f) {
-          return culebra::view_method(*f).value != nullptr;
-        });
+    // decides the hidden capture on this same answer.
+    const bool fields_need_a_thunk = culebra::fields_run_code(fields);
     // The field parameters each `new` declares, against the fields: lint
     // reports the same violations pre-eval; this is the compile-time
     // safety net, thrown at the first. The union of their fields, in
@@ -10061,7 +10035,7 @@ class Compiler {
       for (const auto& n : *mo.thunk_params) {
         int32_t slot = push_synthetic_param(
             ast, culebra::format("(field.arg.{})", n), /*has_default=*/1);
-        thunk_provided[n] = {slot, /*is_cell=*/false, /*optional=*/true};
+        thunk_provided[n] = {slot, /*is_cell=*/false};
       }
       fc.chunk_.arity = static_cast<int32_t>(mo.thunk_params->size());
     }
@@ -10515,7 +10489,7 @@ class Compiler {
     for (const auto& pl : plans) {
       if (!pl.is_field || pl.sink) continue;
       const Binding* b = fc.lookup_name(pl.name);
-      provided[pl.name] = {b->slot, b->is_cell, pl.optional};
+      provided[pl.name] = {b->slot, b->is_cell};
       if (pl.optional) optional_fields.push_back(&pl);
     }
     // A `new` body runs the class's field initializers here — after the
@@ -10550,14 +10524,13 @@ class Compiler {
         fc.emit(Op::FieldInit, t, fc.chunk_.self_slot);
       }
     } else if (mo.prologue_fields) {
-      // The same stores, in this frame instead of a thunk's. A declaration
-      // with no initializer only has to put the field there, and a whole
-      // culebra frame to do it was the reason declared fields cost MORE than
+      // The fields run no code, so they are one layout in this frame: a whole
+      // culebra frame to make it was the reason declared fields cost MORE than
       // assigning in the constructor — the opposite of what a value type
       // wants (docs/language.md §21). A store's type error reports at the
       // `new`, as a spliced construction's does (emit_inline_body).
       StampGuard pos(fc, ast);
-      fc.emit_declared_field_stores(*mo.prologue_fields, provided);
+      fc.emit_declared_field_layout(*mo.prologue_fields, provided);
     }
     // `@x?` left out by the caller: the parameter reads as the field the
     // declaration just initialized, so the body never sees the sentinel.
@@ -20977,10 +20950,21 @@ struct Exec {
         do {
           [[maybe_unused]] const Insn& in = *ip;
           auto& spec = c.field_layout_specs[in.b];
+          const size_t n_given = spec.given.size();
+          JitValue given[n_given + 1];
+          for (size_t k = 0; k < n_given; ++k) {
+            const auto& from = spec.given_slots[k];
+            const JitValue& r = regs[from.slot];
+            given[k] = from.is_cell ? reinterpret_cast<JitCell*>(r.data)->value
+                                    : r;
+          }
+          auto [line, col] = chunk_pos_at(c, VM_PC);
           culebra_runtime_object_fields_init(
               reinterpret_cast<JitObject*>(regs[in.a].data), &spec.shape,
               spec.keys.data(), static_cast<int64_t>(spec.keys.size()),
-              spec.zeros.data(), spec.types.data(), spec.annotations.data());
+              spec.starts.data(), spec.types.data(), spec.annotations.data(),
+              given, spec.given.data(), static_cast<int64_t>(n_given), line,
+              col);
           ++ip;
           break;
         } while (0);

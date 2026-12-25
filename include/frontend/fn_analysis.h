@@ -495,12 +495,6 @@ struct FnAnalysis {
         field_info.own_name = std::string(class_own);
         field_info.own_name_source = FuncInfo::OwnNameSource::Receiver;
       }
-      bool has_instance_fields = false;
-      // An initializer expression is the only reason a `new` body reaches
-      // the field-init closure at all; a plain `x: Float` is stored by the
-      // body's own prologue. vm.h's compile_class_decl asks this same
-      // question under this same name — keep the two answers together.
-      bool fields_need_a_thunk = false;
       // Every `new` overload's body invokes the field-init closure, so each
       // needs the synthetic capture — not just the last one seen.
       std::vector<const peg::Ast*> new_method_asts;
@@ -508,9 +502,7 @@ struct FnAnalysis {
         const auto& method = *node.nodes[j];
         auto mv = culebra::view_method(method);
         if (mv.instance_field()) {
-          has_instance_fields = true;
           if (mv.value) {
-            fields_need_a_thunk = true;
             depth_++;
             visit(*mv.value, field_info);
             depth_--;
@@ -546,7 +538,8 @@ struct FnAnalysis {
       // ctor args bound successfully). It reaches the closure through a
       // synthetic capture compile_class_decl binds in the class's scope,
       // which nothing outside resolves.
-      if (has_instance_fields && fields_need_a_thunk) {
+      if (culebra::fields_run_code(
+              culebra::collect_instance_fields(node, i + 1))) {
         auto slot_name = field_init_slot_name(node);
         for (auto* new_method_ast : new_method_asts)
           add_free_var(func_info[new_method_ast], slot_name);

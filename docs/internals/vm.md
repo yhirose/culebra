@@ -1408,22 +1408,26 @@ its first occurrence and still overwrites last-wins.
 
 **A class's declared fields are one layout.** `class C { x: Float; y:
 Float }` does not open with one `ObjectSet` per field, each a shape
-transition, on every `new`. A maximal run of
-initializer-less fields is one `FieldsInit` over a
-`Chunk::FieldLayoutSpec` — the names, each type's zero value, and the
-Shape the site caches on its first execution: the one the run transitions
-an instance to, whose ancestor `n` up is the shape the instance must
-arrive with (none at all for a fresh instance). A field with an initializer keeps its own store, in place, so
-declaration order and what an initializer sees of the fields below it
-(`nil`, docs/language.md §10) are unchanged — preceded, when its declared
-type is checked (a scalar, or a `FieldType::Named` annotation, which the
-spec carries beside it), by a one-field `FieldsInit` of its own, which is
-how that type reaches the slot its store then overwrites; an instance
-arriving in any other state takes the per-field stores the runtime keeps
-for it. A `String` zero is the one entry in a spec that is an address
-rather than a bit pattern, so `culebra build` re-emits it into the module
-it writes: a pointer into the compiling process is a dead address in the
-built binary's own run.
+transition, on every `new`. A maximal run of fields that run no code (no
+initializer, or a literal the declared type takes:
+`culebra::field_runs_code`) is one `FieldsInit` over a
+`Chunk::FieldLayoutSpec` — the names, what each starts as (its literal or
+its type's zero), the registers of the constructor arguments that fill some
+of them (`new(@x)`), and the Shape the site caches on its first execution:
+the one the run transitions an instance to, whose ancestor `n` up is the
+shape the instance must arrive with (none at all for a fresh instance). The
+arguments go in by index once the layout is there, each checked against its
+slot's declared type. A field whose initializer runs code keeps its own
+store, in place, so declaration order and what an initializer sees of the
+fields below it (`nil`, docs/language.md §10) are unchanged — preceded, when
+its declared type is checked (a scalar, or a `FieldType::Named` annotation,
+which the spec carries beside it), by a one-field `FieldsInit` of its own,
+which is how that type reaches the slot its store then overwrites; an
+instance arriving in any other state takes the per-field stores the runtime
+keeps for it. A `String` is the one starting value in a spec that is an
+address rather than a bit pattern, so `culebra build` re-emits it into the
+module it writes: a pointer into the compiling process is a dead address in
+the built binary's own run.
 
 **A class meta answers its special methods from a table.** An operator
 on an instance (`v + w`, `a == b`, `str(x)`) reaches the class's dunder

@@ -8,12 +8,12 @@
 # edge inside a loop inside a closure — which is what the codegen seeds and
 # the generated difftest corpus are for.
 #
-# Generated from 393 files.
+# Generated from 397 files.
 tests/test_args.cul
 tests/test_array_sized_default.cul
 tests/test_bitwise.cul
 tests/test_callable_iterator_hof.cul
-tests/test_catch_pattern.cul
+tests/test_class_own_name.cul
 tests/test_class_parameters.cul
 tests/test_cond.cul
 tests/test_destructure_seq_unify.cul
@@ -24,6 +24,7 @@ tests/test_dynamic_perform.cul
 tests/test_effects.cul
 tests/test_effects_defer.cul
 tests/test_effects_resume_gen.cul
+tests/test_error_trace.cul
 tests/test_fn_introspection.cul
 tests/test_forin_codegen.cul
 tests/test_forin_unwind_drop.cul
@@ -37,6 +38,7 @@ tests/test_object_rest.cul
 tests/test_packable_bytes.cul
 tests/test_path.cul
 tests/test_regex.cul
+tests/test_same.cul
 tests/test_sorted_by_reverse.cul
 tests/test_spread.cul
 tests/test_sys_memory.cul
@@ -44,7 +46,6 @@ tests/test_tensor_nn.cul
 tests/test_tensor_nn_graph.cul
 tests/test_transform_error_lines.cul
 tests/test_typed_arith.cul
-tests/test_value_args.cul
 tests/test_value_field_runs.cul
 tests/test_value_member_names.cul
 tests/test_wellknown_contract_error.cul

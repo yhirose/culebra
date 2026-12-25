@@ -41,17 +41,6 @@ using namespace peg::udl;
 
 inline bool is_sink(std::string_view s) { return s == "_"; }
 
-// True when a `"..."` literal carries an interpolation (`{expr}`), so it is
-// not a compile-time constant. Object-literal keys and match patterns are
-// constant positions: a constant `"..."` (or `'...'`) is allowed there, but
-// an interpolating one is rejected (the runtime value isn't known statically).
-inline bool interpolated_string_has_expr(const peg::Ast& node) {
-  if (node.tag != "INTERPOLATED_STRING"_) return false;
-  for (const auto& c : node.nodes)
-    if (c->tag == "INTERP_EXPR"_) return true;
-  return false;
-}
-
 // Recursively flag interpolating `"..."` literals used as patterns (a match
 // arm's pattern subtree — leaves plus nested ctor/array/object/tuple
 // sub-patterns). Guards and arm bodies are walked normally, not here.

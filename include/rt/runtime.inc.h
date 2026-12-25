@@ -4674,10 +4674,13 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_release_overflow_args(
 // arguments. Anything else is data that happens to use the name — never a
 // protocol member (_protocol_member) — so it binds like any property. No-op
 // for ordinary names. The arg's +1 is released before throwing — callers
-// pass ownership and expect either store-into-slot or release.
-inline void _culebra_check_well_known_prop(std::string_view name,
-                                           int8_t tag, int64_t data) {
-  if (tag != GC_TAG_FUNC || !culebra::is_well_known_prop(name)) return;
+// pass ownership and expect either store-into-slot or release. The name is
+// measured only for a Function.
+inline void _culebra_check_well_known_prop(JitKeyName key, int8_t tag,
+                                           int64_t data) {
+  if (tag != GC_TAG_FUNC) return;
+  const std::string_view name = key.view();
+  if (!culebra::is_well_known_prop(name)) return;
   auto* cls = reinterpret_cast<JitClosure*>(data);
   if (cls && cls->arity == 0) return;
   _culebra_value_release_impl(tag, data);

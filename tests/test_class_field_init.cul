@@ -1,7 +1,7 @@
-# Conformance: declared instance fields, across the four shapes the compiler
+# Conformance: declared instance fields, across the shapes the compiler
 # treats differently. Only one of them still compiles the synthetic field-init
-# thunk (an initializer has an expression to evaluate, and a class with no
-# `new` has no body to do the stores) — the other two put the stores in the
+# thunk (an initializer has code to run, and a class with no `new` has no
+# body to do the stores) — the others, a literal among them, put the stores in the
 # `new` body's own prologue. Every shape has to reach the same instance.
 #
 # Run: ./build/culebra tests/test_class_field_init.cul
@@ -180,5 +180,83 @@ test_initializer_scope = fn () {
   assert_eq([CfiWriteAfter.new().f, cfi_m], [1, 5])
 }
 test_initializer_scope()
+
+# A literal its declared type takes is what the field starts as, laid out with
+# the fields around it; anything else runs in its place.
+class Literals {
+  n = 1
+  neg: Long = -2
+  f: Float = 1.5
+  b = true
+  z = nil
+  s: String = 'one'
+  d = "two\n"
+  after = [self.d, self.late, self.typed]
+  late = "{1 + 1}"
+  typed: Long? = 4
+  none: String? = nil
+
+  new(more, @given?) {
+    self.more = more
+  }
+  given: String = "left out"
+}
+class LiteralsAlone {
+  a = -1.5
+  s = "x"
+}
+class LiteralWrong {
+  a: Long = 'no'
+}
+class LiteralGiven {
+  a: Long = 1
+  b: Float = 2.0
+
+  new(@a?, @b?) {}
+}
+test_literal_initializers = fn () {
+  let o = Literals(5, 'g')
+  assert_eq([o.n, o.neg, o.f, o.b, o.z, o.s, o.d, o.after, o.late, o.typed, o.none],
+            [1, -2, 1.5, true, nil, 'one', "two\n", ["two\n", nil, nil], '2', 4, nil])
+  assert_eq([o.given, Literals(5).given], ['g', 'left out'])
+  assert_eq(o.keys(), ['n', 'neg', 'f', 'b', 'z', 's', 'd', 'after', 'late',
+                       'typed', 'none', 'given', 'more'])
+  # Its own from then on: a write reaches this instance alone.
+  o.n = 9
+  o.s = o.s + '!'
+  assert_eq([o.n, o.s, Literals(5, 'g').n, Literals(5, 'g').s], [9, 'one!', 1, 'one'])
+  assert_eq([LiteralsAlone().a, LiteralsAlone().s], [-1.5, 'x'])
+  assert_throws('TypeError', fn () {
+    o.neg = 'x'
+  })
+  assert_throws('TypeError', fn () {
+    LiteralWrong()
+  })
+  for _ in 0..2 {
+    let g = LiteralGiven(7)
+    assert_eq([g.a, g.b, LiteralGiven().a], [7, 2.0, 1])
+    assert_throws('TypeError', fn () {
+      LiteralGiven(7, 'x')
+    })
+  }
+}
+test_literal_initializers()
+
+# An argument a `new` body's closure captured reaches its field all the same.
+class CapturedParam {
+  new(@x, @y) {
+    self.get = fn () {
+      [x, y]
+    }
+  }
+}
+test_captured_field_param = fn () {
+  let shared = [2]
+  let c = CapturedParam(1, shared)
+  assert_eq([c.x, c.get()], [1, [1, [2]]])
+  shared.push(3)
+  assert_eq([c.y, c.get()[1]], [[2, 3], [2, 3]])
+}
+test_captured_field_param()
 
 inspect('class-field-init OK')

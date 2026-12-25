@@ -926,6 +926,55 @@ struct MethodView {
   }
 };
 
+// True when a `"..."` literal carries an interpolation (`{expr}`), so it is
+// not a compile-time constant. Object-literal keys and match patterns are
+// constant positions: a constant `"..."` (or `'...'`) is allowed there, but
+// an interpolating one is rejected (the runtime value isn't known statically).
+inline bool interpolated_string_has_expr(const peg::Ast& node) {
+  using namespace peg::udl;
+  if (node.tag != "INTERPOLATED_STRING"_) return false;
+  for (const auto& c : node.nodes)
+    if (c->tag == "INTERP_EXPR"_) return true;
+  return false;
+}
+
+// The kind of value a literal spells (a negated number among them), or none
+// for an expression that has to be evaluated.
+inline std::optional<ZeroKind> literal_kind(const peg::Ast& e) {
+  using namespace peg::udl;
+  switch (e.tag) {
+    case "NUMBER"_: return ZeroKind::Long;
+    case "FLOAT"_: return ZeroKind::Float;
+    case "BOOLEAN"_: return ZeroKind::Bool;
+    case "NIL"_: return ZeroKind::Nil;
+    case "STRING"_: return ZeroKind::String;
+    case "INTERPOLATED_STRING"_:
+      return interpolated_string_has_expr(e) ? std::nullopt
+                                             : std::optional(ZeroKind::String);
+    case "UNARY_MINUS"_: {
+      auto kind = literal_kind(*e.nodes[1]);
+      return kind == ZeroKind::Long || kind == ZeroKind::Float ? kind
+                                                               : std::nullopt;
+    }
+    default: return std::nullopt;
+  }
+}
+
+// Whether an instance field's initializer is code to run on each instance: a
+// literal its declared type takes is what the field starts as, like the zero
+// of a field with no initializer (vm::Compiler::emit_declared_field_layout).
+inline bool field_runs_code(const MethodView& mv) {
+  if (!mv.value) return false;
+  auto kind = literal_kind(*mv.value);
+  if (!kind) return true;
+  std::string_view type = mv.type_annotation;
+  if (type.empty()) return false;
+  const bool optional = type.ends_with('?');
+  if (*kind == ZeroKind::Nil) return !optional;
+  if (optional) type.remove_suffix(1);
+  return zero_kind_for_type(type) != *kind;
+}
+
 // `new(@x)`: a field parameter, [FIELD_MARK, IDENTIFIER, FIELD_OPTIONAL,
 // (TYPE_ANNOTATION)?, (DEFAULT_VALUE)?].
 inline bool is_field_param(const peg::Ast& node) {
@@ -2381,6 +2430,15 @@ inline std::vector<const peg::Ast*> collect_instance_fields(
     }
   }
   return out;
+}
+
+// Whether a class with these fields (collect_instance_fields) runs code to
+// start one: the compiler then builds a field-init closure, which every `new`
+// body captures (field_init_slot_name).
+inline bool fields_run_code(const std::vector<const peg::Ast*>& fields) {
+  return std::ranges::any_of(fields, [](const peg::Ast* f) {
+    return field_runs_code(view_method(*f));
+  });
 }
 
 // The same fields by name, from the list collect_instance_fields gave.

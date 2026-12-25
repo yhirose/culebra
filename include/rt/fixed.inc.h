@@ -1238,41 +1238,69 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_object_set_update(
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_slot_init(
     JitObject* obj, int64_t idx, const char* key, bool mut, int8_t tag,
     int64_t data, int8_t key_kind) {
-  if (key_kind & 1) _culebra_check_well_known_prop(key, tag, data);
+  if (key_kind & 1)
+    _culebra_check_well_known_prop(JitKeyName::source_unmeasured(key), tag,
+                                   data);
   auto& e = obj->slots[static_cast<size_t>(idx)];
   e.mut = mut;
   _jit_replace_value(e.value, tag, data);
   if (key_kind & 2) _jit_owned_bind_drop(obj);
 }
 
-// The declared fields of a class whose declarations carry no initializer,
-// put on a fresh instance in one step — each holding its type's zero,
-// mutable, in declaration order, exactly what the run of per-field
-// `self.x = zero` stores in `new`'s prologue produced, one shape
-// transition at a time. The site caches the shape the field list takes an
-// instance to; the shape it came from (none at all for a fresh one, the usual
-// case) is that one's ancestor `n_keys` up, so the cache is one word, which
-// no other isolate priming the site can leave half-written. An instance
-// arriving with any other shape, or with any state the fast path does not
-// reproduce, takes the per-field stores.
-// `zeros[i]` is `keys[i]`'s value: a scalar, or the borrowed `''` literal.
-// `annotations[i]` is a Named field's annotation (null otherwise).
+// A run of a class's declared fields that need no code, put on a fresh
+// instance in one step: each holding what it starts as (its literal or its
+// type's zero), mutable, in declaration order, and then the constructor
+// arguments that fill some of them — exactly what a store per field produces,
+// one shape transition at a time. The site caches the shape the field list
+// takes an instance to; the shape it came from (none at all for a fresh one,
+// the usual case) is that one's ancestor `n_keys` up, so the cache is one
+// word, which no other isolate priming the site can leave half-written. An
+// instance arriving with any other shape, or with any state the fast path does
+// not reproduce, takes the per-field stores.
+// `starts[i]` is `keys[i]`'s value: a scalar, or a borrowed String literal.
+// `annotations[i]` is a Named field's annotation (null otherwise). `given[k]`
+// is the argument for field `given_fields[k]`, borrowed; an unfilled one (an
+// `@x?` left out) leaves the field as it started.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_fields_init(
     JitObject* obj, void** shape_cache, const char* const* keys,
-    int64_t n_keys, const JitValue* zeros, const uint8_t* types,
-    const char* const* annotations) {
+    int64_t n_keys, const JitValue* starts, const uint8_t* types,
+    const char* const* annotations, const JitValue* given,
+    const int32_t* given_fields, int64_t n_given, int64_t line, int64_t col) {
+  // Each argument's field and its +1 for the store, in declaration order.
+  auto each_given = [&](auto&& store) {
+    for (int64_t k = 0; k < n_given; k++) {
+      const JitValue& v = given[k];
+      if (v.tag == TAG_UNFILLED) continue;
+      auto tag = static_cast<int8_t>(v.tag);
+      culebra_runtime_value_retain(tag, v.data);
+      store(static_cast<size_t>(given_fields[k]), tag, v.data);
+    }
+  };
+  size_t n_before = obj->slots.size();
   auto* to = static_cast<culebra::Shape*>(
       std::atomic_ref<void*>(*shape_cache).load(std::memory_order_acquire));
   if (to && !obj->key_order && !obj->frozen &&
       to->extends(obj->shape, static_cast<size_t>(n_keys))) {
-    obj->slots.reserve(obj->slots.size() + static_cast<size_t>(n_keys));
+    obj->slots.reserve(n_before + static_cast<size_t>(n_keys));
     for (int64_t i = 0; i < n_keys; i++)
-      obj->slots.push_back({zeros[i], /*mut=*/true});
+      obj->slots.push_back({starts[i], /*mut=*/true});
     obj->shape = to;
     obj->mut_count += n_keys;
+    each_given([&](size_t i, int8_t tag, int64_t data) {
+      auto& e = obj->slots[n_before + i];
+      if (tag != TAG_FUNC &&
+          _jit_value_surely_fits_field(tag, data, to->type_at(n_before + i),
+                                       to->annotation_at(n_before + i))) {
+        e.value = {tag, data};  // what the slot started as owned no count
+        return;
+      }
+      const auto name = JitKeyName::source_unmeasured(keys[i]);
+      _jit_check_slot_write(name, to, n_before + i, tag, data, line, col);
+      _jit_overwrite_slot(e, name, tag, data, /*mut=*/true, /*is_init=*/true,
+                          line, col, /*check_wk=*/true);
+    });
     return;
   }
-  size_t n_before = obj->slots.size();
   for (int64_t i = 0; i < n_keys; i++) {
     auto type = static_cast<culebra::FieldType>(types[i]);
     const culebra::TypeAnnotation* annotation =
@@ -1280,8 +1308,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_fields_init(
             ? culebra::shape_registry().intern_annotation(annotations[i])
             : nullptr;
     _jit_object_set_declared(obj, JitKeyName::source(keys[i]), /*mut=*/true,
-                             static_cast<int8_t>(zeros[i].tag), zeros[i].data,
-                             0, 0, /*is_init=*/true, type, annotation);
+                             static_cast<int8_t>(starts[i].tag),
+                             starts[i].data, line, col, /*is_init=*/true, type,
+                             annotation);
   }
   // Prime the cache only from a run the fast path reproduces exactly: every
   // key appended (none existed, so no overwrite), shaped after it, no
@@ -1295,6 +1324,10 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_object_fields_init(
     std::atomic_ref<void*>(*shape_cache)
         .store(obj->shape, std::memory_order_release);
   }
+  each_given([&](size_t i, int8_t tag, int64_t data) {
+    _jit_object_set_named(obj, JitKeyName::source(keys[i]), /*mut=*/true, tag,
+                          data, line, col, /*is_init=*/true);
+  });
 }
 
 // The receivers a property write never stores a slot on. `view.field = v`
