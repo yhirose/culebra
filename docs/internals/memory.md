@@ -812,7 +812,12 @@ destruction, not a bespoke reclaimer per type.
 two thresholds: a count-based one (allocations since the last collect,
 amortized against the live set — tuned for a heap RC keeps small) and a
 bytes-based one (a growth factor over the post-collect live bytes —
-required for traced-only strings, whose only reclaimer this is).
+required for traced-only strings, whose only reclaimer this is). The
+bytes may grow by what the last mark had to read, the live objects or the
+buffers they own, whichever is larger, and by 4 MB at the least. That
+minimum is low so that bytes, not the count (which objects a refcount has
+freed advance too), pace string garbage. The count remains for cycles that
+hold what the bytes leave out, such as an array's buffer.
 
 **Mark.** Starting from the root set (§6.2), trace reachability
 transitively through each type's child enumerator to a fixed point.
@@ -990,7 +995,7 @@ same conditions. On native builds the whole protocol folds away.
   marking, and the objects and bytes registered before and after:
 
   ```text
-  [gc-trace] heap=1 n=2 t=0.4210s trigger=bytes roots=conservative pause=0.29ms mark=0.02ms objects=17->2 bytes=16777408->1048633
+  [gc-trace] heap=1 n=2 t=0.0176s trigger=bytes roots=conservative pause=0.09ms mark=0.09ms objects=6->2 bytes=5242973->1048633
   ```
 - The leak-regression checks of §5 form the memory acceptance check.
 

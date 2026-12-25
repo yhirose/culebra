@@ -572,7 +572,9 @@ class Heap {
   // Per-type child enumeration used by marking. In the real wiring this is
   // jit.h's `enumerate_children`; the heap stays decoupled by taking it as
   // a callback. `out` receives each child object pointer.
-  using ChildrenFn = void (*)(void* obj, uint8_t type_tag,
+  // Answers the bytes it read in buffers the object owns, which the size it
+  // was adopted with leaves out.
+  using ChildrenFn = size_t (*)(void* obj, uint8_t type_tag,
                               std::vector<void*>& out);
   void set_children_fn(ChildrenFn f) { children_fn_ = f; }
 
@@ -1147,19 +1149,19 @@ class Heap {
   // adapts the next threshold to the post-collect live set to keep the
   // amortised cost ~constant while bounding peak RSS.
   static constexpr size_t kMinThreshold = 100000;
-  static constexpr size_t kByteFloor = 16u * 1024 * 1024;
+  static constexpr size_t kByteFloor = 4u * 1024 * 1024;
   void maybe_collect() {
     if (never() || !callbacks_wired_ || collect_paused_) return;
     ++alloc_since_collect_;
     // Two triggers, whichever fires first:
     //  - count-based (objects*16 amortization): tuned for RC-reclaimed heaps
-    //    where the collector is only a reference-CYCLE backstop.
+    //    where the collector is only a reference-CYCLE backstop. What RC has
+    //    freed since counts too: a cycle can hold what live_bytes_ does not
+    //    see (an Array's buffer), in a heap that hardly grows.
     //  - bytes-based (classic tracing-GC growth factor): required for
     //    traced-only values (Strings) that RC never frees, so the collector
-    //    is their sole reclaimer. Bounds inter-collect resident growth to ~2x
-    //    the post-collect live set (kByteFloor floor). It rarely fires for
-    //    RC'd workloads — their live_bytes_ stays bounded via RC — so the
-    //    microgpt/autograd amortization is left untouched.
+    //    is their sole reclaimer. The floor is low so that this one, not the
+    //    count, paces a program that drops Strings.
     const char* tripped = alloc_since_collect_ >= collect_threshold_ ? "count"
                           : live_bytes_ >= byte_threshold_          ? "bytes"
                                                                     : nullptr;
@@ -1212,9 +1214,11 @@ class Heap {
     }();
     collect_threshold_ =
         stress() ? 1 : std::max(kMinThreshold, objects_.size() * mult);
-    // Re-arm the bytes trigger to ~2x the post-collect live set (classic
-    // tracing-GC growth factor), never below the floor.
-    byte_threshold_ = std::max(kByteFloor, live_bytes_ * 2);
+    // Let the heap grow by what the last mark had to read (classic tracing-GC
+    // growth factor): the objects, or the buffers they own where those are
+    // larger, which live_bytes_ leaves out.
+    byte_threshold_ =
+        live_bytes_ + std::max({kByteFloor, live_bytes_, buffer_bytes_});
   }
 
   // Copy the pending teardowns into their headers (see begin_teardown). A
@@ -1246,6 +1250,7 @@ class Heap {
     // condemned set is then a root too, whether or not a root reaches it.
     auto mark_from_roots = [&](bool again) {
       Marking marking(*this);
+      buffer_bytes_ = 0;
       flag_dying();
       auto push = [&](void* o) {
         GcHeader* h = objects_.find(o);
@@ -1266,7 +1271,7 @@ class Heap {
         work.pop_back();
         if (children_fn_) {
           kids.clear();
-          children_fn_(g.obj, g.type_tag, kids);
+          buffer_bytes_ += children_fn_(g.obj, g.type_tag, kids);
           for (void* c : kids) push(c);
         }
       }
@@ -1436,6 +1441,7 @@ class Heap {
   size_t alloc_since_collect_ = 0;
   size_t collect_threshold_ = stress() ? 1 : kMinThreshold;
   size_t byte_threshold_ = kByteFloor;
+  size_t buffer_bytes_ = 0;  // what the last mark's children_fn_ calls read
   // CULEBRA_GC_TRACE: the threshold that set off the next collect (null: a
   // direct collect() call), the last one's marking time, and how many have
   // run.

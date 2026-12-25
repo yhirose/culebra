@@ -27,10 +27,12 @@ struct Node {
 };
 static constexpr uint8_t kNodeTag = 1;
 
-static void node_children(void* obj, uint8_t /*tag*/, std::vector<void*>& out) {
+static size_t node_children(void* obj, uint8_t /*tag*/,
+                            std::vector<void*>& out) {
   auto* n = static_cast<Node*>(obj);
   if (n->kids[0]) out.push_back(n->kids[0]);
   if (n->kids[1]) out.push_back(n->kids[1]);
+  return 0;
 }
 
 static Node* new_node(Heap& h, void* k0 = nullptr, void* k1 = nullptr) {

@@ -1187,13 +1187,16 @@ inline void _jit_multifn_forget(JitClosure* c, bool release_bodies) {
 // Children of a live object, for the mark phase. Pushes raw pointers (the heap
 // re-reads the tag from its registry). Captures (Cells) and `proto` are direct
 // object pointers; all other children are refcounted JitValue payloads.
-inline void _jit_gc_enumerate_children(void* obj, uint8_t tag,
-                                       std::vector<void*>& out) {
+// Answers the size of the buffers it read them from (Heap::ChildrenFn).
+inline size_t _jit_gc_enumerate_children(void* obj, uint8_t tag,
+                                         std::vector<void*>& out) {
+  size_t buffers = 0;
   switch (tag) {
     case GC_TAG_FUNC: {
       auto* c = static_cast<JitClosure*>(obj);
       for (size_t i = 0; i < c->n_captures; i++)
         if (c->captures[i]) out.push_back(c->captures[i]);
+      buffers = c->n_captures * sizeof(*c->captures);
       if (_jit_is_multifn_dispatcher(c)) _jit_multifn_push_bodies(c, out);
       break;
     }
@@ -1201,16 +1204,19 @@ inline void _jit_gc_enumerate_children(void* obj, uint8_t tag,
     case GC_TAG_TUPLE: {
       auto* a = static_cast<JitArray*>(obj);
       for (size_t i = 0; i < a->size; i++) _gc_push_value(out, a->items[i]);
+      buffers = a->size * sizeof(*a->items);
       break;
     }
     case GC_TAG_SET: {
       auto* s = static_cast<JitSet*>(obj);
       for (auto& m : s->members) _gc_push_value(out, m.value());
+      buffers = s->members.size() * sizeof(s->members[0]);
       break;
     }
     case GC_TAG_OBJECT: {
       auto* o = static_cast<JitObject*>(obj);
       for (auto& e : o->slots) _gc_push_value(out, e.value);
+      buffers = o->slots.size() * sizeof(o->slots[0]);
       // Walk each sidecar it still has, independently — NOT the map
       // through key_order. The release cascade tears key_order down
       // before it releases the map's entries, so a collect fired from an
@@ -1220,9 +1226,13 @@ inline void _jit_gc_enumerate_children(void* obj, uint8_t tag,
       // nondeterministic early drop, then a slab-corrupting release).
       // Marking is set-based, so pushing a key from both sidecars is
       // harmless.
-      if (o->key_order)
+      if (o->key_order) {
         for (const auto& k : *o->key_order) _gc_push_value(out, k.value());
+        buffers += o->key_order->size() * sizeof((*o->key_order)[0]);
+      }
       if (o->non_string_props) {
+        buffers += o->non_string_props->size() *
+                   sizeof(*o->non_string_props->begin());
         for (const auto& [k, e] : *o->non_string_props) {
           _gc_push_value(out, k.value());
           _gc_push_value(out, e.value);
@@ -1251,6 +1261,7 @@ inline void _jit_gc_enumerate_children(void* obj, uint8_t tag,
       break;
     }
   }
+  return buffers;
 }
 
 // Roots held in containers outside any scanned stack. Exhaustive over the

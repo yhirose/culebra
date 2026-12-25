@@ -207,11 +207,12 @@ static Heap* g_heap;
 static uintptr_t g_children_low, g_children_local;
 static uintptr_t g_finalize_low, g_finalize_local, g_nested_low;
 
-[[gnu::noinline]] static void children_probe(void*, uint8_t,
-                                             std::vector<void*>&) {
+[[gnu::noinline]] static size_t children_probe(void*, uint8_t,
+                                               std::vector<void*>&) {
   volatile int local = 0;
   g_children_low = reinterpret_cast<uintptr_t>(g_heap->scan_low());
   g_children_local = reinterpret_cast<uintptr_t>(&local);
+  return 0;
 }
 
 [[gnu::noinline]] static bool finalize_probe(const std::vector<Heap::Counted>&) {

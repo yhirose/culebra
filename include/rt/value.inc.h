@@ -2407,8 +2407,8 @@ static_assert(sizeof(JitSet) <= 48 && !std::is_polymorphic_v<JitSet>);
 // this sits inside the surrounding extern "C" block, but the definitions
 // below carry C++ linkage (they take std::vector&).
 extern "C++" {
-void _jit_gc_enumerate_children(void* obj, uint8_t type_tag,
-                                std::vector<void*>& out);
+size_t _jit_gc_enumerate_children(void* obj, uint8_t type_tag,
+                                  std::vector<void*>& out);
 void _jit_gc_enumerate_roots(std::vector<void*>& out);
 void _jit_gc_sweep_object(void* obj, uint8_t type_tag);
 }
