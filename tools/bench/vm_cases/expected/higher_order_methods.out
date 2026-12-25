@@ -18,16 +18,16 @@ nil
 14
 [13, 11, 14, 11, 15]
 'boom'
-{iter: [function], has_next: [function], next: [function]}
+[Iterator]
 []
 0
 [0]
-{iter: [function], has_next: [function], next: [function]}
+[Iterator]
 [0, 1, 2, 3, 4]
 true
 true
 4
-{iter: [function], has_next: [function], next: [function]}
+[Iterator]
 4
 0
 10

@@ -459,3 +459,7 @@ bareread|*|flatten
 # 'reverse')". The baseline said "does not accept keyword arguments", which
 # read as if `sorted` took none. A method with none says what it said.
 ~ (?<=does not accept )keyword arguments => (keyword argument '\w+'|a `\*\*` splat) \(its keyword arguments? (is|are) '[^)]*'\)
+
+# A built-in iterator is a handle: it shows as `[Iterator]`, where the
+# baseline listed the closures it was made of.
+~ \{iter: \[function\], has_next: \[function\], next: \[function\](, dispose: \[function\])?\} => \[Iterator\]

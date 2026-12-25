@@ -596,7 +596,8 @@ both. It is kept in the C++ half of the holder's handle and reported by
 trial-deletion walk follow as they follow a slot (CPython's
 `tp_traverse`). It is not kept in a slot either, where the program could
 empty it under the native code that calls it. A Search index's analyzer
-hooks and an Http.server's handlers are kept this way;
+hooks, an Http.server's handlers and what a built-in iterator steps
+through (its upstream, its callback) are kept this way;
 `tools/checks/check_gc_pin_door.sh` names every function that pins and
 the kind of hold it is. A host that keeps a `Value` (embed.h) pins it
 until it lets go, as a JNI global reference does, and a cycle through

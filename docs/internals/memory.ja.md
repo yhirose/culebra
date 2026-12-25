@@ -548,8 +548,9 @@ rootは持ち主と一緒に死なないので、持ち主に届く値が両方�
 その値は持ち主のハンドルのC++の半分に持ち、`JitHandle::each_value`で報告する。
 mark、解放の道、試験削除の歩きは、これを欄と同じようにたどる（CPythonの
 `tp_traverse`）。欄にも置かない。プログラムが、それを呼ぶネイティブのコードの
-下で空にできてしまうからである。Searchの索引の解析器のhookとHttp.serverの
-ハンドラはこの形で持つ。`tools/checks/check_gc_pin_door.sh`が、pinする関数と
+下で空にできてしまうからである。Searchの索引の解析器のhook、Http.serverの
+ハンドラ、組み込みイテレータが進むのに使う値（上流やコールバック）はこの形で
+持つ。`tools/checks/check_gc_pin_door.sh`が、pinする関数と
 その保持の種類をすべて名指しする。`Value`を持つホスト（embed.h）は手放すまで
 それをpinする。JNIのglobal referenceと同じで、ホストを通る循環を断つのはホストである。
 

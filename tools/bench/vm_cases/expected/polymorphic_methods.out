@@ -79,8 +79,8 @@ Set(3, 1, 2)
 4
 '0-1-2-3'
 Set(0, 1, 2, 3)
-{iter: [function], has_next: [function], next: [function]}
-{iter: [function], has_next: [function], next: [function]}
+[Iterator]
+[Iterator]
 3
 0
 0

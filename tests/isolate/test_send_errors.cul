@@ -67,23 +67,19 @@ let r = caught(fn () {
 })
 assert_eq(r, "SendError: a native handle is not Sendable")
 
-# A native (C++-bodied) closure is not Sendable: an iterator's wrapper
-# closures and an ns-method as a value carry state that cannot cross the heap
-# boundary. The JIT used to ship the raw fn_ptr + captures — a captured lazy
-# iterator then hung or crashed the child when it pulled from parent-heap
-# cells. A variant constructor is one too, but its capture is plain data, so
-# it crosses (test_send_variant.cul).
+# A built-in iterator is a handle over this heap's values.
 let it = [1, 2].iter().map(|x| x)
 let i1 = caught(fn () {
   Isolate.spawn(fn () {
     it.collect()
   }).join()
 })
-assert_eq(
-  i1,
-  "SendError: Isolate.spawn: a native/builtin function is not Sendable",
-)
+assert_eq(i1, "SendError: Isolate.spawn: a native handle is not Sendable")
 
+# A native (C++-bodied) closure is not Sendable: an ns-method as a value
+# carries state that cannot cross the heap boundary. A variant constructor is
+# one too, but its capture is plain data, so it crosses
+# (test_send_variant.cul).
 let nsf = Math.abs
 let i2 = caught(fn () {
   Isolate.spawn(fn () {

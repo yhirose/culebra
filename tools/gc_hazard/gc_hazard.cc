@@ -23,8 +23,9 @@
 // Parameters are the caller's to hold. A RAII holder (JitOwnedVal,
 // JitHeldMethod) is not a value type, so what it holds is owned. What a
 // runtime-built closure's body reads from its own `captures` (the running
-// closure: the JitClosure* a JitFn takes second, a JitIterFastFn first) is
-// what the runtime made it with, and is not counted.
+// closure: the JitClosure* a JitFn takes second), or an iterator's step from
+// its own values (the JitIter* a JitIterFastFn takes first), is what the
+// runtime made it with, and is not counted.
 //
 // Not seen: the IR the JIT emits, and code main.cc's translation unit does
 // not include (the gate checks every file that calls in was analyzed).

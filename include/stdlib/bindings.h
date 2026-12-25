@@ -3079,66 +3079,42 @@ inline void _jit_file_drop(JitValue* __ret, JitClosure*, int8_t self_tag, int64_
   { *__ret = {TAG_NIL, 0}; return; }
 }
 
-// lines()/chunks() iterator FastFns. captures: [handle_cell, id_cell,
-// (n_cell,) line_cell, col_cell]. handle_cell keeps the File handle alive so
-// an anonymous `File.open(p).lines()` isn't GC'd before the loop runs; the
-// position is the one captured when the iterator was built, which is where the
-// interp's closure reports a step's error too — not the loop that pulls it.
-inline void _file_lines_fast_fn(JitClosure* cls, bool* done,
+// lines()/chunks() steps, over [handle, id, (n)]. The handle keeps an
+// anonymous `File.open(p).lines()` alive until the loop has run; an error
+// reports at the call that made the iterator, not at the loop pulling it.
+inline void _file_lines_fast_fn(JitIter* it, bool* done,
                                 int8_t* out_tag, int64_t* out_data) {
-  int64_t id = cls->captures[1]->value.data;
   std::string out;
-  if (!culebra::_file_getline(id, out, cls->captures[2]->value.data,
-                              cls->captures[3]->value.data)) {
-    *done = true;
-    return;
-  }
-  *done = false;
+  *done = !culebra::_file_getline(it->v[1].data, out, it->pos.line,
+                                  it->pos.col);
+  if (*done) return;
   *out_tag = TAG_STRING;
   *out_data = reinterpret_cast<int64_t>(_culebra_heap_str(out));
 }
-inline void _file_chunks_fast_fn(JitClosure* cls, bool* done,
+inline void _file_chunks_fast_fn(JitIter* it, bool* done,
                                  int8_t* out_tag, int64_t* out_data) {
-  int64_t id = cls->captures[1]->value.data;
-  int64_t n = cls->captures[2]->value.data;
-  std::string chunk = culebra::_file_read_n(id, n, cls->captures[3]->value.data,
-                                            cls->captures[4]->value.data);
-  if (chunk.empty()) { *done = true; return; }
-  *done = false;
+  std::string chunk = culebra::_file_read_n(it->v[1].data, it->v[2].data,
+                                            it->pos.line, it->pos.col);
+  *done = chunk.empty();
+  if (*done) return;
   *out_tag = TAG_STRING;
   *out_data = reinterpret_cast<int64_t>(_culebra_heap_str(chunk));
 }
 
-// dispose() for a lines()/chunks() iterator: closes the handle by the id
-// held in a capture cell. `self` here is the iterator wrapper, not the
-// handle, so it cannot reach the File through a handle method.
-inline void _file_iter_dispose_fn(JitValue* __ret, JitClosure* cls, int8_t,
-                                  int64_t, int64_t, JitValue*) {
-  culebra::_file_close(cls->captures[0]->value.data);
-  *__ret = {TAG_NIL, 0};
+// Closing a lines()/chunks() iterator closes the handle, so a broken for-in
+// still releases the fd.
+inline void _file_iter_close(JitIter* it) {
+  culebra::_file_close(it->v[1].data);
 }
 
-// Build an iterator over a File handle, adding a `dispose` method that
-// closes the handle so a broken for-in still releases the fd.
 inline JitObject* _file_iter_build(JitValue self, bool chunks, int64_t n) {
-  int64_t id = _jit_id_of(self, kFileHandle);
+  JitValue id{TAG_LONG, _jit_id_of(self, kFileHandle)};
   culebra_runtime_value_retain(self.tag, self.data);  // iter keeps handle alive
-  auto* handle_cell = culebra_runtime_cell_new(self.tag, self.data);
-  auto* id_cell = culebra_runtime_cell_new(TAG_LONG, id);
-  // This call's site, not the pulling loop's: each step reports here.
-  auto* line_cell = culebra_runtime_cell_new(TAG_LONG, _jit_thread.call_line);
-  auto* col_cell = culebra_runtime_cell_new(TAG_LONG, _jit_thread.call_col);
-  JitObject* it;
-  if (chunks) {
-    auto* n_cell = culebra_runtime_cell_new(TAG_LONG, n);
-    it = _iter_wrap_source<&_file_chunks_fast_fn>(
-        {handle_cell, id_cell, n_cell, line_cell, col_cell});
-  } else {
-    it = _iter_wrap_source<&_file_lines_fast_fn>(
-        {handle_cell, id_cell, line_cell, col_cell});
-  }
-  _iter_set_dispose(it, _jit_native<_file_iter_dispose_fn>, id_cell);
-  return it;
+  if (chunks)
+    return _iter_wrap_source<&_file_chunks_fast_fn, &_file_iter_close>(
+        {self, id, {TAG_LONG, n}}, _jit_call_site());
+  return _iter_wrap_source<&_file_lines_fast_fn, &_file_iter_close>(
+      {self, id}, _jit_call_site());
 }
 inline void _jit_file_lines(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data,
                                            int64_t, JitValue*) {
@@ -3191,9 +3167,9 @@ inline JitValue _culebra_file_build_handle(int64_t id) {
 
 // for-in pull: block for the next change. A close (or a stale id) ends the
 // iteration; an interrupt propagates out as the cooperative Interrupted.
-inline void _watch_events_fast_fn(JitClosure* cls, bool* done,
+inline void _watch_events_fast_fn(JitIter* it, bool* done,
                                   int8_t* out_tag, int64_t* out_data) {
-  int64_t id = cls->captures[0]->value.data;
+  int64_t id = it->v[0].data;
   culebra::fswatch::FsEvent ev;
   if (culebra::fswatch::fs_watch_next(id, ev) !=
       culebra::fswatch::Next::Event) {
@@ -3222,10 +3198,9 @@ inline constexpr JitIdHandleSpec kWatchHandle{"WatchHandle", _jit_watch_fill};
 inline void _jit_watch_iter(JitValue* __ret, JitClosure*, int8_t self_tag,
                                            int64_t self_data, int64_t, JitValue*) {
   int64_t id = _jit_id_of({self_tag, self_data}, kWatchHandle);
-  auto* id_cell = culebra_runtime_cell_new(TAG_LONG, id);
   // No dispose: the handle owns the close, so `break` leaves a named handle
   // usable and an anonymous one is stopped by its own drop (interp twin).
-  auto* it = _iter_wrap_source<&_watch_events_fast_fn>({id_cell});
+  auto* it = _iter_wrap_source<&_watch_events_fast_fn>({{TAG_LONG, id}});
   { *__ret = {TAG_OBJECT, reinterpret_cast<int64_t>(it)}; return; }
 }
 inline void _jit_watch_close(JitValue* __ret, JitClosure*, int8_t self_tag,
@@ -3255,7 +3230,7 @@ inline JitValue _culebra_watch_build_handle(int64_t id) {
 
 // Per-step fast-fn for the .lines() iterator: yield each line (newline
 // stripped) until EOF.
-inline void _stdin_lines_fast_fn(JitClosure*, bool* done,
+inline void _stdin_lines_fast_fn(JitIter*, bool* done,
                                  int8_t* out_tag, int64_t* out_data) {
   std::string out;
   if (!culebra::read_stdin_line_interruptible(out)) { *done = true; return; }
@@ -3795,18 +3770,16 @@ inline void _jit_net_sock_read_exact(JitValue* __ret, JitClosure*, int8_t self_t
   { *__ret = _jit_net_str(out); return; }
 }
 
-// lines() iterator FastFn. captures: [handle_cell, id_cell, line_cell,
-// col_cell] — the handle keeps an anonymous `Net.connect(...).lines()` alive,
-// and the captured call site keeps a mid-iteration NetError's position
-// identical to the interp's (which captures it the same way).
-inline void _net_lines_fast_fn(JitClosure* cls, bool* done,
+// lines()'s step, over [handle, id]: the handle keeps an anonymous
+// `Net.connect(...).lines()` alive, and a NetError in mid-iteration reports at
+// the call that made the iterator.
+inline void _net_lines_fast_fn(JitIter* it, bool* done,
                                int8_t* out_tag, int64_t* out_data) {
-  int64_t id = cls->captures[1]->value.data;
+  int64_t id = it->v[1].data;
   std::string out, err;
   auto st = culebra::net::read_line(id, out, &err);
   if (st == culebra::net::IoStatus::Eof) { *done = true; return; }
-  _jit_net_check(st, "Net.lines", err, cls->captures[2]->value.data,
-                 cls->captures[3]->value.data);
+  _jit_net_check(st, "Net.lines", err, it->pos.line, it->pos.col);
   *done = false;
   *out_tag = TAG_STRING;
   *out_data = reinterpret_cast<int64_t>(_culebra_heap_str(out));
@@ -3819,12 +3792,8 @@ inline void _jit_net_sock_lines(JitValue* __ret, JitClosure*, int8_t self_tag, i
   // File.lines a socket is usually written to after the loop, mirroring the
   // interp handle.
   culebra_runtime_value_retain(self.tag, self.data);
-  auto* handle_cell = culebra_runtime_cell_new(self.tag, self.data);
-  auto* id_cell = culebra_runtime_cell_new(TAG_LONG, id);
-  auto* line_cell = culebra_runtime_cell_new(TAG_LONG, _jit_thread.call_line);
-  auto* col_cell = culebra_runtime_cell_new(TAG_LONG, _jit_thread.call_col);
   auto* it = _iter_wrap_source<&_net_lines_fast_fn>(
-      {handle_cell, id_cell, line_cell, col_cell});
+      {self, {TAG_LONG, id}}, _jit_call_site());
   { *__ret = {TAG_OBJECT, reinterpret_cast<int64_t>(it)}; return; }
 }
 
@@ -3921,15 +3890,14 @@ inline void _jit_net_listener_accept(JitValue* __ret, JitClosure*, int8_t self_t
   { *__ret = _culebra_net_build_socket_handle(cid); return; }
 }
 
-// iter() FastFn — an endless accept loop; same captures as lines().
-inline void _net_accept_fast_fn(JitClosure* cls, bool* done,
+// iter()'s step — an endless accept loop, over what lines() keeps.
+inline void _net_accept_fast_fn(JitIter* it, bool* done,
                                 int8_t* out_tag, int64_t* out_data) {
-  int64_t id = cls->captures[1]->value.data;
+  int64_t id = it->v[1].data;
   int64_t cid = -1;
   std::string err;
   auto st = culebra::net::accept(id, &cid, &err);
-  _jit_net_check(st, "Net.accept", err, cls->captures[2]->value.data,
-                 cls->captures[3]->value.data);
+  _jit_net_check(st, "Net.accept", err, it->pos.line, it->pos.col);
   JitValue conn = _culebra_net_build_socket_handle(cid);
   *done = false;
   *out_tag = static_cast<int8_t>(conn.tag);
@@ -3941,12 +3909,8 @@ inline void _jit_net_listener_iter(JitValue* __ret, JitClosure*, int8_t self_tag
   int64_t id = _jit_net_id(self);
   // The iterator keeps the listener alive, as in lines() above.
   culebra_runtime_value_retain(self.tag, self.data);
-  auto* handle_cell = culebra_runtime_cell_new(self.tag, self.data);
-  auto* id_cell = culebra_runtime_cell_new(TAG_LONG, id);
-  auto* line_cell = culebra_runtime_cell_new(TAG_LONG, _jit_thread.call_line);
-  auto* col_cell = culebra_runtime_cell_new(TAG_LONG, _jit_thread.call_col);
   auto* it = _iter_wrap_source<&_net_accept_fast_fn>(
-      {handle_cell, id_cell, line_cell, col_cell});
+      {self, {TAG_LONG, id}}, _jit_call_site());
   { *__ret = {TAG_OBJECT, reinterpret_cast<int64_t>(it)}; return; }
 }
 
@@ -7435,9 +7399,9 @@ inline int _ws_receive_blocking(int64_t id, std::string& out) {
 }
 
 // for-in pull: read the next message; close (or a stale id) ends iteration.
-inline void _ws_messages_fast_fn(JitClosure* cls, bool* done,
+inline void _ws_messages_fast_fn(JitIter* it, bool* done,
                                  int8_t* out_tag, int64_t* out_data) {
-  int64_t id = cls->captures[0]->value.data;
+  int64_t id = it->v[0].data;
   std::string out;
   if (_ws_receive_blocking(id, out) == 0) { *done = true; return; }
   *done = false;
@@ -7529,8 +7493,7 @@ inline void _jit_ws_iter(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t 
                                         JitValue*) {
   JitValue self{self_tag, self_data};
   int64_t id = _jit_ws_id(self);
-  auto* id_cell = culebra_runtime_cell_new(TAG_LONG, id);
-  auto* it = _iter_wrap_source<&_ws_messages_fast_fn>({id_cell});
+  auto* it = _iter_wrap_source<&_ws_messages_fast_fn>({{TAG_LONG, id}});
   { *__ret = {TAG_OBJECT, reinterpret_cast<int64_t>(it)}; return; }
 }
 inline void _jit_ws_drop(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data, int64_t,
@@ -9634,8 +9597,8 @@ struct _XmlEventsState {
       : text(t), parser(text, keep_space, "XML.events") {}
 };
 
-// The parser an XML.events iterator steps, held by the iterator (a capture
-// cell) and freed with it, or as soon as the walk ends or is disposed.
+// The parser an XML.events iterator steps, held by the iterator and
+// freed with it, or as soon as the walk ends or is disposed.
 struct JitXmlEvents final : JitHandle {
   std::unique_ptr<_XmlEventsState> state;
   explicit JitXmlEvents(std::unique_ptr<_XmlEventsState> s)
@@ -9647,14 +9610,14 @@ struct JitXmlEvents final : JitHandle {
 inline void _xml_events_fill(JitObject*) {}
 inline constexpr JitIdHandleSpec kXmlEventsHandle{"XML.events", _xml_events_fill};
 
-inline JitXmlEvents* _xml_events_holder(JitClosure* cls) {
-  return _jit_self_handle<JitXmlEvents>(cls->captures[0]->value,
+inline JitXmlEvents* _xml_events_holder(JitIter* it) {
+  return _jit_self_handle<JitXmlEvents>(it->v[0],
                                         JitHandle::Kind::XmlEvents, "XML.events");
 }
 
-inline void _xml_events_fast_fn(JitClosure* cls, bool* done,
+inline void _xml_events_fast_fn(JitIter* it, bool* done,
                                 int8_t* out_tag, int64_t* out_data) {
-  auto* holder = _xml_events_holder(cls);
+  auto* holder = _xml_events_holder(it);
   auto* st = holder->state.get();
   if (!st) {
     *done = true;
@@ -9693,10 +9656,8 @@ inline void _xml_events_fast_fn(JitClosure* cls, bool* done,
   *out_data = reinterpret_cast<int64_t>(o);
 }
 
-inline void _xml_events_dispose_fn(JitValue* __ret, JitClosure* cls, int8_t,
-                                   int64_t, int64_t, JitValue*) {
-  _xml_events_holder(cls)->state.reset();
-  *__ret = {TAG_NIL, 0};
+inline void _xml_events_close(JitIter* it) {
+  _xml_events_holder(it)->state.reset();
 }
 
 inline JitValue _ns_xml_events(JitValue* a, int64_t n) {
@@ -9706,9 +9667,8 @@ inline JitValue _ns_xml_events(JitValue* a, int64_t n) {
   JitValue holder = _jit_make_spec_handle(
       new JitXmlEvents(std::make_unique<_XmlEventsState>(text, keep_space)),
       kXmlEventsHandle);
-  auto* holder_cell = culebra_runtime_cell_new(holder.tag, holder.data);
-  auto* it = _iter_wrap_source<&_xml_events_fast_fn>({holder_cell});
-  _iter_set_dispose(it, _jit_native<_xml_events_dispose_fn>, holder_cell);
+  auto* it =
+      _iter_wrap_source<&_xml_events_fast_fn, &_xml_events_close>({holder});
   return _ns_adapt::v_object(it);
 }
 

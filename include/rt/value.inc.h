@@ -467,12 +467,10 @@ struct JitClosure;
 
 // A built-in iterator's step: writes the next value into out-params
 // instead of allocating a `{done, value}` step Object. Its state is the
-// captures of the closure stepping it (has_next's or next's).
-using JitIterFastFn = void (*)(JitClosure* /*cls*/, bool* /*done*/,
+// iterator's own (rt/iter.inc.h).
+struct JitIter;
+using JitIterFastFn = void (*)(JitIter* /*it*/, bool* /*done*/,
                                int8_t* /*out_tag*/, int64_t* /*out_data*/);
-// A built-in iterator's step and the has_next / next trampolines over it
-// (rt/iter.inc.h).
-struct JitIterFastOps;
 
 struct JitObjectEntry {
   JitValue value;
@@ -811,6 +809,7 @@ struct JitHandle {
     Id,  // JitIdHandle (rt/runtime.inc.h): one id into a native registry
     Proc,  // a child process (stdlib/bindings.h JitProc)
     XmlEvents,  // XML.events' parser (stdlib/bindings.h JitXmlEvents)
+    Iter,     // a built-in iterator (rt/iter.inc.h JitIter)
     Wrapped,  // an instance of a wrap<T> class (interop/wrap.h JitWrapped)
   };
   const Kind kind;
@@ -858,7 +857,6 @@ struct JitObject {
   // A handle, its C++ half in `handle` below (see JitHandle). In the same
   // padding as the flags above. Never GEP'd.
   bool has_handle = false;
-  const JitIterFastOps* fast_ops = nullptr;
   // Optional prototype pointer. When set, property lookup falls through
   // to `proto->slots` after this object's own slots are exhausted (one
   // level only — proto chains aren't supported). Class-sugar instances

@@ -1796,6 +1796,7 @@ fn __repr(v) {
     }
     if __is_set(v) { return __set_repr(v) }
     if __is_range(v) { return __range_repr(v) }
+    if __objecthas(v, "\zi") { return '[Iterator]' }
     mut muts = {}
     mut has_muts = false
     if __objecthas(v, "\zm") {
@@ -3456,17 +3457,23 @@ fn __walk_method(recv, items, name, args, line, col) {
 # Every built-in iterator is {iter, has_next, next} (plus dispose when a
 # source it pulls from has one). Adapters are built on __lazy: a pull
 # function fills a one-element lookahead, so has_next() is idempotent and
-# next() past the end yields nil, the way culebra's do.
+# next() past the end yields nil, the way culebra's do. The "\zi" key marks
+# them for display: a program's own iterator is an ordinary Object.
+
+fn __mark_iter(it) {
+  it["\zi"] = true
+  it
+}
 
 # iter() answers the receiver it is called on (no back-reference held: the
 # wrapper must reach refcount zero when the loop lets go of it).
 fn __mk_iter(hn, nx) {
-  {iter: fn () { self }, has_next: hn, next: nx}
+  __mark_iter({iter: fn () { self }, has_next: hn, next: nx})
 }
 
 fn __mk_iter_d(hn, nx, srcs) {
-  {iter: fn () { self }, has_next: hn, next: nx,
-   dispose: fn () { __close_all(srcs) }}
+  __mark_iter({iter: fn () { self }, has_next: hn, next: nx,
+               dispose: fn () { __close_all(srcs) }})
 }
 
 # An iterable as a lazy source: iter() is asked for at the first pull.

@@ -59,9 +59,9 @@ recv()[key()] = val()
 recv()[key()] += val()
 println(ord)
 
-# The Object arm: `range()` returns a plain-dict Object — subscript
-# reads, writes, compound, and `??=` all flow through it.
-let o = range(0, 2)
+# The Object arm: subscript reads, writes, compound, and `??=` all flow
+# through it.
+let o = {}
 o['k'] = 5
 println(o['k'])
 o['k'] += 2

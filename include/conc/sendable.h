@@ -408,7 +408,6 @@ inline std::string _jit_class_meta_names(const JitObject* o) {
 //   handle            left behind: likewise
 //   is_gen_frame      left behind: a generator is refused
 //   gen_frame         left behind: likewise
-//   fast_ops          left behind: an iterator's, and an iterator is refused
 //   is_shared_buffer  left behind: a node of its own (SharedBuffer)
 //   is_shared_val     left behind: a node of its own (SharedVal)
 //   module_loading    left behind: the names still to come are the sender's
@@ -2788,16 +2787,15 @@ inline bool _jit_shared_val_step_impl(JitObject* walk, int64_t at, JitValue* out
 
 // `view.iter()`: a built-in iterator like an Array's own (so it answers
 // `iter` itself, and a lazy chain pulls it with no call per element). Its
-// captures: [0] the walk's private view, [1] the position.
-inline void _jit_sv_iter_fast_fn(JitClosure* cls, bool* done,
+// values: [0] the walk's private view, [1] the position.
+inline void _jit_sv_iter_fast_fn(JitIter* it, bool* done,
                                  int8_t* out_tag, int64_t* out_data) {
-  auto* at = cls->captures[1];
+  auto& at = it->v[1].data;
   JitValue v;
   *done = !_jit_shared_val_step_impl(
-      reinterpret_cast<JitObject*>(cls->captures[0]->value.data),
-      at->value.data, &v);
+      reinterpret_cast<JitObject*>(it->v[0].data), at, &v);
   if (*done) return;
-  at->value.data++;
+  at++;
   *out_tag = static_cast<int8_t>(v.tag);
   *out_data = v.data;
 }
@@ -2808,11 +2806,9 @@ inline void _jit_sv_iter(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t 
       __ret, self_tag, self_data, n_args, args, "iter", 0, 0,
       [](JitObject*, const JitResolvedNode& rn) {
         auto* walk = _jit_sv_walk_of(rn);
-        // Each cell takes over the +1 it is made with.
+        // The iterator takes over `walk`'s +1.
         auto* it = _iter_wrap_source<&_jit_sv_iter_fast_fn>(
-            {culebra_runtime_cell_new(TAG_OBJECT,
-                                      reinterpret_cast<int64_t>(walk)),
-             culebra_runtime_cell_new(TAG_LONG, 0)});
+            {{TAG_OBJECT, reinterpret_cast<int64_t>(walk)}, {TAG_LONG, 0}});
         return JitValue{TAG_OBJECT, reinterpret_cast<int64_t>(it)};
       });
 }

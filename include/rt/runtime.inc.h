@@ -498,7 +498,7 @@ inline void _jit_backfill_op_pos(culebra::CulebraError& e) {
 
 // culebra::pack_pos, under the names the runtime uses: a runtime call's
 // return (param_pos), a rodata entry (the codegen's .argpos array), a cell's
-// payload (the lazy combinators' call-site capture). (C++ aggregate return,
+// payload. (C++ aggregate return,
 // so outside the extern "C" block below; JIT'd code never calls these.)
 using _JitPos = culebra::LineCol;
 inline int64_t _jit_pack_pos(int64_t line, int64_t col) {
@@ -506,6 +506,12 @@ inline int64_t _jit_pack_pos(int64_t line, int64_t col) {
 }
 inline _JitPos _jit_unpack_pos(int64_t packed) {
   return culebra::unpack_pos(packed);
+}
+
+// The call being made: where a native method reports, and what an iterator it
+// makes reports its steps at.
+inline _JitPos _jit_call_site() {
+  return {_jit_thread.call_line, _jit_thread.call_col};
 }
 
 // Where a positional parameter's type error points: the argument's own
@@ -516,7 +522,7 @@ inline _JitPos _jit_arg_pos(int i) {
   if (i >= 0 && i < _jit_thread.argpos_n)
     return {_jit_thread.argpos_line[i], _jit_thread.argpos_col[i]};
   if (i == 0) return {_jit_thread.arg0_line, _jit_thread.arg0_col};
-  return {_jit_thread.call_line, _jit_thread.call_col};
+  return _jit_call_site();
 }
 
 // Trait-conformance arity for a method slot: the widest overload if `cls`

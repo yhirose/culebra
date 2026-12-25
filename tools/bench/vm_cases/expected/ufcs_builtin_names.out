@@ -13,7 +13,7 @@ free size 5
 free size nil
 free size true
 free size 1.5
-free size {iter: [function], has_next: [function], next: [function]}
+free size [Iterator]
 free push
 free push
 free upper

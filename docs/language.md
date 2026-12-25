@@ -6516,12 +6516,10 @@ nothing, so that is where the error appears:
 | `iter()` returned a non-`Object` | `TypeError: type error: iter() did not return an Object` | the iterable expression |
 | iterator missing `has_next` or `next` | `TypeError: type error: iterator missing has_next()/next()` | the iterable expression, or the terminal that drove the chain |
 
-A built-in iterator's `has_next` and `next` cannot be assigned, but
-`remove` takes one out and a new one can then be set. Whatever walks the
-iterator calls the pair it finds there, as for any `Object`: a `next`
-that answers `42` is walked as `42`s, and a `next` read from another
-iterator steps that one. With `has_next` removed and not set
-again it is no longer an iterator, and walking it raises the error above.
+A built-in iterator is a handle: its methods are read and called like any
+`Object`'s, and it has no entries: `keys()` is empty, and assigning to it
+or `remove` raises a `TypeError`. It prints as `[Iterator]`. An iterator that
+steps another way is an `Object` or a class of the program's own.
 
 **Optional `dispose`**: if the iterator has a zero-arity `dispose`, it
 is called on every exit path — normal drain, `break`, early `return`, or

@@ -2777,6 +2777,9 @@ enum RuntimeSlot : size_t {
   // The same, one per native handle kind (runtime.inc.h JitIdHandleSpec: a
   // File, a Database, a Proc...), keyed by its spec. Placed like the ten above.
   kSlotIdHandleMetas,
+  // The same, for the two every built-in iterator points theirs at. Placed
+  // like the eleven above.
+  kSlotIterMetas,
   kSlotShapeRegistry,  // reserved/unused: the Shape intern table is now a
                        // process-global singleton (see jit.h ShapeRegistry) —
                        // Shapes are shared immutable metadata, not isolated heap
