@@ -1352,7 +1352,7 @@ the fallback and `p['m']` raises `KeyError`. Assigning to a method name
 `size()`, `empty()` and `presence()` are for containers. An iterator (a
 generator and `range(n)` included) and a Range are Objects too, but their
 properties are protocol slots, not elements, so these three names are a method
-miss on them (`TypeError: ... 'size' is not a method of Object`); `it.count()`
+miss on them (`TypeError: ... 'size' is not a method of Iterator`); `it.count()`
 walks and consumes the sequence, `it.collect().size()` keeps the elements.
 "Iterator" here is the protocol's own shape, an own or inherited `next` that is
 a function (§18.5), so a class with a `next()` method is one as well unless it

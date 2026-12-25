@@ -289,7 +289,7 @@ struct JitWrapped final : JitHandle {
   JitWrapped(const std::string& n, int64_t s, bool b, int64_t i)
       : JitHandle(Kind::Wrapped), name(n), state_fn(s), borrow(b), id(i) {}
   std::string show() const override { return name + " {}"; }
-  std::string what() const override { return "a " + name; }
+  std::string noun() const override { return name; }
   bool same(const JitHandle&) const override { return false; }
   void each_value(Visit visit, void* ctx) override {
     if (parent.tag != TAG_NIL) visit(ctx, parent);

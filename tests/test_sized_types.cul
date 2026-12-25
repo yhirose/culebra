@@ -105,9 +105,9 @@ class Lexer {
 let half_open = 0..5
 let closed = 0..=5
 let by_hand = {iter: || 1, has_next: || false, next: || 1}
-rejects(range(5), "TypeError", sized_miss('Object'))
-rejects([1, 2, 3, 4].iter(), "TypeError", sized_miss('Object'))
-rejects(range(5).map(|x| x * 2), "TypeError", sized_miss('Object'))
+rejects(range(5), "TypeError", sized_miss('Iterator'))
+rejects([1, 2, 3, 4].iter(), "TypeError", sized_miss('Iterator'))
+rejects(range(5).map(|x| x * 2), "TypeError", sized_miss('Iterator'))
 rejects(two(), "TypeError", sized_miss('Generator'))
 rejects(Counter(), "TypeError", sized_miss('Counter'))
 rejects(Lexer(), "TypeError", sized_miss('Lexer'))

@@ -4,7 +4,7 @@
 3
 5
 3
-type error: 'size' is not a method of Object
+type error: 'size' is not a method of Iterator
 true
 true
 false

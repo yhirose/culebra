@@ -108,6 +108,29 @@ inline void _jit_handle_bind_method(JitObject* h, JitKeyName name,
           _jit_make_handle_method(f, ar, meta, extra_flags))}, false);
 }
 
+// A handle's methods as a table, where something besides its meta reads them
+// (`culebra lint`, cli/lint_members.h). `params` makes the metadata a call
+// binds keyword arguments by.
+struct JitHandleMethod {
+  std::string_view name;
+  JitNativeFn fn;
+  size_t arity;
+  const JitParamMeta* (*params)() = nullptr;
+};
+extern "C++" template <const auto& Methods>
+inline void _jit_bind_methods(JitObject* meta) {
+  // Made once: a closure carries the raw pointer past any one Runtime.
+  static const auto params = [] {
+    std::array<const JitParamMeta*, std::size(Methods)> out{};
+    for (size_t i = 0; i < out.size(); i++)
+      if (Methods[i].params) out[i] = Methods[i].params();
+    return out;
+  }();
+  for (size_t i = 0; i < params.size(); i++)
+    _jit_handle_bind_method(meta, Methods[i].name, Methods[i].fn,
+                            Methods[i].arity, params[i]);
+}
+
 // A handle method a value may carry into another Isolate
 // (JIT_CLOSURE_PORTABLE): the body must read nothing but `self` and its args,
 // and `meta` must outlive every Runtime (a function-local static), since the
@@ -163,7 +186,7 @@ struct JitBufViewIter final : JitHandle {
     return *_jit_buf_view(reinterpret_cast<JitObject*>(view.data));
   }
   std::string show() const override {
-    return "[" + target().what().substr(2) + " iterator]";
+    return "[" + target().noun() + " iterator]";
   }
   bool same(const JitHandle&) const override { return false; }
   void each_value(Visit visit, void* ctx) override { visit(ctx, view); }
@@ -1903,10 +1926,16 @@ culebra_runtime_method_not_callable(int64_t line, int64_t col,
   };
   if (callee_tag != TAG_NIL || !name || promoted_local())
     culebra_runtime_type_error_typed(line, col, "Function", callee_tag);
+  // A handle says what it is: every one of them is an Object to `type_of`.
+  auto* handle = recv_tag == TAG_OBJECT
+                     ? reinterpret_cast<JitObject*>(recv_data)->handle_of()
+                     : nullptr;
   throw culebra::CulebraError(
       "TypeError",
-      "type error: " + culebra::missing_method_text(
-                           name, _culebra_type_of_name(recv_tag, recv_data)),
+      "type error: " +
+          culebra::missing_method_text(
+              name, handle ? handle->noun()
+                           : _culebra_type_of_name(recv_tag, recv_data)),
       line, col);
 }
 

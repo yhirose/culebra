@@ -1060,6 +1060,14 @@ for line in File.open('access.log').lines() {
 同じ）。`flush()`だけではバイトをOSに渡すだけです。書き込み用に開いて
 いないハンドルでは`IOError`です。
 
+#### `f.truncate(size: Long) -> Nil`
+
+バッファした書き込みを反映したうえで、ファイルの長さを`size`バイトにします。
+`size`より後ろは切り捨て、短いファイルはゼロのバイトで埋めます。カーソルは
+動かないので、カーソルより手前で切り捨てた後に`write`すると、間がゼロの
+バイトになります。先に`seek`してください。書き込み用に開いていないハンドル
+では`IOError`、負の`size`は`ValueError`です。
+
 ### Seekable メソッド
 
 #### `f.seek(offset: Long, whence: String = "set") -> Nil`

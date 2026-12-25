@@ -1,10 +1,10 @@
-{kind: 'TypeError', message: 'type error: 'nope' is not a method of Object', line: 9, col: 7}
+{kind: 'TypeError', message: 'type error: 'nope' is not a method of Iterator', line: 9, col: 7}
 side
-{kind: 'TypeError', message: 'type error: 'nope' is not a method of Object', line: 10, col: 7}
+{kind: 'TypeError', message: 'type error: 'nope' is not a method of Iterator', line: 10, col: 7}
 {kind: 'TypeError', message: 'type error: 'nope' is not a method of Range', line: 11, col: 7}
 {kind: 'TypeError', message: 'type error: 'nope' is not a method of Array', line: 12, col: 7}
 {kind: 'TypeError', message: 'type error: 'nope' is not a method of String', line: 13, col: 7}
 {kind: 'TypeError', message: 'type error: expected Function, got Long', line: 16, col: 7}
 0
-TypeError: type error: 'nope' is not a method of Object at 21:1.
+TypeError: type error: 'nope' is not a method of Iterator at 21:1.
   at error_method_not_function.cul:21:1

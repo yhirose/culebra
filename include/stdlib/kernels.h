@@ -336,6 +336,19 @@ inline int64_t _fd_seek(int fd, int64_t off, int whence) {
 inline void _fd_close(int fd) { _close(fd); }
 // FlushFileBuffers, under the CRT's name.
 inline bool _fd_sync(int fd) { return _commit(fd) == 0; }
+// Through a handle of its own: one opened to append may not set the length.
+inline bool _fd_truncate(int fd, int64_t size) {
+  HANDLE h = ReOpenFile(reinterpret_cast<HANDLE>(_get_osfhandle(fd)),
+                        GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  FILE_END_OF_FILE_INFO end;
+  end.EndOfFile.QuadPart = size;
+  const bool ok =
+      SetFileInformationByHandle(h, FileEndOfFileInfo, &end, sizeof(end)) != 0;
+  CloseHandle(h);
+  return ok;
+}
 #else
 inline int64_t _fd_read(int fd, char* p, size_t n) {
   ssize_t r;
@@ -360,6 +373,11 @@ inline bool _fd_sync(int fd) {
   if (::fcntl(fd, F_FULLFSYNC) == 0) return true;
 #endif
   return ::fsync(fd) == 0;
+}
+inline bool _fd_truncate(int fd, int64_t size) {
+  int r;
+  do r = ::ftruncate(fd, static_cast<off_t>(size)); while (r < 0 && errno == EINTR);
+  return r == 0;
 }
 #endif
 
@@ -386,6 +404,12 @@ class _FileBuf final : public std::streambuf {
 
   // What is pending written out, then the file on the disk.
   bool sync_to_disk() { return write_out() && _fd_sync(fd_); }
+
+  // The file made `size` bytes long, once what is pending is in it. What was
+  // read ahead may be cut off, so it goes back; the position stays.
+  bool truncate(int64_t size) {
+    return write_out() && give_back_read_ahead() && _fd_truncate(fd_, size);
+  }
 
  protected:
   int_type underflow() override {
@@ -667,6 +691,15 @@ inline void _file_sync(int64_t id, int64_t line, int64_t col) {
   auto& s = _file_get(id, "sync", line, col);
   if (!s.writable) _file_throw("File.sync: file not opened for writing", line, col);
   if (!s.buf->sync_to_disk()) _file_throw("File.sync: sync failed", line, col);
+}
+
+// Cut the file off at `size` bytes, or fill it with zero bytes up to there.
+inline void _file_truncate(int64_t id, int64_t size, int64_t line, int64_t col) {
+  auto& s = _file_get(id, "truncate", line, col);
+  if (!s.writable) _file_throw("File.truncate: file not opened for writing", line, col);
+  if (size < 0)
+    _file_throw("File.truncate: size must not be negative", line, col, "ValueError");
+  if (!s.buf->truncate(size)) _file_throw("File.truncate: truncate failed", line, col);
 }
 
 inline void _file_seek(int64_t id, int64_t off, std::string_view whence,

@@ -10,7 +10,7 @@
 // It reports only what is certain to miss, so it stays silent wherever the
 // language leaves the set open:
 //  - a value's built-in methods are the tables the runtime binds calls from
-//    (canon_sigs.h, the Range meta's kJitRangeMethods), and a call of a name a
+//    (canon_sigs.h, kJitRangeMethods, kJitFileMethods), and a call of a name a
 //    free function could answer (UFCS: any name the file declares, any stdlib
 //    global) is left alone;
 //  - a class instance has its declared members, its fields, the `Object`
@@ -20,7 +20,8 @@
 //    methods write `self[k]`, or which lets `self` out as a value (passed,
 //    returned, stored) is not judged, nor is a `let` the instance escapes
 //    through the same ways;
-//  - a Range takes trait defaults too, so the same trait names count there;
+//  - a Range or a File takes trait defaults too, so the same trait names count
+//    there;
 //  - a namespace is judged only when the runtime closes it
 //    (`AttributeError` on a miss), and a module by the names it exports.
 // What is read is the file, the modules it imports (transitively), and the
@@ -209,7 +210,7 @@ namespace _detail {
 // What the source settles about a receiver.
 enum class Shape : uint8_t {
   None,         // nothing
-  Value,        // a String, Array, Set, Tuple, Range or scalar: `type`
+  Value,        // a String, Array, Set, Tuple, Range, File or scalar: `type`
   Object,       // an object literal: `node`
   Instance,     // of the class `node` declares
   ClassValue,   // the class `node` declares, before its constructor runs
@@ -247,14 +248,35 @@ inline bool sequence_shaped(const NameSet& members) {
          members.contains("iter");
 }
 
-// The tables a value of `type` binds its method calls from. A scalar has
-// none; a Range is an Object walked as a sequence.
+// A value that is an Object with a type of its own: the built-in tables its
+// method calls bind from, its meta's methods and the fields it is made with.
+struct ObjectType {
+  std::string_view type;
+  std::vector<const CanonSigTable*> tables;
+  std::span<const JitHandleMethod> methods;
+  std::span<const char* const> fields;
+};
+inline const ObjectType* object_type(std::string_view type) {
+  static const ObjectType types[] = {
+      {"Range",
+       {&canon_iterator_sigs(), &canon_object_sigs()},
+       kJitRangeMethods,
+       kJitRangeFields},
+      {"File", {&canon_object_sigs()}, kJitFileMethods, {}},
+  };
+  for (const auto& t : types)
+    if (t.type == type) return &t;
+  return nullptr;
+}
+
+// The tables a value of `type` binds its method calls from: a scalar has
+// none.
 inline std::vector<const CanonSigTable*> value_tables(std::string_view type) {
   if (type == "String") return {&canon_string_sigs()};
   if (type == "Array") return {&canon_array_sigs()};
   if (type == "Set") return {&canon_set_sigs()};
   if (type == "Tuple") return {&canon_tuple_sigs()};
-  if (type == "Range") return {&canon_iterator_sigs(), &canon_object_sigs()};
+  if (const auto* o = object_type(type)) return o->tables;
   return {};
 }
 
@@ -262,11 +284,11 @@ inline std::vector<const CanonSigTable*> value_tables(std::string_view type) {
 inline bool value_has(std::string_view type, std::string_view name) {
   for (const auto* t : value_tables(type))
     if (t->contains(name)) return true;
-  if (type != "Range") return false;
-  // A Range's own meta, and the fields it is made with.
-  for (const auto& m : kJitRangeMethods)
+  const auto* o = object_type(type);
+  if (!o) return false;
+  for (const auto& m : o->methods)
     if (m.name == name) return true;
-  for (const char* f : kJitRangeFields)
+  for (const char* f : o->fields)
     if (name == f) return true;
   return runtime_instance_member(name);
 }
@@ -276,8 +298,8 @@ inline NameSet value_names(std::string_view type) {
   NameSet out;
   for (const auto* t : value_tables(type))
     for (const auto& [n, _] : *t) out.emplace(n);
-  if (type == "Range")
-    for (const auto& m : kJitRangeMethods) out.emplace(m.name);
+  if (const auto* o = object_type(type))
+    for (const auto& m : o->methods) out.emplace(m.name);
   return out;
 }
 
@@ -429,9 +451,12 @@ class Checker {
           cur.shape = Shape::ClassNew;
           continue;
         }
-        if (cur.shape == Shape::Namespace && c.token == "new" && called &&
-            !makes(cur.type).empty()) {
-          continue;  // `N.new(...)`: the ARGUMENTS below make the value
+        if (cur.shape == Shape::Namespace && called) {
+          if (auto made = makes(cur.type, c.token); !made.empty()) {
+            cur = {Shape::Value, std::string(made)};
+            i++;  // the ARGUMENTS
+            continue;
+          }
         }
         if (report) check(cur, c, called);
         cur = {};
@@ -440,8 +465,9 @@ class Checker {
       if (is_arguments(c)) {
         if (cur.shape == Shape::ClassValue || cur.shape == Shape::ClassNew) {
           cur.shape = Shape::Instance;
-        } else if (cur.shape == Shape::Namespace && !makes(cur.type).empty()) {
-          cur = {Shape::Value, std::string(makes(cur.type))};
+        } else if (cur.shape == Shape::Namespace &&
+                   !makes(cur.type, "new").empty()) {
+          cur = {Shape::Value, std::string(makes(cur.type, "new"))};
         } else {
           cur = {};
         }
@@ -549,9 +575,12 @@ class Checker {
     return r;
   }
 
-  // The value type a native namespace's constructor (`N(...)`,
-  // `N.new(...)`) is declared to make, or empty.
-  static std::string_view makes(std::string_view ns) {
+  // The type of the value a native namespace's function makes, or empty: a
+  // constructor's (`N(...)`, `N.new(...)`) as it is declared, and a File,
+  // which its signature calls the Object it is.
+  static std::string_view makes(std::string_view ns, std::string_view fn) {
+    if (ns == "File" && fn == "open") return "File";
+    if (fn != "new") return {};
     if (const NsGroupRef* ref = _ns_group_ref(ns); ref && ref->group)
       for (const auto& sig : ref->group->sigs)
         if (sig.sub.empty() && sig.name == "new" && is_value_type(sig.return_type))
@@ -653,7 +682,7 @@ class Checker {
     switch (r.shape) {
       case Shape::Value: {
         if (!called || value_has(r.type, name) || ufcs_.contains(name)) return;
-        if (r.type == "Range" && trait_method(name)) return;
+        if (object_type(r.type) && trait_method(name)) return;
         report(member, missing_method_text(name, r.type), value_names(r.type));
         return;
       }

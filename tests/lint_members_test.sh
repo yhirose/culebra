@@ -43,6 +43,9 @@ warns "number" '5.upper()' "'upper' is not a method of Long"
 warns "object" '{a: 1}.kyes()' "'kyes' is not a method of Object; did you mean \`keys\`?"
 warns "through a let" 'let xs = [1]
 xs.pussh(2)' "'pussh' is not a method of Array; did you mean \`push\`?"
+warns "file" "File.open('x').truncat(1)" "'truncat' is not a method of File; did you mean \`truncate\`?"
+warns "file in a let" "let f = File.open('x', 'r+')
+f.syncc()" "'syncc' is not a method of File; did you mean \`sync\`?"
 # --- a namespace ---
 warns "namespace call" "IO.eprntln('x')" "namespace 'IO' has no member 'eprntln'; did you mean \`eprintln\`?"
 warns "namespace read" 'let t = Math.tau' "namespace 'Math' has no member 'tau'; did you mean \`tan\`?"
@@ -138,6 +141,12 @@ clean "protocol in fields" 'class Countdown {
   }
 }
 let a = Countdown(3).map(|x| x * 10).collect()'
+clean "file members" "let f = File.open('x', 'w+')
+f.write('a')
+f.truncate(0)
+let a = f.lines().map(|l| l.size()).collect()
+let b = f.keys()
+f.close()"
 clean "self let out" 'fn bind_events(o, events) {
   for ev in events {
     o["on_" + ev] = fn () { "handled " + ev }

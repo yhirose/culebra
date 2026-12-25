@@ -5213,14 +5213,14 @@ struct JitBufView final : JitHandle {
     return field ? std::string_view(field->type) : std::string_view();
   }
   std::string show() const override;  // it reads the view whole, below
-  std::string what() const override {
+  std::string noun() const override {
     switch (of) {
-      case Of::Record: return "a @packable record view";
+      case Of::Record: return "@packable record view";
       case Of::Array:
-        return info().is_fixed_array ? "a FixedArray view"
-                                     : "a BoundedArray view";
-      case Of::Set: return "a BoundedSet view";
-      case Of::Map: return "a BoundedMap view";
+        return info().is_fixed_array ? "FixedArray view"
+                                     : "BoundedArray view";
+      case Of::Set: return "BoundedSet view";
+      case Of::Map: return "BoundedMap view";
     }
     return {};
   }

@@ -1091,6 +1091,14 @@ own cache through, as Rust's `sync_all` does). `flush()` alone only
 hands the bytes to the OS. Throws `IOError` on a handle not opened for
 writing.
 
+#### `f.truncate(size: Long) -> Nil`
+
+Make the file `size` bytes long, once buffered writes are in it: what is
+past `size` is cut off, and a shorter file is filled with zero bytes. The
+cursor does not move, so a `write` after cutting the file off behind it
+leaves a gap of zero bytes; `seek` first. Throws `IOError` on a handle
+not opened for writing, `ValueError` on a negative `size`.
+
 ### Seekable methods
 
 #### `f.seek(offset: Long, whence: String = "set") -> Nil`

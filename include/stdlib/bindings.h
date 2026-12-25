@@ -2986,6 +2986,13 @@ inline std::string_view _jit_handle_req_string(int64_t n, JitValue* args,
     _jit_file_param_type_error(pname, "String", i);
   return _culebra_str_view(args[i].tag, args[i].data);
 }
+// The same for a required Long.
+inline int64_t _jit_handle_req_long(int64_t n, JitValue* args, size_t i,
+                                    const char* pname) {
+  if (!_jit_file_arg_present(n, args, i)) _jit_file_missing_arg(pname);
+  if (args[i].tag != TAG_LONG) _jit_file_param_type_error(pname, "Long", i);
+  return args[i].data;
+}
 // Untyped-param body check ("expected X, got Y" at the call site), the
 // shape the interp's to_long()/to_string() conversions produce.
 [[noreturn]] inline void _jit_file_body_type_error(const char* expected,
@@ -3037,15 +3044,20 @@ inline void _jit_file_sync(JitValue* __ret, JitClosure*, int8_t self_tag, int64_
                       _jit_thread.call_col);
   { *__ret = {TAG_NIL, 0}; return; }
 }
+inline void _jit_file_truncate(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data,
+                                              int64_t n, JitValue* args) {
+  JitValue self{self_tag, self_data};
+  int64_t id = _jit_id_of(self, kFileHandle);
+  const int64_t size = _jit_handle_req_long(n, args, 0, "size");
+  culebra::_file_truncate(id, size, _jit_thread.call_line,
+                          _jit_thread.call_col);
+  { *__ret = {TAG_NIL, 0}; return; }
+}
 inline void _jit_file_seek(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data,
                                           int64_t n, JitValue* args) {
   JitValue self{self_tag, self_data};
   int64_t id = _jit_id_of(self, kFileHandle);
-  if (!_jit_file_arg_present(n, args, 0))
-    _jit_file_missing_arg("offset");
-  if (args[0].tag != TAG_LONG)
-    _jit_file_param_type_error("offset", "Long", 0);
-  int64_t off = args[0].data;
+  int64_t off = _jit_handle_req_long(n, args, 0, "offset");
   // `whence` is untyped with default "set" — a non-String is the interp's
   // to_string() body error.
   std::string_view whence = "set";
@@ -3126,35 +3138,33 @@ inline void _jit_file_lines(JitValue* __ret, JitClosure*, int8_t self_tag, int64
 inline void _jit_file_chunks(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data,
                                             int64_t n, JitValue* args) {
   JitValue self{self_tag, self_data};
-  if (!_jit_file_arg_present(n, args, 0)) _jit_file_missing_arg("n");
-  if (args[0].tag != TAG_LONG)
-    _jit_file_param_type_error("n", "Long", 0);
-  auto* it = _file_iter_build(self, /*chunks=*/true, args[0].data);
+  const int64_t size = _jit_handle_req_long(n, args, 0, "n");
+  auto* it = _file_iter_build(self, /*chunks=*/true, size);
   { *__ret = {TAG_OBJECT, reinterpret_cast<int64_t>(it)}; return; }
 }
 
+// The methods of a File. The thunks tolerate an omitted defaulted param (a
+// TAG_UNFILLED arg falls to the thunk's own default), so a partial kwargs
+// call works.
+inline constexpr JitHandleMethod kJitFileMethods[] = {
+    {"read", _jit_native<_jit_file_read>, 0,
+     [] { return _jit_make_handle_meta({"n"}, {true}); }},
+    {"write", _jit_native<_jit_file_write>, 1,
+     [] { return _jit_make_handle_meta({"data"}, {false}); }},
+    {"flush", _jit_native<_jit_file_flush>, 0},
+    {"sync", _jit_native<_jit_file_sync>, 0},
+    {"truncate", _jit_native<_jit_file_truncate>, 1,
+     [] { return _jit_make_handle_meta({"size"}, {false}); }},
+    {"seek", _jit_native<_jit_file_seek>, 1,
+     [] { return _jit_make_handle_meta({"offset", "whence"}, {false, true}); }},
+    {"tell", _jit_native<_jit_file_tell>, 0},
+    {"lines", _jit_native<_jit_file_lines>, 0},
+    {"chunks", _jit_native<_jit_file_chunks>, 1,
+     [] { return _jit_make_handle_meta({"n"}, {false}); }},
+    {"close", _jit_native<_jit_file_close>, 0},
+};
 inline void _jit_file_fill(JitObject* meta) {
-  // Param metadata so the named-param methods bind keyword arguments by name
-  // (`f.read(n: 4)`, `f.seek(offset: 10)`). The hand-written thunks already
-  // tolerate an omitted defaulted param (a TAG_UNFILLED arg falls to the
-  // thunk's own default), so a partial kwargs call works.
-  static const JitParamMeta* read_meta =
-      _jit_make_handle_meta({"n"}, {true});
-  static const JitParamMeta* write_meta =
-      _jit_make_handle_meta({"data"}, {false});
-  static const JitParamMeta* seek_meta =
-      _jit_make_handle_meta({"offset", "whence"}, {false, true});
-  static const JitParamMeta* chunks_meta =
-      _jit_make_handle_meta({"n"}, {false});
-  _jit_handle_bind_method(meta, "read", _jit_native<_jit_file_read>, 0, read_meta);
-  _jit_handle_bind_method(meta, "write", _jit_native<_jit_file_write>, 1, write_meta);
-  _jit_handle_bind_method(meta, "flush", _jit_native<_jit_file_flush>, 0);
-  _jit_handle_bind_method(meta, "sync", _jit_native<_jit_file_sync>, 0);
-  _jit_handle_bind_method(meta, "seek", _jit_native<_jit_file_seek>, 1, seek_meta);
-  _jit_handle_bind_method(meta, "tell", _jit_native<_jit_file_tell>, 0);
-  _jit_handle_bind_method(meta, "lines", _jit_native<_jit_file_lines>, 0);
-  _jit_handle_bind_method(meta, "chunks", _jit_native<_jit_file_chunks>, 1, chunks_meta);
-  _jit_handle_bind_method(meta, "close", _jit_native<_jit_file_close>, 0);
+  _jit_bind_methods<kJitFileMethods>(meta);
   _jit_handle_bind_method(meta, culebra::kDropHook, _jit_native<_jit_file_drop>, 0);
 }
 
@@ -3671,11 +3681,9 @@ inline JitValue _jit_net_addr_object(const std::string& host,
 inline void _jit_net_set_timeout(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data,
                                                 int64_t n, JitValue* args) {
   JitValue self{self_tag, self_data};
-  if (!_jit_file_arg_present(n, args, 0)) _jit_file_missing_arg("ms");
-  if (args[0].tag != TAG_LONG)
-    _jit_file_param_type_error("ms", "Long", 0);
+  const int64_t ms = _jit_handle_req_long(n, args, 0, "ms");
   std::string err;
-  if (!culebra::net::set_timeout(_jit_net_id(self), args[0].data, &err))
+  if (!culebra::net::set_timeout(_jit_net_id(self), ms, &err))
     _jit_net_throw("Net.set_timeout", err, _jit_thread.call_line,
                    _jit_thread.call_col);
   { *__ret = {TAG_NIL, 0}; return; }
@@ -3752,9 +3760,7 @@ inline void _jit_net_sock_read_line(JitValue* __ret, JitClosure*, int8_t self_ta
 inline void _jit_net_sock_read_exact(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data,
                                                     int64_t n, JitValue* args) {
   JitValue self{self_tag, self_data};
-  if (!_jit_file_arg_present(n, args, 0)) _jit_file_missing_arg("n");
-  if (args[0].tag != TAG_LONG) _jit_file_param_type_error("n", "Long", 0);
-  int64_t want = args[0].data;
+  int64_t want = _jit_handle_req_long(n, args, 0, "n");
   if (want < 0) want = 0;
   std::string out, err;
   auto st = culebra::net::read_exact(_jit_net_id(self),
@@ -4002,12 +4008,9 @@ inline void _jit_net_udp_send_to(JitValue* __ret, JitClosure*, int8_t self_tag, 
   if (!_jit_file_arg_present(n, args, 1)) _jit_file_missing_arg("host");
   if (args[1].tag != TAG_STRING && args[1].tag != TAG_STRINGVIEW)
     _jit_file_param_type_error("host", "String", 1);
-  if (!_jit_file_arg_present(n, args, 2)) _jit_file_missing_arg("port");
-  if (args[2].tag != TAG_LONG)
-    _jit_file_param_type_error("port", "Long", 2);
-  auto port = culebra::Port::checked(args[2].data, "Net.send_to",
-                                     _jit_thread.call_line,
-                                     _jit_thread.call_col);
+  auto port = culebra::Port::checked(
+      _jit_handle_req_long(n, args, 2, "port"), "Net.send_to",
+      _jit_thread.call_line, _jit_thread.call_col);
   std::string_view data = _culebra_str_view(args[0].tag, args[0].data);
   std::string err;
   if (!culebra::net::udp_send_to(
@@ -7467,12 +7470,8 @@ inline void _jit_ws_try_receive(JitValue* __ret, JitClosure*, int8_t self_tag, i
 inline void _jit_ws_set_timeout(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data,
                                                int64_t n, JitValue* args) {
   JitValue self{self_tag, self_data};
-  if (!_jit_file_arg_present(n, args, 0)) _jit_file_missing_arg("ms");
-  if (args[0].tag != TAG_LONG)
-    _jit_file_param_type_error("ms", "Long", 0);
-  culebra::ws::set_timeout(
-      _jit_ws_id(self),
-      args[0].data);
+  const int64_t ms = _jit_handle_req_long(n, args, 0, "ms");
+  culebra::ws::set_timeout(_jit_ws_id(self), ms);
   { *__ret = {TAG_NIL, 0}; return; }
 }
 inline void _jit_ws_close(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t self_data, int64_t,

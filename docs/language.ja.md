@@ -1274,7 +1274,7 @@ fallbackを返し、`p['m']`は`KeyError`を投げます。メソッド名への
 `size()`、`empty()`、`presence()`はコンテナのためのものです。イテレータ（generatorと
 `range(n)`を含む）とRangeもObjectですが、プロパティは要素ではなくプロトコルのスロット
 なので、この3つの名前はそれらに対してメソッドの欠落になります
-（`TypeError: ... 'size' is not a method of Object`）。`it.count()`は列をたどって消費し、
+（`TypeError: ... 'size' is not a method of Iterator`）。`it.count()`は列をたどって消費し、
 `it.collect().size()`は要素を残します。ここでの「イテレータ」はプロトコル自身の形、
 つまり関数である自前または継承の`next`（§18.5）なので、`next()`メソッドを持つクラスも
 そうです。そのクラスが自前の`size`を定義していれば、それが答えます。自由関数の`size(o)`は、

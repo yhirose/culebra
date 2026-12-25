@@ -275,16 +275,9 @@ gen|class S { new() { self.n = 0; self.it = self.steps() }*
 # reverse: ...)". The baseline gave the count alone.
 + \s\('\w+' is keyword-only: write \w+: \.\.\.\)
 
-# A method call on a name the receiver does not have is told which name and
-# what it was asked of: "expected Function, got Nil" ends "('fold' is not a
-# method of Array)". A missing member still reads as nil; the call is where it
-# surfaces, and the baseline left the reader to find the name.
-+ \s\('\w+' is not a method of \w+\)
-
-# The same miss leads with what is missing: "'fold' is not a method of Array"
-# rather than "expected Function, got Nil ('fold' is not a method of Array)",
-# whose first half named the nil the read gave and not the name it looked for.
-~ expected Function, got Nil \('[^']+' is not a method of \w+\) => '[^']+' is not a method of \w+
+# A native handle is named by what it is when it lacks a method: `it.foo()`
+# is not a method of Iterator, `f.foo()` of File. The baseline said Object.
+~ is not a method of Object => is not a method of (Iterator|File|Isolate|Proc|(dropped )?Channel (tx|rx))
 
 # `<` orders two Tuples pair by pair: the first pair that is not `==` decides,
 # and the lengths have to match. The baseline refused every pair of Tuples

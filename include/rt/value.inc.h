@@ -819,13 +819,20 @@ struct JitHandle {
   virtual ~JitHandle() = default;
   // How the value shows (`println`, interpolation): its slots are none.
   virtual std::string show() const = 0;
-  // What an error says the value is ("a FixedArray view"): by default, what
-  // it shows as, out of its brackets ("[Channel tx]" says "a Channel tx").
-  virtual std::string what() const {
+  // What an error calls the value ("FixedArray view"): by default, what it
+  // shows as, out of its brackets.
+  virtual std::string noun() const {
     std::string s = show();
     if (s.size() >= 2 && s.front() == '[' && s.back() == ']')
       s = s.substr(1, s.size() - 2);
-    return "a " + s;
+    return s;
+  }
+  // The same with its article ("an Iterator", "a UdpSocket").
+  std::string what() const {
+    std::string s = noun();
+    const bool an = !s.empty() &&
+                    std::string_view("AEIOaeio").find(s[0]) != std::string_view::npos;
+    return (an ? "an " : "a ") + s;
   }
   // What `==` asks of two handles, neither the same object.
   virtual bool same(const JitHandle& other) const = 0;

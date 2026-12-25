@@ -323,6 +323,43 @@ File.with(vf, "w", fn (f) {
 })
 FS.remove(vf)
 
+// --- truncate(size): cut off or zero-filled, the position where it was ---
+let tr = FS.join(tmp_root, "culebra_file_truncate.bin")
+FS.write(tr, "x".repeat(100000))
+File.with(tr, "r+", fn (f) {
+  f.seek(10)
+  assert_eq(f.read(2), "xx")  // reads ahead, past where the file will end
+  f.truncate(16)
+  assert_eq(f.tell(), 12)
+  assert_eq(f.read(), "xxxx")
+  f.seek(0, "end")
+  f.write("yy")
+  f.truncate(size: 17)  // what is pending goes in first
+  assert_eq(f.tell(), 18)
+  f.seek(0)
+  assert_eq(f.read(), "x".repeat(16) + "y")
+  f.truncate(20)
+  f.seek(16)
+  assert_eq(f.read(), "y\x00\x00\x00")
+})
+assert_eq(FS.size(tr), 20)
+File.with(tr, "a", fn (f) {
+  f.truncate(0)
+  f.write("z")
+})
+assert_eq(FS.read(tr), "z")
+let tf = File.open(tr, "r+")
+assert_throws("ValueError", || tf.truncate(-1))
+assert_throws("ArityError", || tf.truncate())
+assert_throws("TypeError", || tf.truncate("1"))
+assert_eq(FS.size(tr), 1)
+tf.close()
+assert_throws("IOError", || tf.truncate(0))
+let tro = File.open(tr, "r")
+assert_throws("IOError", || tro.truncate(0))
+tro.close()
+FS.remove(tr)
+
 FS.remove(p)
 FS.remove(tmp_root, recursive: true)
 IO.inspect("test_file OK")

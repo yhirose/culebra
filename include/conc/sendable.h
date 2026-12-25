@@ -209,9 +209,6 @@ struct JitIsolate final : JitHandle {
   std::string show() const override {
     return core ? "[Isolate]" : "[dropped Isolate]";
   }
-  std::string what() const override {
-    return core ? "an Isolate" : "a dropped Isolate";
-  }
   // Nothing makes a second handle of one isolate.
   bool same(const JitHandle&) const override { return false; }
 };

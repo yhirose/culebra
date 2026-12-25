@@ -38,6 +38,14 @@ assert_eq(mm_said(|| mm_p.areaa()), mm_miss('areaa', 'MmPoint'))
 assert_eq(mm_said(|| mm_p.twice()), mm_miss('areaa', 'MmPoint'))
 assert_eq(mm_said(|| MmPoint.nope()), mm_miss('nope', 'Class'))
 
+# A native handle answers by what it is.
+assert_eq(mm_said(|| mm_xs.iter().nope()), mm_miss('nope', 'Iterator'))
+let mm_file_path = FS.join(FS.mkdtemp('culebra_method_miss_'), 'f')
+File.with(mm_file_path, 'w', fn (f) {
+  assert_eq(mm_said(|| f.nope()), mm_miss('nope', 'File'))
+})
+FS.remove(FS.dirname(mm_file_path), recursive: true)
+
 # --- the name is the one the call wrote, whichever way the call compiles ---
 # A built-in's name on a receiver it does not belong to.
 assert_eq(mm_said(|| mm_xs.trim()), mm_miss('trim', 'Array'))
