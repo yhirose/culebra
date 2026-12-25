@@ -48,7 +48,7 @@ COUNTED = {
     'include/rt/fixed.inc.h': 2,
     'include/rt/iter.inc.h': 52,
     'include/rt/mem.inc.h': 3,
-    'include/rt/runtime.inc.h': 4,
+    'include/rt/runtime.inc.h': 5,
     'include/stdlib/bindings.h': 15,
     'include/stdlib/codegen.h': 1,
     'include/vm/embed.h': 1,

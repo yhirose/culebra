@@ -1932,6 +1932,11 @@ inline void _jit_fill_specials(JitObject* meta) {
       _has_protocol_member(meta, special_key(Special::EqTrait)) &&
       !meta->specials->fn[static_cast<size_t>(Special::EqTrait)];
   meta->methods_drop = _has_protocol_member(meta, culebra::kDropHook);
+  meta->specials->getter_initials = 0;
+  for (size_t i = 0; i < meta->slots.size(); i++)
+    if (_jit_is_getter(meta->slots[i].value))
+      meta->specials->getter_initials |=
+          JitKeyName(meta->prop_name(i)).initial_bit();
 }
 
 // The kClassMeta* flags a meta was made with, read back off it.

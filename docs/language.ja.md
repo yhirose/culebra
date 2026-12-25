@@ -1921,6 +1921,13 @@ importしたモジュールの要素で、モジュールをimportしたとこ�
   引数を取れません（`get f (x)`は構文エラー）。`get`は文脈依存で、
   `get`という名のメンバー（`get () { ... }`）は通常メソッドのままです。
   `obj.name`と`obj.name()`の両表記はVM・JIT・AOTで同一に発火します。
+
+  setterの書き方は無く、getterの名前には書き込めません。外からでも
+  `self`経由でも、`=`の代入は`ImmutableError`です（同名のfieldはgetterを
+  隠すため）。書き込みはメソッド（`set_radius(r)`）にし、getterが返す
+  fieldには別の名前を付けます。
+
+      c.area = 10              # ImmutableError
 * 両エンジンともクラス宣言をコンパイルします。
   インスタンス生成は軽いランタイム呼出です。`new`自体は通常のJIT
   closureで、capturesにメソッドclosureとユーザの`new`本体
@@ -4915,7 +4922,7 @@ unionとしての順位で、`Object`より下です。
 | `TypeError` | 演算子・比較における型不一致；非callableの呼出；`: T`型注釈失敗；`to_long`/`to_float`の非変換可能値（数でない文字列、`to_long`ではLongの範囲外の文字列を含む）；`__str__`がString以外を返す；`*` splatの非Array / `**` splatの非Object；組み込み引数チェックの失敗；同一パラメータへpositional + keyword重複；duplicate keyword；`*`区切りが許す数を超えたpositional（`takes N positional arguments but M given`） | はい |
 | `ZeroDivisionError` | 整数`/`, `%`, 負指数の`**`で除算になるケース；浮動小数`/`または`%`のRHS == 0 | はい |
 | `NameError` | 未定義識別子の読み取り；compound代入（`x += rhs`）の`x`が未定義；REPL global検索のmiss。スコープ規則（§6）で見える宣言がどれも解決しない読み取り（builtinを除く）は評価前に検出（コンパイル時エラー参照）；宣言は見えるが未実行（またはスキップ）の読み取りはruntimeエラーのまま | はい¹ |
-| `ImmutableError` | `let`（非`mut`）束縛への代入；immutable ObjectプロパティまたはDictエントリへの代入；コンストラクタ本体内の`self`再代入 | はい |
+| `ImmutableError` | `let`（非`mut`）束縛への代入；immutable ObjectプロパティまたはDictエントリへの代入、getterの名前への代入；コンストラクタ本体内の`self`再代入 | はい |
 | `KeyError` | Dictの存在しないキーsubscript；Objectの存在しないキーsubscript | はい |
 | `IndexError` | Array / String / Tensorの範囲外index；Tensor slice範囲外；Tensor reduction axis範囲外 | はい |
 | `ValueError` | Destructure pattern mismatch；Tensorのshape / dtype不一致；`[].min()`等空コレクションへのreduce；NaN・無限大・Longの範囲外のFloatの`to_long`；JSON parse失敗；1000段を超えてネストした値のwalk（下記「値ネストの上限」参照）；走っているジェネレータや標準ライブラリのイテレータを、その一歩の中から再び進める；ネイティブのオブジェクト（`Search`の索引、`Http.client`、`Llama`のモデル）を、それに対してまだ走っている呼び出しのコールバックから閉じる、または再入できない形で使う | はい |

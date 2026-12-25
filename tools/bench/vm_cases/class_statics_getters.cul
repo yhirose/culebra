@@ -121,11 +121,11 @@ class W {
 }
 println(W.new(H.new(4)).deep)
 
-# A ctor-assigned property and a getter of the same name: the own property
-# wins, the getter stays unreachable.
+# A property of a getter's name is refused, in the constructor as anywhere,
+# and the getter still answers.
 class A {
   v = 1
-  new() { @set_by_ctor = 5 }
+  new() { try { @set_by_ctor = 5 } catch e { println(e) } }
   get v2() { @v }
   get set_by_ctor() { 'getter' }
 }

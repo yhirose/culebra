@@ -35,9 +35,10 @@ getter
 2
 [2, 4]
 8
+{kind: 'ImmutableError', message: 'cannot assign to 'set_by_ctor': class `A` has a getter of that name', line: 128, col: 17}
 1
-5
-['v', 'set_by_ctor']
+getter
+['v']
 ['g', 'g', ['p']]
 dict
 TypeError: type error: cannot read 'name' of Long at 148:10.

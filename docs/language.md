@@ -2018,6 +2018,13 @@ Semantics:
   a member literally named `get` (`get () { ... }`) is still an ordinary
   method. Both spellings (`obj.name` and `obj.name()`) invoke the getter
   identically on the VM, the JIT, and AOT.
+
+  There is no setter form, and a getter's name cannot be written: `=`
+  to it, from outside or through `self`, is an `ImmutableError`,
+  since a field of that name would hide the getter. Write a method
+  (`set_radius(r)`), and give the field a getter hands on a name of its own.
+
+      c.area = 10              # ImmutableError
 * Both engines compile classes. Instance
   construction is a small runtime call — `new` itself is a regular
   JIT closure whose captures are the method closures plus the user's
@@ -5146,7 +5153,7 @@ builds (unless noted).
 | `TypeError` | Arithmetic / comparison on incompatible operand types; calling a non-callable; failing `: T` annotation; `to_long`/`to_float` on non-coercible value (including a String that is no number, or for `to_long` one past the Long range); `__str__` returning non-String; `*` splat of non-Array / `**` splat of non-Object; built-in arg-type check failure; mixed positional + keyword targeting the same parameter; duplicate keyword; more positionals than the `*` separator allows (`takes N positional arguments but M given`). | yes |
 | `ZeroDivisionError` | Integer `/`, `%`, `**` with negative exponent collapsing to division; float `/` or `%` with RHS == 0. | yes |
 | `NameError` | Read of an undefined identifier; compound assignment (`x += rhs`) on undefined `x`; REPL global lookup miss. A read that no declaration visible under the scope rules (§6) resolves, and that is not a builtin, is caught before evaluation — see Compile-time errors; a read whose declaration is visible but has not run (or was skipped) stays a runtime error. | yes¹ |
-| `ImmutableError` | Assignment to a `let` (non-`mut`) binding; assignment to an immutable Object property or `Dict` entry; rebinding `self` inside a constructor body. | yes |
+| `ImmutableError` | Assignment to a `let` (non-`mut`) binding; assignment to an immutable Object property or `Dict` entry, or to a getter's name; rebinding `self` inside a constructor body. | yes |
 | `KeyError` | Dict subscript on absent key; Object subscript on absent key. | yes |
 | `IndexError` | Array / String / Tensor index out of range; Tensor slice out of bounds; Tensor reduction axis out of range. | yes |
 | `ValueError` | Destructure pattern mismatch (`[a, b] = ...` shape mismatch); Tensor shape / dtype mismatch; `[].min()` or other empty-collection reductions; `to_long` of a Float that is NaN, infinite, or past the Long range; JSON parse failure; walking a value nested deeper than 1000 levels (see the value-nesting bound below); a running generator or standard-library iterator stepped again from inside its own step; a native object (a `Search` index, an `Http.client`, a `Llama` model) closed, or used in a way it cannot be re-entered, from a callback of a call still running on it. | yes |

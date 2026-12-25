@@ -95,3 +95,77 @@ class Doubler {
 let d = Doubler.new(21)
 assert_eq(d.twice, 42)
 assert_eq(Isolate.spawn(|x| x.twice, d).join(), 42)
+
+// --- a getter's name is not written ---
+// A field of the name would hide the getter from every later read, so no
+// spelling of a write makes one, and the getter answers as before.
+class Flight {
+  new(end) {
+    self.arr = end
+  }
+  get destination() {
+    self.arr
+  }
+  retarget(end) {
+    self.arr = end
+  }
+  hide(end) {
+    self.destination = end
+  }
+}
+let error_of = fn (write) {
+  try {
+    write()
+    'no error'
+  } catch e {
+    "{e.kind}: {e.message}"
+  }
+}
+let refused = "ImmutableError: cannot assign to 'destination': class `Flight` has a getter of that name"
+let f = Flight.new('JFK')
+let key = 'destination'
+for write in [|| f.destination = 'TEB', || f[key] = 'TEB', || f.hide('TEB')] {
+  assert_eq(error_of(write), refused)
+}
+assert_ne(error_of(|| f.destination += '!'), 'no error')
+assert_eq(f.destination, 'JFK')
+f.retarget('4N1')
+assert_eq(f.destination, '4N1')
+assert_eq(f.keys(), ['arr'])
+
+// a constructor's own write too
+class Zoomed {
+  new(zoom) {
+    self.zoom = zoom
+  }
+  get zoom() {
+    1.0
+  }
+}
+assert_true(error_of(|| Zoomed.new(2.0)).starts_with('ImmutableError'))
+
+// One write site that adds the name to an instance of another class first:
+// what the site remembers of it lets no write past, though the two instances
+// have the same fields.
+class Plain {
+  new(end) {
+    self.arr = end
+  }
+}
+let set_on = |o| o.destination = 'TEB'
+for _ in 0..3 {
+  let p = Plain.new('JFK')
+  set_on(p)
+  assert_eq(p.destination, 'TEB')
+}
+assert_eq(error_of(|| set_on(Flight.new('JFK'))), refused)
+
+// an instance that crossed an isolate, whose class was rebuilt there
+assert_eq(Isolate.spawn(fn (x) {
+  try {
+    x.destination = 'TEB'
+    'no error'
+  } catch e {
+    e.kind
+  }
+}, f).join(), 'ImmutableError')

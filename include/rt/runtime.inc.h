@@ -4741,14 +4741,41 @@ inline bool _jit_value_add_refused(const JitObject* obj, bool is_init) {
          ((obj->fields_closed || obj->module_loading) && !is_init);
 }
 
-// The releasing form, for the append branches that own the caller's +1 on
-// the value — the same contract the immutable-slot throw beside them keeps.
+inline bool _jit_is_getter(const JitValue& v) {
+  return v.tag == TAG_FUNC &&
+         (reinterpret_cast<JitClosure*>(v.data)->flags & JIT_CLOSURE_GETTER);
+}
+
+// Whether `key` names a getter of `obj`'s class. A property of that name would
+// hide the getter from every later read.
+inline bool _jit_names_getter(JitObject* obj, JitKeyName key) {
+  auto* specials = _jit_meta_specials(obj);
+  if (!specials || !(specials->getter_initials & key.initial_bit()))
+    return false;
+  auto* meta = obj->proto();
+  auto idx = meta->find_slot(key);
+  return idx != static_cast<size_t>(-1) &&
+         _jit_is_getter(meta->slots[idx].value);
+}
+
+// Refuses a property `obj` may not gain: any, when its fields are closed, and
+// one its class has a getter of. The releasing form, for the append branches
+// that own the caller's +1 on the value — the same contract the
+// immutable-slot throw beside them keeps.
 inline void _jit_reject_value_add(JitObject* obj, JitKeyName key,
                                   int8_t tag, int64_t data, int64_t line,
                                   int64_t col, bool is_init) {
-  if (!_jit_value_add_refused(obj, is_init)) return;
-  _culebra_value_release_impl(tag, data);
-  _jit_throw_value_add(obj, key, line, col);
+  if (_jit_value_add_refused(obj, is_init)) {
+    _culebra_value_release_impl(tag, data);
+    _jit_throw_value_add(obj, key, line, col);
+  }
+  if (_jit_names_getter(obj, key)) [[unlikely]] {
+    _culebra_value_release_impl(tag, data);
+    throw culebra::CulebraError(
+        "ImmutableError",
+        culebra::getter_write_message(key.view(), _jit_derived_class_tag(obj)),
+        line, col);
+  }
 }
 
 // Raise the well-known contract error at declaration execution time.

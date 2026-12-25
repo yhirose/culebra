@@ -553,6 +553,13 @@ inline std::string closed_add_property_message(std::string_view name,
                                                std::string_view noun) {
   return culebra::format("cannot add property '{}' to {}", name, noun);
 }
+// A write to a name the receiver's class has a getter of (and no field).
+inline std::string getter_write_message(std::string_view name,
+                                        std::string_view class_name) {
+  return culebra::format("cannot assign to '{}': class `{}` has a getter of "
+                         "that name",
+                         name, class_name);
+}
 inline constexpr std::string_view kEnumVariantNoun = "an enum variant";
 
 // "unknown keyword argument 'name'" — a kwarg the callee doesn't accept.

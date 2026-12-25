@@ -51,6 +51,11 @@ class JitKeyName {
     return {p_, n_};
   }
   operator std::string_view() const { return view(); }
+  // The bit of the name's first character in a 32-bit set of initials: a
+  // letter's is its own (either case), and no measuring is needed for it.
+  uint32_t initial_bit() const {
+    return n_ == 0 ? 0 : uint32_t{1} << (static_cast<unsigned char>(*p_) & 31);
+  }
 
  private:
   static constexpr size_t kUnmeasured = static_cast<size_t>(-1);
@@ -689,6 +694,10 @@ struct JitSpecialTable {
   // order as their `value`s do, the other way round (_culebra_object_order).
   // A flag, not the name, so a program's own class called Desc is not one.
   bool order_reversed = false;
+  // The initials of the class's getters' names (JitKeyName::initial_bit): an
+  // instance gaining a property looks its name up among the methods only when
+  // a getter may have it (_jit_names_getter).
+  uint32_t getter_initials = 0;
   // The meta every Range value shares (_jit_range_meta), which is what makes
   // a value a Range (_jit_is_range_shaped). A flag for the reason
   // order_reversed is one: a program's own class called Range is not one.
