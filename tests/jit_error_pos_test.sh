@@ -119,7 +119,7 @@ effect fn e(k) {
 }
 handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\` at 4:3.
   at t.cul:4:3 in e
-  at t.cul:6:3"
+  at t.cul:6:1"
 # A handler clause takes what its operation's declaration passes; one that
 # cannot see a declaration takes positional arguments only.
 check_eq "handler clause arity" 'effect fn ask(a)
@@ -132,7 +132,7 @@ effect fn e(k) {
 }
 handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\` at 4:3.
   at t.cul:4:3 in e
-  at t.cul:6:3"
+  at t.cul:6:1"
 # A field initializer has no `fn`.
 check_eq "fn in field initializer" 'class P {
   x: Any = fn

@@ -13,6 +13,7 @@ tests/test_args.cul
 tests/test_array_sized_default.cul
 tests/test_bitwise.cul
 tests/test_callable_iterator_hof.cul
+tests/test_catch_pattern.cul
 tests/test_class_own_name.cul
 tests/test_class_parameters.cul
 tests/test_cond.cul
@@ -24,7 +25,6 @@ tests/test_dynamic_perform.cul
 tests/test_effects.cul
 tests/test_effects_defer.cul
 tests/test_effects_resume_gen.cul
-tests/test_error_trace.cul
 tests/test_fn_introspection.cul
 tests/test_forin_codegen.cul
 tests/test_forin_unwind_drop.cul

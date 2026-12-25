@@ -106,3 +106,25 @@ fn calls_unwinding() {
 }
 assert_eq(calls(caught(fn () { calls_unwinding() }))[0..3],
           ['unwinding@100:11', 'calls_unwinding@104:11', '<lambda>@107:32'])
+
+# A `perform` in a plain `fn` stands where it is written, though a call of
+# the stdlib takes its place.
+effect fn asked()
+fn performs() {
+  let v = perform asked()
+  v
+}
+let e8 = caught(fn () { performs() })
+assert_eq([e8.kind, e8.line, e8.col], ['EffectError', 114, 11])
+assert_eq(calls(e8)[0..2], ['performs@114:11', '<lambda>@117:25'])
+
+# So does a `handle`, and an `effect fn` called from plain code.
+effect fn asked_deep() { perform asked() }
+fn handles() {
+  let v = 1 + handle { [][1] } with asked(resume) { resume(0) }
+  v
+}
+assert_eq(calls(caught(fn () { handles() }))[0..3],
+          ['handles@124:24', 'handles@124:15', '<lambda>@127:32'])
+assert_eq(calls(caught(fn () { asked_deep() }))[0..2],
+          ['asked_deep@122:26', '<lambda>@129:32'])

@@ -275,9 +275,10 @@ class EffectsLowerer {
       int64_t line = err_line(*ast);
       auto synth = std::make_shared<std::string>(std::format(
           "fn __eff_perform_wrapper__() {{\n"
-          "  {}(__Eff.perform_direct(\"{}\", {}, {}))\n"
+          "  {}({}(\"{}\", {}, {}))\n"
           "}}\n",
-          parts.check, op, parts.args, err_at(*ast)));
+          parts.check, driver_call("perform_direct", *ast),
+          op, parts.args, err_at(*ast)));
       return reparse_expr(synth, line, names_.visible());
     }
     std::optional<InEffectFn> frame;
@@ -370,6 +371,11 @@ class EffectsLowerer {
   int64_t err_at(const peg::Ast& n) const {
     auto p = err_pos(n);
     return culebra::pack_pos(p.line, p.col);
+  }
+  // The driver's `__Eff.<fn>`, to be called in the place of `n`: a trace
+  // names the position of `n`, not one of the synthesized text.
+  std::string driver_call(std::string_view fn, const peg::Ast& n) const {
+    return anchored(standing_at("__Eff." + std::string(fn), n, src_));
   }
   std::string mk(const peg::Ast& n) const { return markers_.mk(n); }
   // Re-attach `n`'s marker when `x` is a single-line slice (the trailing
@@ -2060,9 +2066,10 @@ class EffectsLowerer {
         "fn __eff_decls__() {{\n"
         "fn __eff_make_{0}({4}) {{\n__lowered_frame('{0}')\n{2}  {3}.new({4})\n}}\n"
         "fn __eff_comp_{0}{1} {{\n__lowered_frame('{0}')\n__eff_make_{0}({4})\n}}\n"
-        "fn {0}{1}{5} {{ __Eff.run_comp(__eff_make_{0}({4})) }}\n"
+        "fn {0}{1}{5} {{ {7}(__eff_make_{0}({4})) }}\n"
         "{6}}}\n",
-        name, params, cls, class_name, names, ret, ret_check));
+        name, params, cls, class_name, names, ret, ret_check,
+        driver_call("run_comp", *ast)));
     return reparse_stmts(synth, err_line(*ast), around);
   }
 
@@ -2268,29 +2275,30 @@ class EffectsLowerer {
     // When the handle captures an enclosing binding, bind the enclosing
     // instance once as `_eff_self` (a plain local the handler closures capture)
     // and hand it to the body computation's ctor as `_eff_outer`.
+    const std::string driver = driver_call("handle", *ast);
     std::shared_ptr<std::string> synth;
     if (captures) {
       synth = std::make_shared<std::string>(std::format(
           "fn __eff_handle_wrapper__() {{\n"
           "  (fn({4}) {{\n"
           "    __lowered_frame()\n"
-          "    __Eff.handle(\n"
+          "    {5}(\n"
           "      (fn() {{\n      __lowered_frame()\n{0}      {1}.new({4})\n"
           "      }})(),\n"
           "      {2},\n"
           "      {3})\n"
           "  }})(self)\n"
           "}}\n",
-          cls, class_name, frame, return_fn, self_name));
+          cls, class_name, frame, return_fn, self_name, driver));
     } else {
       synth = std::make_shared<std::string>(std::format(
           "fn __eff_handle_wrapper__() {{\n"
-          "  __Eff.handle(\n"
+          "  {4}(\n"
           "    (fn() {{\n    __lowered_frame()\n{0}    {1}.new()\n    }})(),\n"
           "    {2},\n"
           "    {3})\n"
           "}}\n",
-          cls, class_name, frame, return_fn));
+          cls, class_name, frame, return_fn, driver));
     }
     return reparse_expr(synth, err_line(*ast), around);
   }

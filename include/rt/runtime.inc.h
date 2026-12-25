@@ -1020,8 +1020,10 @@ struct JitBorrowedCallSite {
 // The calls of a trace in the order a walk meets them, innermost first, and
 // what the trace shows of each. `names` null: library code, which the trace
 // leaves out but which is still a call, so the frame below it shows where it
-// called it from. The innermost call shows the error's own position
-// (ErrorTrace::Frame). `continues`: a `defer` body's, which runs on top of the
+// called it from. The innermost call shown has the error's own position
+// (ErrorTrace::Frame), whether or not the walk met library calls inside it:
+// the executor's does, and compiled code's passes over the baked preambles.
+// `continues`: a `defer` body's, which runs on top of the
 // frame it is written in and stands in that frame's place: that one is passed
 // over, and the frame below it shows where it called it from. One nested in
 // another body stands in for that body's frame as well.
@@ -1029,14 +1031,12 @@ class TraceBuilder {
  public:
   void call(const culebra::TraceNames* names, int64_t line, int64_t col,
             bool continues) {
-    const bool innermost = !any_;
-    any_ = true;
     if (skipping_) {
       skipping_ = names && continues;
       return;
     }
     if (!names) return;
-    if (innermost || !culebra::is_user_line(line)) line = col = 0;
+    if (frames_.empty() || !culebra::is_user_line(line)) line = col = 0;
     frames_.push_back({names, line, col});
     skipping_ = continues;
   }
@@ -1049,7 +1049,7 @@ class TraceBuilder {
 
  private:
   std::vector<culebra::ErrorTrace::Frame> frames_;
-  bool any_ = false, skipping_ = false;
+  bool skipping_ = false;
 };
 
 // The entry of `v` (sorted by start, disjoint) whose [start, end) holds
