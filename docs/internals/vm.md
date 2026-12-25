@@ -552,9 +552,12 @@ case costs performance, never correctness.
 over the kinds of value each slot may hold: a set of six (`Nil`, `Bool`,
 `Long`, `Float`, another value that is not refcounted, such as a String,
 and a refcounted one), each kind a bitmap plane of its own so the join
-stays a word-wise OR. It decides whether the slot a `Release` names, or a
-`MoveRetain` copies from, can hold a refcounted value there (`NonRc` below
-means it cannot). A `LoadConst` gives its constant's kind, and arithmetic
+stays a word-wise OR. It decides whether the slot a `MoveRetain` copies
+from can hold a refcounted value there (`NonRc` below means it cannot), and
+whether the one a `Release` names can hold anything of the heap's: a String
+is not refcounted, but the slot holding one keeps it from the collector. In
+the ladder a frame returns by, and where the next instruction puts another
+value in the slot, only a refcounted value keeps the `Release`. A `LoadConst` gives its constant's kind, and arithmetic
 gives what its operands' kinds allow: two Longs a Long, a Float and a
 number a Float, two values that are not refcounted another such value, a
 refcounted operand anything (its `__op__` runs). All of it is read off the

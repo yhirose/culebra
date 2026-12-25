@@ -692,5 +692,26 @@ check "a Math Float result types the arithmetic" "$math_src" ' MulF ' 1
 check "a Math Long result types the arithmetic" "$math_src" ' MulL ' 1
 check "an undeclared Math result stays generic" "$math_src" ' Mul ' 1
 
+# A block's end clears a local the collector could free the value of, a String
+# as much as an Array, though nothing counts a reference to a String. A Long
+# holds nothing, so its release goes, and so does a String's on the way out of
+# the frame.
+local_src() {
+  printf 'fn f(v: %s, n: Long) {\n  if n > 0 {\n    let t: %s = v\n  }\n  println(n)\n}' "$1" "$1"
+}
+check "a String local is cleared at the end of its block" \
+  "$(local_src String)" ' Release .*; 3:5$' 1
+check "a Long local is not" "$(local_src Long)" ' Release .*; 3:5$' 0
+check "nor a String the frame leaves with" "$(local_src String)" \
+  ' Release .*; 5:3$' 0
+
+# Nor one the next instruction replaces, so the sum is computed in place.
+check "a String reassignment is one Add" \
+'fn f(a: String) {
+  mut s: String = a
+  s = a + s
+  println(s)
+}' ' Release .*; 3:' 0
+
 if [[ $fail -eq 0 ]]; then echo "resolve_shape_test OK"; exit 0; fi
 exit 1

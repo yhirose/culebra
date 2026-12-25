@@ -38,7 +38,6 @@ tests/test_object_rest.cul
 tests/test_packable_bytes.cul
 tests/test_path.cul
 tests/test_regex.cul
-tests/test_same.cul
 tests/test_sorted_by_reverse.cul
 tests/test_spread.cul
 tests/test_sys_memory.cul

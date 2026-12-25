@@ -4272,8 +4272,10 @@ struct Unsupported {
 //
 // This is the analysis half: a forward dataflow over the chunk that knows,
 // per slot, which kinds of value it may hold (rc_detail::Kind), answering
-// whether the slot a Release names, or a MoveRetain copies from, can hold a
-// refcounted value there — and, from the same state, whether an arithmetic
+// whether the slot a MoveRetain copies from can hold a refcounted value there,
+// whether the one a Release names can hold anything of the heap's (a String is
+// not counted, but the slot keeps it from the collector) — and, from the same
+// state, whether an arithmetic
 // operator's operands are both Float or both Long, which retags it to the
 // typed op (AddF, AddL …). The answer is keyed by pc and applied to the
 // finished chunk (apply_rc_elision; compile_unit says why that is a deletion
@@ -4345,8 +4347,11 @@ constexpr Kinds kind_bit(Kind k) { return static_cast<Kinds>(1u << k); }
 inline constexpr Kinds kAllKinds = (1u << kKinds) - 1;
 inline constexpr Kinds kNonRc = kAllKinds & ~kind_bit(kRc);
 inline constexpr Kinds kNumber = kind_bit(kLong) | kind_bit(kFloat);
+// The kinds that hold nothing in the heap.
+inline constexpr Kinds kScalar = kNumber | kind_bit(kNil) | kind_bit(kBool);
 
-// A String is not refcounted (_is_refcounted_value_tag), so it is kOther.
+// A String is not refcounted (_is_refcounted_value_tag) but the collector
+// frees it, so it is kOther: a slot that holds one keeps it.
 constexpr Kinds kind_of_tag(int8_t t) {
   switch (t) {
     case TAG_NIL: return kind_bit(kNil);
@@ -4489,7 +4494,7 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
     case OpOut::None: break;
     // A Bool, Long or Float whatever the inputs were — or nil, which Release
     // leaves behind (it is destructive by contract).
-    case OpOut::Scalar: set(in.a, kNonRc); break;
+    case OpOut::Scalar: set(in.a, kScalar); break;
     // A flat layout's fields, each of the one scalar type its declaration
     // admits.
     case OpOut::ScalarRun: {
@@ -4793,9 +4798,9 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
   // same slot range without double-releasing because an inner step emptied
   // it, and a for-in cursor slot must not inherit "a stale Long for whatever
   // the slot index becomes next" (ForSlot above). So dropping a Release needs
-  // both halves: the value is not refcounted (forward), AND the nil store is
-  // dead (here). A MoveRetain's retain writes nothing, so it needs only the
-  // first.
+  // both halves: the value is nothing the heap holds (forward), AND the nil
+  // store is dead (here). A MoveRetain's retain writes nothing, so it needs
+  // only that the value is not refcounted.
   //
   // Conservatism is in rc_reads' default (an unmodeled op reads every slot)
   // and in rc_value_slots, live everywhere (the throw path, below).
@@ -4868,9 +4873,10 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     int32_t w = rc_single_write(insn);
     if (w >= 0 && static_cast<size_t>(w) < slots)
       rc_set(s.lout, 0, static_cast<size_t>(w), false);
-    // A Release of a value that is not refcounted does nothing, whether the
-    // slot holds the nil an earlier Release left or the value before it, so
-    // it reads nothing: an earlier Release's nil is not kept alive by it.
+    // A Release of a value that is not refcounted leaves nil and does no more,
+    // whether the slot holds the nil an earlier Release left or the value
+    // before it, so it reads nothing: an earlier Release's nil is not kept
+    // alive by it.
     // Counting it as a read made each statement's Release of a slot the next
     // statement reuses wait a round for the next one's to go, one statement
     // per round. Taking an earlier Release away leaves another value that is
@@ -4889,13 +4895,31 @@ inline std::vector<char> rc_plan_for_chunk(const Chunk& c, RcScratch& s,
     for (uint32_t pr : preds[pc]) live_join(pr, s.lout);
   }
 
+  // Whether what a Release at pc leaves in the slot matters to the collector
+  // at all: not in the ladder a frame leaves by, nor where the next
+  // instruction puts another value there.
+  std::vector<char> leaving(n + 1, 0);
+  for (size_t pc = n; pc-- > 0;) {
+    const Op op = c.code[pc].op;
+    leaving[pc] = op == Op::Ret ||
+                  ((op == Op::Release || op == Op::OwnedExit) && leaving[pc + 1]);
+  }
+  auto replaced = [&](size_t pc) {
+    if (pc + 1 >= n || c.code[pc + 1].a != c.code[pc].a) return false;
+    const Op op = c.code[pc + 1].op;
+    return op == Op::Take || op == Op::Move || op == Op::MoveRetain ||
+           op == Op::LoadConst;
+  };
+
   // The decisions. An unreached instruction is kept: it costs nothing to run
   // and the state there says nothing.
   for (size_t pc = 0; pc < n; ++pc) {
     const Insn& insn = c.code[pc];
     if (insn.op == Op::Release) {
-      // Dead unless its nil is read before it is overwritten.
-      if (non_rc(pc, insn.a) &&
+      // Dead when the slot holds nothing the nil would let go of, unless that
+      // nil is read before it is overwritten.
+      const Kinds droppable = leaving[pc] || replaced(pc) ? kNonRc : kScalar;
+      if (s.reached[pc] && !(kinds(pc, insn.a) & ~droppable) &&
           !rc_unknown(s.live, pc * words, static_cast<size_t>(insn.a)))
         dead[pc] = 1;
     } else if (insn.op == Op::MoveRetain && non_rc(pc, insn.b)) {
