@@ -189,7 +189,8 @@ the chapter for one before writing against it; its signatures alone do
 not say in what order to call them or what owns the result.
 
 **Run what you write.** Undefined names are rejected before the program
-starts, but that check covers names, not members: `Math.abss(1)` and
-`xs.len()` survive `culebra lint` and fail when the line runs, and a
-missing property is `nil` rather than an error.
+starts, and `culebra lint` flags a member whose receiver the text settles
+(`Math.abss(1)`), but a member of a value it cannot see (`xs.len()` on a
+parameter) fails only when the line runs, and a missing property is `nil`
+rather than an error.
 <!-- culebra:agent:end -->
