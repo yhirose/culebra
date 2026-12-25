@@ -51,7 +51,7 @@
 #include "raylib.h"     // vendored: vendor/raylib/src (added to include path by CMake)
 #include "raymath.h"
 #include "rlgl.h"       // FBO / shader / matrix stack for shadows
-#include "external/glad.h"  // glPolygonOffset, which rlgl doesn't wrap (glad lives in libraylib.a)
+#include "external/glad.h"  // glPolygonOffset and others rlgl doesn't wrap (glad lives in libraylib.a)
 #include "stdlib/keynames.h"    // key / pad names, shared with the Canvas backend
 #include "stdlib/os_window.h"   // fullscreen as the OS has it, shared with Canvas
 #include "culebra_joystick.h"   // generic joysticks, shared with the Canvas backend
@@ -587,7 +587,7 @@ void main() {
 // A 3D line (Shape::Lines): each segment is a quad the vertex shader spreads
 // across the screen to a width in pixels, as three.js's LineSegments2 does —
 // GL_LINES is one pixel wide on a core profile, which a supersampled target
-// would average down to a quarter of a pixel. Each of a quad's six vertices
+// would average down to a quarter of a pixel. Each of a quad's four vertices
 // carries its own end, the other end (in the normal) and which corner it is
 // (in the UV). An end behind the near plane is moved along the segment to it
 // first, so the part in front still projects with its true direction.
@@ -616,7 +616,7 @@ void main() {
 // drifted.
 //
 // Every vertex of a segment works out the same numbers, from the segment's
-// start (the end of y 0) to its end, never from its own end to the other: a
+// start to its end, never from its own end to the other: a
 // compiler may round the two ends' transforms differently (Mesa's d3d12 does),
 // and a quad whose two ends then took opposite directions collapsed to
 // nothing. The direction is the projection's derivative at the start along the
@@ -629,9 +629,10 @@ void main() {
 // derivative, not from the two ends' projections, whose difference for a dot
 // or a segment seen end on was that noise.
 static const char* kVS_LINE = R"(#version 330
-in vec3 vertexPosition;   // this end
-in vec3 vertexNormal;     // the other end
-in vec2 vertexTexCoord;   // x: side (-1 / +1); y: 0 at the segment's start, 1 at its end
+// A segment is an instance (upload_segments), its quad's corners told by
+// gl_VertexID: every attribute is the segment's own.
+in vec3 vertexPosition;   // the segment's start
+in vec3 vertexNormal;     // and its end
 in vec4 vertexColor;
 in vec2 vertexTexCoord2;  // the segment's facing, octahedral; outside -1..1 none (facingOn)
 uniform mat4 matModel;
@@ -660,9 +661,10 @@ flat out vec4 segDir;
 // the fragment taking it along the segment by where it lies.
 flat out vec2 segWide;
 void main() {
-  bool atStart = vertexTexCoord.y < 0.5;
-  vec3 p0 = atStart ? vertexPosition : vertexNormal;   // the segment's start
-  vec3 p1 = atStart ? vertexNormal : vertexPosition;   // and end
+  // The strip's corners: start+, start-, end+, end-.
+  bool atStart = gl_VertexID < 2;
+  float side = (gl_VertexID & 1) == 0 ? 1.0 : -1.0;
+  vec3 p0 = vertexPosition, p1 = vertexNormal;
   vec4 w0 = matModel * vec4(p0, 1.0), w1 = matModel * vec4(p1, 1.0);
   vec4 a = matView * w0, b = matView * w1;   // eye space: -z is ahead
   vec4 run = matView * (matModel * vec4(p1 - p0, 0.0));   // start to end, eye space
@@ -731,7 +733,7 @@ void main() {
     if (isDot) segWide = vec2(max(segWide.x, segWide.y));
   }
   float reach = 0.5 * max(atStart ? segWide.x : segWide.y, 1.0) + 0.5;
-  vec2 off = (vec2(-d.y, d.x) * vertexTexCoord.x - d * toward) * reach;
+  vec2 off = (vec2(-d.y, d.x) * side - d * toward) * reach;
   segStart = vec3(ca.xy / ca.w * halfSize + halfSize, ca.z / ca.w * 0.5 + 0.5);
   segDir = isDot ? vec4(d, 0.0, 0.0) : vec4(d, span, dz / len);
   c.xy += off / halfSize * c.w;
@@ -1236,6 +1238,66 @@ static void upload_short(::Mesh& m, const void* positions) {
     m.vboId[RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES] =
         rlLoadVertexBufferElement(m.indices, m.triangleCount * 3 * (int)sizeof(unsigned short), false);
   rlDisableVertexArray();
+}
+
+// A lines node's segments on the GPU, one interleaved record each: the two
+// ends (6 x f32), rgba u8 and, with `faced`, the facing (2 x f32,
+// octahedral). Every attribute advances once an instance, and the line
+// shader spreads the instance into its quad: written out as six vertices, a
+// segment took 216 bytes, 264 with a facing, where a record is 28 or 36. A
+// strip of four, not two triangles of six: a city of dots at night drew at 26
+// fps with six and at 49 with four, 46 written out (M1 Pro).
+constexpr int kSegmentBytes = 28;
+constexpr int kSegmentFacingBytes = 8;
+constexpr int kSegmentVertices = 4;
+static ::Mesh upload_segments(const void* records, int segments, bool faced) {
+  ::Mesh m{};
+  m.vertexCount = segments * kSegmentVertices;
+  m.triangleCount = segments * 2;
+  m.vboId = static_cast<unsigned int*>(MemAlloc(kMeshBufferIds * sizeof(unsigned int)));
+  m.vaoId = rlLoadVertexArray();
+  assert(m.vaoId != 0);
+  rlEnableVertexArray(m.vaoId);
+  const int stride = kSegmentBytes + (faced ? kSegmentFacingBytes : 0);
+  m.vboId[0] = rlLoadVertexBuffer(records, segments * stride, false);
+  auto attribute = [stride](int loc, int comps, int type, bool normalized, int offset) {
+    rlSetVertexAttribute(loc, comps, type, normalized, stride, offset);
+    rlEnableVertexAttribute(loc);
+    rlSetVertexAttributeDivisor(loc, 1);
+  };
+  attribute(RL_DEFAULT_SHADER_ATTRIB_LOCATION_POSITION, 3, RL_FLOAT, false, 0);
+  attribute(RL_DEFAULT_SHADER_ATTRIB_LOCATION_NORMAL, 3, RL_FLOAT, false, 12);
+  attribute(RL_DEFAULT_SHADER_ATTRIB_LOCATION_COLOR, 4, RL_UNSIGNED_BYTE, true, 24);
+  if (faced) attribute(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD2, 2, RL_FLOAT, false, kSegmentBytes);
+  rlDisableVertexArray();
+  rlDisableVertexBuffer();
+  return m;
+}
+
+// DrawMesh for what upload_segments uploaded: raylib's own draws one instance,
+// its instanced one takes a matrix for each, and neither draws a strip. Only
+// what the line shader reads is handed over: the matrices, the colour and the
+// one texture.
+static void draw_segments(const ::Mesh& m, const ::Material& mat, const Matrix& transform) {
+  const int* locs = mat.shader.locs;
+  const MaterialMap& map = mat.maps[MATERIAL_MAP_DIFFUSE];
+  rlEnableShader(mat.shader.id);
+  const float colour[4] = {map.color.r / 255.0f, map.color.g / 255.0f, map.color.b / 255.0f, map.color.a / 255.0f};
+  rlSetUniform(locs[SHADER_LOC_COLOR_DIFFUSE], colour, SHADER_UNIFORM_VEC4, 1);
+  Matrix model = MatrixMultiply(transform, rlGetMatrixTransform());
+  rlSetUniformMatrix(locs[SHADER_LOC_MATRIX_VIEW], rlGetMatrixModelview());
+  rlSetUniformMatrix(locs[SHADER_LOC_MATRIX_PROJECTION], rlGetMatrixProjection());
+  rlSetUniformMatrix(locs[SHADER_LOC_MATRIX_MODEL], model);
+  rlSetUniformMatrix(locs[SHADER_LOC_MATRIX_NORMAL], MatrixTranspose(MatrixInvert(model)));
+  const int slot = 0;
+  rlActiveTextureSlot(slot);
+  rlEnableTexture(map.texture.id);
+  rlSetUniform(locs[SHADER_LOC_MAP_DIFFUSE], &slot, SHADER_UNIFORM_INT, 1);
+  rlEnableVertexArray(m.vaoId);
+  glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, kSegmentVertices, m.vertexCount / kSegmentVertices);
+  rlDisableVertexArray();
+  rlDisableTexture();
+  rlDisableShader();
 }
 
 // GPU-upload an Image as a repeat-wrapped texture, consuming it. Mipmapped
@@ -2045,8 +2107,8 @@ class Node : public std::enable_shared_from_this<Node> {
   // Vertices a custom mesh holds (pushed, or uploaded) — so a builder can start
   // a new node before the 65535 cap.
   int64_t vertex_count() const {
-    // A line's ends, two a segment, whatever the quads it uploads as.
-    if (shape == Shape::Lines) return mesh_built ? mesh_.vertexCount / 3 : (int64_t)(lv.size() / 3);
+    // A line's ends, two a segment, whatever the quads it is drawn as.
+    if (shape == Shape::Lines) return mesh_built ? mesh_.vertexCount / kSegmentVertices * 2 : (int64_t)(lv.size() / 3);
     return mesh_built ? mesh_.vertexCount : (int64_t)(mv.size() / 3);
   }
   // Position after every ancestor's transform — where the node is in the world.
@@ -2380,48 +2442,28 @@ class Node : public std::enable_shared_from_this<Node> {
     }
     return std::sqrt(r2);
   }
-  // A lines node's build(): six vertices a segment (two triangles, unindexed,
-  // so no 16-bit cap), each with its end, the other end and its corner.
+  // A lines node's build(): one record a segment, which the draw spreads into
+  // its quad (draw_segments).
   Node& build_lines() {
     assert(lc.size() / 4 == lv.size() / 6);
     const size_t segs = lv.size() / 6;
-    std::vector<float> pos, other, uv, facing;
-    std::vector<unsigned char> rgba;
-    pos.reserve(segs * 18); other.reserve(segs * 18); uv.reserve(segs * 12); rgba.reserve(segs * 24);
     // the facings only where one was set: a node of two-sided lines carries none
     const bool faced = facing_set_;
-    if (faced) {
-      lf.resize(segs * 3, 0.0f);
-      facing.reserve(segs * 12);
-    }
-    // (end, side): the quad start-, start+, end+ and start-, end+, end-.
-    static constexpr int kCorner[6][2] = {{0, -1}, {0, 1}, {1, 1}, {0, -1}, {1, 1}, {1, -1}};
+    if (faced) lf.resize(segs * 3, 0.0f);
+    const size_t stride = kSegmentBytes + (faced ? kSegmentFacingBytes : 0);
+    std::vector<char> records(segs * stride);
     for (size_t s = 0; s < segs; s++) {
-      const float* p = &lv[s * 6];
-      const unsigned char* c = &lc[s * 4];
-      for (const auto& k : kCorner) {
-        int e = k[0];
-        pos.insert(pos.end(), p + 3 * e, p + 3 * e + 3);
-        other.insert(other.end(), p + 3 * (1 - e), p + 3 * (1 - e) + 3);
-        uv.insert(uv.end(), {(float)k[1], (float)e});
-        rgba.insert(rgba.end(), c, c + 4);
-      }
+      char* at = &records[s * stride];
+      std::memcpy(at, &lv[s * 6], 24);
+      std::memcpy(at + 24, &lc[s * 4], 4);
       if (faced) {
         float f[2];
         octahedral(&lf[s * 3], f);
-        for (int v = 0; v < 6; v++) facing.insert(facing.end(), f, f + 2);
+        std::memcpy(at + kSegmentBytes, f, sizeof f);
       }
     }
-    ::Mesh m{};
-    m.vertexCount = (int)(segs * 6);
-    m.triangleCount = (int)(segs * 2);
-    m.vertices = pos.data();
-    m.normals = other.data();
-    m.texcoords = uv.data();
-    m.colors = rgba.data();
-    m.texcoords2 = faced ? facing.data() : nullptr;
-    UploadMesh(&m, false);
-    adopt(m, radius_of(reinterpret_cast<const char*>(pos.data()), pos.size() / 3, false));
+    adopt(upload_segments(records.data(), (int)segs, faced),
+          radius_of(reinterpret_cast<const char*>(lv.data()), segs * 2, false));
     line_facing_ = faced;
     std::vector<float>().swap(lv);
     std::vector<unsigned char>().swap(lc);
@@ -3549,7 +3591,7 @@ class View {
     SetShaderValue(line_, loc_line_facing_, &facing_on, SHADER_UNIFORM_FLOAT);
     set_finish(line_, line_fin_, end, it.opacity / 255.0f * std::min(w, 1.0f));
     line_mat_.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
-    DrawMesh(*it.node->mesh_for(ctx), line_mat_, it.draw);
+    draw_segments(*it.node->mesh_for(ctx), line_mat_, it.draw);
   }
   // Hand the depth drawn into `rt` so far, the pass's bound target (a
   // LoadLitTarget), to the line shader, or put it back for the surfaces that
