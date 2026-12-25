@@ -1267,6 +1267,14 @@ class Printer {
     return verbatim(seg);
   }
 
+  // `...x`, `*x`, `**x`. A conditional takes parentheses: `...c ? a : b` reads
+  // as if the mark went with `c`.
+  DocP print_spread(const char* mark, const peg::Ast& x) {
+    if (x.name == "CONDITIONAL")
+      return doc_concat({doc_text(mark), doc_text("("), print(x), doc_text(")")});
+    return doc_concat({doc_text(mark), print(x)});
+  }
+
   // The optimizer folds ARG_ITEM onto the node it wraps, so an argument is
   // told by its own `name`, not by the rule it came from.
   DocP print_arg(const peg::Ast& arg) {
@@ -1275,10 +1283,8 @@ class Printer {
                          print(*arg.nodes[1])});
     if (arg.name == "KWARG_SHORT")
       return doc_text(std::string(arg.nodes[0]->token) + ":");
-    if (arg.name == "KWARG_SPLAT")
-      return doc_concat({doc_text("**"), print(*arg.nodes[0])});
-    if (arg.name == "ARG_SPLAT")
-      return doc_concat({doc_text("*"), print(*arg.nodes[0])});
+    if (arg.name == "KWARG_SPLAT") return print_spread("**", *arg.nodes[0]);
+    if (arg.name == "ARG_SPLAT") return print_spread("*", *arg.nodes[0]);
     return print(arg);
   }
 
@@ -2062,8 +2068,7 @@ class Printer {
     }
     if (n == "TUPLE") return print_tuple(node);
     // By `name`: an Array's or a Tuple's comes folded out of its SEQ_ELEM.
-    if (n == "SPREAD_ELEM")
-      return doc_concat({doc_text("..."), print(*node.nodes[0])});
+    if (n == "SPREAD_ELEM") return print_spread("...", *node.nodes[0]);
 
     return own_source(node);
   }

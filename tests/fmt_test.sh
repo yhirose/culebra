@@ -26,6 +26,9 @@ fn add(a,b){
 let t=( ... p,3 )
 let u=(...f( 1 ), )
 let v=[... p,...a+b]
+let w=[...(c ? [ 1 ]:[]),...d?p:v]
+let o={...(c?p:v)}
+f(*c?p:v,**(c?p:v))
 
 
 
@@ -41,6 +44,9 @@ fn add(a, b) {
 let t = (...p, 3)
 let u = (...f(1),)
 let v = [...p, ...a + b]
+let w = [...(c ? [1] : []), ...(d ? p : v)]
+let o = {...(c ? p : v)}
+f(*(c ? p : v), **(c ? p : v))
 
 if x > 0 {
   inspect("hi")
