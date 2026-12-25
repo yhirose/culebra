@@ -2,6 +2,8 @@
 # before anything plays, and says what is wrong and on which line. The line
 # numbers count the lines of the song each case builds.
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 let lines = |xs| xs.join("\n")
 let sec = |name, body| lines(['section ' + name + ' {', body, '}'])
 let song = fn (head, sections) {

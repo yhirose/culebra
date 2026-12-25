@@ -2,6 +2,8 @@
 # `let {a, b, ...} = NS` naming them all would. The mistakes it refuses are
 # load-time errors, checked in tests/lint_test.sh.
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 # In a block: the names are the namespace's own, and stay in the block.
 {
   let {*} = Synth

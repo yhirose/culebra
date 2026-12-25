@@ -1,5 +1,7 @@
 // Audio.harmonics: a sound's harmonics along its pitch, and what is left
 // without them, on tones whose harmonics are known.
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 let rate = 44100
 let REED = [0.3, 0.45, 0.25, 0.2, 0.15, 0.1, 0.08, 0.05]
 let db = |a, b| 20.0 * Math.log(a / b) / Math.log(10.0)

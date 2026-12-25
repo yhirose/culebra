@@ -1,8 +1,10 @@
 # Audio.Bus: a graph played into a bus (g.play(to: bus)) is heard by the
 # graphs that read it (g.input(bus)). The rules are kept with or without a
-# device (the harness keeps it closed): a bus's channels, a stereo graph into
+# device (the file keeps it closed): a bus's channels, a stereo graph into
 # a bus of one, graphs that play into each other's buses in a loop, and a
 # graph that reads a bus, which plays and does not render.
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 fn caught(call) {
   try {

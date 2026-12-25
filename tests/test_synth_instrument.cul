@@ -4,6 +4,8 @@
 # note is held.
 
 let {*} = Synth
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 let RATE = 44100
 
 # Lengths worked out by hand: a perc is its attack and release; a string

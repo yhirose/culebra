@@ -4,6 +4,8 @@
 
 let {*} = Synth
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 fn assert_samples(got, want) {
   assert_eq(got.size(), want.size())
   for i in 0..got.size() {

@@ -1,7 +1,9 @@
 # Synth's Mono: one voice played as a melody, the last note held sounding.
-# The harness keeps the device closed (CULEBRA_AUDIO=off).
+# The file keeps the device closed (CULEBRA_AUDIO=off).
 
 let {*} = Synth
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 # The largest |x| in samples[from..to) of 44100 a second.
 fn peak(xs, from, to) {

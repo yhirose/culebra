@@ -4,6 +4,8 @@
 // test_audio.cul.
 
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 // A part's samples against the same computation written out here: the same
 // but for the last bits of rounding, where a machine that fuses a multiply
 // and an add into one step (clang on arm64) rounds once and the script twice.

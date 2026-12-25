@@ -1,7 +1,9 @@
 // Audio.Graph: parts wired together, worked out as they play or ahead of
-// time. The harness keeps the device closed (CULEBRA_AUDIO=off), so play()
+// time. The file keeps the device closed (CULEBRA_AUDIO=off), so play()
 // sounds nothing and now() follows the clock; what a graph would play is its
 // render(), worked out by the same parts as the array functions.
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 // A part's samples against the same computation done another way: the same
 // but for the last bits of rounding (see test_audio.cul).

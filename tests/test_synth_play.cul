@@ -1,8 +1,10 @@
-# Synth's envelopes, controls and play. The harness keeps the device closed
+# Synth's envelopes, controls and play. The file keeps the device closed
 # (CULEBRA_AUDIO=off), so play sounds nothing and returns at once; what it
 # would play is checked through its handle's render.
 
 let {*} = Synth
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 fn assert_samples(got, want) {
   assert_eq(got.size(), want.size())

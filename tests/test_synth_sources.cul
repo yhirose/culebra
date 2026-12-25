@@ -6,6 +6,8 @@
 
 let {*} = Synth
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 let RATE = 8000
 
 fn assert_samples(got, want) {

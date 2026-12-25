@@ -1,8 +1,10 @@
-# Synth.Proxy: a sound replaced while it plays. The harness keeps the
+# Synth.Proxy: a sound replaced while it plays. The file keeps the
 # device closed (CULEBRA_AUDIO=off), so each graph's clock runs from its
 # play; what a box's graphs play is checked through their handles' render.
 
 let {*} = Synth
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 let RATE = 44100
 # 1 at every sample, so what a box plays is the level of its output.

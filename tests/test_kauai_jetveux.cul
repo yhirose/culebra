@@ -11,6 +11,8 @@
 #
 # gc-stress: skip — two whole scores over test_kauai.cul's paths
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 let read = |name| FS.read(FS.join("tests/kauai", name))
 let song_file = |name| FS.read(FS.join("examples/kauai/songs", name))
 let one_tempo = |text| text

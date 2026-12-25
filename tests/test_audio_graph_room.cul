@@ -3,6 +3,8 @@
 # the size sets how long it rings and the damp how soon its highs go, and the
 # delays follow the graph's rate. Each check keeps its samples in its block.
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 fn caught(call) {
   try {
     call()

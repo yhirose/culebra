@@ -5,6 +5,8 @@
 # the product overflowed on allocated a few bytes under the count that was
 # asked for, and every index the bounds check passed landed outside them.
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 let huge = 1 << 62
 
 # --- Arrays built from a count ---

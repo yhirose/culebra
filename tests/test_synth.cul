@@ -3,6 +3,8 @@
 # wired by hand, against the formulas it follows, and against what the
 # graph itself checks.
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 let {wave, sine, saw, square, triangle, noise, env, line, xline, mix, hz, db, render} = Synth
 
 fn assert_samples(got, want) {

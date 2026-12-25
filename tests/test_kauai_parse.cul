@@ -2,6 +2,8 @@
 # pickup, a 6/8 meter, a dotted tempo, a duplet, a tie, a slur, a part, a
 # `2nd:` line, slashes, hits and a `%`.
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 let SONG = `
 band Duo {
   voice Tune  pulse     plays melody               vol 20

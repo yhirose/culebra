@@ -1,4 +1,6 @@
 // Audio.pitch: the pitch every 10 ms, on tones whose pitch is known.
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 let cents = |a, b| 1200.0 * Math.log(a / b) / Math.log(2.0)
 let rate = 44100
 

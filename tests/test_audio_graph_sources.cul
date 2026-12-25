@@ -1,8 +1,10 @@
 // Audio.Graph: the sources that are not waves (impulse, dust, lfnoise) and
 // the parts that shape what comes in (lag, decay, abs, clip, exp, round,
 // latch, log, divide, above, below, select), each against the computation
-// it stands for written out. The harness keeps the device closed
+// it stands for written out. The file keeps the device closed
 // (CULEBRA_AUDIO=off).
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 let RATE = 8000
 

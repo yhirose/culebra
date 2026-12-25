@@ -1,5 +1,7 @@
 // Audio.stft and Audio.istft: a sound's frames of bins as they are, and the
 // sound those frames stand for.
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 let rate = 44100
 Random.seed(5)
 let noise = iota(3000).map(|_| Random.uniform(-0.5, 0.5))

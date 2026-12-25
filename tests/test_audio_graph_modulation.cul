@@ -1,7 +1,9 @@
 // Audio.Graph: a wave's phase, delays, limits, drives, and what connects to a value. Split from test_audio_graph.cul, whose --jit
 // compile had grown past the gate's budget as one flat script; see
-// test_audio_graph.cul for the rest. The harness keeps the device closed
+// test_audio_graph.cul for the rest. The file keeps the device closed
 // (CULEBRA_AUDIO=off), so play() sounds nothing and now() follows the clock.
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 // A part's samples against the same computation done another way: the same
 // but for the last bits of rounding (see test_audio.cul).

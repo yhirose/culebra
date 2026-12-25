@@ -1,10 +1,12 @@
 # Synth's Voices: notes on voices built ahead, each voice's envelopes started
-# at its notes. The harness keeps the device closed (CULEBRA_AUDIO=off).
+# at its notes. The file keeps the device closed (CULEBRA_AUDIO=off).
 # Samples rendered are kept in their section's block, so they are let go
 # when its checks are done: gc-stress walks the live heap at every
 # allocation, and the later sections allocate a lot.
 
 let {*} = Synth
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 fn caught(call) {
   try {

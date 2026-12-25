@@ -1,7 +1,9 @@
 # Kauai's render(from:, to:): a part of a song, as the whole song
 # sounds there (docs/kauai/language.md, section 10), built from only the
 # external sounds the part plays. Rendering needs no device, and the test
-# harness keeps it closed (CULEBRA_AUDIO=off).
+# file keeps it closed (CULEBRA_AUDIO=off).
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 let lines = |xs| xs.join("\n")
 let DUO = lines([

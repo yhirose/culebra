@@ -6,6 +6,8 @@
 
 let {*} = Synth
 
+Sys.set_env("CULEBRA_AUDIO", "off")
+
 fn caught(call) {
   try {
     call()

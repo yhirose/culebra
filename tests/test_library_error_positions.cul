@@ -5,7 +5,7 @@
 //
 // NOTE: the expected values below are POSITIONS IN THIS FILE — editing the
 // file shifts them. Keep additions at the bottom.
-
+Sys.set_env("CULEBRA_AUDIO", "off")
 fn check(label, expect, thunk) {
   let got = try {
     thunk()

@@ -1,11 +1,13 @@
 # Synth.Proxy's box as it plays into its bus: set defines what it plays and
 # play() hears it, its channels are its first set's, control(name, v) carries
 # into later sets, and a box is a signal other expressions read (what it
-# plays, read as it plays, so they do not render). The harness keeps the
+# plays, read as it plays, so they do not render). The file keeps the
 # device closed (CULEBRA_AUDIO=off); what a box plays is checked through its
 # handle's render.
 
 let {*} = Synth
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 let RATE = 44100
 # Lets go of what has ended `secs` from now, so that a fill of the 64 graphs

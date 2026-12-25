@@ -1870,6 +1870,10 @@ _run-tests BACKEND:
     # only shows up on the lanes that lack the axis.
     run_optional_ns() { bash tools/checks/check_tests_optional_ns.sh; }
 
+    # A test in the sweep that uses audio closes the device itself, so a
+    # direct run checks what the gate does. Source-only.
+    run_tests_audio_off() { bash tools/checks/check_tests_audio_off.sh; }
+
     # `just clean` removes every temporary file: each pattern of .gitignore is
     # either named in the clean recipe or kept on purpose, with its reason, in
     # tools/checks/clean_keeps.txt, so a new kind of temporary file (an
@@ -2057,6 +2061,7 @@ _run-tests BACKEND:
       "run_rt_keep_scope|rt-keep scope (CULEBRA_RT_KEEP is culebra_runtime_*-only)|static|check,dev,test|buildtree|-|0"
       "run_string_read_door|string-read door (a native takes and reads a String in either representation)|static|check,dev,test|buildtree|-|0"
       "run_optional_ns|optional ns (the tests/*.cul sweep names no optional namespace)|static|check,dev,test|buildtree|-|0"
+      "run_tests_audio_off|tests audio off (a tests/*.cul that uses audio closes the device itself)|static|check,dev,test|buildtree|-|0"
       "run_clean_covers_ignored|clean covers ignored (each .gitignore pattern is cleaned or kept on purpose)|static|check,dev,test|buildtree|-|0"
       "run_jit_host_symbols|jit host symbols (driver defines what codegen names)|binary|dev,test|light|-|0"
       "run_preamble_lint|preamble lint (a preamble compiles: no shadowed name, no static error)|binary|check,dev,test|light|-|0"

@@ -1,7 +1,9 @@
 # Kauai: songs in the Kauai language (docs/kauai/language.md). The test
-# harness keeps the device closed (CULEBRA_AUDIO=off), so nothing sounds; a
+# file keeps the device closed (CULEBRA_AUDIO=off), so nothing sounds; a
 # song still reads, checks and times its notes, and keeps its own time while
 # it "plays".
+
+Sys.set_env("CULEBRA_AUDIO", "off")
 
 let lines = |xs| xs.join("\n")
 # Seconds to the millisecond, so that times compare as written.
