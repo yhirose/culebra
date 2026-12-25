@@ -1978,7 +1978,7 @@ void run_test_children(const std::vector<std::vector<std::string>>& cmds,
 }
 
 int run_test(int argc, const char** argv) {
-  const auto started = std::chrono::steady_clock::now();
+  const double started = culebra::monotonic_seconds();
   culebra::install_sigint_handler();
   std::vector<std::string> roots;
   std::string filter;
@@ -2028,16 +2028,15 @@ int run_test(int argc, const char** argv) {
     out = n;
     return true;
   };
-  auto parse_slow = [&](const std::string& v) {
-    char* end = nullptr;
-    double s = std::strtod(v.c_str(), &end);
-    if (v.empty() || *end != '\0' || !std::isfinite(s) || s < 0) {
+  auto parse_slow = [&](std::string_view v) {
+    auto s = culebra::parse_float_text(v);
+    if (!s || !std::isfinite(s->value) || s->value < 0) {
       std::println(stderr,
                    "culebra test: --slow needs a number of seconds, got '{}'",
                    v);
       return false;
     }
-    slow_over = s;
+    slow_over = s->value;
     return true;
   };
   // `--child` (report counts to a --jobs parent, leave it the run_end) and
@@ -2261,9 +2260,8 @@ int run_test(int argc, const char** argv) {
   }
   std::optional<culebra::SlowReport> slow;
   if (slow_over) {
-    std::chrono::duration<double> took =
-        std::chrono::steady_clock::now() - started;
-    slow = culebra::slow_report(summary, *slow_over, took.count());
+    slow = culebra::slow_report(summary, *slow_over,
+                                culebra::monotonic_seconds() - started);
   }
   culebra::emit_run_end(summary, culebra::bailed_out(summary, bail_after),
                         !doc_mode, reporter, slow ? &*slow : nullptr);
@@ -2286,7 +2284,7 @@ int run_test(int argc, const char** argv) {
     }
     if (slow) {
       std::println("took {:.1f} s, {} file(s) over {} s", slow->seconds,
-                   slow->files.size(), slow->over);
+                   slow->files.size(), *slow_over);
       for (const auto& f : slow->files)
         std::println("  {:.1f} s  {}", f.seconds, f.source);
     }

@@ -1,8 +1,8 @@
 #pragma once
 
+#include <base/monotonic.h>
 #include <base/read_rest.h>
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -241,9 +241,8 @@ class FileTimer {
   FileTimer(TestRunSummary& summary, std::string source)
       : summary_(summary), source_(std::move(source)) {}
   ~FileTimer() {
-    std::chrono::duration<double> took =
-        std::chrono::steady_clock::now() - start_;
-    summary_.times.push_back({std::move(source_), took.count()});
+    summary_.times.push_back(
+        {std::move(source_), monotonic_seconds() - start_});
   }
   FileTimer(const FileTimer&) = delete;
   FileTimer& operator=(const FileTimer&) = delete;
@@ -251,8 +250,7 @@ class FileTimer {
  private:
   TestRunSummary& summary_;
   std::string source_;
-  std::chrono::steady_clock::time_point start_ =
-      std::chrono::steady_clock::now();
+  double start_ = monotonic_seconds();
 };
 
 // One entry of `failures`: where (the file, or a doc block's `file#line`)
@@ -325,14 +323,13 @@ inline void report_file_error(TestRunSummary& summary, Reporter reporter,
 // What `--slow <s>` asks of a run: how long the whole took, and the files that
 // took longer than `over`, the slowest first.
 struct SlowReport {
-  double over;
   double seconds;
   std::vector<TestRunSummary::FileTime> files;
 };
 
 inline SlowReport slow_report(const TestRunSummary& summary, double over,
                               double seconds) {
-  SlowReport r{over, seconds, {}};
+  SlowReport r{seconds, {}};
   for (const auto& t : summary.times)
     if (t.seconds > over) r.files.push_back(t);
   std::ranges::stable_sort(r.files, std::ranges::greater{},
