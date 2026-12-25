@@ -12,6 +12,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <cerrno>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,9 +28,9 @@
 #if !defined(_WIN32)
 #include <fcntl.h>     // open
 #include <pthread.h>   // PROCESS_SHARED mutex (with_lock, cross-process)
-#include <sched.h>     // sched_yield (lock-init wait spin)
+#include <sys/file.h>  // flock (SharedBuffer.file's create-or-open)
 #include <sys/mman.h>  // mmap / munmap / msync / shm_open (POSIX; file/shm)
-#include <sys/stat.h>  // fstat (file reopener waits for the creator to size it)
+#include <sys/stat.h>  // fstat
 #include <unistd.h>    // close / ftruncate
 #if defined(__linux__)
 #include <sys/syscall.h>  // SYS_memfd_create (anonymous shm fd)
@@ -614,25 +616,63 @@ inline std::optional<size_t> packable_wire_size(const PackableLayout& l,
 // 8-byte max record alignment so the records stay naturally aligned.
 inline constexpr size_t kLockHeader = 128;
 struct SharedLockHeader {
-  uint32_t ready;        // 0 = mutex uninitialized, 1 = ready (read via atomic_ref)
+  // 1 once the region is set up: what tells a SharedBuffer's file from any
+  // other. Written last.
+  uint32_t ready;
   uint32_t _pad;
 #if !defined(_WIN32)
   pthread_mutex_t mutex;
-#else
-  // Windows has no cross-process pthread mutex; the cross-process backends that
-  // would use this header raise before it is reached (see the _WIN32 stubs). The
-  // placeholder keeps the fixed 128-byte header layout identical for any tooling
-  // that inspects it.
-  unsigned char mutex[64];
 #endif
 };
 static_assert(sizeof(SharedLockHeader) <= kLockHeader,
               "the pthread lock header must fit in the reserved prefix");
-// Bounded escape for the creator-init race: a receiver/reopener yields up to
-// this many times for the creator to publish the lock, then gives up rather
-// than spin forever on a wedged creator. The creator finishes within
-// microseconds, so the cap is never reached in practice.
-inline constexpr long kInitSpinLimit = 100'000'000;
+[[noreturn]] inline void shared_buffer_file_fail(const char* what,
+                                                 const std::string& path) {
+  throw CulebraError("IOError",
+      culebra::format("SharedBuffer.file: cannot {} `{}`", what, path));
+}
+
+// Held while a file is told from a new one and a new one is set up, so
+// whoever opens it next finds it empty or complete. The OS lets it go with a
+// holder that dies.
+struct SharedFileSetup {
+#if !defined(_WIN32)
+  int file;
+  SharedFileSetup(int f, const std::string& path) : file(f) {
+    while (::flock(file, LOCK_EX) != 0)
+      if (errno != EINTR) shared_buffer_file_fail("lock", path);
+  }
+  ~SharedFileSetup() { ::flock(file, LOCK_UN); }
+#else
+  HANDLE file;
+  OVERLAPPED at{};  // a byte past any file's end: locking one stops its reads
+  SharedFileSetup(HANDLE f, const std::string& path) : file(f) {
+    at.OffsetHigh = 0x40000000;
+    if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &at))
+      shared_buffer_file_fail("lock", path);
+  }
+  ~SharedFileSetup() { UnlockFileEx(file, 0, 1, 0, &at); }
+#endif
+  SharedFileSetup(const SharedFileSetup&) = delete;
+  SharedFileSetup& operator=(const SharedFileSetup&) = delete;
+};
+
+// Whether the file at `path` (`size` bytes, `ready` as its header reads) is
+// still to be set up: an empty one is. Any other has to be one a SharedBuffer
+// made, with room for the `bytes` that `count` records take.
+inline bool shared_buffer_file_is_new(const std::string& path, uint64_t size,
+                                      bool ready, size_t bytes, size_t count) {
+  if (size == 0) return true;
+  if (size < kLockHeader || !ready)
+    throw CulebraError("IOError",
+        culebra::format("SharedBuffer.file: `{}` is not a SharedBuffer file "
+                        "(it has no SharedBuffer header)", path));
+  if (size < bytes)
+    throw CulebraError("IOError",
+        culebra::format("SharedBuffer.file: `{}` is too small for {} records",
+                        path, count));
+  return false;
+}
 
 // Backing store for a SharedBuffer: a flat byte vector holding `count`
 // records of `layout.stride` bytes each. Every handle onto it, in any
@@ -692,38 +732,19 @@ using SharedBufferRef = std::shared_ptr<SharedBufferCore>;
 inline SharedLockHeader* shared_lock_header(const SharedBufferCore& core) {
   return reinterpret_cast<SharedLockHeader*>(core.map_base);
 }
-// Creator side: initialize the PROCESS_SHARED mutex, then publish ready=1 so
-// receivers (fork children / file reopeners) may use it. The backing pages are
-// zero-filled (ftruncate), so ready starts at 0.
-#if !defined(_WIN32)
+// Set up a zero-filled region for the others that will map it. (On Windows
+// with_lock's mutex is a named kernel object, and only `ready` is kept here.)
 inline void shared_lock_init(SharedBufferCore& core) {
   auto* h = shared_lock_header(core);
+#if !defined(_WIN32)
   pthread_mutexattr_t attr;
   pthread_mutexattr_init(&attr);
   pthread_mutexattr_setpshared(&attr, PTHREAD_PROCESS_SHARED);
   pthread_mutex_init(&h->mutex, &attr);
   pthread_mutexattr_destroy(&attr);
-  std::atomic_ref<uint32_t>(h->ready).store(1, std::memory_order_release);
+#endif
+  h->ready = 1;
 }
-// Receiver side: spin until the creator has published the mutex. For `.shared`
-// the parent initializes before forking, so the child sees ready=1 at once;
-// only a racing file reopener actually waits.
-inline void shared_lock_wait_ready(SharedBufferCore& core) {
-  std::atomic_ref<uint32_t> ready(shared_lock_header(core)->ready);
-  for (int64_t i = 0; ready.load(std::memory_order_acquire) != 1; ++i) {
-    if (i > kInitSpinLimit) {
-      throw CulebraError("IOError",
-          "SharedBuffer: timed out waiting for the lock to initialize");
-    }
-    sched_yield();
-  }
-}
-#else  // _WIN32: the with_lock mutex is a named kernel object created/opened in
-       // the File/Shared constructors, so there is no in-region mutex to
-       // initialize or wait on. The reserved kLockHeader stays unused.
-inline void shared_lock_init(SharedBufferCore&) {}
-inline void shared_lock_wait_ready(SharedBufferCore&) {}
-#endif  // !_WIN32
 inline void shared_buffer_lock(SharedBufferCore& core) {
   if (core.storage == SharedBufferCore::Storage::Heap) core.heap_mutex.lock();
 #if !defined(_WIN32)
@@ -816,70 +837,50 @@ inline std::string share_env_key(std::string_view name) {
 
 #if !defined(_WIN32)
 
-// File-backed SharedBuffer: mmap `count` records over `path` (created/sized if
+// File-backed SharedBuffer: mmap `count` records over `path` (created if
 // needed). The region is `kLockHeader` (a PROCESS_SHARED lock) followed by the
 // records, so a buffer shared by re-opening the same path can synchronize with
 // with_lock. Writes go to the file's page cache (visible to other processes
 // that mmap the same path; durable after flush/close). The file persists; the
-// user deletes it like any file. The process that wins an exclusive create
-// initializes the lock; everyone else waits for it. Throws IOError on an OS
-// failure.
+// user deletes it like any file. Throws IOError on an OS failure, and for a
+// file that is no SharedBuffer's.
 inline SharedBufferRef make_shared_buffer_file(const PackableLayout& layout,
                                             std::string class_name, size_t count,
                                             const std::string& path) {
   size_t bytes =
       shared_buffer_bytes(layout, count, "SharedBuffer.file", kLockHeader);
-  // O_EXCL picks exactly one creator; the loser reopens the existing file.
-  bool creator = true;
+  auto core = std::make_shared<SharedBufferCore>();  // owns the fd and the map
+  core->storage = SharedBufferCore::Storage::File;
   io_record(IoKind::Write, path);
-  int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL, 0644);
-  if (fd < 0) {
-    creator = false;
-    io_record(IoKind::Read, path);  // what another made, it maps
-    fd = ::open(path.c_str(), O_RDWR, 0644);
-    if (fd < 0) {
-      throw CulebraError("IOError",
-          culebra::format("SharedBuffer.file: cannot open `{}`", path));
-    }
-  }
-  if (creator) {
-    if (::ftruncate(fd, static_cast<off_t>(bytes)) != 0) {
-      ::close(fd);
-      throw CulebraError("IOError",
-          culebra::format("SharedBuffer.file: cannot size `{}`", path));
-    }
-  } else {
-    // The creator may still be sizing the file; wait until it's big enough.
-    for (int64_t i = 0;; ++i) {
-      struct stat st;
-      if (::fstat(fd, &st) == 0 && static_cast<size_t>(st.st_size) >= bytes)
-        break;
-      if (i > kInitSpinLimit) {
-        ::close(fd);
-        throw CulebraError("IOError",
-            culebra::format("SharedBuffer.file: `{}` not ready", path));
-      }
-      sched_yield();
-    }
-  }
-  void* p = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-  if (p == MAP_FAILED) {
-    ::close(fd);
-    throw CulebraError("IOError",
-        culebra::format("SharedBuffer.file: cannot map `{}`", path));
-  }
-  auto core = std::make_shared<SharedBufferCore>();
+  // O_CREAT only for a file that is not there: Linux refuses it on another
+  // user's file in a sticky directory (/tmp).
+  core->fd = ::open(path.c_str(), O_RDWR);
+  if (core->fd < 0 && errno == ENOENT)
+    core->fd = ::open(path.c_str(), O_RDWR | O_CREAT, 0644);
+  if (core->fd < 0) shared_buffer_file_fail("open", path);
+  SharedFileSetup setup(core->fd, path);
+  struct stat st;
+  if (::fstat(core->fd, &st) != 0) shared_buffer_file_fail("open", path);
+  uint32_t ready = 0;
+  bool is_ready = ::pread(core->fd, &ready, sizeof ready,
+                          offsetof(SharedLockHeader, ready)) == sizeof ready &&
+                  ready == 1;
+  bool is_new = shared_buffer_file_is_new(
+      path, static_cast<uint64_t>(st.st_size), is_ready, bytes, count);
+  if (!is_new) io_record(IoKind::Read, path);  // what another made, it maps
+  if (is_new && ::ftruncate(core->fd, static_cast<off_t>(bytes)) != 0)
+    shared_buffer_file_fail("size", path);
+  void* p =
+      ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, core->fd, 0);
+  if (p == MAP_FAILED) shared_buffer_file_fail("map", path);
   core->map_base = static_cast<uint8_t*>(p);
   core->data = core->map_base + kLockHeader;
   core->byte_size = bytes;
-  core->storage = SharedBufferCore::Storage::File;
-  core->fd = fd;
   core->name = path;
   core->layout = layout;
   core->class_name = std::move(class_name);
   core->count = count;
-  if (creator) shared_lock_init(*core);
-  else shared_lock_wait_ready(*core);
+  if (is_new) shared_lock_init(*core);
   return core;
 }
 
@@ -920,8 +921,8 @@ inline int make_anon_shm_fd(size_t bytes) {
 // mmap an open fd of `bytes` bytes (kLockHeader + records) MAP_SHARED into a
 // fresh SharedBufferCore. `data` lands past the lock header. Shared by
 // make_shared_buffer_shared (owns the fd it created) and the child's
-// make_shared_buffer_receive (owns the fd it inherited). The caller initializes
-// or waits on the lock; the core closes the fd + munmaps in its destructor
+// make_shared_buffer_from_share_env (owns the fd it inherited). The parent
+// initializes the lock; the core closes the fd + munmaps in its destructor
 // either way. Throws IOError on a map failure.
 inline SharedBufferRef _adopt_shared_fd(const PackableLayout& layout,
                                      std::string class_name, size_t count, int fd,
@@ -955,20 +956,6 @@ inline SharedBufferRef make_shared_buffer_shared(const PackableLayout& layout,
   int fd = make_anon_shm_fd(bytes);
   auto core = _adopt_shared_fd(layout, std::move(class_name), count, fd, bytes);
   shared_lock_init(*core);
-  return core;
-}
-
-// Child side of `share:`: mmap an fd inherited from the parent. `count` and the
-// byte size are the parent's (passed through the environment); this only maps
-// the bytes and waits for the parent-initialized lock. Throws IOError on a map
-// failure.
-inline SharedBufferRef make_shared_buffer_receive(const PackableLayout& layout,
-                                               std::string class_name, size_t count,
-                                               int fd) {
-  auto core = _adopt_shared_fd(
-      layout, std::move(class_name), count, fd,
-      shared_buffer_bytes(layout, count, "SharedBuffer.receive", kLockHeader));
-  shared_lock_wait_ready(*core);
   return core;
 }
 
@@ -1026,9 +1013,12 @@ inline SharedBufferRef make_shared_buffer_from_share_env(const PackableLayout& l
                         "record is {} bytes, this @packable `{}` is {})",
                         name, stride, class_name, layout.stride));
   }
-  return make_shared_buffer_receive(layout, std::move(class_name),
-                                    static_cast<size_t>(count),
-                                    static_cast<int>(fd));
+  // `count` is the parent's, which set the lock up before it could start this
+  // child.
+  const auto n = static_cast<size_t>(count);
+  return _adopt_shared_fd(
+      layout, std::move(class_name), n, static_cast<int>(fd),
+      shared_buffer_bytes(layout, n, "SharedBuffer.receive", kLockHeader));
 }
 
 #else  // _WIN32 — cross-process shared memory via named kernel objects.
@@ -1046,49 +1036,38 @@ inline unsigned _win_shm_seq() {
   return ctr.fetch_add(1, std::memory_order_relaxed);
 }
 
-// Map an already-created file-mapping object into a fresh core. Splits the
-// 64-bit size into the DWORD pair CreateFileMapping/MapViewOfFile want, wires
-// `data` past the lock header, and adopts the handles. On a null mutex or map
-// failure it closes the handles and throws IOError. Shared by the File / Shared
-// / receive constructors so they agree on the offset math and handle ownership.
-inline SharedBufferRef _win_adopt_mapping(const PackableLayout& layout,
-                                       std::string class_name, size_t count,
-                                       size_t bytes, HANDLE hMap, HANDLE hFile,
-                                       HANDLE hMutex,
-                                       SharedBufferCore::Storage storage,
-                                       std::string name, std::string mutex_name) {
+// Map an already-created file-mapping object into `core`, which owns the
+// handles from here: wires `data` past the lock header. Throws IOError on a
+// null mutex or a map failure. Shared by the File / Shared / receive
+// constructors so they agree on the offset math.
+inline void _win_adopt_mapping(const SharedBufferRef& core,
+                               const PackableLayout& layout,
+                               std::string class_name, size_t count,
+                               size_t bytes, HANDLE hMap, HANDLE hMutex,
+                               SharedBufferCore::Storage storage,
+                               std::string name, std::string mutex_name) {
+  core->hMap = hMap;
+  core->hMutex = hMutex;
   // A null named mutex (CreateMutex/OpenMutex failed) must not be adopted: unlike
   // the POSIX in-region mutex, it is a separate object that can fail even when
   // the mapping succeeds, and WaitForSingleObject(NULL) returns at once — so
   // with_lock would silently stop excluding, corrupting contended writes. Fail
   // loudly instead, matching the POSIX backends' throw-on-error behavior.
-  if (!hMutex) {
-    if (hMap) CloseHandle(hMap);
-    if (hFile != INVALID_HANDLE_VALUE) CloseHandle(hFile);
+  if (!hMutex)
     throw CulebraError("IOError",
         "SharedBuffer: cannot create or open the with_lock mutex");
-  }
   void* p = MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, bytes);
-  if (!p) {
-    CloseHandle(hMutex);
-    if (hMap) CloseHandle(hMap);
-    if (hFile != INVALID_HANDLE_VALUE) CloseHandle(hFile);
+  if (!p)
     throw CulebraError("IOError", "SharedBuffer: cannot map shared memory");
-  }
-  auto core = std::make_shared<SharedBufferCore>();
   core->map_base = static_cast<uint8_t*>(p);
   core->data = core->map_base + kLockHeader;
   core->byte_size = bytes;
   core->storage = storage;
-  core->hMap = hMap;
-  core->hFile = hFile;
-  core->hMutex = hMutex;
   core->name = std::move(name);
   core->mutex_name = std::move(mutex_name);
   core->layout = layout;
   core->class_name = std::move(class_name);
   core->count = count;
-  return core;
 }
 
 // Split a 64-bit size into the (high, low) DWORD pair CreateFileMapping takes.
@@ -1097,9 +1076,19 @@ inline std::pair<DWORD, DWORD> _win_size_hilo(size_t bytes) {
           static_cast<DWORD>(bytes & 0xffffffffu)};
 }
 
+// Whether a file's header is a SharedBuffer's. Up to 0.12.1 Windows left it
+// zero.
+inline bool _win_header_ready(HANDLE hFile) {
+  alignas(SharedLockHeader) uint8_t raw[kLockHeader];
+  DWORD n = 0;
+  if (!ReadFile(hFile, raw, sizeof raw, &n, nullptr) || n != sizeof raw)
+    return false;
+  return reinterpret_cast<SharedLockHeader*>(raw)->ready == 1 ||
+         std::all_of(raw, raw + sizeof raw, [](uint8_t b) { return b == 0; });
+}
+
 // File-backed SharedBuffer: a mapping over `path`, shared by any process that
-// maps the same path. CreateFileMapping grows the file to `bytes` if it is
-// smaller, so concurrent openers converge on the size with no ftruncate race.
+// maps the same path.
 // The with_lock mutex is named from the file's identity (volume serial + file
 // index), not its path spelling, so processes opening the file under different
 // paths still share one mutex — the robustness the POSIX in-region mutex gave
@@ -1119,12 +1108,16 @@ inline SharedBufferRef make_shared_buffer_file(const PackableLayout& layout,
                                  FILE_SHARE_DELETE,
                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                              nullptr);
-  // what another made, it maps
-  if (GetLastError() == ERROR_ALREADY_EXISTS) io_record(IoKind::Read, path);
-  if (hFile == INVALID_HANDLE_VALUE) {
-    throw CulebraError("IOError",
-        culebra::format("SharedBuffer.file: cannot open `{}`", path));
-  }
+  if (hFile == INVALID_HANDLE_VALUE) shared_buffer_file_fail("open", path);
+  auto core = std::make_shared<SharedBufferCore>();  // owns the handles
+  core->hFile = hFile;
+  SharedFileSetup setup(hFile, path);
+  LARGE_INTEGER size;
+  if (!GetFileSizeEx(hFile, &size)) shared_buffer_file_fail("open", path);
+  bool is_new = shared_buffer_file_is_new(
+      path, static_cast<uint64_t>(size.QuadPart), _win_header_ready(hFile),
+      bytes, count);
+  if (!is_new) io_record(IoKind::Read, path);  // what another made, it maps
   // Name the mutex from the file's identity so different paths to the same file
   // still lock together.
   std::string mutex_name;
@@ -1143,18 +1136,16 @@ inline SharedBufferRef make_shared_buffer_file(const PackableLayout& layout,
       if (c == '\\' || c == '/' || c == ':') c = '_';
     mutex_name = culebra::format("Local\\culebra_sbf_{}", safe);
   }
-  auto [hi, lo] = _win_size_hilo(bytes);
+  auto [hi, lo] = _win_size_hilo(bytes);  // which sizes a new file
   HANDLE hMap = CreateFileMappingA(hFile, nullptr, PAGE_READWRITE, hi, lo,
                                    nullptr);
-  if (!hMap) {
-    CloseHandle(hFile);
-    throw CulebraError("IOError",
-        culebra::format("SharedBuffer.file: cannot map `{}`", path));
-  }
+  if (!hMap) shared_buffer_file_fail("map", path);
   HANDLE hMutex = CreateMutexA(nullptr, FALSE, mutex_name.c_str());
-  return _win_adopt_mapping(layout, std::move(class_name), count, bytes, hMap,
-                            hFile, hMutex, SharedBufferCore::Storage::File, path,
-                            std::move(mutex_name));
+  _win_adopt_mapping(core, layout, std::move(class_name), count, bytes, hMap,
+                     hMutex, SharedBufferCore::Storage::File, path,
+                     std::move(mutex_name));
+  if (is_new) shared_lock_init(*core);
+  return core;
 }
 
 // Anonymous-mapping SharedBuffer: a pagefile-backed, name-less-to-the-user RAM
@@ -1177,10 +1168,12 @@ inline SharedBufferRef make_shared_buffer_shared(const PackableLayout& layout,
         "SharedBuffer.shared: CreateFileMapping failed");
   }
   HANDLE hMutex = CreateMutexA(nullptr, FALSE, mutex_name.c_str());
-  return _win_adopt_mapping(layout, std::move(class_name), count, bytes, hMap,
-                            INVALID_HANDLE_VALUE, hMutex,
-                            SharedBufferCore::Storage::Shared,
-                            std::move(map_name), std::move(mutex_name));
+  auto core = std::make_shared<SharedBufferCore>();
+  _win_adopt_mapping(core, layout, std::move(class_name), count, bytes, hMap,
+                     hMutex, SharedBufferCore::Storage::Shared,
+                     std::move(map_name), std::move(mutex_name));
+  shared_lock_init(*core);
+  return core;
 }
 
 // Parent side of `Proc.run(..., share: {name: buf})`: validate that `buf` is an
@@ -1257,12 +1250,12 @@ inline SharedBufferRef make_shared_buffer_from_share_env(const PackableLayout& l
                         name));
   }
   HANDLE hMutex = OpenMutexA(SYNCHRONIZE, FALSE, parts[1].c_str());
-  return _win_adopt_mapping(layout, std::move(class_name),
-                            static_cast<size_t>(count),
-                            static_cast<size_t>(bytes), hMap,
-                            INVALID_HANDLE_VALUE, hMutex,
-                            SharedBufferCore::Storage::Shared, parts[0],
-                            parts[1]);
+  auto core = std::make_shared<SharedBufferCore>();
+  _win_adopt_mapping(core, layout, std::move(class_name),
+                     static_cast<size_t>(count), static_cast<size_t>(bytes),
+                     hMap, hMutex, SharedBufferCore::Storage::Shared, parts[0],
+                     parts[1]);
+  return core;
 }
 
 #endif  // !_WIN32

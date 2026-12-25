@@ -3606,6 +3606,9 @@ deadlocks. A non-function argument is a `TypeError`; a dropped buffer is a
 A `.file` buffer reserves a small fixed header at the front of the file for this
 lock, so its bytes are culebra's container format rather than a bare array of
 your records — keep that in mind if an external tool reads the file directly.
+A file with no such header, one another program wrote, is refused with an
+`IOError`, and so is one too small for `count` records. An empty file is set up
+as a new one is.
 
 #### Fixed-count fields: `FixedArray<T, N>`
 

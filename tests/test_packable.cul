@@ -144,6 +144,41 @@ let fb2 = SharedBuffer.file(fpath, 3, FCell)  # reopen same path → same bytes
 assert_eq(fb2[0].v, 7)
 assert_eq(fb2[1].v, 8)
 assert_eq(SharedBuffer.new(1, FCell).count, 1)  # heap path still works
+# A file no SharedBuffer made is refused at once, whatever its size, and so is
+# one made for fewer records. An empty one is set up as a new one is.
+let foreign = FS.join(tmpdir, "foreign.bin")
+for text in ["a\n", "x".repeat(4096), "\x00".repeat(4096)] {
+  # Windows takes a zero header: an older build there left one.
+  if FS.sep() == "\\" && text.starts_with("\x00") { continue }
+  FS.write(foreign, text)
+  assert_throws(
+    'IOError',
+    || SharedBuffer.file(foreign, 3, FCell),
+    message: "SharedBuffer.file: `{foreign}` is not a SharedBuffer file (it has no SharedBuffer header)",
+  )
+  assert_eq(FS.read(foreign), text)
+}
+assert_throws(
+  'IOError',
+  || SharedBuffer.file(fpath, 4, FCell),
+  message: "SharedBuffer.file: `{fpath}` is too small for 4 records",
+)
+FS.write(foreign, "")
+SharedBuffer.file(foreign, 3, FCell)[2].v = 5
+assert_eq(SharedBuffer.file(foreign, 3, FCell)[2].v, 5)
+# Openers that race to create one all map the same file, set up once.
+let raced = FS.join(tmpdir, "raced.bin")
+Parallel.each(iota(8), fn (i) {
+  @packable
+  class Own {  # a class does not cross to an isolate
+    v: Int64 = 0
+  }
+  let b = SharedBuffer.file(raced, 1, Own)
+  for _ in 0..50 {
+    b.with_lock(|| b[0].v += 1)
+  }
+})
+assert_eq(SharedBuffer.file(raced, 1, FCell)[0].v, 400)
 FS.remove(fpath)                                # cleanup
 FS.remove(tmpdir, recursive: true)
 
