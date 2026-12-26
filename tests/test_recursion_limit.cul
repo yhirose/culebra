@@ -206,6 +206,24 @@ fn runaway(d) {
   runaway(d + 1) + 1
 }
 assert_eq(try { runaway(0) } catch e { e.kind }, "RecursionError")
+// A callee found at run time costs no more stack than one the compiler named:
+// a method, a function in a variable, an overload.
+class Deep {
+  new() {}
+  down(n) { n == 0 ? 0 : 1 + self.down(n - 1) }
+  // A built-in method's name, which the class answers first.
+  get(n, d) { n == 0 ? d : 1 + self.get(n - 1, d) }
+}
+assert_eq(Deep().down(4_000), 4_000)
+assert_eq(Deep().get(4_000, 0), 4_000)
+let by_value = |f, n| n == 0 ? 0 : 1 + f(f, n - 1)
+assert_eq(by_value(by_value, 4_000), 4_000)
+// A named `fn` is reached through its dispatcher.
+fn named(f, n) { n == 0 ? 0 : 1 + f(f, n - 1) }
+assert_eq(named(named, 4_000), 4_000)
+fn either(n: Long) { n == 0 ? either("end") : 1 + either(n - 1) }
+fn either(s: String) { 0 }
+assert_eq(either(4_000), 4_000)
 Sys.set_recursion_limit(1000)
 
 IO.inspect("test_recursion_limit OK")

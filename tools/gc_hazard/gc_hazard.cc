@@ -65,6 +65,7 @@ const std::set<std::string> kBorrowingCalls = {
     "culebra_runtime_object_get",
     "culebra_runtime_object_get_ic",
     "_jit_dispatcher_mono_body",
+    "_jit_dispatcher_pick",
     "culebra::vm::ReplSession::value",
 };
 

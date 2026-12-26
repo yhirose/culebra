@@ -3426,7 +3426,7 @@ struct Chunk {
   // describes the instruction's operand rather than the analysis.
   enum class Reach : uint8_t {
     // The callee IS that chunk's closure, and the compiler owes no check —
-    // run_resolved's assert is the whole verification.
+    // enter_inline's assert is the whole verification.
     Direct = 0,
     // The callee is a `fn name` dispatcher, so the code is static but the
     // closure to enter is the dispatcher's monomorphic body rather than the
@@ -4525,9 +4525,9 @@ inline void rc_apply(const Chunk& c, const Insn& in, RcWords& out,
     case OpOut::Long: set(in.a, kind_bit(kLong)); break;
     // A call writes the caller's frame in exactly two places, and the
     // second one is the interesting half: the argument run is left NIL,
-    // because the callee took each argument's `+1` (Exec's `Call`, and the
-    // `Drain` run_resolved's fast path carries for the same reason — both
-    // arms, and the throw path of each, nil the same run). The result is
+    // because the callee took each argument's `+1` (pop_inline for a frame
+    // entered in the loop, `Drain` for any other call, on the throw path of
+    // each too). The result is
     // whatever the callee returned. Nothing else in this frame moves: a
     // callee runs on its own registers, so what it does is not this frame's
     // business.
@@ -17800,6 +17800,17 @@ struct Exec {
     return &d;
   }
 
+  // The chunk of `p` a closure runs, or null: native code, or another
+  // program's.
+  static const VmFnDesc* desc_in(const VmProgram& p, JitClosure* cls) {
+    if (cls->fn_ptr != reinterpret_cast<void*>(&trampoline) || !cls->meta)
+      return nullptr;
+    const VmFnDesc& d = desc_of(cls);
+    if (d.prog != &p) return nullptr;
+    assert(static_cast<size_t>(d.chunk) < p.chunks.size());
+    return &d;
+  }
+
   // The metadata a closure over chunk `i` carries — built once per program
   // (build_param_metas) and handed to every closure MakeClosure mints, the
   // way the lowering hands over its module global.
@@ -17875,9 +17886,28 @@ struct Exec {
     *ret = run_frame(*d.prog, d.chunk, cls, n_args, args, self_tag, self_data);
   }
 
+  // What a borrowed callee stands on, checked where the assert lanes run it
+  // (`just test-assert`, CI's linux-assert): the cell the call read through
+  // still holds the same value once the call is over — the throw path
+  // included. That is the whole claim borrowed_call_head makes; a cell that
+  // could be written under its own call would leave the frame running on a
+  // closure nothing holds, so it is worth a lane rather than a comment. A
+  // call the arm runs itself ends with the arm; one entered in the loop ends
+  // in pop_inline, so its frame takes the witness along.
+  struct BorrowWitness {
+    const JitValue* at;
+    JitValue entry;
+    explicit BorrowWitness(const JitValue* at)
+        : at(at), entry(at ? *at : JitValue{TAG_NIL, 0}) {}
+    bool holds() const {
+      return !at || (at->tag == entry.tag && at->data == entry.data);
+    }
+    ~BorrowWitness() { assert(holds()); }
+  };
+
   // One culebra frame, as dispatch runs it. A run_frame keeps its own on
-  // the machine stack (`parent` null); a resolved call made from inside the
-  // loop pushes the callee's onto the Runtime's VmStack and keeps running,
+  // the machine stack (`parent` null); a call of this program's code made
+  // from inside the loop pushes the callee's onto the Runtime's VmStack and keeps running,
   // instead of entering run_frame again (Lua's and V8's shape): no C++ frames
   // per culebra call, and a throw crosses culebra frames without crossing
   // C++ ones.
@@ -17899,8 +17929,7 @@ struct Exec {
     // debug session, which keeps every frame in run_frame (DbgFrameGuard).
     VmStack* stack;
     // The caller's call site: the result register, and the run of argument
-    // registers the callee consumed (nil'd when it returns or throws, as
-    // run_resolved's Drain does).
+    // registers the callee consumed (nil'd when it returns or throws).
     int32_t ret_reg, run_base, run_n;
     union {
       // An inline frame's: with mark_used, the VmStack position to pop
@@ -17913,6 +17942,9 @@ struct Exec {
     };
     size_t mark_used;
     bool yielded = false;  // dispatch left through Op::Yield
+#ifndef NDEBUG
+    BorrowWitness borrow{nullptr};
+#endif
   };
 
   // A debug session keeps the frame stack: the entry goes up as soon as the
@@ -18173,12 +18205,11 @@ struct Exec {
     }
   }
 
-  // The frame a resolved call site enters inside the loop, bound and ready:
-  // run_resolved's work without its run_frame. `run` is the run of argument
-  // registers the callee consumes — the receiver first on a CallM. Null when
-  // the call must go through run_frame after all: a debug session keeps its
-  // frame stack by run_frame's guard. Out of line, so the loop's own
-  // registers are not spent on it.
+  // The frame a call enters inside the loop, bound and ready. `run` is the
+  // run of argument registers the callee consumes — the receiver first on a
+  // CallM. Null when the call must go through run_frame after all: a debug
+  // session keeps its frame stack by run_frame's guard. Out of line, so the
+  // loop's own registers are not spent on it.
   [[gnu::noinline]] static VmFrame* enter_inline(
       const VmProgram& p, VmFrame* f, int32_t tgt, const JitValue& callee,
       JitValue self, int32_t ret_reg, int32_t run_base, int32_t n_run,
@@ -18232,6 +18263,7 @@ struct Exec {
   // if it returned, and the argument run nil'd either way. Returns the
   // caller's frame.
   static VmFrame* pop_inline(VmFrame* f) {
+    assert(f->borrow.holds());
     VmFrame* pf = f->parent;
     for (int32_t i = 0; i < f->run_n; ++i)
       pf->regs[f->run_base + i] = JitValue{TAG_NIL, 0};
@@ -18245,6 +18277,44 @@ struct Exec {
     pf->regs[ret_reg] = rv;
     ++pf->ip;  // past the call
     return pf;
+  }
+
+  // A call whose callee the run decides, or one enter_inline would not take.
+  // Its run starts at `run_base`, with the receiver when it has one. A chunk
+  // of this program is entered in the loop, and its frame returned; anything
+  // else runs here (native code, and what only `keep` holds, which nothing
+  // would hold after this), and null says the result is in `ret_reg`.
+  [[gnu::noinline]] static VmFrame* call_dynamic(
+      const VmProgram& p, VmFrame* f, const JitValue& callee, int32_t ret_reg,
+      int32_t run_base, bool has_recv, int32_t argc, int64_t line,
+      int64_t col, const char* member = nullptr) {
+    JitValue* run = f->regs + run_base;
+    JitValue* args = argc ? run + has_recv : nullptr;
+    const int32_t n_run = argc + has_recv;
+    JitValue self = has_recv ? *run : JitValue{TAG_NO_SELF, 0};
+    JitHeldMethod keep;
+    JitValue target = dynamic_callee(callee, keep, has_recv ? run : nullptr,
+                                     self, argc, line, col, member);
+    if (!keep.holds()) {
+      auto* fn = reinterpret_cast<JitClosure*>(target.data);
+      if (_jit_is_multifn_dispatcher(fn)) {
+        Drain on_throw{run, n_run};
+        fn = _jit_dispatcher_pick(fn, self, argc, args);
+        on_throw.n = 0;
+        target.data = reinterpret_cast<int64_t>(fn);
+      }
+      if (const auto* d = desc_in(p, fn))
+        if (VmFrame* nf = enter_inline(p, f, d->chunk, target, self, ret_reg,
+                                       run_base, n_run, argc, line, col))
+          return nf;
+    }
+    JitValue r;
+    {
+      Drain drain{run, n_run};
+      r = invoke_dynamic(target, keep, self, argc, args);
+    }
+    f->regs[ret_reg] = r;
+    return nullptr;
   }
 
   static JitValue run_frame(const VmProgram& p, int32_t chunk_idx,
@@ -18741,9 +18811,10 @@ struct Exec {
     return target;
   }
 
-  // Run what dynamic_callee found. A target the frame's registers hold is
-  // called rooted; one only `keep` holds sits in no register, so the wasm
-  // collector must not run beneath it (rt_value.inc.h).
+  // Run what dynamic_callee found. A target the frame's registers hold, or
+  // a dispatcher or class in them does, is called rooted; one only `keep`
+  // holds sits in no register, so the wasm collector must not run beneath it
+  // (rt_value.inc.h).
   static JitValue invoke_dynamic(const JitValue& target,
                                  const JitHeldMethod& keep, JitValue self,
                                  int64_t n, JitValue* args) {
@@ -18752,48 +18823,16 @@ struct Exec {
                         : _jit_invoke_rooted(fn, self, n, args);
   }
 
-  // What a borrowed callee stands on, checked where the assert lanes run it
-  // (`just test-assert`, CI's linux-assert): the cell the call read through
-  // still holds the same value once the call is over — the throw path
-  // included. That is the whole claim borrowed_call_head makes; a cell that
-  // could be written under its own call would leave the frame running on a
-  // closure nothing holds, so it is worth a lane rather than a comment.
-  // Release builds keep an empty destructor and the members fall away.
-  struct BorrowWitness {
-    const JitValue* at;
-    JitValue entry;
-    explicit BorrowWitness(const JitValue* at)
-        : at(at), entry(at ? *at : JitValue{TAG_NIL, 0}) {}
-    ~BorrowWitness() {
-      assert(!at || (at->tag == entry.tag && at->data == entry.data));
+  // The run of registers a callee consumes, nil'd whichever way the call
+  // ends: it took each `+1` on its unwind path too (the JitFn ABI), so an
+  // enclosing release ladder must not find them.
+  struct Drain {
+    JitValue* run;
+    int32_t n;
+    ~Drain() {
+      for (int32_t i = 0; i < n; ++i) run[i] = JitValue{TAG_NIL, 0};
     }
   };
-
-  // The frame a resolved call site enters (Chunk::call_targets): the
-  // Function gate and the keyword-only guard both have static answers and
-  // the chunk to run is known, so neither the cold probes nor the closure's
-  // own fn_ptr is consulted. `run` is the receiver-and-arguments run the
-  // callee consumes, nil'd on every exit as the dynamic arms do.
-  static JitValue run_resolved(const VmProgram& p, int32_t tgt,
-                               const JitValue& callee, JitValue self,
-                               JitValue* run, int32_t n_run, int32_t argc,
-                               int64_t line, int64_t col) {
-    assert(call_target_holds(p, callee, tgt));
-    const Chunk& tc = p.chunks[static_cast<size_t>(tgt)];
-    culebra::throw_if_too_many_positionals(
-        tc.first_kw_only_idx, argc, [&] { return tc.kw_only_name(); }, line,
-        col);
-    struct Drain {
-      JitValue* run;
-      int32_t n;
-      ~Drain() {
-        for (int32_t i = 0; i < n; ++i) run[i] = JitValue{TAG_NIL, 0};
-      }
-    } drain{run, n_run};
-    return run_frame(p, tgt, reinterpret_cast<JitClosure*>(callee.data), argc,
-                     argc ? run + (n_run - argc) : nullptr,
-                     static_cast<int8_t>(self.tag), self.data);
-  }
 
   // Which closure a Reach::Mono site enters: the dispatcher's monomorphic
   // body, since a dispatcher's own captures are not the ones the body's
@@ -18840,8 +18879,8 @@ struct Exec {
   static bool call_target_holds(const VmProgram& p, const JitValue& callee,
                                 int32_t tgt) {
     if (callee.tag != TAG_FUNC) return false;
-    const auto* d = closure_desc(reinterpret_cast<JitClosure*>(callee.data));
-    return d && d->prog == &p && d->chunk == tgt;
+    const auto* d = desc_in(p, reinterpret_cast<JitClosure*>(callee.data));
+    return d && d->chunk == tgt;
   }
 
   // The dispatch loop proper: runs until the frame it was entered at
@@ -19973,26 +20012,12 @@ struct Exec {
             // the same cold probes and keyword-only guard (the JIT lowers
             // this arm through its emit_invoke).
             publish_call_site(c, VM_PC, line, col);
-            JitValue self = regs[in.b + 1];
-            JitHeldMethod keep;
-            JitValue target = dynamic_callee(gate, keep, &regs[in.b + 1], self,
-                                             spec.argc, line, col);
-            JitValue r;
-            try {
-              // Gate (regs[b]), receiver (regs[b+1]) and args (regs[b+2..],
-              // nil'd only after the return) stay in this frame's registers
-              // for the call's duration; invoke_dynamic says whether the
-              // callee does too.
-              r = invoke_dynamic(target, keep, self, spec.argc,
-                                 spec.argc ? &regs[in.b + 2] : nullptr);
-            } catch (...) {
-              for (int32_t i = 1; i <= spec.argc + 1; ++i)
-                regs[in.b + i] = JitValue{TAG_NIL, 0};
-              throw;
+            if (VmFrame* nf =
+                    call_dynamic(p, f, gate, in.a, in.b + 1, /*has_recv=*/true,
+                                 spec.argc, line, col)) {
+              top = f = nf;
+              goto reenter;
             }
-            for (int32_t i = 1; i <= spec.argc + 1; ++i)
-              regs[in.b + i] = JitValue{TAG_NIL, 0};
-            regs[in.a] = r;
             ++ip;
             break;
           }
@@ -20421,48 +20446,25 @@ struct Exec {
           BorrowWitness witness{tgt.callee_in_cell ? &callee : nullptr};
           auto [line, col] = chunk_pos_at(c, VM_PC);
           publish_call_site(c, VM_PC, line, col);
-          JitValue target = callee;
-          JitValue self{TAG_NO_SELF, 0};
+          VmFrame* nf = nullptr;
           if (JitValue entered;
               tgt.chunk >= 0 &&
-              resolved_entry(p, tgt, callee, &regs[in.c], in.d, entered)) {
-            // The callee runs in this loop; BorrowWitness above then checks
-            // nothing, and the fallback below is what it still covers.
-            if (VmFrame* nf = enter_inline(p, f, tgt.chunk, entered, self,
-                                           in.a, in.c, in.d, in.d, line, col)) {
-              top = f = nf;
-              goto reenter;
-            }
-            regs[in.a] = run_resolved(p, tgt.chunk, entered, self, &regs[in.c],
-                                      in.d, in.d, line, col);
-            ++ip;
-            break;
-          }
+              resolved_entry(p, tgt, callee, &regs[in.c], in.d, entered))
+            nf = enter_inline(p, f, tgt.chunk, entered, {TAG_NO_SELF, 0}, in.a,
+                              in.c, in.d, in.d, line, col);
           // `obj(args)` / `C(args)`: the callable instance or the class
           // object becomes the receiver (the instance keeps a +1 on its
           // class, JitObject::cls); a plain call had none to release.
-          JitHeldMethod keep;
-          target = dynamic_callee(callee, keep, nullptr, self, in.d, line, col);
-          JitValue r;
-          try {
-            // Callee (regs[b]), receiver (== callee on the __call__ path) and
-            // args (regs[c..], nil'd only after the return) all stay in this
-            // frame's registers for the call's duration, so a safepoint
-            // collect beneath it sees them; invoke_dynamic says whether the
-            // callee does too.
-            r = invoke_dynamic(target, keep, self, in.d,
-                               in.d ? &regs[in.c] : nullptr);
-          } catch (...) {
-            // The callee consumed each arg's +1 on its own unwind path too
-            // (the JitFn ABI); nil the slab slots so an enclosing region's
-            // release ladder cannot double-release them.
-            for (int32_t i = 0; i < in.d; ++i)
-              regs[in.c + i] = JitValue{TAG_NIL, 0};
-            throw;
+          if (!nf)
+            nf = call_dynamic(p, f, callee, in.a, in.c, /*has_recv=*/false,
+                              in.d, line, col);
+          if (nf) {
+#ifndef NDEBUG
+            nf->borrow = witness;
+#endif
+            top = f = nf;
+            goto reenter;
           }
-          for (int32_t i = 0; i < in.d; ++i)
-            regs[in.c + i] = JitValue{TAG_NIL, 0};  // callee took ownership
-          regs[in.a] = r;
           ++ip;
           break;
         } while (0);
@@ -20473,23 +20475,13 @@ struct Exec {
           const JitValue& callee = regs[in.b];
           auto [line, col] = chunk_pos_at(c, VM_PC);
           publish_call_site(c, VM_PC, line, col);
-          JitValue target = callee;
-          JitValue self = regs[in.c];
           auto tgt = chunk_call_target_at(c, VM_PC);
+          VmFrame* nf = nullptr;
           if (JitValue entered;
               tgt.chunk >= 0 && resolved_entry(p, tgt, callee, &regs[in.c + 1],
-                                               in.d, entered)) {
-            if (VmFrame* nf =
-                    enter_inline(p, f, tgt.chunk, entered, self, in.a, in.c,
-                                 in.d + 1, in.d, line, col)) {
-              top = f = nf;
-              goto reenter;
-            }
-            regs[in.a] = run_resolved(p, tgt.chunk, entered, self, &regs[in.c],
-                                      in.d + 1, in.d, line, col);
-            ++ip;
-            break;
-          }
+                                               in.d, entered))
+            nf = enter_inline(p, f, tgt.chunk, entered, regs[in.c], in.a, in.c,
+                              in.d + 1, in.d, line, col);
           // A method value that is itself a callable instance
           // (`{m: Adder.new(1)}.m(41)`) or a class object reached as a
           // member (`Canvas.Font(bytes)`) becomes both the callee and the
@@ -20498,33 +20490,20 @@ struct Exec {
           // the "'m' is not a method of T" TypeError: the receiver and
           // args stay register-owned — nothing has been handed over yet, so
           // the enclosing ladder is still their releaser.
-          JitHeldMethod keep;
-          target = dynamic_callee(callee, keep, &regs[in.c], self, in.d, line,
-                                  col,
-                                  callee.tag == TAG_NIL
-                                      ? chunk_call_name_at(c, VM_PC)
-                                      : nullptr);
-          // The run is receiver-then-args; the callee consumes all of it.
           // culebra_runtime_call_receiver is not mirrored: it only rewrites a
           // lowered state object's promoted body local into "no receiver",
           // and those protos come from the effects transform the slice
           // rejects outright.
-          JitValue r;
-          try {
-            // Callee (regs[b]), receiver (regs[c]) and args (regs[c+1..],
-            // nil'd only after the return) stay in this frame's registers
-            // for the call's duration; invoke_dynamic says whether the
-            // callee does too.
-            r = invoke_dynamic(target, keep, self, in.d,
-                               in.d ? &regs[in.c + 1] : nullptr);
-          } catch (...) {
-            for (int32_t i = 0; i <= in.d; ++i)
-              regs[in.c + i] = JitValue{TAG_NIL, 0};
-            throw;
+          if (!nf)
+            nf = call_dynamic(p, f, callee, in.a, in.c, /*has_recv=*/true, in.d,
+                              line, col,
+                              callee.tag == TAG_NIL
+                                  ? chunk_call_name_at(c, VM_PC)
+                                  : nullptr);
+          if (nf) {
+            top = f = nf;
+            goto reenter;
           }
-          for (int32_t i = 0; i <= in.d; ++i)
-            regs[in.c + i] = JitValue{TAG_NIL, 0};
-          regs[in.a] = r;
           ++ip;
           break;
         } while (0);
@@ -20563,20 +20542,15 @@ struct Exec {
           // the frame's release ladder cannot release them a second time.
           JitValue* pos_p = regs + in.c + off;
           JitValue r;
-          try {
+          {
+            Drain drain{&regs[in.c], total};
             r = culebra_runtime_call_with_kwargs(
                 reinterpret_cast<JitClosure*>(callee.data),
                 static_cast<int8_t>(self.tag), self.data, kc.resolver_n_pos(),
                 pos_p,
                 kc.n_kw, kc.kw_keys.data(), pos_p + kc.n_pos, kc.n_splat,
                 pos_p + kc.n_pos + kc.n_kw, line, col);
-          } catch (...) {
-            for (int32_t i = 0; i < total; ++i)
-              regs[in.c + i] = JitValue{TAG_NIL, 0};
-            throw;
           }
-          for (int32_t i = 0; i < total; ++i)
-            regs[in.c + i] = JitValue{TAG_NIL, 0};
           regs[in.a] = r;
           ++ip;
           break;
@@ -20768,18 +20742,13 @@ struct Exec {
           // not-yet-bound tail itself — so the registers are emptied only
           // once the call is past, on both edges.
           JitObject* meta;
-          try {
+          {
+            Drain drain{&regs[in.b], in.c};
             meta = culebra_runtime_build_class_meta(
                 c.name_table_class[in.d].c_str(), names.data(), &regs[in.b],
                 n_methods, c.name_table_flags[in.d],
                 &p.class_decls[c.name_table_decl[in.d]]);
-          } catch (...) {
-            for (int32_t i = 0; i < in.c; ++i)
-              regs[in.b + i] = JitValue{TAG_NIL, 0};
-            throw;
           }
-          for (int32_t i = 0; i < in.c; ++i)
-            regs[in.b + i] = JitValue{TAG_NIL, 0};
           regs[in.a] = JitValue{TAG_OBJECT, reinterpret_cast<int64_t>(meta)};
           ++ip;
           break;

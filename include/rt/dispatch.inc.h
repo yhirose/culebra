@@ -1547,45 +1547,44 @@ extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_mono_admits(
   return rec && _jit_mono_admits(*rec, n_args, args);
 }
 
-// JitFn-ABI shared thunk installed as `fn_ptr` on every multimethod
-// dispatcher closure. The `cls` identity (load-bearing comparison in
-// `culebra_runtime_call_with_kwargs` to intercept the kwargs path) leads
-// through its record capture (_jit_dispatcher_record) to the multimethod
-// name, then dispatches via `_jit_multifn_resolve`.
-inline void _jit_multifn_dispatcher_thunk(JitValue* __ret, JitClosure* cls,
-                                          int8_t self_val_tag,
-                                          int64_t self_val_data,
-                                          int64_t n_args, JitValue* args) {
-  JitValue self_val{self_val_tag, self_val_data};
-  // Monomorphic shortcut (see JitMultifnDispatcher): no resolution, and
-  // nothing that could throw before the hand-off below. The record comes off
-  // the closure's own capture, so the plain `fn name` call reaches its body
-  // through three loads and no table.
+// The body a positional call of the dispatcher `cls` runs, borrowed from its
+// table: for the thunk below, and for an executor that enters the body
+// itself. A DispatchError consumes the receiver and the arguments first, as
+// the body would have (callee-cleans-on-dispatch-error).
+inline JitClosure* _jit_dispatcher_pick(JitClosure* cls, JitValue self,
+                                        int64_t n_args, JitValue* args) {
+  // Monomorphic shortcut (see JitMultifnDispatcher): no resolution and no
+  // throw. The record comes off the closure's own capture, so the plain
+  // `fn name` call reaches its body through three loads and no table.
   if (const auto* rec = _jit_dispatcher_record(cls)) {
     const auto* m = rec->mono;
     auto n = static_cast<size_t>(n_args);
     if (m && n >= m->min_params &&
         (m->variadic || n <= m->param_types.size()) &&
-        _jit_mono_admits(*rec, n_args, args)) {
-      *__ret = _jit_invoke(m->body, self_val, n_args, args);
-      return;
-    }
+        _jit_mono_admits(*rec, n_args, args))
+      return m->body;
   }
-  // On a normal dispatch `self_val` (a method receiver) and every arg are
-  // forwarded to the picked body, which consumes them (callee-consumes). A
-  // DispatchError throws before that hand-off, so the receiver + args would
-  // strand — release them on the failure path (callee-cleans-on-dispatch-
-  // error). A free-function dispatcher passes nil `self` (a no-op release).
-  auto picked = _jit_multifn_resolve(
+  return _jit_multifn_resolve(
       cls, args, n_args, _jit_thread.call_line, _jit_thread.call_col, [&]() {
-        _culebra_value_release_impl(self_val.tag, self_val.data);
+        _culebra_value_release_impl(self.tag, self.data);
         for (int64_t i = 0; i < n_args; i++)
           _culebra_value_release_impl(args[i].tag, args[i].data);
       });
-  // Forward `self_val` to the picked body. For a free-function dispatcher the
-  // call site passes nil and the body ignores it; for a class method-overload
-  // dispatcher it carries the receiver, so the picked overload sees `self`.
-  *__ret = _jit_invoke(picked, self_val, n_args, args);
+}
+
+// JitFn-ABI shared thunk installed as `fn_ptr` on every multimethod
+// dispatcher closure. The `cls` identity (load-bearing comparison in
+// `culebra_runtime_call_with_kwargs` to intercept the kwargs path) leads
+// through its record capture (_jit_dispatcher_record) to the multimethod
+// name. The picked body takes the arguments and `self`: nil for a free
+// function, the receiver for a class's overloaded method.
+inline void _jit_multifn_dispatcher_thunk(JitValue* __ret, JitClosure* cls,
+                                          int8_t self_val_tag,
+                                          int64_t self_val_data,
+                                          int64_t n_args, JitValue* args) {
+  JitValue self_val{self_val_tag, self_val_data};
+  *__ret = _jit_invoke(_jit_dispatcher_pick(cls, self_val, n_args, args),
+                       self_val, n_args, args);
 }
 
 // Record the call-site position read by `_jit_multifn_dispatcher_thunk` on

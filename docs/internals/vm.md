@@ -578,8 +578,8 @@ not its result. `Call a, b, c, d` writes the caller's frame in exactly
 two places: the result lands in `a` (whatever the callee returned, so
 `Unknown`), and the argument run `c … c+d-1` is left **nil** — the callee
 took each argument's `+1`, so the caller's slots are emptied on the way
-out. Both arms do it and so does each one's throw path (`Exec`'s own
-loop, and the `Drain` `run_resolved` carries for the resolved fast path);
+out, by return and by throw alike (`pop_inline` for a frame the loop
+entered, `Drain` for any other call);
 `CallM` runs one slot wider, its receiver sitting at `c` ahead of the
 arguments. Nothing else in the frame moves — a callee runs on its own
 registers — so a call no longer has to raise every slot. That is what
@@ -765,8 +765,8 @@ caller's. Both consumers then skip the same three things — the
 `TAG_FUNC` check with its two cold probes, the parameter-meta lookup
 behind `check_pos_count_cls` (the cap is the callee chunk's and the
 positional count is the site's, so the answer is a compile-time one),
-and the `fn_ptr` indirection. The executor enters `run_frame` on the
-named chunk; the lowering emits a direct call to that chunk's function.
+and the `fn_ptr` indirection. The executor enters the named
+chunk; the lowering emits a direct call to that chunk's function.
 
 This shape has no run-time fallback: the site does not test what it was
 handed. What checks it is an `assert` in the executor's resolved arm,
@@ -1920,8 +1920,10 @@ the prologue (`bind_params`), and enters `dispatch`. The window is on the
 C++ stack for the collector's sake: the conservative scan finds every
 register as a root without registration.
 
-A call the compiler resolved (`Chunk::call_targets`) does not enter
-`run_frame` again. `dispatch` pushes the callee's frame — a `VmFrame`
+A call of the program's own code does not enter `run_frame` again, whether
+the compiler resolved its callee (`Chunk::call_targets`) or the run finds
+it: a method, a Function in a variable, the overload a dispatcher picks,
+a constructor (`call_dynamic`). `dispatch` pushes the callee's frame — a `VmFrame`
 record, its registers and its owned-stack marks — onto the Runtime's
 `VmStack` and keeps running in the same loop (`enter_inline`); `Ret` pops
 it and resumes the caller (`leave_inline`). That is Lua's shape: one C++
@@ -1935,10 +1937,17 @@ collector walks the stack frame by frame — each
 record says how long its block is — and takes every register's payload
 as a candidate root, the rule the machine-stack scan applies (a cell
 slot's `JitCell` and a for-in cursor's closures ride tags that say
-nothing about them). A frame the `VmStack` cannot
-take — a debug session, which keeps its frame stack by `run_frame`'s
-guard; a chunk larger than a segment — goes through `run_frame`, as every
-unresolved call does.
+nothing about them).
+
+These go through `run_frame` instead:
+
+- a debug session's frames, whose stack `run_frame`'s guard keeps;
+- a chunk larger than a segment;
+- a call out of native code: a callback, an operator's method, a `new`
+  body, which the instance's builder calls;
+- a call with keyword arguments;
+- a closure of another program (an earlier line of the REPL), and one that
+  nothing but the call holds.
 
 The loop runs on the instruction pointer alone and stores it into the
 frame at every dispatch for the unwinder's sake; nothing reads it back
