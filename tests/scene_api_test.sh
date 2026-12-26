@@ -973,6 +973,27 @@ fn shadows(reach, size) {
   view.sun_shadows(reach, size, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
 }
 println("a reach under 0, no texels: {refused(|| shadows(-1.0, 1024))} {refused(|| shadows(100.0, 0))}")
+# a long wall in a sun askew to it, its maps' texels some 9 pixels: how far the
+# shadow's edge, where a row is halfway between shade and sun, strays from a line
+ground.rgb(200, 200, 200).reflect_sky(strength: 0.0).baked_sun(0.4, 0.0, 0.5)
+box.show(false)
+view.sun(1.0, -1.0, 0.3, 1.0, 255, 255, 255)
+view.add_box(2.0, 4.0, 40.0).move(-3.0, 2.0, 0.0).material(wall)
+shadows(100.0, 64)
+settle()
+shot('edge')
+let level = |i, j| Canvas.get_pixel(i, j) & 255
+let edge = iota(100).map(|k| {
+  mut i = 70
+  while i < 150 && level(i + 1, k + 10) < 140 {
+    i += 1
+  }
+  let (a, b) = (level(i, k + 10), level(i + 1, k + 10))
+  i + (140.0 - a) / Math.max(b - a, 1)
+})
+let line = edge.sum() / 100.0
+let stray = edge.map(|e| Math.abs(e - line)).max()
+println("a shadow's edge does not step with its maps' texels: {line > 75.0 && line < 95.0 && stray < 1.5}")
 println("no floor, lo not under hi, deep past 1: {refused(|| ground.baked_sun(0.0, 0.0, 1.0))} {refused(|| ground.baked_sun(0.4, 1.0, 1.0))} {refused(|| ground.baked_sun(0.4, 0.0, 1.0, deep: 1.5))}")
 EOF
 
@@ -3301,6 +3322,7 @@ run_pair sunsh "the box's shade keeps the floor, the sun's side its colour: true
   "a mesh built anew takes its shadow along: true" \
   "a surface that casts none has none: true" "reach 0 is off: true" \
   "no sun mirrored in the shadow: true" "a reach under 0, no texels: ValueError ValueError" \
+  "a shadow's edge does not step with its maps' texels: true" \
   "no floor, lo not under hi, deep past 1: ValueError ValueError ValueError"
 echo "OK: the sun's shadows fall on baked colours, their maps kept while nothing in them changes"
 run_pair shade "a flat face takes one light: true" "smoothed, its normals': true" \

@@ -7130,7 +7130,9 @@ for to 700 m over the ground a map covers, and under a low sun no farther than
 6 km toward it. The shadows fade out from three quarters of `reach`, and the
 darker shade of `deep`, which makes small faces far away flicker, already from
 0.3 of it; both are gone before its end, and farther surfaces are drawn in their
-own colours. The sun `reflect_sky` mirrors is hidden by these shadows too, on
+own colours. A shadow's edge is a soft ramp some four texels wide, so it does
+not show the texels as steps, and a shadow begins some two texels from the foot
+of what casts it. The sun `reflect_sky` mirrors is hidden by these shadows too, on
 a `baked_sun` surface. `render_3d()`
 shows the maps as the last `render_to` left them.
 

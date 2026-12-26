@@ -302,16 +302,34 @@ uniform vec4 shadeHigh;
 #endif
 uniform vec4 bakedSun;    // mat.baked_sun: (floor, lo, hi, the floor it is given); w 0: none
 
+// How much of a tent five texels wide about `q` on a slice the sun reaches:
+// an edge that runs askew to the texels comes out a straight ramp, where one
+// filtered read steps with them. Nine filtered reads, each placed between the
+// texels so that its own blend weighs them as the tent does.
+float sunRead(vec3 q, float layer) {
+  vec2 size = vec2(textureSize(sunMap, 0).xy);
+  vec2 at = q.xy * size + 0.5, base = floor(at), f = at - base;
+  base -= 0.5;
+  vec2 w[3] = vec2[3](4.0 - 3.0 * f, vec2(7.0), 1.0 + 3.0 * f);
+  vec2 o[3] = vec2[3]((3.0 - 2.0 * f) / w[0] - 2.0, (3.0 + f) / w[1], f / w[2] + 2.0);
+  float lit = 0.0;
+  for (int y = 0; y < 3; y++)
+    for (int x = 0; x < 3; x++)
+      lit += w[x].x * w[y].y *
+             texture(sunMap, vec4((base + vec2(o[x].x, o[y].y)) / size, layer, q.z));
+  return lit / 144.0;
+}
+
 // The share of the sun's light that reaches `world`, of a surface facing `n`:
-// a filtered read of the finest slice that holds it, the surface moved
-// off itself by its texel.
+// read from the finest slice that holds it, the surface moved off itself by
+// as many of its texels as the read is wide to a side.
 float sunlit(vec3 world, vec3 n, vec3 toSun) {
   for (int i = 0; i < 4; i++) {
-    vec3 at = world + (n * 1.5 + toSun) * sunTexel[i];
+    vec3 at = world + (n * 2.5 + toSun) * sunTexel[i];
     vec3 q = (sunVP[i] * vec4(at, 1.0)).xyz * 0.5 + 0.5;
     vec2 off = abs(q.xy - 0.5);
     if (max(off.x, off.y) > 0.49 || q.z <= 0.0 || q.z >= 1.0) continue;
-    return texture(sunMap, vec4(q.xy, sunLayer[i], q.z));
+    return sunRead(q, sunLayer[i]);
   }
   return 1.0;
 }
