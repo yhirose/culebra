@@ -6602,7 +6602,7 @@ lights.build()
 | `mat.normal_map(tex, strength = 1.0) -> Material` | タンジェント空間の法線マップ（`Scene.Image.to_normal`が作る）。タンジェント枠はピクセルごとに導出するのでメッシュにタンジェントは不要。`nil`で外す |
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | 細部のテクスチャ。`tex`をメッシュ自身のUVで`us` × `vs`回繰り返して貼り（`uv()`では動かない）、テクスチャの色に灰色128を中心として`strength`倍で足す。`masked`でテクスチャのαが効く所を決め、`outside`はαが0の所の強さ（下記）。`nil`で外す |
 | `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material` | 面が映す向きの空の色（`view.sky`のグラデーション）を、見る角度の浅さで混ぜる。Schlickのフレネルで、真上からは`f0`（既定は水の0.02）、すれすれでは全部、それに`strength`を掛ける。`masked`でテクスチャのαが効く所を決める（下記）。`strength`が0で切る。`sun`は、傾きの分散が`waves`の波に散った`view.sun`の照り返しを足す（下記） |
-| `mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material` | 色に日の光を焼き込んである`unlit()`の面だと伝える。日陰では光全体の`floor`、残りは面の法線と太陽の向きの余弦が`lo`から`hi`へ上がるにつれて加わっている。`view.sun_shadows`は、日の届かない所からこの残りを取り除く。`deep`は代わりに与える日陰の明るさ（既定の0なら`floor`のまま） |
+| `mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material` | 色に日の光を焼き込んである`unlit()`の面だと伝える。日陰では光全体の`floor`、残りは面の法線と太陽の向きの余弦が`lo`から`hi`へ上がるにつれて加わっている。`view.sun_shadows`は、日の届かない所からこの残りを取り除く。`deep`は、影の届く範囲で代わりに与える日陰の明るさ（既定の0なら`floor`のまま） |
 | `mat.shade(dx, dy, dz, lo, hi, kr, kg, kb, sr, sg, sb) -> Material` | `unlit()`の面に、`(dx, dy, dz)`へ進む光（`view.sun`と同じく、光源から場面への向き）をどれだけ正面から受けるかで明るさを付ける。面の法線と光源の向きの余弦が`lo`以下なら色に`(kr, kg, kb)`、`hi`以上なら`(sr, sg, sb)`を掛け、間は直線でつなぐ。1.0ならその成分はそのまま（下記） |
 | `mat.smooth(on = true) -> Material` | `shade`、`baked_sun`、`reflect_sky`が使う面の向きを、面の平面からではなく、メッシュの法線を面の中でつないだものから取る（既定はオフ） |
 | `mat.opacity(a) -> Material` | 0–255。255未満で透過面になる |
@@ -6822,6 +6822,7 @@ canvasと同じく、メッシュ上でも`sprite`でも`uv()`越しでも正し
 現れたメッシュの影は数フレーム遅れて付き、動き続ける物があると、地図を描き直し続けます。
 マテリアルのある面は、透過面と`casts_shadow(false)`を除いて影を落とし、`distance_fade`の面は
 半分より多く描かれる所で落とします。影を落とす物は、地図の範囲から高さ700 mまで、太陽が低いときは太陽の方へ6 kmまでを探します。
+影は`reach`の4分の3から薄れます。`deep`で暗くした日陰は、遠くの小さな面をちらつかせるので、`reach`の0.3倍から薄れ始めます。どちらも端の手前でなくなり、それより遠い面は元の色のまま描かれます。
 `baked_sun`の面では、`reflect_sky`が映す太陽も、この影の中で消えます。
 `render_3d()`は、直前の`render_to`が残した地図をそのまま使います。
 

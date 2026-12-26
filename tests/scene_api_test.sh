@@ -908,6 +908,21 @@ view.remove(twin)
 ground.baked_sun(0.4, 0.0, 0.5, deep: 0.2)
 shot('deep')
 println("deep darkens the shade alone: {near(red(3.0, 6.0), 40) && near(red(-3.0, 0.0), 200)}")
+# (the ground is 20 m and more from the eye)
+let reaching = |reach| view.sun_shadows(reach, 1024, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+reaching(24.5)
+shot('fading')
+let half = red(3.0, 6.0)
+reaching(20.0)
+shot('past')
+println("the shade fades out before the reach's end: {half > 60 && half < 180} {near(red(3.0, 6.0), 200)}")
+view.sun(0.0, 1.0, 0.0, 1.0, 255, 255, 255)
+shot('pastdeep')
+let own = near(red(3.0, 6.0), 200)
+reaching(100.0)
+shot('neardeep')
+println("a surface's own shade is deep within it alone: {own} {near(red(3.0, 6.0), 100)}")
+view.sun(1.0, -1.0, 0.0, 1.0, 255, 255, 255)
 # a wall built again and again between two frames, as many triangles each time
 let panel = view.add_mesh().material(wall)
 fn raise(h) {
@@ -3282,6 +3297,7 @@ run_pair rsky "steeply down keeps the colour, grazing takes the sky: true" "mask
 run_pair sunsh "the box's shade keeps the floor, the sun's side its colour: true" \
   "kept while nothing changes: true" "the shadow follows its box: true" \
   "a box twice in one place is kept too: true" "deep darkens the shade alone: true" \
+  "the shade fades out before the reach's end: true true" "a surface's own shade is deep within it alone: true true" \
   "a mesh built anew takes its shadow along: true" \
   "a surface that casts none has none: true" "reach 0 is off: true" \
   "no sun mirrored in the shadow: true" "a reach under 0, no texels: ValueError ValueError" \

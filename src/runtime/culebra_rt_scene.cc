@@ -290,6 +290,7 @@ uniform sampler2DArrayShadow sunMap;
 uniform mat4 sunVP[4];
 uniform vec4 sunTexel;    // metres a texel, a slice; x 0: no shadows
 uniform vec4 sunLayer;    // where each slice lies in sunMap
+uniform float sunReach;   // metres from the eye the shadows go to
 uniform vec3 sunKeep;     // the sun's light and the sky's, as the colours hold them
 uniform vec3 skyKeep;
 #ifdef SHADE
@@ -303,16 +304,14 @@ uniform vec4 bakedSun;    // mat.baked_sun: (floor, lo, hi, the floor it is give
 
 // The share of the sun's light that reaches `world`, of a surface facing `n`:
 // a filtered read of the finest slice that holds it, the surface moved
-// off itself by its texel, none beyond the last.
+// off itself by its texel.
 float sunlit(vec3 world, vec3 n, vec3 toSun) {
   for (int i = 0; i < 4; i++) {
     vec3 at = world + (n * 1.5 + toSun) * sunTexel[i];
     vec3 q = (sunVP[i] * vec4(at, 1.0)).xyz * 0.5 + 0.5;
     vec2 off = abs(q.xy - 0.5);
-    float edge = max(off.x, off.y);
-    if (edge > 0.49 || q.z <= 0.0 || q.z >= 1.0) continue;
-    float lit = texture(sunMap, vec4(q.xy, sunLayer[i], q.z));
-    return i < 3 ? lit : mix(lit, 1.0, smoothstep(0.40, 0.49, edge));
+    if (max(off.x, off.y) > 0.49 || q.z <= 0.0 || q.z >= 1.0) continue;
+    return texture(sunMap, vec4(q.xy, sunLayer[i], q.z));
   }
   return 1.0;
 }
@@ -621,9 +620,19 @@ void main() {
     vec3 n = surfaceFacing(surfacePlane(), fragNormal);
     vec3 toSun = -normalize(lightDir);
     float facing = dot(n, toSun);
-    sunHere = facing > 0.0 ? sunlit(fragWorld, n, toSun) * smoothstep(0.0, 0.06, facing) : 0.0;
-    float t = clamp((facing - bakedSun.y) / (bakedSun.z - bakedSun.y), 0.0, 1.0);
-    col *= bakedLight(bakedSun.w, t * sunHere) / max(bakedLight(bakedSun.x, t), vec3(1e-4));
+    // Afar all of it is as the colours have it, by the way to the eye, which no
+    // map drawn anew moves. The deeper floor goes long before the shadows do:
+    // of faces a pixel or two wide it parts the lit from the unlit, and they
+    // trade places from frame to frame.
+    float away = length(fragEye) / sunReach;
+    float near = 1.0 - smoothstep(0.75, 0.95, away);
+    if (near > 0.0) {
+      sunHere = facing > 0.0 ? sunlit(fragWorld, n, toSun) * smoothstep(0.0, 0.06, facing) : 0.0;
+      sunHere = mix(1.0, sunHere, near);
+      float t = clamp((facing - bakedSun.y) / (bakedSun.z - bakedSun.y), 0.0, 1.0);
+      float least = mix(bakedSun.w, bakedSun.x, smoothstep(0.3, 0.95, away));
+      col *= bakedLight(least, t * sunHere) / max(bakedLight(bakedSun.x, t), vec3(1e-4));
+    }
   }
 #endif
   // The sky the surface mirrors, by Schlick's Fresnel of the angle it is seen
@@ -975,7 +984,7 @@ struct SurfaceShader {
   int amb = -1, lvp0 = -1, lvp1 = -1;
   // Every program's.
   int dir = -1, lcol = -1, skytop = -1, skybot = -1, lodbias = -1;
-  Uniform<1> metallic, rough, cutoff, alpha_cover, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso, smoothed;
+  Uniform<1> metallic, rough, cutoff, alpha_cover, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso, smoothed, sun_reach;
   Uniform<1> fogon, alphamode, opacity;
   Uniform<2> fade, fogto;
   Uniform<3> emissive, sky_reflect, sky_sun, edge_fade, rim_color, sun_keep, sky_keep, shade_to;
@@ -1005,6 +1014,7 @@ struct SurfaceShader {
     baked_sun.loc = at("bakedSun"), smoothed.loc = at("smoothed");
     shade_to.loc = at("shadeTo"), shade_low.loc = at("shadeLow"), shade_high.loc = at("shadeHigh");
     sunvp = at("sunVP"), sun_texel.loc = at("sunTexel"), sun_layer.loc = at("sunLayer");
+    sun_reach.loc = at("sunReach");
     sun_keep.loc = at("sunKeep"), sky_keep.loc = at("skyKeep");
     // a unit of its own always: a shadow sampler may not share texture0's
     int unit = kSunUnit;
@@ -3699,6 +3709,7 @@ class View {
       s.sun_texel.set(s.sh, &texel.x);
       if (s.sunvp < 0 || sun_reach_ <= 0.0f) continue;
       s.sun_layer.set(s.sh, &layer.x);
+      s.sun_reach.set(s.sh, &sun_reach_);
       s.sun_keep.set(s.sh, &sun_keep_.x);
       s.sky_keep.set(s.sh, &sky_keep_.x);
       rlEnableShader(s.sh.id);

@@ -6861,7 +6861,7 @@ setters, so one reads as a single expression:
 | `mat.normal_map(tex, strength = 1.0) -> Material` | a tangent-space normal map (`Scene.Image.to_normal` makes one); the tangent frame is derived per pixel, so a mesh needs no tangents; `nil` removes it |
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | a detail texture: `tex` repeated `us` × `vs` times across the mesh's own UVs (`uv()` does not move it) and added to the texture's colour about grey 128, times `strength`; `masked` makes the texture's alpha where it applies, and `outside` the strength where that alpha is 0 (below); `nil` removes it |
 | `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material` | mix in the colour of the sky (`view.sky`'s gradient) in the direction the surface mirrors, by how glancing it is seen: Schlick's Fresnel, `f0` head on (water's 0.02 by default), all of it at grazing, times `strength`; `masked` makes the texture's alpha where (below); `strength` 0 turns it off; `sun` adds `view.sun`'s glint off the surface's waves, whose slopes have variance `waves` (below) |
-| `mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material` | an `unlit()` surface whose colours already hold the sun's light: `floor` of the whole light in shade, the rest as the cosine between its normal and the sun goes from `lo` to `hi`; `view.sun_shadows` takes that rest away where the sun does not reach. `deep` is the floor it is given instead (0, the default: the one it has) |
+| `mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material` | an `unlit()` surface whose colours already hold the sun's light: `floor` of the whole light in shade, the rest as the cosine between its normal and the sun goes from `lo` to `hi`; `view.sun_shadows` takes that rest away where the sun does not reach. `deep` is the floor it is given instead, within their reach (0, the default: the one it has) |
 | `mat.shade(dx, dy, dz, lo, hi, kr, kg, kb, sr, sg, sb) -> Material` | light an `unlit()` surface by how squarely it faces a light that goes the way `(dx, dy, dz)` (from the light into the scene, as `view.sun` takes it): its colour times `(kr, kg, kb)` where the cosine between its normal and the way to the light is `lo` or less, times `(sr, sg, sb)` where it is `hi` or more, a straight line between; 1.0 leaves a channel as it is (below) |
 | `mat.smooth(on = true) -> Material` | `shade`, `baked_sun` and `reflect_sky` take the way the surface faces from its mesh's normals, blended across each face, instead of from the face's own plane (default off) |
 | `mat.opacity(a) -> Material` | 0–255; below 255 the surface is transparent |
@@ -7127,7 +7127,10 @@ Every surface with a material casts unless it is transparent or
 `casts_shadow(false)`, and one with a `distance_fade` casts where more than half
 of it is drawn. A caster is looked
 for to 700 m over the ground a map covers, and under a low sun no farther than
-6 km toward it. The sun `reflect_sky` mirrors is hidden by these shadows too, on
+6 km toward it. The shadows fade out from three quarters of `reach`, and the
+darker shade of `deep`, which makes small faces far away flicker, already from
+0.3 of it; both are gone before its end, and farther surfaces are drawn in their
+own colours. The sun `reflect_sky` mirrors is hidden by these shadows too, on
 a `baked_sun` surface. `render_3d()`
 shows the maps as the last `render_to` left them.
 
