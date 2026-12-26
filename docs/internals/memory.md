@@ -795,6 +795,11 @@ to the end of the run of used slots its key falls in, and those runs
 lengthen fast as the table fills; the allocator hands the same
 addresses out again and again, so a fuller table would make a
 short-lived object cost several times its usual at some live counts.
+Each time the table shrinks, it hashes with another multiplier. A sweep frees the dead in
+slot order and the allocator hands out first what was freed last, so
+the next births take addresses that stood together at the table's end;
+hashed alike, they would stand together again in the shrunk table, on
+top of what lives there, in one long run of used slots.
 A collection ends by sizing the table for what survived it: a burst of
 short-lived objects (the Strings one collection frees by the hundred
 thousand) doubles the table, and it would otherwise keep the burst's

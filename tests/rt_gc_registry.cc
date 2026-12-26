@@ -1,14 +1,18 @@
 // The live-object registry (include/rt/gc.h's GcRegistry) on its own: how
 // full it lets itself get, that births and deaths at a steady live count do
-// not grow it, and that neither loses an entry.
+// not grow it, that neither loses an entry, and that addresses freed in slot
+// order and handed out again do not pile up.
 //
 //   clang++ -std=c++20 -O2 -Iinclude tests/rt_gc_registry.cc -o /tmp/gcr && /tmp/gcr
 
 #include "rt/gc.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
+#include <vector>
 
 using culebra::gc::GcHeader;
 using culebra::gc::GcRegistry;
@@ -100,6 +104,35 @@ int main() {
   GcRegistry empty;
   empty.shrink();
   check(empty.capacity() == 16 && empty.size() == 0, "shrink of an empty table");
+
+  // --- a collection's cycle: the sweep frees in slot order, the table
+  // shrinks, and the allocator hands out first what was freed last. The
+  // births find no long run of taken slots ---
+  constexpr size_t kPeak = 160000, kStay = 20000;
+  std::mt19937_64 chance(7);  // the same on every platform, as the keys are
+  GcRegistry cycle;
+  for (size_t i = 0; i < kPeak; i++) cycle.insert(key(i), header(i));
+  std::vector<void*> freed;
+  cycle.for_each([&](void* k, GcHeader&) {
+    if (chance() % kPeak >= kStay) freed.push_back(k);
+  });
+  for (void* k : freed) cycle.erase_slot(cycle.find_slot(k));
+  cycle.shrink();
+  const size_t room = cycle.capacity();
+  check(room == 65536, "the cycle's table is not the size it is about");
+  while ((cycle.size() + 1) * 8 < room * 5) {
+    cycle.insert(freed.back(), header(0));
+    freed.pop_back();
+  }
+  check(cycle.capacity() == room, "the births grew the table");
+  size_t longest = 0, run = 0, next = 0;
+  cycle.for_each_slot([&](size_t i, void*, GcHeader&) {
+    run = i == next ? run + 1 : 1;
+    next = i + 1;
+    longest = std::max(longest, run);
+  });
+  // some 60 with a multiplier of its own; 20,000 with the larger table's
+  check(longest < 200, "addresses freed together pile up in the shrunk table");
 
   std::printf("rt_gc_registry: OK  (grown cap=%zu steady cap=%zu shrunk cap=%zu)\n",
               grown.capacity(), steady.capacity(), shrunk);

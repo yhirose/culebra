@@ -44,6 +44,7 @@ static inline char** backtrace_symbols(void* const*, int) { return nullptr; }
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -181,6 +182,15 @@ static_assert(sizeof(GcHeader) == 8, "GcHeader must stay 8 bytes");
 // that lands in a long run pays for it at every birth. Grown at 7/8, a
 // short-lived object cost several times its usual at some live counts. The
 // price is a sparser table for a collection's walks over it.
+//
+// A table that shrinks hashes anew. A sweep frees the dead in slot order, and
+// an allocator hands out first what was freed last: the next births take the
+// addresses that stood at the table's end. Under the same hash they stand
+// together again in the smaller table, on top of what lives there, in one
+// long run that each of them walks. (Iterating one table into another of the
+// same hash is the same trap; Abseil and Rust salt theirs against it.) A
+// table that grows spreads them out, and keeps its hash: the entries then
+// move over in order, front to back.
 class GcRegistry {
  public:
   GcRegistry() { rehash(kInitCap); }
@@ -253,7 +263,9 @@ class GcRegistry {
   void shrink() {
     size_t fit = kInitCap;
     while (size_ * kLoadDen * 2 > fit * kLoadNum) fit *= 2;
-    if (fit * 4 <= cap_) rehash(fit);
+    if (fit * 4 > cap_) return;
+    salt_ *= kGolden;  // odd by odd: never 0
+    rehash(fit);
   }
 
   size_t size() const { return size_; }
@@ -284,12 +296,14 @@ class GcRegistry {
   static constexpr void* kEmpty = nullptr;
   static void* kTomb() { return reinterpret_cast<void*>(uintptr_t(1)); }
 
+  static constexpr uint64_t kGolden = 0x9E3779B97F4A7C15ull;  // 2^64 / phi, odd
+
+  // The table's own odd multiplier, the high half folded in, and the product
+  // by a second one, whose high bits every bit below reaches.
   size_t index(void* key) const {
-    uintptr_t x = reinterpret_cast<uintptr_t>(key);  // fibonacci-mix the bits
-    x ^= x >> 16;
-    x *= 0x9E3779B97F4A7C15ull;
-    x ^= x >> 29;
-    return x & mask_;
+    uint64_t x = reinterpret_cast<uintptr_t>(key) * salt_;
+    x ^= x >> 32;
+    return static_cast<size_t>((x * kGolden) >> shift_);
   }
   void grow() {
     // Mostly tombstones → rehash same size to reclaim them; otherwise double.
@@ -302,6 +316,7 @@ class GcRegistry {
     slots_.assign(newcap, Slot{});
     cap_ = newcap;
     mask_ = newcap - 1;
+    shift_ = 64 - std::countr_zero(newcap);
     size_ = 0;
     for (auto& s : old)
       if (s.key != kEmpty && s.key != kTomb()) {
@@ -316,8 +331,10 @@ class GcRegistry {
   std::vector<Slot> slots_;
   size_t size_ = 0;  // live entries
   size_t used_ = 0;  // live + tombstones (drives probe length / rehash)
-  size_t cap_ = 0;
+  size_t cap_ = 0;   // a power of two
   size_t mask_ = 0;
+  uint64_t salt_ = kGolden;  // odd, another at every shrink
+  int shift_ = 0;            // 64 - log2(cap_)
 };
 
 // --- wasm safepoint protocol ------------------------------------------------
