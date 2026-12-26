@@ -2198,13 +2198,16 @@ what makes the same lowering valid for an object file.
 
 `--jit-faststart` skips the IR pipeline and takes the backend's fast
 paths (`JIT::apply_fast_codegen`; the two levels move together), and
-`CULEBRA_JIT_CACHE` enables an object cache (`JIT::FileObjectCache`).
+an object cache (`JIT::FileObjectCache`) keeps what was compiled: by
+default under the `culebra` command (`JIT::cache_by_default`), only when
+`CULEBRA_JIT_CACHE` is set in an embedding, and off under every recipe of
+the justfile.
 Two keys lead to an object, and each is made of exactly what the stage
 it lets a run skip would have read:
 
 | key | made of | a hit skips | holds for |
 |---|---|---|---|
-| source key (`jit_module_name`) | the program's source and options, and this binary's path, size and time | the IR pipeline and the backend | the binary that wrote it |
+| source key (`source_key_for`) | the lowered module's bitcode, the optimization levels, this binary's path, size and time, and `backend_identity` (below) | the IR pipeline and the backend | the binary that wrote it |
 | object key (`object_key_for`) | the optimized module's text, and `backend_identity`: the LLVM the binary carries, the host CPU, the settings of `kBackendKnobs` | the backend | any build that hands this module to this backend |
 
 A large program is compiled as several objects side by side
@@ -2249,7 +2252,10 @@ two such modules and asserts the driver exports none of their symbols.
 module unread. On a miss it runs the pipeline and asks again by the
 object key (`JIT::keyed_object`), which also records the object key
 under the source key and names the module by it — the name the compile
-layer stores the object under, should the backend have to run. A change
+layer stores the object under, should the backend have to run. The
+source key takes the lowered module and not the list of what went into
+it, so an input of the lowering (a source, `--debug`, an environment
+variable) cannot be left out. A change
 to the lowering, the runtime or the pipeline needs no part in the object
 key: whatever it changed is in the module's text. What the text cannot
 show is the backend itself, which is why its identity is spelled out —
@@ -2259,10 +2265,10 @@ version string), and the backend's settings by the same table
 `tune_backend` applies them from. An entry is written beside its name
 and renamed into place, and a hit touches it, so eviction takes the
 entries longest unread: after a miss, the cache is trimmed to
-`CULEBRA_JIT_CACHE_MAX_MB`. A source key's entry is read no more once
-its binary is rebuilt, and is tiny, so a byte cap never reaches it: one
-unread for five days goes regardless, as Go's build cache drops what no
-build used for five days (the gate's directory held 123k of them). The
+`CULEBRA_JIT_CACHE_MAX_MB`, counted in disk blocks. An edited program or
+a rebuilt binary never asks for its old entries again, so one unread for
+five days goes regardless, as Go's build cache drops what no build used
+for five days. The
 trim stats every entry, so, again as Go's cache does, a stamp in the
 directory lets it run at most once in ten minutes among all the
 processes sharing it; the gate's, walking 135k entries after each
@@ -2284,7 +2290,8 @@ built binary pulls the archive member.
 
 What the rest of a start-up costs is read with `CULEBRA_JIT_TIME_PASSES`:
 the four phases (lower, optimize, codegen, run) and LLVM's own per-pass
-report for the IR pipeline and the backend. A program in parts is timed
+report for the IR pipeline and the backend. With a cache, `key` is the
+making of the source key. A program in parts is timed
 one part at a time, and reports `split`, then `optimize` for the
 pipeline and the backend of all its parts. A cache hit reports
 `cached` — in place of `optimize` when the source key answered, after it
@@ -2352,8 +2359,7 @@ the same LLJIT and stores the code in `<f>.code`; frames already in the
 object of the run that took them, so a source-key hit, which links that
 object and drops the module it lowered, optimizes again from the
 snapshots whose names are the object's. The object a snapshot compiles to
-is cached under the same two keys as the program's, the snapshot standing
-for the source. The IR does not depend on the
+is cached under the same two keys as the program's, the snapshot standing for the lowered module. The IR does not depend on the
 settings, so a cached object serves any of them:
 `CULEBRA_JIT_REOPTIMIZE_CALLS` is the count (100), and
 `CULEBRA_JIT_REOPTIMIZE` where the compile runs. By default it runs on a

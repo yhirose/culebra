@@ -28,7 +28,7 @@ if [[ "$_kept" != off ]]; then
 fi
 unset _kept
 # Several builds' worth: the test corpus is 72 MB of objects, and an entry no
-# run has read for longest is the first to go (a source key's entry unread for
-# five days goes regardless). Every user of the shared directory sets the same
+# run has read for longest is the first to go (one unread for five days goes
+# regardless). Every user of the shared directory sets the same
 # limit, so none trims it to a smaller one.
 export CULEBRA_JIT_CACHE_MAX_MB="${CULEBRA_JIT_CACHE_MAX_MB:-2048}"

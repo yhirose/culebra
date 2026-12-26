@@ -15,6 +15,7 @@
 // re-export init_cmd.cc pins the Zed grammar fetch with.
 #include <cli/editor_assets_embedded.h>
 #include <base/exe_path.h>  // find_on_path
+#include <base/user_dirs.h>  // local_app_data
 #include <stdlib/hash.h>      // culebra::hashing::sha256
 #include <base/confirm.h>    // confirm_on_tty
 #include <stdlib/proc.h>       // run_command (spawn tar by argv, not through a shell)
@@ -78,18 +79,6 @@ std::string manifest_field(const fs::path& kit, std::string_view key) {
 }
 
 #ifdef _WIN32
-// %LOCALAPPDATA% is the per-user, non-roaming place Windows keeps things a
-// program installed for itself: no elevation, no registry, and deleting it
-// undoes the install completely. An environment with neither variable gets an
-// empty path, which reads as "no kit" — a cwd fallback would scatter a kit
-// into whatever directory the user happened to be in.
-fs::path local_app_data() {
-  if (const char* p = std::getenv("LOCALAPPDATA"); p && *p) return fs::path(p);
-  if (const char* p = std::getenv("USERPROFILE"); p && *p)
-    return fs::path(p) / "AppData" / "Local";
-  return {};
-}
-
 // The MSYS2 arrangement a contributor has. lld is a separate package from
 // clang there, and -fuse-ld=lld fails without it in a way that names neither.
 bool external_driver_present() {

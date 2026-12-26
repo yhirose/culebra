@@ -47,6 +47,8 @@
 #   CULEBRA=./build-dev/culebra tools/bench/langs/run.sh
 set -euo pipefail
 cd "$(dirname "$0")"
+# A `--jit` time includes the compile: do not load it from the last run's.
+export CULEBRA_JIT_CACHE=off
 ROOT=$(cd ../../.. && pwd)
 BIN=${CULEBRA:-"$ROOT/build/culebra"}
 REPS=3

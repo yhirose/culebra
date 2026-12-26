@@ -44,6 +44,12 @@ export CULEBRA_CANVAS_HEADLESS := env_var_or_default("CULEBRA_CANVAS_HEADLESS", 
 # that should be heard sets CULEBRA_AUDIO=on.
 export CULEBRA_AUDIO := env_var_or_default("CULEBRA_AUDIO", "off")
 
+# `culebra --jit` keeps what it compiled in the user's cache directory. Not
+# under a recipe: a gate reads and leaves nothing outside its own directories
+# (the ones that share compiled objects name theirs, misc/gate_jit_cache.sh),
+# and a bench times the compile. One set in the environment still counts.
+export CULEBRA_JIT_CACHE := env_var_or_default("CULEBRA_JIT_CACHE", "off")
+
 # Make every recipe name the engine it runs on: a lane that launches culebra
 # bare picks one by accident, and a future default switch would silently move
 # what such a lane measures. With this set an implicit pick aborts instead

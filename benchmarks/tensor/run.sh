@@ -18,6 +18,8 @@
 #   CULEBRA=./build-dev/culebra benchmarks/tensor/run.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# A `--jit` time includes the compile: do not load it from the last run's.
+export CULEBRA_JIT_CACHE=off
 
 BIN=${CULEBRA:-./build/culebra}
 PY=${PYTHON:-python3}

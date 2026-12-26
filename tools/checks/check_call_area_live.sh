@@ -28,7 +28,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/culebra-call-area.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 printf 'fn f(a) { a + 1 }\nprintln(f(1))\n' > "$TMP/p.cul"
 # Off the object cache: a hit skips the optimizer and the check after it.
-env -u CULEBRA_JIT_CACHE CULEBRA_JIT_TIME_PASSES=1 "$BIN" --jit "$TMP/p.cul" \
+CULEBRA_JIT_CACHE=off CULEBRA_JIT_TIME_PASSES=1 "$BIN" --jit "$TMP/p.cul" \
   > "$TMP/out" 2> "$TMP/err" || {
   echo "call-area-live FAIL: $BIN could not run a two-line program:" >&2
   sed 's/^/  /' "$TMP/err" >&2

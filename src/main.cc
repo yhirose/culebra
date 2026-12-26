@@ -339,7 +339,7 @@ static std::string asset_fingerprint() {
 
 // `$HOME/.cache/<name>`, falling back to `$TMPDIR` then `/tmp` when HOME is
 // unset or empty (sandboxes that can't write under $HOME). Single source for
-// both on-disk cache roots so their fallback behavior can't drift.
+// the `build` and `wrap` cache roots so their fallback behavior can't drift.
 static std::filesystem::path home_cache_root(const char* name) {
   const char* home = std::getenv("HOME");
   if (!home || !*home) {
@@ -2700,6 +2700,9 @@ int run_main(int argc, const char** argv) {
   // lint before any subcommand loads a module (run / build / test all load
   // through the shared module loader, so installing here covers every path).
   culebra::install_undefined_var_lint();
+#ifdef CULEBRA_JIT_ENABLED
+  culebra::JIT::cache_by_default = true;
+#endif
   // Isolate.spawn_source runs on this binary's executor whichever lane the
   // program does; it installs the namespace members with it.
   culebra::vm::install_source_isolate();

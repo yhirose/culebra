@@ -13,6 +13,7 @@
 #include <vm/script_teardown.h>  // ScriptTeardownGuard, at the end of exec()
 #include <base/exit_hooks.h>  // arm_exit_hook (Reoptimizer)
 #include <base/os_compat.h>  // os_release_free_heap, once codegen is done
+#include <base/user_dirs.h>  // where the object cache goes
 
 #include <atomic>
 #include <chrono>  // time_phase (CULEBRA_JIT_TIME_PASSES)
@@ -874,11 +875,11 @@ struct JIT {
   //                    for any build that hands this module to this backend:
   //                    whatever the lowering, the runtime or the IR pipeline
   //                    were changed to do is in the text.
-  //   the source key   the program's source and options, with this very
-  //                    binary (jit_module_name). It names the object keys the
-  //                    program came to, one per part, so a hit skips the IR
-  //                    pipeline as
-  //                    well — for the binary that wrote it and no other.
+  //   the source key   the module as lowered, with the stages' settings and
+  //                    this very binary (source_key_for). It names the object
+  //                    keys the program came to, one per part, so a hit skips
+  //                    the IR pipeline as well — for the binary that wrote it
+  //                    and no other.
   //
   // Per-step throughput is unaffected either way: a cached object is the
   // byte-identical code a cold start compiles.
@@ -892,8 +893,8 @@ struct JIT {
       if (const char* mb = std::getenv("CULEBRA_JIT_CACHE_MAX_MB"))
         max_bytes_ = std::strtoull(mb, nullptr, 10) * 1024 * 1024;
     }
-    // Only a keyed name is an entry; a plainly-named module (an embedder's
-    // bare AST, which has no source to key on) passes the cache by.
+    // Only a keyed name is an entry; a module still under its plain
+    // name passes the cache by.
     static bool is_key(llvm::StringRef name) {
       return name.starts_with(kCacheKeyTag);
     }
@@ -957,12 +958,12 @@ struct JIT {
     // A source key's entry: the object keys it came to.
     static constexpr const char* kRefExt = ".ref";
 
-    // Bound the cache. A source key's entry, good for one binary and too
-    // small for the byte cap to reach, goes when unread for kUnreadLimit (Go's
-    // build cache drops what went unused for five days); the rest stays under
-    // a soft byte cap, longest unread first. The walk stats every entry, so it
-    // runs at most once per kTrimInterval among all the processes sharing the
-    // directory (Go's trim.txt).
+    // Bound the cache. An entry unread for kUnreadLimit goes (Go's build cache
+    // drops what went unused for five days): an edited program never asks for
+    // its old code again. The rest stays under a soft byte cap, longest unread
+    // first. The walk stats every entry, so it runs at most once per
+    // kTrimInterval among all the processes sharing the directory (Go's
+    // trim.txt).
     static constexpr auto kTrimInterval = std::chrono::minutes(10);
     static constexpr auto kUnreadLimit = std::chrono::days(5);
     void trim_if_due() {
@@ -990,12 +991,14 @@ struct JIT {
           continue;
         auto read = e.last_write_time(ec);
         if (ec) continue;
-        if (e.path().extension() == kRefExt && now - read > kUnreadLimit) {
+        if (now - read > kUnreadLimit) {
           fs::remove(e.path(), ec);
           continue;
         }
         auto size = e.file_size(ec);
         if (ec) continue;
+        // What it takes on disk: most entries are smaller than a block.
+        size = (size + 4095) / 4096 * 4096;
         total += size;
         entries.push_back({read, size, e.path()});
       }
@@ -1028,25 +1031,28 @@ struct JIT {
     uintmax_t max_bytes_ = 512ull * 1024 * 1024;  // 512 MB; CULEBRA_JIT_CACHE_MAX_MB
   };
 
-  // Resolve the JIT object-cache directory, or nullopt when disabled.
-  // CULEBRA_JIT_CACHE: unset / "off" / "0" / "" -> disabled;
-  // "1" / "on" / "auto" -> the OS cache dir (~/Library/Caches/culebra/jit,
-  // $XDG_CACHE_HOME/culebra/jit, ...); any other value -> that path.
+  // Whether a process that sets no CULEBRA_JIT_CACHE keeps a cache: the
+  // `culebra` command does (main.cc). A program embedding the library writes
+  // to its user's disk only when told to.
+  static inline bool cache_by_default = false;
+
+  // Resolve the JIT object-cache directory, or nullopt when there is none.
+  // CULEBRA_JIT_CACHE: "off" / "0" / "" -> none; "1" / "on" / "auto", and
+  // unset under cache_by_default -> culebra/jit in the user's cache directory,
+  // if it is private to them; any other value -> that path, as it is.
   static std::optional<std::string> jit_cache_dir() {
     const char* env = std::getenv("CULEBRA_JIT_CACHE");
-    if (!env) return std::nullopt;
-    std::string_view v(env);
+    std::string_view v = env ? env : cache_by_default ? "auto" : "off";
     if (v.empty() || v == "off" || v == "0") return std::nullopt;
-    if (v == "1" || v == "on" || v == "auto") {
-      llvm::SmallString<128> dir;
-      if (!llvm::sys::path::cache_directory(dir)) return std::nullopt;
-      llvm::sys::path::append(dir, "culebra", "jit");
-      return std::string(dir.str());
-    }
-    return std::string(env);
+    if (v != "1" && v != "on" && v != "auto") return std::string(v);
+    auto dir = user_cache_dir();
+    if (dir.empty()) return std::nullopt;
+    dir = dir / "culebra" / "jit";
+    if (!make_private_dir(dir)) return std::nullopt;
+    return dir.string();
   }
 
-  // The process's object cache, or null when CULEBRA_JIT_CACHE leaves it off.
+  // The process's object cache, or null when there is none.
   static FileObjectCache* object_cache() {
     static const std::unique_ptr<FileObjectCache> cache =
         []() -> std::unique_ptr<FileObjectCache> {
@@ -1117,7 +1123,7 @@ struct JIT {
       const std::string& source_key) {
     std::vector<std::unique_ptr<llvm::MemoryBuffer>> objects;
     auto* cache = object_cache();
-    if (!cache || !FileObjectCache::is_key(source_key)) return objects;
+    if (!cache) return objects;
     for (const auto& key : cache->object_keys_of(source_key)) {
       auto object = cache->object(key);
       if (!object) return {};  // a part evicted: compile the program again
@@ -1147,7 +1153,7 @@ struct JIT {
   static std::unique_ptr<llvm::MemoryBuffer> keyed_object(
       llvm::Module& mod, const std::string& source_key, bool fast_codegen) {
     auto* cache = object_cache();
-    if (!cache || !FileObjectCache::is_key(source_key)) return nullptr;
+    if (!cache) return nullptr;
     auto object_key = object_key_for(mod, fast_codegen);
     mod.setModuleIdentifier(object_key);
     cache->remember(source_key, {object_key});
@@ -1233,26 +1239,18 @@ struct JIT {
     return salt;
   }
 
-  // The source key of a JIT run (see FileObjectCache): this binary, the
-  // codegen flags and every module's source and path, under kCacheKeyTag — or
-  // a plain name, which the cache ignores, when it is off. The path is the
-  // one an error's trace prints (display_path, relative to the working
-  // directory), which the lowered module holds. Single source for both the
-  // single- and multi-module entry points.
-  static std::string jit_module_name(const std::vector<LoadedModule>& modules,
-                                     bool fast_codegen, int opt_level) {
-    if (!jit_cache_dir()) return "culebra";
-    std::string acc = jit_cache_salt();
-    acc += fast_codegen ? "|fast|O" : "|O";
-    acc += std::to_string(opt_level);
-    acc += "|part" + std::to_string(part_instructions());
-    // A source-less module (an embedder's bare AST) can't be keyed — two
-    // different programs would share one entry, so don't cache at all.
-    for (const auto& m : modules) {
-      if (!m.source) return "culebra";
-      acc += '|' + display_path(m.abs_path.string()) + '|' + *m.source;
-    }
-    return hashed_key(acc);
+  // The source key (see FileObjectCache) of a module as it was lowered, in
+  // bitcode: whatever the lowering read, a source or an option or a variable,
+  // is in there, so no list of them is kept here. Beside it go what the
+  // stages after read: this binary, whose pipeline it is, the backend, and
+  // the levels the two run at.
+  static std::string source_key_for(llvm::StringRef bitcode, int opt_level,
+                                    bool fast_codegen) {
+    return hashed_key(jit_cache_salt() + '|' + backend_identity() +
+                      (fast_codegen ? "|fast|O" : "|O") +
+                      std::to_string(opt_level) + "|part" +
+                      std::to_string(part_instructions()) + '|' +
+                      std::to_string(llvm::xxh3_64bits(bitcode)));
   }
 
   // Backend configuration for `--jit-faststart`, in one place because both
@@ -1719,8 +1717,8 @@ struct JIT {
     }
   };
 
-  // CULEBRA_JIT_TIME_PASSES: the lane's phases (lower / optimize / codegen /
-  // run) on stderr, and LLVM's own per-pass report for the IR pipeline and
+  // CULEBRA_JIT_TIME_PASSES: the lane's phases (lower / key / optimize /
+  // codegen / run) on stderr, and LLVM's own per-pass report for the IR pipeline and
   // the backend (docs/internals/vm.md §7).
   static bool time_passes() {
     static const bool on = std::getenv("CULEBRA_JIT_TIME_PASSES") != nullptr;
@@ -6705,12 +6703,9 @@ struct JIT {
       auto t0 = std::chrono::steady_clock::now();
       // The object cache's two keys, as for the program: the snapshot under
       // this binary (a hit skips the pipeline), then its optimized text.
-      const std::string source_key =
-          object_cache()
-              ? hashed_key(jit_cache_salt() + "|reopt|O" +
-                                   std::to_string(f.from.opt_level) + '|' +
-                                   f.from.bitcode)
-              : std::string("reopt");
+      std::string source_key;
+      if (object_cache())
+        source_key = source_key_for(f.from.bitcode, f.from.opt_level, false);
       Error err = Error::success();
       if (auto objects = cached_objects(source_key); !objects.empty()) {
         err = jit_.addObjectFile(std::move(objects.front()));
@@ -6987,8 +6982,7 @@ struct JIT {
     std::optional<orc::JITTargetMachineBuilder> target;
     create_jit_instance(/*fast_codegen=*/false, &target);
     assert(target);
-    auto* cache =
-        FileObjectCache::is_key(source_key) ? object_cache() : nullptr;
+    auto* cache = object_cache();
     struct Part {
       std::unique_ptr<MemoryBuffer> object;
       std::string key;

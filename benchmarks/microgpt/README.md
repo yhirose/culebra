@@ -63,11 +63,9 @@ layer-level op per Tensor node + BLAS, instead of thousands of per-scalar
 wall (~2.5 s for 100 steps) is mostly the up-front JIT compile, not the
 loop (~0.1 s) — `--jit-faststart` cuts that compile by ~5x at no
 per-step cost here, since the hot work is in BLAS rather than in
-JIT-emitted code. The on-disk object cache (`CULEBRA_JIT_CACHE=auto`)
-helps less than it looks: it caches what the *backend* emits, so a warm
-`-O2` run still pays the IR pipeline in full — on a Linux box, this
-program's compile went 1.58 s cold, 0.70 s warm, against 0.31 s for a
-cold `--jit-faststart`.
+JIT-emitted code. A second run of the unchanged program loads the
+compiled code from disk instead; `CULEBRA_JIT_CACHE=off` makes every run
+compile.
 
 ### Scalar microgpt — alloc-bound, ahead of Python on the JIT
 

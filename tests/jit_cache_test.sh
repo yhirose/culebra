@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CULEBRA_JIT_CACHE — a program's compiled object, reached by two keys. The
-# source key (the program's source and options, and this binary) skips the IR
+# source key (the module as lowered, and this binary) skips the IR
 # pipeline and the backend; the object key (the optimized module's text and
 # the backend's identity) skips the backend alone, and holds for another
 # build. Whichever answers, the run has to be the one a cold start gives:
@@ -47,11 +47,15 @@ EOF
 fail=0
 bad() { echo "FAIL: $1" >&2; fail=1; }
 
-# run <name> <cache> <args...>: stdout, stderr and status into $TMP/<name>.*
-run() {
-  local name="$1" cache="$2"; shift 2
-  CULEBRA_JIT_CACHE="$cache" "$CULEBRA" "$@" > "$TMP/$name.out" 2> "$TMP/$name.err"
+# capture <name> <cmd...>: stdout, stderr and status into $TMP/<name>.*
+capture() {
+  local name="$1"; shift
+  "$@" > "$TMP/$name.out" 2> "$TMP/$name.err"
   echo "$?" > "$TMP/$name.rc"
+}
+run() {  # run <name> <cache> <args...>
+  local name="$1" cache="$2"; shift 2
+  capture "$name" env CULEBRA_JIT_CACHE="$cache" "$CULEBRA" "$@"
 }
 same() {  # same <name1> <name2>: the two runs agree on all three
   cmp -s "$TMP/$1.out" "$TMP/$2.out" && cmp -s "$TMP/$1.err" "$TMP/$2.err" \
@@ -113,8 +117,7 @@ cp "$CULEBRA" "$OTHER"
 CULEBRA_JIT_TIME_PASSES=1 run first_t "$TMP/o" --jit "$TMP/a.cul"
 other() {  # other <name> <cache> <args...>: `run` under the second binary
   local name="$1" cache="$2"; shift 2
-  CULEBRA_JIT_CACHE="$cache" "$OTHER" "$@" > "$TMP/$name.out" 2> "$TMP/$name.err"
-  echo "$?" > "$TMP/$name.rc"
+  capture "$name" env CULEBRA_JIT_CACHE="$cache" "$OTHER" "$@"
 }
 CULEBRA_JIT_TIME_PASSES=1 other other_t "$TMP/o" --jit "$TMP/a.cul"
 grep -q '^\[jit-time\] optimize' "$TMP/other_t.err" || bad "another binary skipped the IR pipeline on the first binary's word"
@@ -166,9 +169,45 @@ cmp -s "$TMP/o0.out" "$TMP/cold.out" && cmp -s "$TMP/fast.out" "$TMP/cold.out" \
 run emit "$TMP/c" --jit --emit-llvm "$TMP/a.cul"
 grep -q '^define ' "$TMP/emit.out" || bad "--emit-llvm printed no IR against a warm cache"
 
+# --- --debug is another program: `debugger` breaks in it alone --------------
+printf 'println("a")\ndebugger\n' > "$TMP/dbg.cul"
+run plain "$TMP/d" --jit "$TMP/dbg.cul"
+run debug "$TMP/d" --jit --debug "$TMP/dbg.cul" < /dev/null
+grep -q 'Break in' "$TMP/debug.out" "$TMP/debug.err" \
+  || bad "--debug ran the code compiled without it"
+
+# --- with no CULEBRA_JIT_CACHE, the user's cache directory ------------------
+U="$TMP/user"
+mkdir -p "$U"
+by_default() {  # by_default <XDG_CACHE_HOME>: a.cul as a plain shell runs it
+  capture default env -u CULEBRA_JIT_CACHE \
+    HOME="$U" LOCALAPPDATA="$U" XDG_CACHE_HOME="$1" "$CULEBRA" --jit "$TMP/a.cul"
+  cmp -s "$TMP/cold.out" "$TMP/default.out" || bad "a run with the default cache differs from the cold one"
+}
+by_default not/absolute
+kept="$(find "$U" -type d -name jit)"
+[ "$(entries "$U")" = 1 ] && [ "${kept%/culebra/jit}" != "$kept" ] \
+  || bad "the default cache is not culebra/jit under the user's: $kept"
+[ -e not ] && bad "a relative XDG_CACHE_HOME was used"
+CULEBRA_JIT_TIME_PASSES=1 by_default not/absolute
+grep -q '^\[jit-time\] cached' "$TMP/default.err" \
+  || bad "a second run with the default cache compiled again"
+if [ "$(uname -s)" = Linux ]; then
+  by_default "$TMP/xdg"
+  [ "$(entries "$TMP/xdg/culebra/jit")" = 1 ] || bad "XDG_CACHE_HOME was not used"
+  chmod 777 "$kept"
+  by_default ""
+  [ "$(stat -c %a "$kept")" = 700 ] || bad "the default cache stayed open to other writers"
+fi
+# Where it cannot be made, the program runs all the same.
+: > "$TMP/file"
+U="$TMP/file" by_default "$TMP/file"
+run off off --jit "$TMP/a.cul"
+[ -e off ] && bad "CULEBRA_JIT_CACHE=off named a directory"
+
 # --- the cache is bounded, and walked at most once in a while ---------------
-# A miss trims the directory: a source key's entry (.ref, good for one binary)
-# unread for days goes, and the rest stays under CULEBRA_JIT_CACHE_MAX_MB, the
+# A miss trims the directory: an entry unread for days goes, and the
+# rest stays under CULEBRA_JIT_CACHE_MAX_MB, the
 # longest unread first. The walk is stamped (`trimmed`), and a miss within
 # minutes of the stamp does not walk.
 G="$TMP/g"
@@ -184,9 +223,9 @@ stale() { for f; do : > "$G/$f"; touch -t "$long_ago" "$G/$f"; done; }  # unread
 stale 'culebra#unread.ref' 'culebra#unread.o'
 : > "$G/culebra#recent.ref"
 miss 1
-[ -e "$G/culebra#unread.ref" ] && bad "an entry unread for years outlived a trim under the cap"
+[ -e "$G/culebra#unread.ref" ] || [ -e "$G/culebra#unread.o" ] \
+  && bad "an entry unread for years outlived a trim under the cap"
 [ -e "$G/culebra#recent.ref" ] || bad "a trim took an entry read today"
-[ -e "$G/culebra#unread.o" ] || bad "a trim under the cap took an object, which holds across builds"
 [ -e "$G/trimmed" ] || bad "a trim left no stamp"
 
 mb 2 > "$G/culebra#big.o"

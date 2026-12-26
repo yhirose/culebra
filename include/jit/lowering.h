@@ -79,16 +79,11 @@ struct Lowering {
         false);
   }
 
-  // `source_key` is the program's key in the object cache
-  // (JIT::jit_module_name): the caller passes the one derived from the
-  // sources it compiled, or a plain name for a program with nothing stable to
-  // key on. The module itself carries one fixed name whatever the program:
-  // its text is what the object key is made of. `fast_codegen` is
-  // `--jit-faststart`, which skips the IR pipeline and takes the backend's
-  // fast paths.
+  // `fast_codegen` is `--jit-faststart`, which skips the IR pipeline and takes
+  // the backend's fast paths. The module carries one fixed name whatever the
+  // program: its text is what the object cache's keys are made of.
   static void run_program(const VmProgram& p, bool emit_llvm, int opt_level,
                           bool fast_codegen = false,
-                          const std::string& source_key = "culebra",
                           std::span<const BakedPreamble* const> baked = {}) {
     using namespace llvm;
     JIT::ensure_native_target_init();
@@ -107,7 +102,18 @@ struct Lowering {
     // The snapshots of the functions past the cut come from the run whose
     // objects are linked: a source-key hit reads that run's.
     std::vector<std::unique_ptr<MemoryBuffer>> objects;
-    if (!emit_llvm) objects = JIT::cached_objects(source_key);
+    std::string source_key;
+    if (!emit_llvm && JIT::object_cache()) {
+      SmallVector<char, 0> bitcode;
+      // The module alone: WriteBitcodeToFile would add a linker's symbol table.
+      BitcodeWriter writer(bitcode);
+      writer.writeModule(*mod);
+      writer.writeStrtab();
+      source_key = JIT::source_key_for({bitcode.data(), bitcode.size()},
+                                       opt_level, fast_codegen);
+      objects = JIT::cached_objects(source_key);
+      JIT::time_phase("key", phase_t);
+    }
     std::vector<JIT::Reoptimizable> reoptimizable;
     if (!objects.empty()) {
       reoptimizable = JIT::cached_snapshots(source_key);
@@ -6408,8 +6414,8 @@ struct Lowering {
 };
 
 // The compiled lane for a loader's module list: what `--jit` runs. One
-// bytecode program, lowered to one LLVM module, keyed for the object cache
-// by the module set and the compile options. `baked` is what the splice took
+// bytecode program, lowered to one LLVM module, kept in the object cache
+// by its text. `baked` is what the splice took
 // out of the preamble for this lane (stdlib_preamble.h): entries the lowered
 // program calls instead of compiling their source.
 inline void run_modules_via_llvm(const std::vector<LoadedModule>& modules,
@@ -6432,9 +6438,7 @@ inline void run_modules_via_llvm(const std::vector<LoadedModule>& modules,
   // Nothing host-side to prepare: a body's metadata is a global of the
   // lowered module, handed to each closure at its MakeClosure site (see
   // Lowering's param_meta_global).
-  Lowering::run_program(prog, emit_llvm, opt_level, fast_codegen,
-                        JIT::jit_module_name(modules, fast_codegen, opt_level),
-                        entries.all);
+  Lowering::run_program(prog, emit_llvm, opt_level, fast_codegen, entries.all);
 }
 
 // For a caller that spliced the whole preamble — the doctest runner, whose

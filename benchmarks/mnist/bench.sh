@@ -14,6 +14,8 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
+# A `--jit` time includes the compile: do not load it from the last run's.
+export CULEBRA_JIT_CACHE=off
 
 RUNS=${1:-3}
 
