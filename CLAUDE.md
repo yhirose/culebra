@@ -85,8 +85,9 @@ C++ 埋め込み例、各 OS のリリース構成。ローカルで回す価値
   （`culebra_rt_canvas` の force-load）を見る。**per-test の AOT スイープは走らない**ので、
   「macOS だけで壊れる AOT リンク」（実例あり）のうちこの2軸以外はローカルだけ
 - 同じ理由で **macOS の vm/jit symmetry は op 被覆の部分集合**（`jit_shape_set.txt`、`just test-dev` と
-  同じ）だけを掃く。全 `tests/*.cul` の `--jit` は Ubuntu の ci-gc（x86-64）でしか走らないので、
-  **arm64 でしか出ず、被覆外のファイルでしか踏まない JIT の不具合**は Mac で `just test` を回すまで見えない
+  同じ）だけを掃く。全 `tests/*.cul` の `--jit` と per-test の AOT は Linux の x86-64（`test-ubuntu`）と
+  arm64（`test-linux-arm64`）で走るので、残るのは **macOS に固有で（ABI、リンカ）、被覆外のファイルでしか
+  踏まない JIT の不具合**で、これは Mac で `just test` を回すまで見えない
 - **実際にウィンドウが開くこと**の macOS 側。Linux は Xvfb 下で実窓生成まで見るが、
   macOS ランナーにディスプレイサーバが無いので raylib の window path に入るのはローカルだけ
 

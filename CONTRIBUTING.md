@@ -42,15 +42,15 @@ to.
 
 ```bash
 just build              # with JIT (Release + LTO)
-just build-no-jit       # no LLVM: interpreter + bytecode VM, ~1 MB binary
+just build-no-jit       # no LLVM: the bytecode VM alone
 just clean              # remove build/, build-dev/, build-asan/
 ```
 
 `just build` produces `./build/culebra`:
 
 ```bash
-./build/culebra --shell                   # REPL  (always the interpreter)
-./build/culebra        path/to/script.cul # interpreter
+./build/culebra --shell                   # REPL  (always the bytecode VM)
+./build/culebra        path/to/script.cul # bytecode VM
 ./build/culebra --jit  path/to/script.cul # JIT
 ./build/culebra build  path/to/script.cul -o ./out   # AOT standalone binary
 ```
@@ -64,14 +64,14 @@ Inner-loop development
 
 ```bash
 just dev                # fast no-LTO -O1 build into build-dev/ (inner loop)
-just test-dev           # quick interp == JIT check against build-dev/
+just test-dev           # quick VM == JIT check against build-dev/
 ```
 
 Run `just test-dev` after each edit. It does not cover AOT or the C++
 embedding smoke — run the full gate before opening a PR.
 
-`build-dev/` is not a binary to measure with: `-O1` costs the interpreter
-roughly 2.4x. Use `just build` (`-O3` + LTO) for anything performance-related.
+`build-dev/` is not a binary to measure with: at `-O1` the VM is slower than
+the one that ships. Use `just build` (`-O3` + LTO) for anything performance-related.
 
 The justfile exports `CCACHE_BASEDIR` so cache entries are shared between
 git worktrees of the same commit. That works only while no cacheable
@@ -83,7 +83,7 @@ Testing
 -------
 
 ```bash
-just test               # commit gate: interp vs JIT vs AOT + embedding smoke
+just test               # commit gate: VM vs JIT vs AOT + embedding smoke
 just test wrap          # `culebra wrap` end-to-end (not in the gate; see below)
 just test-assert        # the same sweep with asserts live (not in the gate)
 just doctest            # run the `# =>` doctests in docs and tests/doctest

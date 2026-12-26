@@ -360,8 +360,10 @@ not supported: https://example.com/  at 1:9.
 `ws://`, the server, and the transparent gzip decode all still work, and
 zlib is still linked.
 
-This is the one place where an AOT binary is allowed to diverge from the
-other two lanes: the VM and `--jit` always have TLS, since they run
+Apart from the trace of an error, which a binary lists only when built with
+`--error-trace` (see [Error traces](#error-traces)), this is the one place
+where an AOT binary is allowed to diverge from the other two lanes: the VM
+and `--jit` always have TLS, since they run
 inside a `culebra` that carries OpenSSL either way. The divergence is
 confined to a flag you passed, it is loud rather than silent, and the
 default is unchanged — build without `--no-tls` and all three lanes

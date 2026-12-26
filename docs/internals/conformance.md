@@ -106,7 +106,7 @@ carry them.
 
 Every check above costs a population times a per-item price, and the two
 lanes an engine check can run on are not close to each other in price:
-the files of `tests/` (327, recorded in `gate_budget.txt`) cost far more
+the files of `tests/` (counted in `gate_budget.txt`) cost far more
 under `--jit` than under the executor, because what the JIT lane pays for
 is LLVM rather than execution (a heavy file spends seconds in the IR
 pipeline and in the backend, and milliseconds running). An axis applied to the whole corpus on that
@@ -143,8 +143,8 @@ corpus — runs once, in `just test` and in CI.
 sweeps: the smallest set of test files that still lowers every bytecode op
 the executor implements, seeded with the files
 `tools/checks/codegen_sensitive.txt` names, plus whatever test files the
-branch touches. It is 31 files covering 152 of the 155 ops; the three it cannot reach
-are filed in the set with the reason, and that list may only shrink.
+branch touches. The ops it cannot reach are filed in the set with the
+reason, and that list may only shrink.
 `tools/checks/check_jit_shape_set.sh` recomputes the coverage from the
 compiled bytecode on every run of the check, so a new op fails the check
 until a test reaches it.
@@ -157,9 +157,10 @@ in CI's `ci-gc` on every push.
 
 CI's macOS job sweeps the cover as well, in place of the full sweep: the
 full one is five minutes of its three cores, nearly all of it LLVM. The
-full sweep therefore runs on x86-64 Linux only, and a break that needs
-both the arm64 backend and a file outside the cover is seen when
-`just test` is run on a Mac, not on a push.
+full sweep runs on Linux, on x86-64 and on arm64 (`test-ubuntu` and
+`test-linux-arm64`), and so does the per-test AOT comparison. A break that
+needs both macOS itself (its ABI, its linker) and a file outside the cover
+is seen when `just test` is run on a Mac, not on a push.
 
 ### The cost of the checks
 

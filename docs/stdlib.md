@@ -1604,7 +1604,10 @@ a `RecursionError` that says so (`the stack is full at depth N`), never in
 a crash. How deep that is depends on the engine: under `--jit` a simple
 recursive function reaches about 65,000 frames on the 16 MB stack a program
 runs on, while the VM keeps its frames on the heap and reaches the limit,
-spending memory on each frame (about 300 bytes).
+spending memory on each frame (about 300 bytes). A recursion that goes
+through native code at every level (a callback of `map`, an operator's
+method, a constructor) takes native stack on the VM too, and ends after a
+few thousand levels.
 
 ```culebra
 let depth = fn (n) { n == 0 ? 0 : 1 + depth(n - 1) }
