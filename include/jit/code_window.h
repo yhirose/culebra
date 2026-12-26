@@ -1,9 +1,20 @@
-// Where JITLink puts one LLJIT's code and data: one reservation of address
-// space, so every graph stays within the 2 GB the small code model reaches.
-// On ELF each graph's .eh_frame reaches the first graph's (weak, shared)
+// Where JITLink puts one LLJIT's code and data: windows of address space, each
+// reserved whole and filled by the graphs linked in turn. What a window must
+// keep differs by object format.
+//
+// ELF: every graph stays within the 2 GB the small code model reaches. Each
+// graph's .eh_frame reaches the first graph's (weak, shared)
 // DW.ref.__gxx_personality_v0 with a 32-bit offset; mapped one by one, a
-// graph linked after the program grew could land out of that reach.
-// Windows keeps its code near the image instead (jit.h, NearImageMapper).
+// graph linked after the program grew could land out of that reach. So there
+// is one window, and a second is refused.
+//
+// Mach-O: graphs reach each other through 64-bit pointers, so any number of
+// windows link. The size is for speed: Apple's cores mispredict an indirect
+// branch into another 4 GB region, and every call into the runtime is one. The
+// image lies in the lowest region, and mmap takes the lowest hole that fits,
+// so a window small enough to fit beside the image lands there.
+//
+// Windows, the OS, links with RuntimeDyld: jit.h's NearImageMapper places it.
 //
 // LLVM alone, so tests/jit_code_window_test.cc includes it as is.
 #pragma once
@@ -26,6 +37,16 @@
 #include <memory>
 
 namespace culebra::code_window {
+
+#ifdef __APPLE__
+
+// A `culebra` process starts with a hole of 320 MB or more beside the image; 1
+// GB seldom fits. A full window is followed by another, wherever it lands.
+inline constexpr size_t kBytes = size_t(256) << 20;
+
+using Mapper = llvm::orc::InProcessMemoryMapper;
+
+#else
 
 // Half the reach of a 32-bit PC-relative fixup. Every graph an LLJIT links in
 // its life, reoptimized ones too, comes out of it: no code is freed before
@@ -55,14 +76,18 @@ class OneReservation : public llvm::orc::InProcessMemoryMapper {
   bool reserved_ = false;
 };
 
-// Has `lb` link every graph into one window of `window` bytes, reserved at
-// the first graph.
+using Mapper = OneReservation;
+
+#endif
+
+// Has `lb` link every graph into windows of `window` bytes, the first reserved
+// at the first graph.
 inline void use(llvm::orc::LLJITBuilder& lb, size_t window = kBytes) {
   using namespace llvm;
   auto manager = [window]() -> std::unique_ptr<jitlink::JITLinkMemoryManager> {
     return std::make_unique<orc::MapperJITLinkMemoryManager>(
-        window, std::make_unique<OneReservation>(
-                    cantFail(sys::Process::getPageSize())));
+        window,
+        std::make_unique<Mapper>(cantFail(sys::Process::getPageSize())));
   };
 #if LLVM_VERSION_MAJOR >= 23
   lb.setMemoryManagerCreator(

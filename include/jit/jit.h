@@ -1337,7 +1337,7 @@ struct JIT {
           return layer;
         });
 #else
-    code_window::use(lb);  // every graph within reach of every other
+    code_window::use(lb);  // where JITLink puts the code
 #endif
     auto jit = cantFail(lb.create());
 #ifndef _WIN32

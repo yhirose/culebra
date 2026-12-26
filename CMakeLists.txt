@@ -2533,9 +2533,8 @@ if(CULEBRA_ENABLE_JIT)
   target_include_directories(jit_trace_dwarf_test PRIVATE include)
   target_link_libraries(jit_trace_dwarf_test ${llvm_libs})
   add_test(NAME jit_trace_dwarf_test COMMAND jit_trace_dwarf_test)
-  # Every graph the JIT links within reach of every other
-  # (include/jit/code_window.h), linked for real. POSIX mappings push the
-  # graphs apart; Windows keeps the invariant with its own mapper.
+  # Where the JIT puts its code (include/jit/code_window.h), linked for real.
+  # POSIX mappings push the graphs apart; Windows has its own mapper.
   if(NOT WIN32)
     add_executable(jit_code_window_test tests/jit_code_window_test.cc)
     target_compile_features(jit_code_window_test PRIVATE cxx_std_23)
