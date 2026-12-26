@@ -7119,36 +7119,38 @@ struct JIT {
         _jit_drop_suppressed() = saved;
       }
     } collect_guard;
-    try {
-      mainFn();
-      time_phase("run", phase_t);
-    } catch (const CulebraException& e) {
-      // Format first, then consume the carrier's reference (the payload's
-      // final +1 — releasing first would free it under the formatter).
-      auto s = format_uncaught_throw(e);
-      culebra_runtime_consume_throw(e);
-      // Run (best-effort) any top-level defers the uncaught throw
-      // skipped, so the global defer stack is drained between runs.
+    culebra_runtime_run_telling_uncaught([&] {
       try {
-        culebra_runtime_defer_run_to(0);
-      } catch (...) {}
-      throw std::runtime_error(std::move(s));
-    } catch (const culebra::Interrupted&) {
-      culebra_runtime_release_passed_error();
-      throw;
-    } catch (culebra::CulebraError& e) {
-      culebra_runtime_release_passed_error();
-      // Run (best-effort) any top-level defers the uncaught error skipped, so
-      // the global defer stack is drained — mirrors the CulebraException path
-      // above and the interpreter's flush_top_defers (e.g. a top-level `defer`
-      // still fires on an uncaught Ctrl+C / runtime error).
-      try { culebra_runtime_defer_run_to(0); } catch (...) {}
-      // Uncaught runtime error (kind/message). Backfill a positionless one
-      // from the published op position before it reaches main.cc's formatter;
-      // aot_bootstrap does the same.
-      _jit_backfill_op_pos(e);
-      throw;
-    }
+        mainFn();
+        time_phase("run", phase_t);
+      } catch (const CulebraException& e) {
+        // Format first, then consume the carrier's reference (the payload's
+        // final +1 — releasing first would free it under the formatter).
+        auto s = format_uncaught_throw(e);
+        culebra_runtime_consume_throw(e);
+        // Run (best-effort) any top-level defers the uncaught throw
+        // skipped, so the global defer stack is drained between runs.
+        try {
+          culebra_runtime_defer_run_to(0);
+        } catch (...) {}
+        throw std::runtime_error(std::move(s));
+      } catch (const culebra::Interrupted&) {
+        culebra_runtime_release_passed_error();
+        throw;
+      } catch (culebra::CulebraError& e) {
+        culebra_runtime_release_passed_error();
+        // Run (best-effort) any top-level defers the uncaught error skipped, so
+        // the global defer stack is drained — mirrors the CulebraException path
+        // above and the interpreter's flush_top_defers (e.g. a top-level `defer`
+        // still fires on an uncaught Ctrl+C / runtime error).
+        try { culebra_runtime_defer_run_to(0); } catch (...) {}
+        // Uncaught runtime error (kind/message). Backfill a positionless one
+        // from the published op position before it reaches main.cc's formatter;
+        // aot_bootstrap does the same.
+        _jit_backfill_op_pos(e);
+        throw;
+      }
+    });
   }
 };
 

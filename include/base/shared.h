@@ -2800,6 +2800,9 @@ enum RuntimeSlot : size_t {
   // it (runtime.inc.h's _PassedError). Holds a +1 on it, so it is placed with
   // the JitValue-holding slots, above the GC heap.
   kSlotPassedError,
+  // The function Sys.on_uncaught set (runtime.inc.h's _OnUncaught). Holds and
+  // pins it, so it is placed above the GC heap.
+  kSlotOnUncaught,
   // string.inc.h's _jit_str_visiting() and runtime.inc.h's
   // _eff_abort_inflight(): thread_locals until a feature archive's borrow of
   // them broke on Windows (tools/checks/check_rt_archive_tls.sh). Neither

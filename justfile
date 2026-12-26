@@ -1295,6 +1295,8 @@ _run-tests BACKEND:
         closes_ok sys_exit_test {{nice_cmd}} bash tests/sys_exit_test.sh "$BIN" --aot
         # How a binary ends on an exception that is not culebra's.
         closes_ok uncaught_foreign_test {{nice_cmd}} bash tests/uncaught_foreign_test.sh "$BIN" --aot
+        # What a binary tells Sys.on_uncaught's function.
+        closes_ok on_uncaught_test {{nice_cmd}} bash tests/on_uncaught_test.sh "$BIN" --aot
         # A child's "inherit" streams in a binary, as the executor and JIT
         # lanes of the same script see them.
         closes_ok proc_stdio_test {{nice_cmd}} bash tests/proc_stdio_test.sh "$BIN" --aot

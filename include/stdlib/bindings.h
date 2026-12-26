@@ -23,6 +23,7 @@
 #include <stdlib/vfs.h>
 #include <stdlib/zip.h>  // Dir.zip / Compress.zip
 #include <base/monotonic.h>  // Time.monotonic, Sys.time
+#include <base/os_info.h>         // Sys.os
 #include <base/process_memory.h>  // Sys.memory_footprint
 #include <base/io_record.h>  // --record-io: the FS rows, Env.load, Dir.zip
 #include <rt/rt.h>
@@ -7107,6 +7108,20 @@ inline JitValue _ns_sys_set_recursion_limit(JitValue* a, int64_t) {
   _jit_thread.depth_gate = 0;  // the next frame's entry reads the new limit
   return _ns_adapt::v_nil();
 }
+inline JitValue _ns_sys_on_uncaught(JitValue* a, int64_t) {
+  auto& on = culebra::runtime_substate<_OnUncaught>(culebra::kSlotOnUncaught);
+  on.fn = _jit_keep_closure(a[0]);
+  on.tell = &_call_on_uncaught;
+  return _ns_adapt::v_nil();
+}
+inline JitValue _ns_sys_os(JitValue*, int64_t) {
+  const auto os = culebra::os_info();
+  auto* o = culebra_runtime_object_new();
+  _ns_adapt::set_field(o, "name", _ns_adapt::str(os.name));
+  _ns_adapt::set_field(o, "version", _ns_adapt::str(os.version));
+  _ns_adapt::set_field(o, "arch", _ns_adapt::str(os.arch));
+  return _ns_adapt::v_object(o);
+}
 inline JitValue _ns_sys_getcwd(JitValue*, int64_t) {
   return _ns_adapt::v_string(culebra_runtime_sys_getcwd(0, 0));
 }
@@ -11968,6 +11983,8 @@ inline const NsMethod kNsRows_Sys[] = {
   {"Sys",    "memory_footprint", 0, &_ns_sys_memory_footprint},
   {"Sys",    "recursion_limit", 0, &_ns_sys_recursion_limit},
   {"Sys",    "set_recursion_limit", 1, &_ns_sys_set_recursion_limit, nullptr, "Long", "limit"},
+  {"Sys",    "on_uncaught", 1, &_ns_sys_on_uncaught, nullptr, "Function", "f"},
+  {"Sys",    "os",      0, &_ns_sys_os},
 };
 inline const NsMethod kNsRows_GC[] = {
   {"GC",     "stat", 0, &_ns_gc_stat},

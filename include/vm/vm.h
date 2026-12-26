@@ -21554,6 +21554,13 @@ struct Exec {
   }
 };
 
+// A program run to its end, after which its host reports what it left
+// uncaught: JIT::exec's twin. A session's units run on Exec::run, as the
+// session goes on after one fails.
+inline void run_program(VmProgram& prog) {
+  culebra_runtime_run_telling_uncaught([&] { Exec::run(prog); });
+}
+
 // The executor lane for a loader's module list: what `--vm` runs, and the
 // twin of run_modules_via_llvm (vm_lowering.h) for the consumer that only
 // wants the program run. A consumer whose closures outlive the run compiles
@@ -21562,7 +21569,7 @@ inline void run_modules(const std::vector<LoadedModule>& modules,
                         Debug dbg = Debug::Off) {
   if (modules.empty()) return;
   auto prog = Compiler::compile_modules(modules, dbg);
-  Exec::run(prog);
+  run_program(prog);
 }
 
 // A program and everything its compilation read. Chunks intern their own

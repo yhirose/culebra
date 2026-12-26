@@ -817,7 +817,7 @@ from a signature produces code that lints and does not run.
 
 **Random** — Random.seed(n: Long) -> Nil; Random.int(lo: Long, hi: Long) -> Long; Random.uniform(lo: Float, hi: Float) -> Float; Random.gauss(mu: Float, sigma: Float) -> Float; Random.shuffle(a: Array) -> Nil; Random.weighted_choice(pop: Array, weights: Array) -> Any; Random.choice(pop: Array) -> Any
 
-**Sys** — Sys.exit(code: Long) -> Nil; Sys.env(name: String, fallback = '') -> Any; Sys.set_env(name: String, value: String) -> Nil; Sys.getcwd() -> String; Sys.chdir(path: String) -> Nil; Sys.data_dir(app: String) -> String; Sys.time() -> Float; Sys.memory_footprint() -> Long?; Sys.recursion_limit() -> Long; Sys.set_recursion_limit(limit: Long) -> Nil
+**Sys** — Sys.exit(code: Long) -> Nil; Sys.on_uncaught(f: Function) -> Nil; Sys.env(name: String, fallback = '') -> Any; Sys.set_env(name: String, value: String) -> Nil; Sys.getcwd() -> String; Sys.chdir(path: String) -> Nil; Sys.data_dir(app: String) -> String; Sys.os() -> Object; Sys.time() -> Float; Sys.memory_footprint() -> Long?; Sys.recursion_limit() -> Long; Sys.set_recursion_limit(limit: Long) -> Nil
 
 **JSON** — JSON.stringify(v, indent=0, sort_keys=false, lines=false) -> String; JSON.parse(s, lines=false, number_mode='auto', jsonc=false) -> Any
 
@@ -864,7 +864,7 @@ from a signature produces code that lints and does not run.
 | `XML` | 12 | parse / search (an XPath subset) / stringify XML; a lazy event stream for large documents |
 | `SQLite` | 10 | embedded SQL database (query / execute / prepared statements / transactions) |
 | `Canvas` | 70 | immediate-mode 2D framebuffer for games (shapes, sprites, offscreen targets, text, keys/mouse/gamepad, window controls) |
-| `Scene` | 215 | retained-mode 3D renderer for procedural geometry |
+| `Scene` | 216 | retained-mode 3D renderer for procedural geometry |
 | `Net` | 22 | raw TCP / UDP sockets and name resolution (the layer under `Http`) |
 | `Desktop` / `Webview` | 10 | native WebView desktop app: local HTTP server + window, one call |
 | `Vector2` | 9 | minimal 2D float vector for graphics/game code (also stands in for a "Point") |

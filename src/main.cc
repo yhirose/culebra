@@ -1803,7 +1803,7 @@ bool run_source(const Options& options, const string& path,
     // Join outstanding isolates + close FS.watch handles when the run ends,
     // as the JIT lane's run boundary does (JIT::exec's guard).
     culebra::ScriptTeardownGuard teardown;
-    culebra::vm::Exec::run(prog);
+    culebra::vm::run_program(prog);
   }
   startup_profile::mark("vm::Exec::run");
   return true;

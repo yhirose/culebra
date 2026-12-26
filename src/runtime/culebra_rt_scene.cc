@@ -3074,6 +3074,15 @@ class View {
   // The window's drawable is one pixel a point; the OS shows each point as
   // this many pixels each way on the display the window is on now.
   double display_density() const { return culebra::os_window::display_pixel_density(); }
+  // The GPU drawing the window and its driver's version, in the driver's own
+  // words.
+  std::string gpu() const {
+    auto text = [](GLenum name) {
+      const auto* s = reinterpret_cast<const char*>(glGetString(name));
+      return std::string(s ? s : "");
+    };
+    return text(GL_RENDERER) + ", " + text(GL_VERSION);
+  }
   static double screen_scale() { return culebra::os_window::primary_screen().scale; }
   static int64_t screen_width() { return culebra::os_window::primary_screen().width; }
   static int64_t screen_height() { return culebra::os_window::primary_screen().height; }
@@ -4802,6 +4811,7 @@ const bool registered = [] {
       .method<&gfx::View::width>("width")
       .method<&gfx::View::height>("height")
       .method<&gfx::View::display_density>("display_density")
+      .method<&gfx::View::gpu>("gpu")
       .static_method<&gfx::View::screen_scale>("screen_scale")
       .static_method<&gfx::View::screen_width>("screen_width")
       .static_method<&gfx::View::screen_height>("screen_height")

@@ -73,8 +73,7 @@ extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE int culebra_aot_bootstrap(
   // isolate prints comes before it on every engine. An exception that is not
   // culebra's ends the process at the root, as from the CLI's main.
   using Report = std::optional<culebra::UncaughtReport>;
-  auto uncaught = culebra::run_root([&]() -> Report {
-    ScriptTeardownGuard script_teardown_guard;
+  auto run_main = [&]() -> Report {
     try {
       main_fn();
     } catch (const CulebraException& e) {
@@ -100,6 +99,13 @@ extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE int culebra_aot_bootstrap(
       return culebra::uncaught_report(e);
     }
     return std::nullopt;
+  };
+  auto uncaught = culebra::run_root([&]() -> Report {
+    ScriptTeardownGuard script_teardown_guard;
+    Report report = run_main();
+    // Sys.on_uncaught's function is told while the program can still run.
+    if (report) culebra_runtime_tell_uncaught(report->line);
+    return report;
   });
   if (uncaught) std::fprintf(stderr, "%s\n", uncaught->line.c_str());
   culebra::run_exit_hooks();

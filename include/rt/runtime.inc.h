@@ -1573,6 +1573,14 @@ inline void culebra_runtime_release_passed_error() {
   _passed_error(rt).reset();
 }
 
+// What Sys.on_uncaught set: the function, held and pinned (_jit_keep_closure),
+// and what calls it. Only the setter names `tell`'s code, so a binary that
+// never sets one does not carry it.
+struct _OnUncaught {
+  std::shared_ptr<JitClosure> fn;
+  void (*tell)(_OnUncaught&, const std::string& report) = nullptr;
+};
+
 // A call a host makes into culebra code and whose failure it ends itself — a
 // worker's element, a server's handler, an embedder's call — in place of the
 // two boundaries above: what leaves it holds nothing in the Runtime. A thrown
@@ -1598,6 +1606,57 @@ auto culebra_runtime_call_from_host(Call&& call) -> decltype(call()) {
     throw;
   } catch (...) {
     culebra_runtime_release_passed_error();
+    throw;
+  }
+}
+
+// _OnUncaught's `tell`. The function is taken out of the Runtime first, so it
+// is called once, whatever it does. What it leaves uncaught is reported and
+// dropped: the program ends on the error it was told of.
+inline void _call_on_uncaught(_OnUncaught& on, const std::string& report) {
+  auto fn = std::exchange(on.fn, nullptr);
+  if (!fn) return;
+  try {
+    JitOwnedVal result(culebra_runtime_call_from_host([&] {
+      return _culebra_invoke1(
+          fn.get(), JitValue{TAG_STRING, reinterpret_cast<int64_t>(
+                                             _culebra_heap_str(report))});
+    }));
+  } catch (const culebra::Interrupted&) {
+    // interrupt: the program is already ending; the press asks for no more.
+  } catch (const culebra::CulebraError& e) {
+    std::fprintf(stderr, "in Sys.on_uncaught's function: %s\n",
+                 culebra::uncaught_report(e).line.c_str());
+  }
+}
+
+// Hand Sys.on_uncaught's function, if one was set, the report the program is
+// about to end on.
+inline void culebra_runtime_tell_uncaught(const std::string& report) {
+  auto* on = static_cast<_OnUncaught*>(
+      culebra::current_runtime().substate[culebra::kSlotOnUncaught]);
+  if (on) on->tell(*on, report);
+}
+
+// Run a program whose host reports what it leaves uncaught as
+// culebra::uncaught_report words it, and tell Sys.on_uncaught's function
+// before that leaves: the program's code is still there to run. An exception
+// that is not culebra's is the root's (base/root_guard.h).
+template <class Run>
+void culebra_runtime_run_telling_uncaught(Run&& run) {
+  auto tell = [](const auto& e) {
+    culebra_runtime_tell_uncaught(culebra::uncaught_report(e).line);
+  };
+  try {
+    run();
+  } catch (const culebra::Interrupted& e) {
+    tell(e);
+    throw;
+  } catch (const culebra::CulebraError& e) {
+    tell(e);
+    throw;
+  } catch (const std::exception& e) {
+    tell(e);
     throw;
   }
 }

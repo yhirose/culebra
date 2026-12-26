@@ -117,7 +117,7 @@ class VmDebugEngine : public DebugEngine {
       }
       prog_ = std::make_unique<vm::VmProgram>(
           vm::Compiler::compile_modules(modules, vm::Debug::Step));
-      vm::Exec::run(*prog_);
+      vm::run_program(*prog_);
     } catch (const CulebraError& e) {
       diag(format_error_message(e) + "\n");
       code = 1;

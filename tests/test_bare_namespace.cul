@@ -146,6 +146,8 @@ assert_eq(
     "memory_footprint",
     "recursion_limit",
     "set_recursion_limit",
+    "on_uncaught",
+    "os",
   ],
 )
 assert_eq(

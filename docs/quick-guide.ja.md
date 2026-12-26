@@ -803,7 +803,7 @@ inspect(match 9 {
 
 **Random** — Random.seed(n: Long) -> Nil; Random.int(lo: Long, hi: Long) -> Long; Random.uniform(lo: Float, hi: Float) -> Float; Random.gauss(mu: Float, sigma: Float) -> Float; Random.shuffle(a: Array) -> Nil; Random.weighted_choice(pop: Array, weights: Array) -> Any; Random.choice(pop: Array) -> Any
 
-**Sys** — Sys.exit(code: Long) -> Nil; Sys.env(name: String, fallback = '') -> Any; Sys.set_env(name: String, value: String) -> Nil; Sys.getcwd() -> String; Sys.chdir(path: String) -> Nil; Sys.data_dir(app: String) -> String; Sys.time() -> Float; Sys.memory_footprint() -> Long?; Sys.recursion_limit() -> Long; Sys.set_recursion_limit(limit: Long) -> Nil
+**Sys** — Sys.exit(code: Long) -> Nil; Sys.on_uncaught(f: Function) -> Nil; Sys.env(name: String, fallback = '') -> Any; Sys.set_env(name: String, value: String) -> Nil; Sys.getcwd() -> String; Sys.chdir(path: String) -> Nil; Sys.data_dir(app: String) -> String; Sys.os() -> Object; Sys.time() -> Float; Sys.memory_footprint() -> Long?; Sys.recursion_limit() -> Long; Sys.set_recursion_limit(limit: Long) -> Nil
 
 **JSON** — JSON.stringify(v, indent=0, sort_keys=false, lines=false) -> String; JSON.parse(s, lines=false, number_mode='auto', jsonc=false) -> Any
 
@@ -850,7 +850,7 @@ inspect(match 9 {
 | `XML` | 12 | XMLをparse / 検索（XPathの部分集合） / stringify。大きな文書向けの遅延イベント列 |
 | `SQLite` | 10 | 組み込みSQLデータベース（query / execute / プリペアド文 / トランザクション） |
 | `Canvas` | 70 | ゲーム向けイミディエイトモード2Dフレームバッファ（図形 / スプライト / オフスクリーン描画先 / テキスト / キー・マウス・ゲームパッド / ウィンドウ制御） |
-| `Scene` | 215 | 手続きジオメトリ向けのretained-mode 3Dレンダラ |
+| `Scene` | 216 | 手続きジオメトリ向けのretained-mode 3Dレンダラ |
 | `Net` | 22 | 生のTCP / UDPソケットと名前解決（`Http`の下位レイヤ） |
 | `Desktop` / `Webview` | 10 | ネイティブWebViewのデスクトップアプリ: ローカルHTTPサーバ + ウィンドウを1呼び出しで |
 | `Vector2` | 9 | グラフィックス/ゲーム向けの最小限の2D floatベクトル（「Point」の代わりも兼ねる） |

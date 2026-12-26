@@ -117,7 +117,7 @@
 | 負になりうるインデックスを`0..n`に巻き戻す | [§1 Math](#1-math) — `Math.wrap(i, n)`（`%`は切り捨てなので負のまま） |
 | 乱数 | `Random.int`、`.uniform`、`.gauss`、`.shuffle`、`.choice`、`.weighted_choice` |
 | CLI引数解析 | [§10 Args](#10-args) |
-| プロセス情報 | `Sys.argv`、`Sys.exit`、`Sys.env`、`Sys.set_env`、`Sys.getcwd`、`Sys.chdir`、`Sys.executable`、`Sys.script` |
+| プロセス情報 | `Sys.argv`、`Sys.exit`、`Sys.env`、`Sys.set_env`、`Sys.getcwd`、`Sys.chdir`、`Sys.executable`、`Sys.script`、`Sys.os`、`Sys.on_uncaught` |
 | プロセスを越えて残すデータの保存先 | [§7 Sys](#7-sys) — `Sys.data_dir("myapp")`（プラットフォームごとのユーザーデータディレクトリ） |
 | 外部コマンド実行 | [§11 Proc](#11-proc) — `Proc.run(["git", "status"])` |
 | HTTP/HTTPS APIを呼ぶ | [§15 Http](#15-http) — `Http.get("https://api.example/x")` |
@@ -1413,6 +1413,34 @@ if error_occurred {
 }
 ```
 
+### `Sys.on_uncaught(f: Function) -> Nil`
+
+捕まえられなかったエラーでプログラムが終わるときに、`f`を1回呼びます。引数は、
+プログラムがこれから標準エラーに出す文（`Kind: message at LINE:COL.`と、分かる
+ときはそこに至った呼び出し）です。標準エラーを誰も見ないプログラム（ダブル
+クリックで開くゲームなど）が、理由をファイルに残すためのものです。ほかは何も
+変わりません。文は今までどおり出て、終了コードも同じです。
+
+`f`は、エラーが通り抜けた`defer`のあとに動きます。この呼び出しより後の`import`
+の中で起きたエラーも届くので、最初に`import`するモジュールで設定すれば、その後の
+モジュールすべてのエラーを受け取れます。捕まえなかったCtrl+Cは`"interrupted"`
+です。`Sys.exit`はエラーではないので、呼ばれません。`f`自身が捕まえなかった
+エラーは表示され、プログラムは元のエラーで終わります。`f`の中で`Sys.exit`を呼ぶと、
+その終了コードでそこで終わり、報告の文は出ません。
+
+呼ばれるのは最後に設定した`f`です。設定したプログラムだけのもので、isolateの中の
+エラーは`join()`に届くため、isolateの中で設定した`f`は呼ばれません。
+
+```culebra
+# doctest: skip — プログラムが終わる
+Sys.on_uncaught(fn (report) {
+  File.with('crash.txt', 'a', |f| f.write("{Time.now().iso()} {report}\n"))
+})
+throw 'no map'
+# 標準エラー:  uncaught: no map at 4:1.
+# crash.txt:   2026-01-02T03:04:05Z uncaught: no map at 4:1.
+```
+
 ### `Sys.env(name: String, fallback = '') -> Any`
 
 環境変数`name`の値を返します。未設定の場合は`fallback`をそのまま返します。
@@ -1516,6 +1544,21 @@ inspect(Sys.executable)  # '/usr/local/bin/culebra'
 ```culebra
 # doctest: skip — マシン固有の値を印字する
 inspect(Sys.script)  # '/Users/alice/project/build.cul'
+```
+
+### `Sys.os() -> Object`
+
+プログラムが動いているOSを、3つのStringで返します。
+
+| キー | 値 |
+|---|---|
+| `name` | `"macos"`、`"linux"`、`"windows"`、`"wasm"` |
+| `version` | macOSの製品版（`"15.6"`）、Linuxのカーネルのリリース、Windowsの`major.minor.build`（`"10.0.26100"`）。分からないときは`""` |
+| `arch` | 実行ファイルが対象とするCPU：`"arm64"`、`"x64"`、`"wasm32"` |
+
+```culebra
+let os = Sys.os()
+inspect(['macos', 'linux', 'windows'].contains(os.name))  # => true
 ```
 
 ### `Sys.time() -> Float`
@@ -6365,6 +6408,7 @@ GPUを必要とするためです）。位置とサイズは`Float`
 | `view.width()` / `view.height() -> Float` | ウィンドウ寸法（ポイント） |
 | `Scene.View.screen_scale() -> Float` | ウィンドウを開く前に、主ディスプレイでOSがプログラムに求める表示の拡大率（Windowsの175%なら1.75。X11も同じ。macOSのようにOSがポイントごと拡大する場合と、拡大していない場合は1） |
 | `Scene.View.screen_width() -> Long` / `Scene.View.screen_height() -> Long` | そのディスプレイでウィンドウが使えるポイント数。タスクバー、またはメニューバーとDockを除く。ディスプレイが無ければ0 |
+| `view.gpu() -> String` | ウィンドウを描いているGPUと、そのドライバの版。ドライバの言うとおりの文（`"Apple M2, 4.1 Metal - 88"`）で、ログや不具合の報告のためのもの。分岐には使わない |
 | `view.display_density() -> Float` | ウィンドウが今あるディスプレイで、OSが1ポイントを縦横それぞれ何ピクセルで表示するか（Retinaでは2、1ポイントが1ピクセルなら1。下記） |
 | `view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)` | 視点位置・注視点・upベクトル・垂直FOV |
 | `view.render_3d()` | シーングラフを描画し、2Dオーバーレイ用にフレームを開く |

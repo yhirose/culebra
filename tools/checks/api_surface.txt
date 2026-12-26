@@ -307,11 +307,13 @@ Random.shuffle(a: Array) -> Nil
 Random.weighted_choice(pop: Array, weights: Array) -> Any
 Random.choice(pop: Array) -> Any
 Sys.exit(code: Long) -> Nil
+Sys.on_uncaught(f: Function) -> Nil
 Sys.env(name: String, fallback = '') -> Any
 Sys.set_env(name: String, value: String) -> Nil
 Sys.getcwd() -> String
 Sys.chdir(path: String) -> Nil
 Sys.data_dir(app: String) -> String
+Sys.os() -> Object
 Sys.time() -> Float
 Sys.memory_footprint() -> Long?
 Sys.recursion_limit() -> Long
@@ -634,6 +636,7 @@ view.height() -> Float
 Scene.View.screen_scale() -> Float
 Scene.View.screen_width() -> Long
 Scene.View.screen_height() -> Long
+view.gpu() -> String
 view.display_density() -> Float
 view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)
 view.render_3d()

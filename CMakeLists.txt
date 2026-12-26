@@ -2747,6 +2747,13 @@ add_test(NAME sys_exit_test
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/sys_exit_test.sh
                  $<TARGET_FILE:culebra>)
 
+# Sys.on_uncaught's function is told of the error the program ends on, once,
+# with the text it prints: from the entry and from an import, on every engine.
+# A .cul sweep cannot see how a process ends.
+add_test(NAME on_uncaught_test
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/on_uncaught_test.sh
+                 $<TARGET_FILE:culebra>)
+
 # An exception that is not culebra's, reaching a root: the defers on its way
 # run, one line names it, the process aborts — the same from main, an isolate
 # and a Parallel worker, on every engine (include/base/root_guard.h). A .cul

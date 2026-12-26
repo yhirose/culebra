@@ -1,0 +1,12 @@
+// Conformance: stdlib §Sys.os. See docs/stdlib.md. Its own file, as
+// test_sys.cul is among Windows's known failures.
+{
+  let os = Sys.os()
+  assert_eq(os.keys(), ['name', 'version', 'arch'])
+  assert_true(['macos', 'linux', 'windows'].contains(os.name), os.name)
+  assert_true(['arm64', 'x64'].contains(os.arch), os.arch)
+  // the version as the system writes it: numbers first, no NUL or newline
+  assert_true(Regex.test('^\d+\.\d+[\w.+~-]*$', os.version), os.version)
+  assert_eq(FS.sep() == "\\", os.name == 'windows')
+}
+println('test_sys_os OK')

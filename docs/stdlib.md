@@ -119,7 +119,7 @@ Conventions used below:
 | Wrap an index that can go negative into `0..n` | [§1 Math](#1-math) — `Math.wrap(i, n)` (`%` truncates, so it stays negative) |
 | Random numbers | `Random.int`, `.uniform`, `.gauss`, `.shuffle`, `.choice`, `.weighted_choice` |
 | CLI argument parsing | [§10 Args](#10-args) |
-| Process info | `Sys.argv`, `Sys.exit`, `Sys.env`, `Sys.set_env`, `Sys.getcwd`, `Sys.chdir`, `Sys.executable`, `Sys.script` |
+| Process info | `Sys.argv`, `Sys.exit`, `Sys.env`, `Sys.set_env`, `Sys.getcwd`, `Sys.chdir`, `Sys.executable`, `Sys.script`, `Sys.os`, `Sys.on_uncaught` |
 | Save data that outlives the process | [§7 Sys](#7-sys) — `Sys.data_dir("myapp")` (the platform's per-user data directory) |
 | Run an external command | [§11 Proc](#11-proc) — `Proc.run(["git", "status"])` |
 | Call an HTTP/HTTPS API | [§15 Http](#15-http) — `Http.get("https://api.example/x")` |
@@ -1457,6 +1457,36 @@ if error_occurred {
 }
 ```
 
+### `Sys.on_uncaught(f: Function) -> Nil`
+
+Have `f` called once as the program ends on an error nothing caught, with
+the text the program is about to print on stderr: `Kind: message at
+LINE:COL.`, then the calls that led to it where the program has them. It is
+for a program whose stderr no one sees (a game started by a double click) to
+keep the reason in a file. Nothing else changes: the text is still printed,
+and the exit status is the same.
+
+`f` runs after the `defer`s the error unwound through. It is told of an error
+in an `import` below the call too, so a program that sets it in the first
+module it imports hears of every module after. An uncaught Ctrl+C is
+`"interrupted"`. `Sys.exit` is no error and calls nothing. An error `f`
+itself leaves uncaught is printed, and the program still ends on the first. A
+`Sys.exit` in `f` ends the program there, with that status and nothing printed.
+
+The last `f` set is the one called. It belongs to the program that set it: an
+error in an isolate goes to its `join()`, so one set inside an isolate is
+never called.
+
+```culebra
+# doctest: skip — ends the program
+Sys.on_uncaught(fn (report) {
+  File.with('crash.txt', 'a', |f| f.write("{Time.now().iso()} {report}\n"))
+})
+throw 'no map'
+# stderr:     uncaught: no map at 4:1.
+# crash.txt:  2026-01-02T03:04:05Z uncaught: no map at 4:1.
+```
+
 ### `Sys.env(name: String, fallback = '') -> Any`
 
 Return the value of the environment variable `name`. If it is not set,
@@ -1560,6 +1590,21 @@ carries no `.cul`; use `Sys.executable` there), or a source run by
 ```culebra
 # doctest: skip — prints values particular to one machine
 inspect(Sys.script)  # '/Users/alice/project/build.cul'
+```
+
+### `Sys.os() -> Object`
+
+The operating system the program runs on, as three Strings:
+
+| key | value |
+|---|---|
+| `name` | `"macos"`, `"linux"`, `"windows"` or `"wasm"` |
+| `version` | macOS's product version (`"15.6"`), Linux's kernel release, Windows' `major.minor.build` (`"10.0.26100"`); `""` where the system does not say |
+| `arch` | what the executable was built for: `"arm64"`, `"x64"` or `"wasm32"` |
+
+```culebra
+let os = Sys.os()
+inspect(['macos', 'linux', 'windows'].contains(os.name))  # => true
 ```
 
 ### `Sys.time() -> Float`
@@ -6589,6 +6634,7 @@ or pure 2D (`begin_2d()` → draws → `present()`).
 | `view.width()` / `view.height() -> Float` | window size, in points |
 | `Scene.View.screen_scale() -> Float` | before a window is open: how much larger the OS asks programs to draw on the primary display (1.75 at Windows' 175%, X11's likewise; 1 where the OS scales points itself, as macOS does, or nothing is scaled) |
 | `Scene.View.screen_width() -> Long` / `Scene.View.screen_height() -> Long` | the points a window may take there, the taskbar or the menu bar and the dock left out; 0 with no display |
+| `view.gpu() -> String` | the GPU drawing the window and the version of its driver, in the driver's words (`"Apple M2, 4.1 Metal - 88"`): for a log or a report of a problem, not to branch on |
 | `view.display_density() -> Float` | how many of the display's pixels each way the OS shows a point as, on the display the window is on now (2 on a Retina panel, 1 where a point is a pixel; below) |
 | `view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)` | eye position, look-at target, up vector, vertical FOV |
 | `view.render_3d()` | render the scene graph, then open the frame for a 2D overlay |

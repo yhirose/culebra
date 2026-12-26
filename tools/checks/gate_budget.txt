@@ -311,7 +311,9 @@
 # Strings it handed to calls once each call is over: a direct call, a method
 # call, a throw caught in the frame and a result dropped, 16 sites each;
 # 0.05 s under --vm, 0.61 s under --jit).
-tests.cul 397
+# 398 since test_sys_os.cul (Sys.os, its own file as test_sys.cul is among
+# Windows's known failures; under 0.2 s on each lane).
+tests.cul 398
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
@@ -411,7 +413,9 @@ vm_cases 192
 # full window; on macOS arm64 the window beside the image; POSIX only; under 0.1 s).
 # 56 since proc_test (a child with no pipe is reaped as it exits, whatever the
 # load; POSIX only; under 0.1 s).
-ctest.entries 56
+# 57 since on_uncaught_test (Sys.on_uncaught's function is told of the error
+# a program ends on, on each engine and AOT, which a .cul sweep cannot see).
+ctest.entries 57
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.
@@ -597,7 +601,9 @@ ctest.entries 56
 # it opens a window.
 # 1322 since mat.shade (stdlib Scene, en and ja), one skipped block each: it
 # opens a window.
-docs.blocks 1322
+# 1326 since Sys.on_uncaught's example (skipped: it ends the program) and
+# Sys.os's, in en and ja.
+docs.blocks 1326
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

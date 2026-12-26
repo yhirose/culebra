@@ -421,6 +421,10 @@ inline constexpr CanonParam kCanonParams_Sys_set_recursion_limit[] = {
   {"limit", false, false, false, false, false, "Long", CanonDefault::None, 0, {}},
 };
 
+inline constexpr CanonParam kCanonParams_Sys_on_uncaught[] = {
+  {"f", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
+};
+
 inline constexpr CanonSig kCanonSigs_Sys[] = {
   {"Sys", "", "exit", kCanonParams_Sys_exit, ""},
   {"Sys", "", "env", kCanonParams_Sys_env, ""},
@@ -432,6 +436,8 @@ inline constexpr CanonSig kCanonSigs_Sys[] = {
   {"Sys", "", "memory_footprint", {}, "Long?"},
   {"Sys", "", "recursion_limit", {}, "Long"},
   {"Sys", "", "set_recursion_limit", kCanonParams_Sys_set_recursion_limit, ""},
+  {"Sys", "", "on_uncaught", kCanonParams_Sys_on_uncaught, ""},
+  {"Sys", "", "os", {}, "Object"},
 };
 
 inline constexpr CanonParam kCanonParams_GC_refcount[] = {

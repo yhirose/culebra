@@ -35,6 +35,8 @@ ALLOWED = {
         "the Runtime's own namespace objects",
     ('include/stdlib/bindings.h', '_jit_builtin_fn_closure'):
         "the Runtime's own builtin closures",
+    ('include/stdlib/bindings.h', '_ns_sys_on_uncaught'):
+        "the Runtime's one function for an uncaught error, until it is called",
     ('include/vm/vm.h', 'cell'): "a REPL session's cells, for the session",
     ('include/vm/embed.h', 'pin'):
         'a host-held Value, until the host lets it go (a JNI global ref)',

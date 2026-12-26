@@ -185,7 +185,8 @@ Windows 11 24H2 and later open no console at all (the executable's manifest
 asks for it). On an older Windows the program leaves the console as it starts,
 so one may show for a moment. Started this way its output goes nowhere, an
 uncaught error's report included: a program that must tell its user something
-shows it in its window.
+shows it in its window, and one that keeps a log can have the report with
+[`Sys.on_uncaught`](stdlib.md#syson_uncaughtf-function---nil).
 
 ### Environment overrides
 
