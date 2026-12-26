@@ -595,7 +595,9 @@ ctest.entries 56
 # ja), one block each that runs.
 # 1320 since lines.segments (stdlib Scene, en and ja), one skipped block each:
 # it opens a window.
-docs.blocks 1320
+# 1322 since mat.shade (stdlib Scene, en and ja), one skipped block each: it
+# opens a window.
+docs.blocks 1322
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

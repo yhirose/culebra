@@ -101,9 +101,10 @@ static void trace_log(int level, const char* text, va_list args) {
 // raylib provides mvp / matProjection / matModel / matNormal / colDiffuse; we add lightDir,
 // lightColor, ambient. GLSL 330 (raylib's desktop GL backend).
 //
-// The fragment shader is one source and four programs (SurfaceShader): LIT is
+// The fragment shader is one source and six programs (SurfaceShader): LIT is
 // everything a light needs (the normal, the shadow cascades, specular, the
-// reflected sky), and DISCARD the ways a fragment is dropped
+// reflected sky), SHADE an unlit surface's mat.shade, never with LIT, and
+// DISCARD the ways a fragment is dropped
 // (distance_fade, edge_fade, cutout, alpha_to_coverage). A surface is drawn by the program that holds only
 // what its material asks for: an unlit one computes no lighting to throw
 // away, and a program with no `discard` in it lets the GPU reject hidden
@@ -111,8 +112,7 @@ static void trace_log(int level, const char* text, va_list args) {
 // pass), which one `discard` anywhere in the source turns off for every
 // surface it draws.
 //
-// The vertex shader is the same text for all four, the normal an unlit
-// program has no use for included: two surfaces that share an edge or a
+// The vertex shader is the same text for all six: two surfaces that share an edge or a
 // plane (a marking on its runway, a cutout layer over its ground) may be
 // drawn by two of the programs, and their vertices must land on the same
 // bits or the samples along the edge go to the wrong one.
@@ -252,6 +252,27 @@ uniform vec3 skySun;
 uniform vec3 lightDir;     // the way the sun's light goes, and its colour
 uniform vec3 lightColor;
 
+// mat.smooth: 1, the surface faces as its mesh's normals say.
+uniform float smoothed;
+
+// Square to the surface's plane, either way and of any length, worked out from
+// the pixel's neighbours (fragEye's, which stay precise far from the origin),
+// so a mesh needs no normals. Derivatives: not under a branch pixels differ on.
+vec3 surfacePlane() { return cross(dFdx(fragEye), dFdy(fragEye)); }
+
+// The way the surface faces, unit, on the eye's side of it: square to its
+// `plane` (surfacePlane's); or, smoothed, the mesh's normals blended
+// across the face. Those are turned by the plane's side, not the eye's: near an
+// outline a blended normal leans past edge-on on a face still seen. One the
+// vertex shader could not normalize (NaN by here) leaves the plane.
+vec3 surfaceFacing(vec3 plane, vec3 normal) {
+  vec3 n = normalize(plane);
+  if (dot(n, fragEye) > 0.0) n = -n;
+  if (smoothed < 0.5 || !(length(normal) > 0.0)) return n;
+  vec3 s = normalize(normal);
+  return dot(s, n) < 0.0 ? -s : s;
+}
+
 // reflect_sky's Fresnel (Schlick's) at cosine `c`
 float skyFresnel(float c) {
   return skyReflect.x + (1.0 - skyReflect.x) * pow(1.0 - clamp(c, 0.0, 1.0), 5.0);
@@ -271,6 +292,13 @@ uniform vec4 sunTexel;    // metres a texel, a slice; x 0: no shadows
 uniform vec4 sunLayer;    // where each slice lies in sunMap
 uniform vec3 sunKeep;     // the sun's light and the sky's, as the colours hold them
 uniform vec3 skyKeep;
+#ifdef SHADE
+// mat.shade: the way to its light, and the light a surface facing it at cosine
+// `w` or less, and at `w` or more, is drawn in.
+uniform vec3 shadeTo;
+uniform vec4 shadeLow;
+uniform vec4 shadeHigh;
+#endif
 uniform vec4 bakedSun;    // mat.baked_sun: (floor, lo, hi, the floor it is given); w 0: none
 
 // The share of the sun's light that reaches `world`, of a surface facing `n`:
@@ -320,7 +348,7 @@ uniform vec3 edgeFade;
 uniform vec4 rimDir;
 uniform vec3 rimColor;
 out vec4 finalColor;
-// Every program's: unlit ones read it for edge_fade and rim.
+// Every program's: unlit ones read it for edge_fade, rim and mat.smooth.
 in vec3 fragNormal;
 
 // The facing the edge stands at, with the edge inset: texture0's alpha
@@ -582,11 +610,15 @@ void main() {
   vec3 F = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - ct, 5.0);
   col += env * F * mix(1.0, 0.35, roughness);
 #else
-  // Unlit: the base colour as is, no light, shadow or reflection.
+  // Unlit: the base colour as is, no light, shadow or reflection, but what
+  // mat.shade gives it.
   vec3 col = base;
+#ifdef SHADE
+  float shadeT = (dot(surfaceFacing(surfacePlane(), fragNormal), shadeTo) - shadeLow.w) / (shadeHigh.w - shadeLow.w);
+  col *= mix(shadeLow.rgb, shadeHigh.rgb, clamp(shadeT, 0.0, 1.0));
+#endif
   if (bakedSun.w > 0.0 && sunTexel.x > 0.0) {
-    vec3 n = normalize(cross(dFdx(fragEye), dFdy(fragEye)));
-    if (dot(n, fragEye) > 0.0) n = -n;
+    vec3 n = surfaceFacing(surfacePlane(), fragNormal);
     vec3 toSun = -normalize(lightDir);
     float facing = dot(n, toSun);
     sunHere = facing > 0.0 ? sunlit(fragWorld, n, toSun) * smoothstep(0.0, 0.06, facing) : 0.0;
@@ -595,18 +627,15 @@ void main() {
   }
 #endif
   // The sky the surface mirrors, by Schlick's Fresnel of the angle it is seen
-  // at: F0 head on, all of it at grazing. The surface's plane comes from the
-  // pixel's neighbours (fragEye's, which stay precise far from the origin),
-  // so an unlit mesh needs no normals; the sky is the gradient alone, the
-  // sun coming after it (skySun). The neighbours are read before the branch on
-  // the mask, as derivatives must be; where it is 0 the rest is skipped.
+  // at: F0 head on, all of it at grazing. The sky is the gradient alone, the
+  // sun coming after it (skySun). The plane is read before the branch on the
+  // mask, as derivatives must be; where it is 0 the rest is skipped.
   if (skyReflect.y > 0.0 || skySun.x > 0.0) {
-    vec3 n = cross(dFdx(fragEye), dFdy(fragEye));
+    vec3 plane = surfacePlane();
     float w = skyReflect.z > 0.5 ? tex.a : 1.0;
     if (w > 0.0) {
-      vec3 P = normalize(n);
+      vec3 P = surfaceFacing(plane, fragNormal);
       vec3 V = normalize(-fragEye);
-      if (dot(P, V) < 0.0) P = -P;
       col = mix(col, skyGradient(reflect(-V, P)), clamp(skyFresnel(dot(P, V)) * skyReflect.y * w, 0.0, 1.0));
       // The sun off the waves (Cox and Munk): the share of their slopes, a
       // normal spread about the plane, that turn it to the eye. It takes the
@@ -930,8 +959,9 @@ struct OptionalMap {
 // The texture unit of view.sun_shadows' maps, past those DrawMesh binds.
 constexpr int kSunUnit = 14;
 
-// The surface shader's four programs, by what a material asks of it (kVS).
-enum : unsigned { kSurfLit = 1, kSurfDiscard = 2, kSurfVariants = 4 };
+// The surface shader's six programs, by what a material asks of it (kVS): lit
+// and shaded never go together.
+enum : unsigned { kSurfDiscard = 1, kSurfLit = 2, kSurfShade = 4, kSurfVariants = 6 };
 
 // One of them: where it keeps its uniforms, and the raylib material that draws
 // with it. DrawMesh binds every map that holds a texture, whether the program
@@ -940,21 +970,22 @@ struct SurfaceShader {
   Shader sh{};
   ::Material mat{};
   FinishLocs fin;
-  // The lit programs' alone: -1 in the other two, which SetShaderValue then
+  // The lit programs' alone: -1 in the others, which SetShaderValue then
   // leaves out.
-  int dir = -1, lcol = -1, amb = -1, lvp0 = -1, lvp1 = -1;
+  int amb = -1, lvp0 = -1, lvp1 = -1;
   // Every program's.
-  int skytop = -1, skybot = -1, lodbias = -1;
-  Uniform<1> metallic, rough, cutoff, alpha_cover, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso;
+  int dir = -1, lcol = -1, skytop = -1, skybot = -1, lodbias = -1;
+  Uniform<1> metallic, rough, cutoff, alpha_cover, texfilter, texbias, texaniso, nstrength, detail_k, detail_masked, detail_outside, detail_filter, detail_bias, detail_aniso, smoothed;
   Uniform<1> fogon, alphamode, opacity;
   Uniform<2> fade, fogto;
-  Uniform<3> emissive, sky_reflect, sky_sun, edge_fade, rim_color, sun_keep, sky_keep;
-  Uniform<4> uv, detail_uv, rim_dir, baked_sun, sun_texel, sun_layer;
+  Uniform<3> emissive, sky_reflect, sky_sun, edge_fade, rim_color, sun_keep, sky_keep, shade_to;
+  Uniform<4> shade_low, shade_high, uv, detail_uv, rim_dir, baked_sun, sun_texel, sun_layer;
   int sunvp = -1;
   OptionalMap normal_map, detail_map;
 
   void load(unsigned variant) {
     std::string defs = std::string(variant & kSurfLit ? "#define LIT\n" : "") +
+                       (variant & kSurfShade ? "#define SHADE\n" : "") +
                        (variant & kSurfDiscard ? "#define DISCARD\n" : "");
     sh = LoadShaderFromMemory(kVS, with_finish(kFS, defs.c_str()).c_str());
     fin = FinishLocs::of(sh);
@@ -971,7 +1002,8 @@ struct SurfaceShader {
     sky_sun.loc = at("skySun");
     detail_bias.loc = at("detailBias"), detail_aniso.loc = at("detailAniso");
     edge_fade.loc = at("edgeFade"), rim_dir.loc = at("rimDir"), rim_color.loc = at("rimColor");
-    baked_sun.loc = at("bakedSun");
+    baked_sun.loc = at("bakedSun"), smoothed.loc = at("smoothed");
+    shade_to.loc = at("shadeTo"), shade_low.loc = at("shadeLow"), shade_high.loc = at("shadeHigh");
     sunvp = at("sunVP"), sun_texel.loc = at("sunTexel"), sun_layer.loc = at("sunLayer");
     sun_keep.loc = at("sunKeep"), sky_keep.loc = at("skyKeep");
     // a unit of its own always: a shadow sampler may not share texture0's
@@ -1591,6 +1623,9 @@ class Material : public std::enable_shared_from_this<Material> {
   float detail_outside = 0.0f;   // masked: the strength where the alpha is 0
   bool detail_masked = false;
   Vector4 baked_sun_{0, 0, 1, 0};   // (floor, lo, hi, the floor it is given); that one 0: none
+  bool smooth_ = false;   // the mesh's normals say how it faces, not its plane
+  Vector3 shade_to_{0, 0, 0};   // shade: the way to its light; zero: none
+  Vector4 shade_low_{1, 1, 1, 0}, shade_high_{1, 1, 1, 1};   // the light at a cosine (w) and under, and over
   Vector3 sky_reflect_{0, 0, 0};   // (F0, strength, masked); strength 0: none
   Vector3 sky_sun_{0, 0, 0};       // the sun in it: (strength, the waves' slope variance, ripple)
 
@@ -1660,6 +1695,27 @@ class Material : public std::enable_shared_from_this<Material> {
     baked_sun_ = Vector4{(float)floor, (float)lo, (float)hi, (float)(deep > 0.0 ? deep : floor)};
     return *this;
   }
+  // Light an unlit surface by how squarely it faces a light that goes the way
+  // (dx, dy, dz): (kr, kg, kb) at cosine `lo` and under, (sr, sg, sb) at `hi`
+  // and over, a straight line between.
+  Material& shade(double dx, double dy, double dz, double lo, double hi, double kr, double kg,
+                  double kb, double sr, double sg, double sb) {
+    const double l = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!(l > 0.0 && std::isfinite(l)))
+      throw culebra::CulebraError("ValueError", "mat.shade: the light's way must not be zero", 0, 0);
+    if (!(lo < hi))
+      throw culebra::CulebraError("ValueError", "mat.shade: lo must be less than hi", 0, 0);
+    for (double c : {kr, kg, kb, sr, sg, sb})
+      if (!(c >= 0.0))
+        throw culebra::CulebraError("ValueError", "mat.shade: a light must be 0 or more", 0, 0);
+    shade_to_ = Vector3{(float)(-dx / l), (float)(-dy / l), (float)(-dz / l)};
+    shade_low_ = Vector4{(float)kr, (float)kg, (float)kb, (float)lo};
+    shade_high_ = Vector4{(float)sr, (float)sg, (float)sb, (float)hi};
+    return *this;
+  }
+  // How it faces, for shade, baked_sun and reflect_sky, is what its mesh's
+  // normals say, blended across each face.
+  Material& smooth(bool on) { smooth_ = on; return *this; }
   Material& pbr(double m, double r) { metallic = (float)m; roughness = (float)r; return *this; }
   Material& texture(const Texture* t) { tex = t ? t->shared_from_this() : nullptr; return *this; }
   Material& opacity(int64_t a) { opacity_ = chan(a); return *this; }
@@ -3862,10 +3918,11 @@ class View {
     Vector4 uv = m ? m->uv_ : Vector4{1, 1, 0, 0};
     if (t) uv = t->upright(uv);
     bool lit = !(m && m->unlit_);
+    bool shaded = !lit && Vector3LengthSqr(m->shade_to_) > 0.0f;
     Vector3 edge = m ? m->edge_ : Vector3{0, 0, 0};
     float alpha_cover = m && m->alpha_cover_ ? 1.0f : 0.0f;
     bool drops = cutoff > 0.0f || fade.x != fade.y || edge.x != edge.y || alpha_cover > 0.0f;
-    SurfaceShader& s = surf_[(lit ? kSurfLit : 0u) | (drops ? kSurfDiscard : 0u)];
+    SurfaceShader& s = surf_[(lit ? kSurfLit : shaded ? kSurfShade : 0u) | (drops ? kSurfDiscard : 0u)];
     s.mat.maps[MATERIAL_MAP_DIFFUSE].color = m ? m->color : it.node->color;
     s.mat.maps[MATERIAL_MAP_DIFFUSE].texture = t ? t->tex : white_;
     if (lit) {
@@ -3903,6 +3960,13 @@ class View {
     s.sky_sun.set(s.sh, &sky_sun.x);
     Vector4 baked = m ? m->baked_sun_ : Vector4{0, 0, 1, 0};
     s.baked_sun.set(s.sh, &baked.x);
+    float smoothed = m && m->smooth_ ? 1.0f : 0.0f;
+    s.smoothed.set(s.sh, &smoothed);
+    if (shaded) {
+      s.shade_to.set(s.sh, &m->shade_to_.x);
+      s.shade_low.set(s.sh, &m->shade_low_.x);
+      s.shade_high.set(s.sh, &m->shade_high_.x);
+    }
     s.detail_filter.set(s.sh, &dfilter);
     s.detail_bias.set(s.sh, &dbias);
     s.detail_aniso.set(s.sh, &daniso);
@@ -4646,7 +4710,9 @@ const bool registered = [] {
       .borrowed_method<&gfx::Material::normal_map>("normal_map", {"tex", {"strength", 1.0}})
       .borrowed_method<&gfx::Material::detail>("detail", {"tex", "us", "vs", {"strength", 1.0}, {"masked", false}, {"outside", 0.0}})
       .borrowed_method<&gfx::Material::reflect_sky>("reflect_sky", {{"f0", 0.02}, {"strength", 1.0}, {"masked", false}, {"sun", 0.0}, {"waves", 0.02}, {"ripple", 0.0}})
-      .borrowed_method<&gfx::Material::baked_sun>("baked_sun", {"floor", "lo", "hi", {"deep", 0.0}});
+      .borrowed_method<&gfx::Material::baked_sun>("baked_sun", {"floor", "lo", "hi", {"deep", 0.0}})
+      .borrowed_method<&gfx::Material::shade>("shade", {"dx", "dy", "dz", "lo", "hi", "kr", "kg", "kb", "sr", "sg", "sb"})
+      .borrowed_method<&gfx::Material::smooth>("smooth", {{"on", true}});
 
   culebra::wrap<gfx::Node>("Scene", "Node")
       .borrowed_method<&gfx::Node::move>("move", {"x", "y", "z"})

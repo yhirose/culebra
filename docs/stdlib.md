@@ -6862,6 +6862,8 @@ setters, so one reads as a single expression:
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | a detail texture: `tex` repeated `us` × `vs` times across the mesh's own UVs (`uv()` does not move it) and added to the texture's colour about grey 128, times `strength`; `masked` makes the texture's alpha where it applies, and `outside` the strength where that alpha is 0 (below); `nil` removes it |
 | `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material` | mix in the colour of the sky (`view.sky`'s gradient) in the direction the surface mirrors, by how glancing it is seen: Schlick's Fresnel, `f0` head on (water's 0.02 by default), all of it at grazing, times `strength`; `masked` makes the texture's alpha where (below); `strength` 0 turns it off; `sun` adds `view.sun`'s glint off the surface's waves, whose slopes have variance `waves` (below) |
 | `mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material` | an `unlit()` surface whose colours already hold the sun's light: `floor` of the whole light in shade, the rest as the cosine between its normal and the sun goes from `lo` to `hi`; `view.sun_shadows` takes that rest away where the sun does not reach. `deep` is the floor it is given instead (0, the default: the one it has) |
+| `mat.shade(dx, dy, dz, lo, hi, kr, kg, kb, sr, sg, sb) -> Material` | light an `unlit()` surface by how squarely it faces a light that goes the way `(dx, dy, dz)` (from the light into the scene, as `view.sun` takes it): its colour times `(kr, kg, kb)` where the cosine between its normal and the way to the light is `lo` or less, times `(sr, sg, sb)` where it is `hi` or more, a straight line between; 1.0 leaves a channel as it is (below) |
+| `mat.smooth(on = true) -> Material` | `shade`, `baked_sun` and `reflect_sky` take the way the surface faces from its mesh's normals, blended across each face, instead of from the face's own plane (default off) |
 | `mat.opacity(a) -> Material` | 0–255; below 255 the surface is transparent |
 | `mat.cutout(threshold) -> Material` | discard where coverage (opacity × texture alpha) is below it (a leaf card); 0 turns it off |
 | `mat.alpha_to_coverage(on = true) -> Material` | keep the share of the surface's pixels its vertex colours' alpha says, by the dither of `distance_fade`, each triangle reading it shifted by its own amount: the surface stays opaque (below); `false` turns it off; the shadow passes ignore it |
@@ -6870,7 +6872,7 @@ setters, so one reads as a single expression:
 | `mat.rim(dx, dy, dz, r, g, b, k = 1.0) -> Material` | the colour added to a share of the pixels, `k × (1 − facing)² × toward⁴` of them, by the same dither: the more as the surface is seen edge-on and the eye looks toward the light, which goes the way `(dx, dy, dz)` (from the light into the scene, as `view.sun` takes it); the facing is `edge_fade`'s; lit or unlit; `k` 0 turns it off, and a material never given one has none; a lines node ignores it |
 | `mat.blend(name) -> Material` | how a transparent surface meets what is behind it: `"over"` (default), `"add"` (lamps, glows), `"multiply"`, `"screen"` |
 | `mat.emissive(r, g, b, k = 1.0) -> Material` | light the surface gives off, added after lighting (it feeds the bloom) |
-| `mat.unlit(on = true) -> Material` | the base colour as is — no light, shadow or reflection (a mirror image, a decal) |
+| `mat.unlit(on = true) -> Material` | the base colour as is — no light, shadow or reflection (a mirror image, a decal) but what `shade`, `baked_sun` and `reflect_sky` ask for |
 | `mat.double_sided(on = true) -> Material` | draw both faces (a flag, a fence) |
 | `mat.depth_write(on)` / `mat.depth_test(on) -> Material` | the depth buffer: whether the surface writes it / is hidden by it (both default on) |
 | `mat.depth_bias(slope, units) -> Material` | shift the depth the surface is tested and written at by `slope` × its depth slope + `units` × the depth buffer's smallest step, as `glPolygonOffset(factor, units)` does; negative pulls it toward the camera, so a decal or a runway marking on the ground's plane draws in front of the ground at any distance and angle: `(-1.0, -4.0)` holds from a 2 m eye to 40 km off with the clip planes at 1 m and 200 km. That is for a marking whose vertices go through the same transform as the ground's: GL keeps two depths equal only when they are worked out the same way, and a 50 km vertex put in place by a node's own turn can round apart from the ground by more than any bias makes up, by a different amount on each GPU (default `0, 0`; the shadow passes ignore it) |
@@ -6903,7 +6905,8 @@ coverage: the surface is as opaque as its opacity, and `cutout` reads that alone
 gradient of `view.sky` (with `backdrop: false` it is not drawn behind the
 scene), mixed in by Schlick's approximation of the Fresnel term, so water
 seen steeply down keeps its colour and toward the horizon takes the sky's. Its
-plane is worked out from each pixel's neighbours, so a mesh needs no normals.
+plane is worked out from each pixel's neighbours, so a mesh needs no normals;
+`smooth()` reads them instead, for a rounded surface.
 With `masked`, as under a `masked` detail texture, the texture's alpha is how
 much of it a pixel takes (a ground image's water) and no longer its coverage;
 with `strength` and `sun` both 0 it is none and masks nothing.
@@ -6928,6 +6931,25 @@ let ground = view.add_material().unlit()
   .texture(tile)                                # alpha 255 on water
   .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true, outside: 0.2)
   .reflect_sky(strength: 0.8, masked: true, sun: 0.4, ripple: 12.0)  # the water mirrors the sky and the sun
+```
+
+`shade` lights a surface that moves without its colours being worked out again:
+the light's way and its two ends are the material's, so turning the node is
+enough. `lo` and `hi` set where the shade ends and the full light begins; a
+`lo` under 0 lights what is turned a little away. The light of a wide ground
+below goes straight up and takes `-1.0` to `1.0`: a face turned down has all of
+it, an upright one half. With `baked_sun` too, `shade` comes first and
+`view.sun_shadows` then takes the sun's part away. A face is flat to them;
+`smooth()` rounds it, and wants a mesh with normals (one without faces up). A
+smoothed mesh of few faces (eight round a drum) that casts into
+`view.sun_shadows` shows its own shadow on the faces where the sun's side ends;
+sixteen round it, or `casts_shadow(false)`, show none.
+
+```culebra
+# doctest: skip
+let paint = view.add_material().unlit().smooth().reflect_sky(f0: 0.05)
+paint.shade(0.3, -0.8, 0.5, 0.2, 1.0, 0.6, 0.65, 0.75, 1.0, 1.0, 1.0)   # the sun, bluish in shade
+paint.shade(0.0, 1.0, 0.0, -1.0, 1.0, 0.1, 0.1, 0.2, 0.3, 0.25, 0.2)   # at night, a lit city below
 ```
 
 A distance fade crossfades two levels of detail of one thing in a band

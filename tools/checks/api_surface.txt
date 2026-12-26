@@ -708,6 +708,8 @@ mat.normal_map(tex, strength = 1.0) -> Material
 mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material
 mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material
 mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material
+mat.shade(dx, dy, dz, lo, hi, kr, kg, kb, sr, sg, sb) -> Material
+mat.smooth(on = true) -> Material
 mat.opacity(a) -> Material
 mat.cutout(threshold) -> Material
 mat.alpha_to_coverage(on = true) -> Material

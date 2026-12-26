@@ -6603,6 +6603,8 @@ lights.build()
 | `mat.detail(tex, us, vs, strength = 1.0, masked = false, outside = 0.0) -> Material` | 細部のテクスチャ。`tex`をメッシュ自身のUVで`us` × `vs`回繰り返して貼り（`uv()`では動かない）、テクスチャの色に灰色128を中心として`strength`倍で足す。`masked`でテクスチャのαが効く所を決め、`outside`はαが0の所の強さ（下記）。`nil`で外す |
 | `mat.reflect_sky(f0 = 0.02, strength = 1.0, masked = false, sun = 0.0, waves = 0.02, ripple = 0.0) -> Material` | 面が映す向きの空の色（`view.sky`のグラデーション）を、見る角度の浅さで混ぜる。Schlickのフレネルで、真上からは`f0`（既定は水の0.02）、すれすれでは全部、それに`strength`を掛ける。`masked`でテクスチャのαが効く所を決める（下記）。`strength`が0で切る。`sun`は、傾きの分散が`waves`の波に散った`view.sun`の照り返しを足す（下記） |
 | `mat.baked_sun(floor, lo, hi, deep = 0.0) -> Material` | 色に日の光を焼き込んである`unlit()`の面だと伝える。日陰では光全体の`floor`、残りは面の法線と太陽の向きの余弦が`lo`から`hi`へ上がるにつれて加わっている。`view.sun_shadows`は、日の届かない所からこの残りを取り除く。`deep`は代わりに与える日陰の明るさ（既定の0なら`floor`のまま） |
+| `mat.shade(dx, dy, dz, lo, hi, kr, kg, kb, sr, sg, sb) -> Material` | `unlit()`の面に、`(dx, dy, dz)`へ進む光（`view.sun`と同じく、光源から場面への向き）をどれだけ正面から受けるかで明るさを付ける。面の法線と光源の向きの余弦が`lo`以下なら色に`(kr, kg, kb)`、`hi`以上なら`(sr, sg, sb)`を掛け、間は直線でつなぐ。1.0ならその成分はそのまま（下記） |
+| `mat.smooth(on = true) -> Material` | `shade`、`baked_sun`、`reflect_sky`が使う面の向きを、面の平面からではなく、メッシュの法線を面の中でつないだものから取る（既定はオフ） |
 | `mat.opacity(a) -> Material` | 0–255。255未満で透過面になる |
 | `mat.cutout(threshold) -> Material` | 被覆（opacity × テクスチャalpha）がこれ未満のピクセルを捨てる（葉のカード）。0でoff |
 | `mat.alpha_to_coverage(on = true) -> Material` | 面の画素のうち、頂点の色のalphaが言う割合を、`distance_fade`のディザで残す。三角形ごとに自分の量だけずらして読む。面は不透明のまま（下）。`false`でoff。影のパスは無視する |
@@ -6611,7 +6613,7 @@ lights.build()
 | `mat.rim(dx, dy, dz, r, g, b, k = 1.0) -> Material` | 画素のうち`k × (1 − 向き)² × 光の方を見る度合い⁴`の割合に、同じディザで色を足す。面を真横から見るほど、目が光の方を見るほど多い。光は`(dx, dy, dz)`の向きに進む（光から景色へ。`view.sun`と同じ）。向きは`edge_fade`のもの。lit・unlitのどちらでも。`k`が0ならoffで、一度も与えない材質には無い。線のノードには効かない |
 | `mat.blend(name) -> Material` | 透過面が背後と混ざる方法: `"over"`（既定）、`"add"`（ランプ、光）、`"multiply"`、`"screen"` |
 | `mat.emissive(r, g, b, k = 1.0) -> Material` | 面が発する光。ライティングの後に加算される（bloomに乗る） |
-| `mat.unlit(on = true) -> Material` | 基本色をそのまま — 光も影も反射も無し（ミラー像、デカール） |
+| `mat.unlit(on = true) -> Material` | 基本色をそのまま — 光も影も反射も無し（ミラー像、デカール）。`shade`、`baked_sun`、`reflect_sky`で頼んだものだけが付く |
 | `mat.double_sided(on = true) -> Material` | 両面を描く（旗、フェンス） |
 | `mat.depth_write(on)` / `mat.depth_test(on) -> Material` | デプスバッファに書くか / それに隠されるか（既定は両方on） |
 | `mat.depth_bias(slope, units) -> Material` | 面が深度の比較と書き込みに使う値を、`slope` × その面の深度の傾き + `units` × デプスバッファの最小の刻みだけずらす（`glPolygonOffset(factor, units)`と同じ）。負の値でカメラへ寄るので、地面と同じ平面に置いたデカールや滑走路の標示が、どの距離・角度でも地面の前に出る。クリップ面が1 mと200 kmなら、`(-1.0, -4.0)`で目の高さ2 mから40 km先まで保つ。これは標示の頂点が地面と同じ変換を通る場合の話。GLが2つの深度を等しく保つのは同じ計算をしたときだけで、ノードごとの回転で置いた50 km先の頂点は、どの偏りでも埋まらないほど地面と丸めがずれることがあり、ずれ方はGPUごとに違う（既定は`0, 0`。影パスには効かない） |
@@ -6639,7 +6641,8 @@ let shadow = view.add_material().rgb(0, 0, 0).opacity(110).unlit().depth_write(f
 `reflect_sky`は、光を受ける面にも`unlit()`の面にも、映す空を与えます。空は`view.sky`の
 グラデーション（`backdrop: false`なら景色の後ろには描かない）で、Schlickの近似のフレネルで
 混ぜるので、真下に見る水は自分の色のまま、地平線へ向かうほど空の色になります。面の向きは
-画素の隣との差から求めるので、メッシュに法線は要りません。`masked`のときは、
+画素の隣との差から求めるので、メッシュに法線は要りません。丸い面では、`smooth()`で
+代わりに法線を使えます。`masked`のときは、
 `masked`の細部のテクスチャと同じく、テクスチャのαがその画素の受ける量（地面の画像の水）になり、
 被覆ではなくなります。`strength`と`sun`がどちらも0なら映さず、αも被覆のままです。光を受ける面は
 `pbr`でも同じ空を映すので、それに重なります。霞より先に混ぜます。
@@ -6658,6 +6661,23 @@ let ground = view.add_material().unlit()
   .texture(tile)                                # 水の所はα 255
   .detail(ripples, 50.0, 50.0, strength: 0.4, masked: true, outside: 0.2)
   .reflect_sky(strength: 0.8, masked: true, sun: 0.4, ripple: 12.0)  # 水が空と太陽を映す
+```
+
+`shade`は、動く面の色を計算し直さずに明るさを付けます。光の向きと両端の明るさは材質が
+持つので、ノードを回すだけで済みます。`lo`と`hi`は、日陰が終わる所と、光をいっぱいに
+受け始める所です。`lo`を0より小さくすると、少し背を向けた面にも光が届きます。下に広がる
+地面の光は、真上へ進む光として`-1.0`から`1.0`で書きます。下を向いた面は全部、立った面は
+半分を受けます。`baked_sun`と一緒に使うと、先に`shade`が明るさを付け、そのあと
+`view.sun_shadows`が太陽の分を取り除きます。どちらも面を平らとみなします。`smooth()`で
+丸く見せるには、法線のあるメッシュが要ります（無ければ上を向いた面になります）。面の少ない
+メッシュ（筒の1周が8面など）に`smooth()`を使い、`view.sun_shadows`へ影も落とさせると、日の当たる側が
+終わる所の面に自分の影が出ます。1周が16面あるか、`casts_shadow(false)`なら出ません。
+
+```culebra
+# doctest: skip
+let paint = view.add_material().unlit().smooth().reflect_sky(f0: 0.05)
+paint.shade(0.3, -0.8, 0.5, 0.2, 1.0, 0.6, 0.65, 0.75, 1.0, 1.0, 1.0)   # 太陽。日陰は青みがかる
+paint.shade(0.0, 1.0, 0.0, -1.0, 1.0, 0.1, 0.1, 0.2, 0.3, 0.25, 0.2)   # 夜、下の街の明かり
 ```
 
 距離のフェードは、1つの物の2つの細かさの段を、線で切り替えずに帯の中で混ぜます。

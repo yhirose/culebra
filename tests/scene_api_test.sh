@@ -961,6 +961,73 @@ println("a reach under 0, no texels: {refused(|| shadows(-1.0, 1024))} {refused(
 println("no floor, lo not under hi, deep past 1: {refused(|| ground.baked_sun(0.0, 0.0, 1.0))} {refused(|| ground.baked_sun(0.4, 1.0, 1.0))} {refused(|| ground.baked_sun(0.4, 0.0, 1.0, deep: 1.5))}")
 EOF
 
+# mat.shade and mat.smooth on a quad facing the eye whose normals lean 60
+# degrees to the left and the right at its sides: flat, one light over it all;
+# smoothed, the light of each side's normal; and the sky smoothed at its sides.
+cat > scene_shade.cul <<'EOF'
+let view = Scene.View.new(160, 120, "scene shade")
+view.background(0, 0, 0)
+view.post_process(false)
+view.supersample(1)
+view.sky(255, 255, 255, 255, 255, 255, backdrop: false)
+let mat = view.add_material().rgb(200, 200, 200).unlit().fog(false)
+let quad = view.add_mesh().material(mat)
+for (x, y) in [(-4.0, -3.0), (4.0, -3.0), (4.0, 3.0), (-4.0, 3.0)] {
+  quad.vertex(x, y, 0.0, x < 0.0 ? -0.866 : 0.866, 0.0, 0.5)
+}
+quad.tri(0, 1, 2)
+quad.tri(0, 2, 3)
+quad.build()
+view.camera(0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 60.0)
+Canvas.init(160, 120)
+fn shot(name) {
+  view.render_3d()
+  view.screenshot("shade_{name}.png")
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read("shade_{name}.png")).draw(0, 0)
+}
+fn at(x) {
+  let c = Canvas.get_pixel(x, 60)
+  (c & 255, (c >> 8) & 255, (c >> 16) & 255)
+}
+let near = |(r, g, b), (x, y, z)| Math.abs(r - x) <= 3 && Math.abs(g - y) <= 3 && Math.abs(b - z) <= 3
+# a light from the eye: head on all of it, at cosine 0.5 a half
+mat.shade(0.0, 0.0, -2.0, 0.0, 1.0, 0.2, 0.4, 0.6, 1.0, 0.8, 0.6)
+shot('flat')
+println("a flat face takes one light: {near(at(80), (200, 160, 120)) && near(at(4), (200, 160, 120))}")
+mat.smooth()
+shot('round')
+println("smoothed, its normals': {near(at(80), (200, 160, 120)) && at(4)[0] < 140 && at(155)[0] < 140}")
+# from the right, past hi and under lo
+mat.shade(-1.0, 0.0, 0.0, -0.1, 0.1, 0.0, 0.5, 0.0, 1.0, 0.0, 0.0)
+shot('side')
+println("past lo and hi the two lights alone: {near(at(10), (0, 100, 0)) && near(at(150), (200, 0, 0))}")
+# its back, the normals turned to the eye's side: hollow, so lit on the left
+quad.yaw(Math.pi)
+mat.double_sided()
+shot('back')
+println("turned with its node, seen from behind: {near(at(10), (200, 0, 0)) && near(at(150), (0, 100, 0))}")
+quad.yaw(0.0)
+# the sky's white over black, all of it at grazing
+mat.rgb(0, 0, 0).reflect_sky(f0: 0.0)
+shot('sky')
+let round = at(2)[0]
+mat.smooth(false)
+shot('skyflat')
+println("smoothed, the sky follows the normals: {round > at(2)[0] + 40}")
+let refused = |f| try {
+  f()
+  'no'
+} catch e {
+  e.kind
+}
+fn shade(dy, hi, k) {
+  mat.shade(0.0, dy, 0.0, 0.0, hi, k, k, k, 1.0, 1.0, 1.0)
+}
+println("no way, lo not under hi, a light under 0: {refused(|| shade(0.0, 1.0, 0.5))} {refused(|| shade(1.0, 0.0, 0.5))} {refused(|| shade(1.0, 1.0, -0.5))}")
+EOF
+
 # point_majority: one black texel in a white 8x8 texture, seen from straight
 # above and magnified some 15 pixels a texel. point draws it a square;
 # point_majority keeps the pixels where it holds more than half the bilinear
@@ -3220,6 +3287,11 @@ run_pair sunsh "the box's shade keeps the floor, the sun's side its colour: true
   "no sun mirrored in the shadow: true" "a reach under 0, no texels: ValueError ValueError" \
   "no floor, lo not under hi, deep past 1: ValueError ValueError ValueError"
 echo "OK: the sun's shadows fall on baked colours, their maps kept while nothing in them changes"
+run_pair shade "a flat face takes one light: true" "smoothed, its normals': true" \
+  "past lo and hi the two lights alone: true" "turned with its node, seen from behind: true" \
+  "smoothed, the sky follows the normals: true" \
+  "no way, lo not under hi, a light under 0: ValueError ValueError ValueError"
+echo "OK: mat.shade lights an unlit surface by its plane or, smoothed, its normals"
 run_pair cutrt "a kept cutout is opaque in a target: true"
 run_pair edge "the ball is drawn whole: true" \
   "faced squarely it is whole, toward its outline it thins: true" "equal is off: true" \
