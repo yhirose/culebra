@@ -12,7 +12,7 @@
 #include <stdlib/preamble.h>  // baked_preambles — symbols every JITDylib defines
 #include <vm/script_teardown.h>  // ScriptTeardownGuard, at the end of exec()
 #include <base/exit_hooks.h>  // arm_exit_hook (Reoptimizer)
-#include <base/os_compat.h>  // os_release_free_heap, once codegen is done
+#include <base/os_compat.h>  // os_release_free_heap
 #include <base/user_dirs.h>  // where the object cache goes
 
 #include <atomic>
@@ -6932,7 +6932,8 @@ struct JIT {
 
   // Reads each part, optimizes it and hands it to `emit(i, module)`, which
   // returns an error or nothing, on as many threads as the machine has cores
-  // for. Returns the first error.
+  // for. Returns the first error. Free the module the parts were split from
+  // first: its memory goes back to the OS here.
   template <class Emit>
   static std::string optimize_parts(const Parts& parts, int opt_level,
                                     Emit&& emit) {
@@ -6948,10 +6949,6 @@ struct JIT {
       if (opt_level > 0) optimize_module(**mod, opt_level);
       errors[i] = emit(i, **mod);
     };
-    std::atomic<size_t> next = 0;
-    auto work = [&] {
-      for (size_t i; (i = next++) < parts.count;) one(i);
-    };
     // LLVM's pass timers are one per process, so a timed run takes turns.
     if (time_passes()) TimePassesIsEnabled = true;
     const size_t threads =
@@ -6960,6 +6957,17 @@ struct JIT {
             : std::min<size_t>(
                   parts.count,
                   heavyweight_hardware_concurrency().compute_thread_count());
+    // Each thread allocates from an arena of its own, so the pages free in
+    // another only add to the peak. Released once per `threads` parts: after
+    // every one, the thread's next would fault the same pages in again.
+    os_release_free_heap();
+    std::atomic<size_t> next = 0, finished = 0;
+    auto work = [&] {
+      for (size_t i; (i = next++) < parts.count;) {
+        one(i);
+        if (++finished % threads == 0) os_release_free_heap();
+      }
+    };
     {
       // This thread is one of them; each has its 16 MB of stack.
       std::vector<SizedThread> others;

@@ -2240,8 +2240,12 @@ every machine of a kind; `CULEBRA_JIT_PART_SIZE`, which
 `tests/jit_parts_test.sh` sets to 1, is part of the source key. A
 program in parts has one object key per part: the source key lists them
 all, a hit needs every one, and the object keys let an unchanged part
-skip the backend. AOT, `--emit-llvm` and `--jit-faststart` compile the
-module whole.
+skip the backend. The lowered module is freed before the parts are
+compiled. Its memory goes back to the OS then (`os_release_free_heap`),
+and what finished parts freed goes back each time another `threads` of
+them are done: a thread allocates from an arena of its own, so the pages
+free in another would only add to the peak. AOT, `--emit-llvm` and
+`--jit-faststart` compile the module whole.
 
 The baked preamble splits the same way where CMakeLists.txt declares a
 module's part count (`_baked_parts_<Name>`), one object per part, since
