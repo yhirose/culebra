@@ -3,7 +3,7 @@
 # block handed to malloc, so a value freed under a running call is reported
 # where it is read. It sees the executor and the runtime the JIT calls, which
 # the static check cannot read. Ubuntu only, like ci.yml's linux-assert: the
-# paths it watches are backend-neutral.
+# paths it watches are backend-neutral. One job a part of `just asan`.
 #
 # A workflow of its own, not a ci.yml job, so that nothing waits on it: a cold
 # run is 75-90 min against ci.yml's ~37, and a ci/ branch's verdict would be
@@ -33,7 +33,8 @@ concurrency:
 
 env:
   CULEBRA_REQUIRE_EXPLICIT_ENGINE: "1"
-  # As in ci.yml: an unbounded lineage crowds master's caches out of the quota.
+  # Only a backstop: the eviction after a green run, below, is what keeps a
+  # lineage to one build's objects.
   # A dispatch on a branch restores master's and saves nothing
   # (.github/actions/cache).
   CCACHE_MAXSIZE: 300M
@@ -62,9 +63,14 @@ jobs:
   linux-asan:
     needs: scope
     if: needs.scope.outputs.scope == 'full'
+    strategy:
+      # Each part finds what it finds, whatever the other did.
+      fail-fast: false
+      matrix:
+        part: [sweeps, smokes]
     runs-on: ubuntu-24.04
-    # A cold build is ~45 min of it; nothing waits on this run, so the bound
-    # only stops a hang, and a run cut short before its verdict is the waste.
+    # Nothing waits on this run, so the bound only stops a hang, and a run cut
+    # short before its verdict is the waste.
     timeout-minutes: 120
     env:
       CULEBRA_CANVAS_WINDOW_DEFAULT: OFF
@@ -87,27 +93,38 @@ jobs:
         uses: ./.github/actions/cache
         with:
           step: restore
-          prefix: linux-asan-ccache
+          prefix: linux-asan-${{ matrix.part }}-ccache
           path: ${{ github.workspace }}/.ccache
 
       # Borrowed from ci.yml's ci-gc, read-only: an object is keyed by its IR
       # and the backend (CPU, LLVM), not by the binary, so the instrumented
       # build links what ci-gc compiled. A miss only means compiling cold.
       - name: Name the runner's CPU
+        if: matrix.part == 'sweeps'
         id: jitkey
         uses: ./.github/actions/gate-jit-key
         with:
           lane: ci-gc
 
       - name: Restore JIT object cache
+        if: matrix.part == 'sweeps'
         uses: ./.github/actions/cache
         with:
           step: restore
           prefix: ${{ steps.jitkey.outputs.prefix }}
           path: ${{ github.workspace }}/.gate-jit
 
-      - name: ASan+UBSan build and sweeps
-        run: just asan -fuse-ld=mold
+      # Green, it has built all there is, so an object it neither made nor used
+      # is an older commit's, and goes before the cache is saved. CCACHE_MAXSIZE
+      # does not do it: past the bound ccache 4.9 trims by the number of files,
+      # and of a few dozen large ones it takes next to none (a lineage grew to
+      # 1.8 GB, a build being 0.1). `ccache --cleanup` holds each of 256
+      # directories to a 256th of the bound, and so throws out the largest
+      # objects, the dearest to build, first.
+      - name: ASan+UBSan build and run
+        run: |
+          just asan-part ${{ matrix.part }} -fuse-ld=mold
+          ccache --evict-older-than "$((SECONDS + 1))s"
 
       - name: Report ccache stats
         if: always()
@@ -118,5 +135,5 @@ jobs:
         uses: ./.github/actions/cache
         with:
           step: save
-          prefix: linux-asan-ccache
+          prefix: linux-asan-${{ matrix.part }}-ccache
           path: ${{ github.workspace }}/.ccache

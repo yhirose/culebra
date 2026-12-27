@@ -656,7 +656,9 @@ coverage: coverage-build
 # ASan sees an object read after it is freed, not only what the object keeps
 # from malloc (docs/internals/memory.md). This watches what check-gc-hazard
 # cannot read: the executor, and the runtime as JIT code calls it; the JIT's
-# own code is not instrumented. CI runs it as linux-asan.
+# own code is not instrumented. Its two parts run one after the other here and
+# side by side in CI, as linux-asan's two jobs: the smokes' executable is a
+# long build that needs nothing of culebra's.
 #
 # The conservative stack scanner (scan_range, rt/gc.h) is exempted from ASan
 # via no_sanitize("address") and reads the real stack only, so ASan's fake
@@ -677,12 +679,29 @@ coverage: coverage-build
 [doc("ASan+UBSan build, then the embedding smokes, the vm/jit sweep and gc-stress on it, with slab passthrough")]
 [group("test")]
 asan *LDFLAGS:
-    @{{lock_cmd}} just _asan {{LDFLAGS}}
+    #!/usr/bin/env bash
+    # An interrupted part exits as a red one does: without this the other starts.
+    trap 'exit 130' INT TERM
+    fail=0
+    just asan-part smokes {{LDFLAGS}} || fail=1
+    just asan-part sweeps {{LDFLAGS}} || fail=1
+    exit "$fail"
+
+[doc("One part of `just asan`, built and run alone: smokes, or sweeps (vm/jit and gc-stress)")]
+[group("test")]
+asan-part PART *LDFLAGS:
+    @{{lock_cmd}} just _asan "{{PART}}" {{LDFLAGS}}
 
 [private]
-_asan *LDFLAGS:
+_asan PART *LDFLAGS:
     #!/usr/bin/env bash
     set -euo pipefail
+    case "{{PART}}" in
+        smokes) target=smoke_suite ;;
+        sweeps) target=culebra ;;
+        *) echo "asan: no part named {{PART}} (smokes, sweeps)" >&2; exit 2 ;;
+    esac
+    bin=build-asan/$target
     export ASAN_OPTIONS=detect_leaks=0:allow_user_poisoning=0
     export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
     san="-fsanitize=address,undefined"
@@ -691,23 +710,23 @@ _asan *LDFLAGS:
         -DCULEBRA_LTO=OFF -DCULEBRA_DEV_NO_RT=ON \
         -DCMAKE_CXX_FLAGS="$san -fno-omit-frame-pointer" \
         -DCMAKE_EXE_LINKER_FLAGS="$san {{LDFLAGS}}" .. > /dev/null \
-      && {{nice_cmd}} make -j{{build_jobs}} culebra smoke_suite )
+      && {{nice_cmd}} make -j{{build_jobs}} "$target" )
     # Without this the recipe goes green while proving nothing.
     for sym in __asan_report_load8 __ubsan_handle_; do
-        grep -qa "$sym" build-asan/culebra \
-            || { echo "asan: build-asan/culebra is not instrumented ($sym missing)" >&2; exit 1; }
+        grep -qa "$sym" "$bin" \
+            || { echo "asan: $bin is not instrumented ($sym missing)" >&2; exit 1; }
     done
     # The symbols the binary takes from the runtime, not a grep of its bytes:
     # the LLVM linked in for the JIT carries these names as strings of its own.
     # A runtime linked in statically imports nothing, so it is refused.
-    imports=$(nm -u build-asan/culebra)
+    imports=$(nm -u "$bin")
     grep -q __asan_init <<< "$imports" \
-        || { echo "asan: build-asan/culebra links the ASan runtime in, so its imports cannot show the fake stack's calls; link the shared runtime (clang: just asan -shared-libasan)" >&2; exit 1; }
+        || { echo "asan: $bin links the ASan runtime in, so its imports cannot show the fake stack's calls; link the shared runtime (clang: just asan -shared-libasan)" >&2; exit 1; }
     if grep __asan_stack_malloc_ <<< "$imports" >&2; then
-        echo "asan: build-asan/culebra keeps locals on ASan's fake stack (the calls above), which the stack scan cannot see" >&2
+        echo "asan: $bin keeps locals on ASan's fake stack (the calls above), which the stack scan cannot see" >&2
         exit 1
     fi
-    echo "asan: build-asan/culebra imports the ASan runtime and none of its fake stack"
+    echo "asan: $bin imports the ASan runtime and none of its fake stack"
     if [[ "$(uname -s)" == Linux ]]; then ulimit -s 65536; fi
     export CULEBRA_SLAB_PASSTHROUGH=1
     # It asks for sizes no machine has and expects bad_alloc; ASan's operator
@@ -719,13 +738,14 @@ _asan *LDFLAGS:
     export CULEBRA_JIT_FILE_BUDGET_MS="${CULEBRA_JIT_FILE_BUDGET_MS:-180000}"
     export CULEBRA_GC_STRESS_FILE_BUDGET_MS="${CULEBRA_GC_STRESS_FILE_BUDGET_MS:-720000}"
     jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)}"
-    fail=0
-    ( cd build-asan && {{nice_cmd}} ctest -R '_smoke$' --output-on-failure \
-        --timeout "$CULEBRA_TEST_TIMEOUT" -j "$jobs" ) || fail=1
-    # "full|vm/jit" spans a row's function and label: the every-file sweep alone.
-    BIN=./build-asan/culebra just _run-tests "only:full|vm/jit run_gc_stress" || fail=1
-    [[ "$fail" == 0 ]] || { echo "asan FAIL" >&2; exit 1; }
-    echo "asan OK (smokes, vm/jit sweep and gc-stress clean under ASan+UBSan, slab passthrough)"
+    if [[ "{{PART}}" == smokes ]]; then
+        ( cd build-asan && {{nice_cmd}} ctest -R '_smoke$' --no-tests=error \
+            --output-on-failure --timeout "$CULEBRA_TEST_TIMEOUT" -j "$jobs" )
+    else
+        # "full|vm/jit" spans a row's function and label: the every-file sweep alone.
+        BIN="./$bin" just _run-tests "only:full|vm/jit run_gc_stress"
+    fi
+    echo "asan OK ({{PART}}: clean under ASan+UBSan, slab passthrough)"
 
 # Remove every temporary file: the build directories, an instrument's work folder,
 # scratch, editor config and caches (all regenerable). What .gitignore leaves out
