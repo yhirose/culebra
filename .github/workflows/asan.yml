@@ -6,8 +6,8 @@
 # paths it watches are backend-neutral. One job a part of `just asan`.
 #
 # A workflow of its own, not a ci.yml job, so that nothing waits on it: a cold
-# run is 75-90 min against ci.yml's ~37, and a ci/ branch's verdict would be
-# this job alone. It runs on every master push whose change scope is `full`
+# run is 60-80 min against ci.yml's ~37, and a ci/ branch's verdict would be
+# this alone. It runs on every master push whose change scope is `full`
 # (tools/checks/change_scopes.txt), one run per commit, so a red names the
 # landing that caused it; `just land` warns while master's latest finished run
 # here is not green. A change to the runtime's memory (Runtime teardown, the

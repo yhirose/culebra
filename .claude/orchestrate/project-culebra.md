@@ -73,7 +73,7 @@ SKILL.mdの原則と手順をculebraに当てはめるための事実。今のma
 ## 5. CIと着地の決まり
 - **着地（`/ff-merge`、`just land`）は要るときだけ**：後続の作業がその変更に依存する、ほかのセッションやuserが使う、束が仕上がった、溜めすぎて壊れたときに切り分けにくくなる手前（目安は束に2〜3の変更）。小さな修正のたびには着地しない。
 - **ci/ブランチは要るときだけ**：CLAUDE.mdの「どこまで回すか」の表に当たる変更と、次の変更（ランタイムのメモリ管理と並行性、音声スレッド、runtime archiveに入るヘッダ、AOT、CMake、window backend）で、主ブランチが赤になると困るとき。それ以外（`.cul`、テスト、スクリプト、docsだけの変更など）はci/を通さず、着地してpushし、masterのCIの1回に任せる。
-- **ASanは、ci/のpushでは走らない**（`asan.yml`はmasterへのpushごとだけ。手で起動はできる）。ランタイムのメモリ管理（GC、参照の数え方、オブジェクトの内部の情報や特殊メソッドの表）に触る変更は、ci/のrunと並べて`gh workflow run asan.yml --ref ci/<名前>`を起動し、緑を見てから着地する。手元の資源は使わず、温まった状態で35〜80分。2026-12-17、sqlite-gaps：ci/は全部緑だったが、masterのASanがgc-stressの1項目で落ち、二分探索に3時間かかった。
+- **ASanは、ci/のpushでは走らない**（`asan.yml`はmasterへのpushごとだけ。手で起動はできる）。ランタイムのメモリ管理（GC、参照の数え方、オブジェクトの内部の情報や特殊メソッドの表）に触る変更は、ci/のrunと並べて`gh workflow run asan.yml --ref ci/<名前>`を起動し、緑を見てから着地する。手元の資源は使わず、温まった状態で26〜65分。2026-12-17、sqlite-gaps：ci/は全部緑だったが、masterのASanがgc-stressの1項目で落ち、二分探索に3時間かかった。
 - **Linux・Windowsでしか確かめられない仕組み**（JITやAOTのオブジェクト形式、パスの区切り、OSの巻き戻し）は、手元のMacの確認で終わりにせず、その変更だけを先にci/へ出してCIの結果を受け取る。束の最後まで溜めない。2026-12-17、sqlite-gaps：LinuxでJITが履歴を出さない件が、着地の直前のci/で初めて見つかった。
 - **ci/で緑だったコミットは、masterでCIを回し直さない**：ci/ブランチで全ジョブが緑だったコミットを、`just land`の早送りでそのままmasterに入れると、masterのCIは何も回さない（scopeジョブが`verified`を出す）。着地でrebaseが入って別のコミットになったら、全部が回る。だからci/ブランチは、着地の直前にmasterの先頭へrebaseしてから出す。`release-diff`はci/ブランチでも走る。
 - **CIのキャッシュ（ccache、JITのオブジェクト、vendorの静的ライブラリ）を保存するのはmasterのrunだけ**。ci/ブランチ、PR、ブランチでのworkflow_dispatch（asan.ymlの`ci/asan-probe-*`も）は、masterのものを復元するだけで何も保存しない（`.github/actions/cache`。`tools/checks/check_workflow_caches.sh`がcheck-generatedで守る）。runが読めるのは自分のブランチとdefaultブランチのキャッシュだけなので、ci/の保存はほかのブランチの役に立たず、10 GBの割り当てからmasterの分を追い出していた（2026-12-18：ci/の5本で10.5 GB、masterは2件。冷えた状態ではbuild-ubuntuが81→506秒、macOSが319→870秒、macos-canvas-windowはジョブの上限の60分に達した）。だから、ci/のpushの本数ではキャッシュは冷えない。代わりに、同じci/ブランチにpushし直しても前のrunの分では温まらず、毎回masterの最新の保存から始まる。masterのキャッシュが新しくなるのは全ジョブを回したmasterのrun（rebaseを伴う着地、週1回のschedule）だけで、早送りの着地（scopeが`verified`）では何も回らず、何も保存しない。ccacheはジョブが落ちても時間切れでも、最後の段で保存する。
@@ -119,8 +119,9 @@ Project rules (culebra):
 | 1 run（ほかのrunと重ならない単独） | 約22分（27ジョブ、ci/ブランチ） | 2026-11-08、dev-loop-toolsの束。重なると増える |
 | ジョブ数 | 25（masterは`release-diff`を足して26）、合計317ジョブ分 | 2026-11-08。Linux 17、macOS 4、Windows 5 |
 | クリティカルパス | test-macos 37〜39分 | 2026-11-08 |
-| linux-asan（`just asan`） | 70分（ccacheが冷えた状態：ビルド39分、smoke数秒、vm/jit 3.4分、gc-stress 27分）。温まった後は35分で、test-macosが25分だったrunではクリティカルパスになった | 2026-11-16、ci/asan-watch |
-| linux-asanの内訳（冷えた状態） | ビルド38〜51分（preamble_cc 9分、焼き込み4分、main.cc 20分、smoke_suite 17分はculebraの後に直列）、vm/jit 3〜7分、gc-stress 27〜35分。90分の上限で2回打ち切り。`ci.yml`から`asan.yml`（masterへのpushごと、誰も待たない、上限120分）へ移した | 2026-11-17、直近10回のログ |
+| linux-asan（`just asan-part`を2つのジョブで並べる） | 冷えて：sweeps 80分（ビルド36分、vm/jit 10分、gc-stress 32分）、smokes 16分。温まって：sweeps 26分、smokes 1分。gc-stressは同じ中身でもランナーで17〜38分と振れる | 2026-12-27、run 52129379659と52139792220 |
+| linux-asanを1つのジョブで回していたころ | 冷えて77〜97分。`make`は並べて渡した目標も1つずつ作る（CMakeの最上位のMakefileは`.NOTPARALLEL`）ので、smoke_suiteの14〜17分がculebraの後に直列だった | 2026-12-21と25、run 50858312817と51721636770 |
+| linux-asanのccache | 1回分は、sweeps 96 MB、smokes 40 MB。緑の回は、使わなかったものを`ccache --evict-older-than`で捨ててから保存する。それまでは、`CCACHE_MAXSIZE: 300M`でも1.7 GBに太っていた（ccache 4.9の自動の掃除は、ファイルの数で決まり、大きいものが少しだけのキャッシュではほとんど消さない。`ccache --cleanup`は、大きいものから捨てるので使えない）。ci.ymlのLinux-ccache（約700 MB）とcanvasの2つ（577〜677 MB）も同じ原因で太っていて、まだ直していない | 2026-12-27、4.9.1のソースと手元の再現 |
 | macos-canvas-window | 温まって9〜18分、冷えて56〜60分（ジョブの上限は60分。冷えたLTOビルドだけで51〜56分） | 2026-12-18、run 50201205085（ci/fu-2、55.8分で通った）と50210064095（ci/fu-3、60分で打ち切り）。どちらもccacheが空だった |
 | asan.ymlの1 run | 34〜106分（ジョブの上限は120分）。ランナーの順番待ちが最長82分あった | 2026-12-17〜18、直近25回 |
 | macOSのランナー待ちの取り消し | ランナーが割り当てられないまま15〜18分で取り消されることがある（走った段は0）。`gh run rerun <id> --failed`で通る | 2026-12-18、ci/bug6とmasterで4ジョブ |
