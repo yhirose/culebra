@@ -467,7 +467,6 @@ inline void _http_build_request(const HttpRequest& req, const std::string& path,
                                      p.content_type};
         parts->push_back({writer.item_begin(meta), p.content, p.source});
       }
-      hreq.headers.emplace("Transfer-Encoding", "chunked");
       hreq.is_chunked_content_provider_ = true;
       auto idx = std::make_shared<size_t>(0);
       auto in_body = std::make_shared<bool>(false);  // false → emit header next.
@@ -513,10 +512,7 @@ inline void _http_build_request(const HttpRequest& req, const std::string& path,
     if (!has_ct && !req.content_type.empty()) {
       hreq.headers.emplace("Content-Type", req.content_type);
     }
-    // Announce chunked framing: send() writes chunked bytes from the provider
-    // but does not set this header itself (Post(ContentProvider) normally
-    // would), so the server wouldn't know to de-chunk the body.
-    hreq.headers.emplace("Transfer-Encoding", "chunked");
+    // send() announces the framing itself, from this flag.
     hreq.is_chunked_content_provider_ = true;
     hreq.content_provider_ = [src = req.body_source](
                                  size_t, size_t, httplib::DataSink& sink) -> bool {
@@ -605,10 +601,10 @@ class _InterruptWatcher {
     while (!stop_) {
       if (awake_ticks_ == 0) { cv_.wait(lk); continue; }  // parked
       cv_.wait_for(lk, kPoll);
-      // Keep calling stop() (not just once) so we still catch the socket if the
-      // interrupt fires before it opens — e.g. mid DNS/connect. stop() is
-      // cpp-httplib's documented thread-safe shutdown and does not call back in
-      // here, so holding the registry lock across it cannot deadlock.
+      // Keep calling stop() (not just once): it ends only a send() already
+      // begun, and an entry is added just before that. stop() is cpp-httplib's
+      // documented thread-safe shutdown and does not call back in here, so
+      // holding the registry lock across it cannot deadlock.
       for (const auto& e : live_) {
         if (interrupt_fired(e.flag)) e.cli->stop();
       }
@@ -1137,10 +1133,8 @@ CULEBRA_RT_HTTP_LINKAGE void http_res_set_header(ServerResponse& res,
 #endif
 }
 
-// `body` is taken by value and moved into httplib's std::string&& overload of
-// set_content — the same overload the call sites that build it (a temporary
-// std::string) were already binding to, so this keeps the same copy count
-// rather than adding one.
+// `body` is taken by value and moved into httplib's set_content, which takes it
+// by value too: a temporary is never copied.
 CULEBRA_RT_HTTP_LINKAGE void http_res_set_content(
     ServerResponse& res, std::string body, const std::string& content_type) {
 #if defined(CULEBRA_RT_HTTP_REQUEST_WEAK)

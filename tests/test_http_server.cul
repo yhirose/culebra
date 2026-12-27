@@ -55,6 +55,19 @@ iso = Isolate.spawn(fn () {
   srv.get("/empty", fn (req) {
     nil
   })
+  # to this server by its other name, which is another host to the client
+  srv.post("/moved", fn (req) {
+    let there = req.headers["Host"].replace("127.0.0.1", "localhost")
+    {status: 303, headers: {Location: "http://{there}/who"}}
+  })
+  srv.get("/who", fn (req) {
+    req.headers.get("X-Own", "none") + " | " + req.headers.get("Authorization", "none")
+  })
+  # a gzip body that ends in the middle
+  srv.get("/cut", fn (req) {
+    let packed = Compress.gzip("the quick brown fox ".repeat(40))
+    {body: packed.slice(0, packed.size() - 12), headers: {"Content-Encoding": "gzip"}}
+  })
   # PUT / DELETE routes, for the client verbs of the same name. HEAD has no
   # route of its own: the server answers it from the matching GET handler
   # (cpp-httplib routes the two together), which is what /json pins below.
@@ -145,6 +158,24 @@ assert_eq(r2.status.to_string() + " | " + r2.body, '200 | user 42')
 
 r3 = Http.post(BASE + "/echo", body: "payload-123")
 assert_eq(r3.status.to_string() + " | " + r3.body, '200 | payload-123')
+
+# The framing is the body's own, whatever `headers:` says: sent whole or in chunks.
+let framed = {"Content-Length": "3"}
+assert_eq(Http.post(BASE + "/echo", body: "payload-123", headers: framed).body, "payload-123")
+let pieces = ["pay", "load", "-123"]
+assert_eq(
+  Http.post(BASE + "/echo", body: || pieces.empty() ? nil : pieces.remove_at(0), headers: framed).body,
+  "payload-123",
+)
+
+# A redirect to another host carries the request's headers but its credentials.
+assert_eq(
+  Http.post(BASE + "/moved", body: "x", headers: {"X-Own": "mine", Authorization: "Bearer t"}).body,
+  "mine | none",
+)
+
+# A compressed body cut short is a failure, not the part of it that arrived.
+assert_throws("HttpError", || Http.get(BASE + "/cut"))
 
 r4 = Http.get(BASE + "/q", params: { name: "alice" })
 assert_eq(r4.status.to_string() + " | " + r4.body, '200 | name=alice')

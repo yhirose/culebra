@@ -4221,7 +4221,8 @@ inspect(Regex.escape("a.b(c)"))                         # => 'a\.b\(c\)'
 `https://` URLではTLSが自動で有効になり、サーバ証明書の検証には
 システムの信頼ストア（macOSはkeychain、LinuxはプラットフォームのCAバンドル）
 を使います。`gzip` / `deflate`のレスポンスは透過的に展開され、`body`は常に
-デコード済みの内容です。
+デコード済みの内容です。圧縮データが途中で切れたボディは、トランスポート失敗に
+なります。
 
 各メソッドは **レスポンスObject** を返し、例外を投げるのは *トランスポート* 失敗の
 ときだけです:
@@ -4257,13 +4258,17 @@ inspect(Regex.escape("a.b(c)"))                         # => 'a\.b\(c\)'
 キーワード引数（全メソッド共通）:
 
 - `headers: Object` — リクエストヘッダ。値がすべて`String`の`Object`。
-  非`String`値は`TypeError`（デフォルト: なし）。
+  非`String`値は`TypeError`（デフォルト: なし）。`Content-Length`と
+  `Transfer-Encoding`は、`headers`の指定によらず、実際に送るボディに合わせて
+  付きます。
 - `params: Object` — クエリ文字列パラメータ。`String`値の`Object`で、URLに
   percent-encodeして付与（`?k=v&…`、URLに既存のクエリがあれば保持）。非`String`
   値は`TypeError`（デフォルト: なし）。
 - `timeout: Long` — connect / read / writeの各フェーズのタイムアウト（**秒**）。
   `0`はライブラリのデフォルト（デフォルト: `0`）。
 - `follow_redirects: Bool` — `3xx`の`Location`を追跡する（デフォルト: `true`）。
+  リクエストの`headers`も一緒に送りますが、`Authorization`と`Cookie`は別の
+  ホストには送りません。ほかのヘッダに入れたキーは送られます。
 - `into: String | Function` — レスポンスボディをバッファせずsinkへストリーム
   する（下記ストリーミング参照。デフォルト: `nil`＝`body`にバッファ）。
 - `events: Function` — レスポンスボディをServer-Sent Eventsとして読み、

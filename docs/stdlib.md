@@ -4352,7 +4352,8 @@ routes, static files, and WebSocket, and the `events:` argument (with its
 a client. TLS is automatic for `https://` URLs; the system trust store is
 used to verify server certificates (macOS keychain / the platform CA bundle on
 Linux). `gzip` / `deflate` responses are decompressed transparently — `body`
-is always the decoded content.
+is always the decoded content, and a body cut short in the middle of its
+compressed data is a transport failure.
 
 Every method returns a **response Object** and raises only on a *transport*
 failure:
@@ -4389,12 +4390,16 @@ Keyword arguments (shared by every method):
 
 - `headers: Object` — request headers; an `Object` whose values are all
   `String`. A non-`String` value is a `TypeError` (default: none).
+  `Content-Length` and `Transfer-Encoding` always describe the body sent,
+  whatever `headers` says.
 - `params: Object` — query-string parameters; an `Object` of `String` values,
   appended to the URL percent-encoded (`?k=v&…`, preserving any query already in
   the URL). A non-`String` value is a `TypeError` (default: none).
 - `timeout: Long` — per-phase timeout in **seconds** for connect / read / write;
   `0` uses the library default (default: `0`).
 - `follow_redirects: Bool` — chase `3xx` `Location` headers (default: `true`).
+  The request's `headers` go along, except that `Authorization` and `Cookie`
+  are not sent to another host. A key in any other header is.
 - `into: String | Function` — stream the response body to a sink instead of
   buffering it; see Streaming below (default: `nil` = buffer into `body`).
 - `events: Function` — read the response body as Server-Sent Events, calling
