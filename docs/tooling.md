@@ -269,7 +269,8 @@ JSON object per line (NDJSON) — useful for agent loops and CI:
 ```
 {"event":"test_pass","name":"adds_correctly","source":"tests/test_math.cul","stdout":""}
 {"event":"test_fail","name":"divides_correctly","kind":"AssertionError",
- "message":"assert_eq failed:\n  left:  3\n  right: 4","line":12,"col":3,"stdout":""}
+ "message":"assert_eq failed:\n  left:  3\n  right: 4","file":"tests/test_math.cul","line":12,
+ "col":3,"source":"tests/test_math.cul","snippet":"...","stdout":""}
 {"event":"run_end","passed":42,"failed":1,"files":7,"errored_files":0,"bailed":false}
 ```
 
@@ -280,7 +281,10 @@ carries no `files`.
 User `inspect(...)` from inside a test is captured into the event's
 `stdout` field rather than interleaved with the NDJSON stream, and
 failure events carry a `snippet` with the failing line marked `>` for
-context.
+context. `source` is the test's file and `file` the one `line` and `col`
+are in: an imported module's, when the error was raised there, and the
+`snippet` is then empty. The default reporter names that file before the
+position (`at lib/parse.cul:12:3 (in tests/test_parse.cul)`).
 
 ### Doctests
 

@@ -17,6 +17,7 @@
 
 #include "base/shared.h"
 #include "base/stdout_capture.h"  // StdoutCapture — shared with IO.capture
+#include "frontend/module_loader.h"  // display_path
 
 namespace culebra {
 
@@ -36,15 +37,22 @@ namespace culebra {
 using ValueRef = int32_t;
 inline constexpr ValueRef kNoValue = -1;
 
-// Why a file never got as far as registering anything. A parse or load failure
-// carries the position it was raised at, which is what the JSON reporter's
-// `file_error` event reports.
-struct TestFileError {
+// Why a test failed, or a file never got as far as registering one, and where
+// it was raised.
+struct TestError {
   std::string kind;
   std::string message;
   int64_t line = 0;
   int64_t col = 0;
+  ErrorTracePtr trace;  // null where no culebra code ran
 };
+
+// The file `e`'s line and column are in, as display_path spells it: the
+// innermost call's. Empty when the error has no trace.
+inline std::string position_file(const TestError& e) {
+  if (!e.trace || e.trace->frames.empty()) return {};
+  return e.trace->frames.front().names->file;
+}
 
 class TestHost {
  public:
@@ -57,7 +65,7 @@ class TestHost {
   // program: what it writes at the top level is the file's, so a `mut range
   // = 5` in one file leaves `range` a function in every other.
   virtual bool run_file(const std::string& path, const std::string& source,
-                        TestFileError& err) = 0;
+                        TestError& err) = 0;
   // Drop that scope. Called once per run_file, after the file's own tests
   // have run — they are what the scope was being kept alive for.
   virtual void end_file() = 0;
@@ -75,13 +83,12 @@ class TestHost {
   virtual ValueRef call(ValueRef fn, const std::vector<ValueRef>& args) = 0;
 
   // Called from inside a `catch (...)`: if the in-flight exception is this
-  // engine's "a program threw a value", fill kind / message (and line / col
-  // when the value is a caught error thrown again), take over the value as
-  // its catch, and return true. The
+  // engine's "a program threw a value", fill `err` with it and where it was
+  // thrown (a caught error thrown again: where it was raised), take over the
+  // value as its catch, and return true. The
   // engines disagree on the type — the interpreter throws the value, the
   // compiled lanes wrap it — and only they can rethrow to inspect it.
-  virtual bool describe_current_throw(std::string& kind, std::string& message,
-                                      int64_t& line, int64_t& col) = 0;
+  virtual bool describe_current_throw(TestError& err) = 0;
 
   virtual size_t mark() = 0;
   virtual void release_to(size_t mark) = 0;
@@ -305,7 +312,7 @@ inline bool read_child_counts(const std::string& line, TestRunSummary& s) {
 // listed with the failures.
 inline void report_file_error(TestRunSummary& summary, Reporter reporter,
                               const std::string& source,
-                              const TestFileError& e) {
+                              const TestError& e) {
   summary.errored_files++;
   summary.failures.push_back(failure_line(source, e.kind));
   if (reporter == Reporter::Json) {
@@ -453,9 +460,13 @@ inline void collect_new_cases(TestHost& host, size_t from,
 // A test body may itself call `test(...)` (the table-driven pattern), so the
 // registry can grow while the loop runs; re-reading it after each test picks
 // those up. Every case is a copy, so growth never invalidates what is in hand.
+//
+// `shown_path` is the file as an error's trace names it, spelled before the
+// file ran: a test may change the working directory it is relative to.
 inline void run_cases(TestHost& host, std::vector<TestCase>& cases,
                       const std::string& filter, Reporter reporter,
                       int bail_after, const std::string& user_source,
+                      const std::string& shown_path,
                       TestRunSummary& summary) {
   for (size_t i = 0; i < cases.size(); i++) {
     TestCase c = cases[i];
@@ -468,8 +479,7 @@ inline void run_cases(TestHost& host, std::vector<TestCase>& cases,
     // are released, so a `drop()` fired by that release is captured into the
     // same `stdout` field.
     bool failed = false;
-    std::string err_kind, err_what;
-    int64_t err_line = 0, err_col = 0;
+    TestError err;
     size_t scratch = host.mark();
     // The registry is this file's and only grows, and every entry in it has
     // been copied into `cases` — so the length of one is the length of the
@@ -493,26 +503,22 @@ inline void run_cases(TestHost& host, std::vector<TestCase>& cases,
       throw;
     } catch (const CulebraError& e) {
       failed = true;
-      err_kind = e.kind;
-      err_what = e.what();
-      err_line = e.line;
-      err_col = e.col;
+      err = {e.kind, e.what(), e.line, e.col, e.trace};
     } catch (...) {
       failed = true;
       // A program's own `throw <value>`, in whichever shape this engine
       // raises it; anything else is ours.
-      if (host.describe_current_throw(err_kind, err_what, err_line,
-                                      err_col)) {
-        if (err_kind.empty()) err_kind = "UserThrow";
+      if (host.describe_current_throw(err)) {
+        if (err.kind.empty()) err.kind = "UserThrow";
       } else {
         try {
           throw;
         } catch (const std::exception& e) {
-          err_kind = "InternalError";
-          err_what = e.what();
+          err.kind = "InternalError";
+          err.message = e.what();
         } catch (...) {
-          err_kind = "InternalError";
-          err_what = "unknown exception";
+          err.kind = "InternalError";
+          err.message = "unknown exception";
         }
       }
     }
@@ -537,30 +543,32 @@ inline void run_cases(TestHost& host, std::vector<TestCase>& cases,
     } else {
       summary.failed++;
       summary.failures.push_back(failure_line(c.source_path, c.name));
-      int user_line = to_user_line(err_line);
+      int user_line = to_user_line(err.line);
+      // An imported module's line is not one of the test file's.
+      const std::string file = position_file(err);
+      const bool elsewhere = !file.empty() && file != shown_path;
       if (reporter == Reporter::Json) {
-        // A line number only maps to the file's own source; for a position
-        // raised inside an imported module, leave the snippet empty rather
-        // than render the wrong file's lines.
-        std::string snippet;
-        if (err_line > 0) snippet = source_snippet(user_source, user_line);
+        auto snippet =
+            elsewhere ? "" : source_snippet(user_source, user_line);
         std::cout << R"({"event":"test_fail","name":)"
                   << json_escape(c.name)
-                  << R"(,"kind":)" << json_escape(err_kind)
-                  << R"(,"message":)" << json_escape(err_what)
+                  << R"(,"kind":)" << json_escape(err.kind)
+                  << R"(,"message":)" << json_escape(err.message)
+                  << R"(,"file":)"
+                  << json_escape(elsewhere ? file : c.source_path)
                   << R"(,"line":)" << user_line
-                  << R"(,"col":)" << err_col
+                  << R"(,"col":)" << err.col
                   << R"(,"source":)" << json_escape(c.source_path)
                   << R"(,"snippet":)" << json_escape(snippet)
                   << R"(,"stdout":)" << json_escape(captured)
                   << "}\n";
       } else {
         std::string loc = user_line > 0
-            ? " at " + std::to_string(user_line) +
-              ":" + std::to_string(err_col)
+            ? " at " + (elsewhere ? file + ":" : "") +
+              std::to_string(user_line) + ":" + std::to_string(err.col)
             : "";
         std::string msg = std::string("  FAIL ") + c.name + " — "
-                          + err_kind + ": " + err_what + loc
+                          + err.kind + ": " + err.message + loc
                           + " (in " + c.source_path + ")";
         std::cout << msg << "\n";
       }
@@ -631,7 +639,8 @@ inline TestRunSummary run_tests(
       ~FileScope() { host.end_file(); }
     } file_scope{host};
 
-    TestFileError err;
+    const std::string shown_path = display_path(path_str);
+    TestError err;
     if (!host.run_file(path_str, buff, err)) {
       report_file_error(summary, reporter, path_str, err);
       continue;
@@ -644,7 +653,8 @@ inline TestRunSummary run_tests(
     if (list_only) {
       listed += list_cases(cases, filter, reporter);
     } else {
-      run_cases(host, cases, filter, reporter, bail_after, buff, summary);
+      run_cases(host, cases, filter, reporter, bail_after, buff,
+                shown_path, summary);
       if (bailed_out(summary, bail_after)) break;
     }
   }

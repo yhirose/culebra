@@ -29,7 +29,7 @@ namespace culebra {
 // Load one test file, reporting a failure the way the runner reports one.
 inline bool load_test_file(const std::string& path, const std::string& source,
                            std::vector<LoadedModule>& modules,
-                           TestFileError& err) {
+                           TestError& err) {
   std::vector<std::string> msgs;
   try {
     ModuleLoader loader;
@@ -77,7 +77,7 @@ class VmTestHost : public TestHost {
   }
 
   bool run_file(const std::string& path, const std::string& source,
-                TestFileError& err) override {
+                TestError& err) override {
     std::vector<LoadedModule> modules;
     if (!load_test_file(path, source, modules, err)) return false;
     // The error_code overload, as the script lane uses: a path the filesystem
@@ -101,8 +101,11 @@ class VmTestHost : public TestHost {
                   ? run_session_modules(modules, msgs)
                   : unit_->session.run_stdlib_delta(*m.ast, msgs) &&
                         run_session_unit(m.ast, m.source, msgs);
-    if (!ok) return fail("interpret_failed");
-    return true;
+    if (ok) return true;
+    // The message has the position; which file it is in is the trace's.
+    if (auto e = unit_->session.take_last_error())
+      msgs.back() += format_error_trace(e->trace.get(), e->line, e->col);
+    return fail("interpret_failed");
   }
 
   // The file's values first, then the session holding the cells they lived in.
@@ -164,17 +167,18 @@ class VmTestHost : public TestHost {
     }
   }
 
-  bool describe_current_throw(std::string& kind, std::string& message,
-                              int64_t& line, int64_t& col) override {
+  bool describe_current_throw(TestError& err) override {
     try {
       throw;
     } catch (const CulebraException& e) {
-      auto r = describe_thrown_value({e.tag, e.data});
+      auto r = describe_thrown_exception(e);
       culebra_runtime_consume_throw(e);
-      kind = std::move(r.kind);
-      message = std::move(r.message);
-      line = r.line;
-      col = r.col;
+      err = {std::move(r.kind), std::move(r.message), r.line, r.col,
+             std::move(r.trace)};
+      if (err.line == 0) {
+        err.line = e.line;
+        err.col = e.col;
+      }
       return true;
     } catch (...) {
       // interrupt: re-inspection from inside test_runner's own `catch (...)`,

@@ -42,4 +42,63 @@ for bad in "--slow x" "--slow -1" "--slow 1 --list" "--slow 1 --doc"; do
   [[ $? -eq 2 ]] || { echo "FAIL: accepted $bad"; fail=1; }
 done
 
+# Where an error was raised, by file: an imported module's line is not the test
+# file's, whichever way the error reached the runner.
+mkdir -p "$TMP/files/lib"
+cat > "$TMP/files/lib/deep.cul" <<'EOF'
+fn low(x) { x + 'a' }
+export { low }
+EOF
+cat > "$TMP/files/lib/mid.cul" <<'EOF'
+import deep from './deep.cul'
+fn raises(x) { x + 'a' }
+fn via(x) { deep.low(x) }
+fn asserts() { assert_eq(1, 2) }
+fn throws() { throw 'plain' }
+export { raises, via, asserts, throws }
+EOF
+cat > "$TMP/files/test_a.cul" <<'EOF'
+import mid from './lib/mid.cul'
+test('own', fn () { 1 + 'a' })
+test('own throw', fn () { throw 'mine' })
+test('raised', fn () { mid.raises(1) })
+test('deeper', fn () { mid.via(1) })
+test('assert', fn () { mid.asserts() })
+test('throw', fn () { mid.throws() })
+test('again', fn () {
+  try { mid.raises(1) } catch e { throw e }
+})
+test('moved', fn () {
+  Sys.chdir('lib')
+  1 + 'a'
+})
+EOF
+json=$(cd "$TMP/files" && "$CULEBRA" test --vm --reporter json test_a.cul 2>&1)
+got=$(sed -nE 's/.*"name":"([^"]*)".*"file":"([^"]*)","line":([0-9]+).*/\1 \2:\3/p' <<< "$json" |
+  sed "s|$TMP/files/||")
+want='own test_a.cul:2
+own throw test_a.cul:3
+raised lib/mid.cul:2
+deeper lib/deep.cul:1
+assert lib/mid.cul:4
+throw lib/mid.cul:5
+again lib/mid.cul:2
+moved test_a.cul:13'
+[[ "$got" == "$want" ]] ||
+  { echo "FAIL files (json): $json"; diff <(echo "$want") <(echo "$got"); fail=1; }
+# The snippet is of the test file, so only its own lines have one.
+[[ $(grep -c '"snippet":""' <<< "$json") -eq 5 ]] || { echo "FAIL snippets: $json"; fail=1; }
+out=$(cd "$TMP/files" && "$CULEBRA" test --vm test_a.cul 2>&1)
+for line in "Long and String at 2:21 (in $TMP/files/test_a.cul)" \
+            "Long and String at lib/mid.cul:2:16 (in $TMP/files/test_a.cul)"; do
+  [[ "$out" == *"$line"* ]] || { echo "FAIL files: no '$line': $out"; fail=1; }
+done
+
+# The same for a module that fails as it is imported.
+printf "let a = 1\nlet b = a + 'x'\nexport { b }\n" > "$TMP/files/lib/bad.cul"
+printf "import bad from './lib/bad.cul'\ntest('b', fn () { bad.b })\n" > "$TMP/files/test_b.cul"
+out=$(cd "$TMP/files" && "$CULEBRA" test --vm test_b.cul 2>&1)
+[[ "$out" == *$'at 2:9.\n  at lib/bad.cul:2:9\n'* ]] ||
+  { echo "FAIL import: $out"; fail=1; }
+
 exit $fail

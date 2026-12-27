@@ -264,7 +264,8 @@ failures:
 ```
 {"event":"test_pass","name":"adds_correctly","source":"tests/test_math.cul","stdout":""}
 {"event":"test_fail","name":"divides_correctly","kind":"AssertionError",
- "message":"assert_eq failed:\n  left:  3\n  right: 4","line":12,"col":3,"stdout":""}
+ "message":"assert_eq failed:\n  left:  3\n  right: 4","file":"tests/test_math.cul","line":12,
+ "col":3,"source":"tests/test_math.cul","snippet":"...","stdout":""}
 {"event":"run_end","passed":42,"failed":1,"files":7,"errored_files":0,"bailed":false}
 ```
 
@@ -274,7 +275,10 @@ failures:
 
 テスト内のユーザ`inspect(...)`はNDJSONストリームに混ざらず、イベントの
 `stdout`フィールドに取り込まれます。失敗イベントには失敗行を`>`で示した
-`snippet`が付きます。
+`snippet`が付きます。`source`はテストのファイル、`file`は`line`と`col`の
+あるファイルです。取り込んだモジュールの中で起きたエラーなら`file`は
+そのモジュールになり、`snippet`は空です。既定のレポーターは、位置の前に
+そのファイル名を書きます（`at lib/parse.cul:12:3 (in tests/test_parse.cul)`）。
 
 ### doctest
 
