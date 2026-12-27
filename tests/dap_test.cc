@@ -430,7 +430,7 @@ static void scenario_code_run_for_debugger() {
   send("{\"type\":\"request\",\"command\":\"variables\","
        "\"arguments\":{\"variablesReference\":1}}");
   read_until("\"command\":\"variables\"");
-  must_contain("\"name\":\"loud\",\"value\":\"<uncaught: boom at 4:");
+  must_contain("\"name\":\"loud\",\"value\":\"<uncaught: boom\\n  at ");
   must_contain("\"name\":\"odd\","
                "\"value\":\"<TypeError: __str__ must return a String>\"");
   must_contain("\"name\":\"n\",\"value\":\"4242\"");
@@ -440,7 +440,7 @@ static void scenario_code_run_for_debugger() {
   send("{\"type\":\"request\",\"command\":\"evaluate\","
        "\"arguments\":{\"expression\":\"loud\",\"frameId\":1,"
        "\"context\":\"repl\"}}");
-  read_until("\"result\":\"<uncaught: boom at 4:");
+  read_until("\"result\":\"<uncaught: boom\\n  at ");
 
   // The answer is shown and then let go of, which is where its `drop` runs.
   send("{\"type\":\"request\",\"command\":\"evaluate\","

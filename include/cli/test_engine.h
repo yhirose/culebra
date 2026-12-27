@@ -35,7 +35,7 @@ inline bool load_test_file(const std::string& path, const std::string& source,
     ModuleLoader loader;
     modules = loader.load_program(path, source, msgs);
   } catch (const CulebraError& e) {
-    err = {e.kind, e.what(), e.line, e.col};
+    err = {e.kind, e.what(), e.line, e.col, e.trace};
     return false;
   }
   if (modules.empty()) {
@@ -102,9 +102,13 @@ class VmTestHost : public TestHost {
                   : unit_->session.run_stdlib_delta(*m.ast, msgs) &&
                         run_session_unit(m.ast, m.source, msgs);
     if (ok) return true;
-    // The message has the position; which file it is in is the trace's.
-    if (auto e = unit_->session.take_last_error())
-      msgs.back() += format_error_trace(e->trace.get(), e->line, e->col);
+    // An engine's error keeps its position apart; a value the file threw is
+    // the report the session made of it.
+    if (auto e = unit_->session.take_last_error(); e && e->line > 0) {
+      err = {"interpret_failed", e->kind + ": " + e->what(), e->line, e->col,
+             e->trace};
+      return false;
+    }
     return fail("interpret_failed");
   }
 

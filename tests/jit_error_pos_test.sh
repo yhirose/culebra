@@ -5,7 +5,7 @@
 # The interp stamps the deepest eval()'s AST location onto any CulebraError
 # thrown with line==0; the JIT's compile() wrapper mirrors this for
 # compile-time throws, so a compile_* site that omits ast.line/column still
-# yields the same `... at L:C.` as the interp. This guards against the
+# yields the same position as the interp. This guards against the
 # recurring "JIT forgot the position" divergence. Usage: <path-to-culebra>
 set -u
 CULEBRA="${1:?usage: jit_error_pos_test.sh <culebra-binary>}"
@@ -30,15 +30,16 @@ check_same() {
     echo "  vm:  $out_i"
     echo "  jit:    $out_j"
     fail=1
-  elif [[ "$out_i" != *" at "*":"*"."* ]]; then
+  elif [[ "$out_i" != *$'\n  at '*:* ]]; then
     echo "FAIL [$name]: no position in diagnostic: $out_i"
     fail=1
   fi
 }
 
 # Like check_same but without the position requirement — for diagnostics that
-# carry no `at L:C.` (e.g. an uncaught top-level `throw`).
-# An optional third argument is the exact diagnostic both must print.
+# carry no position (e.g. an uncaught top-level `throw`).
+# An optional third argument is the exact diagnostic both must print, but for
+# the line of code under its first call.
 check_eq() {
   local name="$1" prog="$2" want="${3-}"
   printf '%s\n' "$prog" > "$TMP/t.cul"
@@ -50,7 +51,7 @@ check_eq() {
     echo "  vm:  $out_i"
     echo "  jit:    $out_j"
     fail=1
-  elif [[ -n "$want" && "$out_i" != "$want" ]]; then
+  elif [[ -n "$want" && "$(sed -E '/^ +[0-9]* \| /d' <<< "$out_i")" != "$want" ]]; then
     echo "FAIL [$name]: want $want"
     echo "  got: $out_i"
     fail=1
@@ -104,12 +105,14 @@ handle { e() } with ask(resume) { resume(1) }'
 # The names the effect lowering writes for itself are reserved: in an effect
 # body a program's own would be taken for the intrinsic.
 check_eq "reserved fn name"   'fn __bound(a, b) { a }
-println(1)' "SyntaxError: '__bound' is a reserved name and cannot be declared at 1:4."
+println(1)' "SyntaxError: '__bound' is a reserved name and cannot be declared
+  at t.cul:1:4"
 check_eq "reserved local name" 'effect fn ask()
 effect fn e() { let __unbound = 1
 perform ask()
 __unbound }
-handle { e() } with ask(resume) { resume(1) }' "SyntaxError: '__unbound' is a reserved name and cannot be declared at 2:21."
+handle { e() } with ask(resume) { resume(1) }' "SyntaxError: '__unbound' is a reserved name and cannot be declared
+  at t.cul:2:21"
 # A call in an effect fn's body that no overload takes names the effect fn,
 # through `fn` as by its name, not the lowering's maker of its computation.
 check_eq "effect fn arity by fn" 'effect fn ask()
@@ -117,33 +120,37 @@ effect fn e(k) {
   perform ask()
   fn(1, 2)
 }
-handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\` at 4:3.
+handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\`
   at t.cul:4:3 in e
   at t.cul:6:1"
 # A handler clause takes what its operation's declaration passes; one that
 # cannot see a declaration takes positional arguments only.
 check_eq "handler clause arity" 'effect fn ask(a)
-handle { perform ask(1) } with ask(a, b, k) { k(a) }' "SyntaxError: handler clause for 'ask' takes 2 arguments before \`resume\`, but \`perform ask\` passes 1. at 2:32."
-check_eq "undeclared perform keyword" 'handle { perform nodecl(1, y: 2) } with nodecl(a, k) { k(a) }' "SyntaxError: keyword and \`**\` arguments to \`perform nodecl\` need its \`effect fn\` declaration in scope. at 1:28."
+handle { perform ask(1) } with ask(a, b, k) { k(a) }' "SyntaxError: handler clause for 'ask' takes 2 arguments before \`resume\`, but \`perform ask\` passes 1.
+  at t.cul:2:32"
+check_eq "undeclared perform keyword" 'handle { perform nodecl(1, y: 2) } with nodecl(a, k) { k(a) }' "SyntaxError: keyword and \`**\` arguments to \`perform nodecl\` need its \`effect fn\` declaration in scope.
+  at t.cul:1:28"
 check_eq "effect fn arity by name" 'effect fn ask()
 effect fn e(k) {
   perform ask()
   e(1, 2)
 }
-handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\` at 4:3.
+handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\`
   at t.cul:4:3 in e
   at t.cul:6:1"
 # A field initializer has no `fn`.
 check_eq "fn in field initializer" 'class P {
   x: Any = fn
-}' "SyntaxError: \`fn\` cannot appear in a field initializer. at 2:12."
+}' "SyntaxError: \`fn\` cannot appear in a field initializer.
+  at t.cul:2:12"
 check_eq "fn in field initializer handle" 'effect fn ask()
 class P {
   x: Any = handle {
     perform ask()
     fn
   } with ask(resume) { resume(nil) }
-}' "SyntaxError: \`fn\` cannot appear in a field initializer. at 5:5."
+}' "SyntaxError: \`fn\` cannot appear in a field initializer.
+  at t.cul:5:5"
 # ...but a function written in one has its own, as `new`'s defaults do.
 check_eq "fn in field initializer lambda" 'class P {
   x: Any = fn (k) { if k == 0 { 0 } else { fn(k - 1) + 1 } }
@@ -157,32 +164,45 @@ fn find() {
     return 1
   } with ask(resume) { resume(nil) }
 }
-find()' "SyntaxError: \`return\` cannot appear in a \`handle\` body: it would end only the handle, not the function around it; give the value as the body's last expression. at 5:5."
+find()' "SyntaxError: \`return\` cannot appear in a \`handle\` body: it would end only the handle, not the function around it; give the value as the body's last expression.
+  at t.cul:5:5"
 check_eq "break out of handle body" 'effect fn ask()
 while true {
   handle {
     perform ask()
     break
   } with ask(resume) { resume(nil) }
-}' "SyntaxError: \`break\` cannot leave a \`handle\` body: it would end only the handle, not the loop around it. at 5:5."
+}' "SyntaxError: \`break\` cannot leave a \`handle\` body: it would end only the handle, not the loop around it.
+  at t.cul:5:5"
 # The lowering marks the classes it declares for its own storage; a program's
 # class may not take the mark.
 check_eq "reserved storage mark" '@__lowered_storage
 class Fake {
-}' "SyntaxError: '__lowered_storage' is a reserved name and cannot be used as a decorator at 1:1."
+}' "SyntaxError: '__lowered_storage' is a reserved name and cannot be used as a decorator
+  at t.cul:1:1"
 # `fn` is every function's, so nothing declares it: not a pattern, a loop's
 # or a catch's variable, a match arm, nor a parameter, a pattern one included.
-check_eq "fn for var"      'for fn in [1] { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared at 1:5."
-check_eq "fn for pair"     'for k, fn in {a: 1} { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared at 1:8."
-check_eq "fn array pat"    'let [fn] = [2]' "SyntaxError: 'fn' is a reserved name and cannot be declared at 1:6."
-check_eq "fn object pat"   'let {fn} = {fn: 3}' "SyntaxError: 'fn' is a reserved name and cannot be declared at 1:6."
-check_eq "fn rest pat"     'let [a, ...fn] = [1, 2]' "SyntaxError: 'fn' is a reserved name and cannot be declared at 1:12."
+check_eq "fn for var"      'for fn in [1] { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:1:5"
+check_eq "fn for pair"     'for k, fn in {a: 1} { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:1:8"
+check_eq "fn array pat"    'let [fn] = [2]' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:1:6"
+check_eq "fn object pat"   'let {fn} = {fn: 3}' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:1:6"
+check_eq "fn rest pat"     'let [a, ...fn] = [1, 2]' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:1:12"
 check_eq "fn bare pat"     'mut a = 0
-[a, fn] = [1, 2]' "SyntaxError: 'fn' is a reserved name and cannot be declared at 2:5."
-check_eq "fn match arm"    'match 4 { fn => 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared at 1:11."
-check_eq "fn catch var"    'try { throw 5 } catch fn { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared at 1:23."
-check_eq "fn pattern param" 'fn t([fn]) { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared at 1:7."
-check_eq "fn param"        'fn t(fn) { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared at 1:6."
+[a, fn] = [1, 2]' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:2:5"
+check_eq "fn match arm"    'match 4 { fn => 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:1:11"
+check_eq "fn catch var"    'try { throw 5 } catch fn { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:1:23"
+check_eq "fn pattern param" 'fn t([fn]) { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:1:7"
+check_eq "fn param"        'fn t(fn) { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared
+  at t.cul:1:6"
 
 # UFCS calls to the unary global builtins (to_string/hash/type_of/to_long/
 # to_float). The JIT used to fall through to a property-get TypeError on a
@@ -217,7 +237,7 @@ check_same "pow zero neg exponent"    'let x = 0 ** -1'
 check_same "compound on builtin"      'to_string += 1'
 check_eq   "coalesce on builtin"      '(println ??= 1)("kept")'
 
-# An uncaught top-level `throw` prints `uncaught: <value> at L:C.` — the
+# An uncaught top-level `throw` prints `uncaught: <value>` and the
 # position of the `throw` itself, which the carrier now holds (it used to
 # print no position at all, the one error class that didn't). A thrown string
 # prints raw (it's the message), matching str_display — the JIT once quoted it
@@ -253,7 +273,7 @@ check_same "non-fn to reduce"         '[1, 2, 3].reduce(0, 42)'
 # a position. The interp backfills it at its eval boundary; the JIT now mirrors
 # this by publishing the op position (emit_set_op_pos) before the fallible call
 # and backfilling at the runtime exception boundaries. Without it these printed
-# location-less on the JIT/AOT while the interp carried `at L:C`.
+# location-less on the JIT/AOT while the interp carried one.
 check_same "tensor reshape mismatch" 'Tensor.zeros([6]).reshape([4])'
 check_same "tensor reshape neg dim"  'Tensor.zeros([6]).reshape([-2])'
 check_same "tensor sum bad axis"     'Tensor.zeros([2, 3]).sum(9)'
@@ -268,25 +288,31 @@ check_eq "yield in defer"         'fn g() {
   defer { yield 1 }
   yield 2
 }
-g().collect()' "$GEN_IN_DEFER at 2:11."
+g().collect()' "$GEN_IN_DEFER
+  at t.cul:2:11"
 check_eq "yield from in defer"    'fn g() {
   defer { yield from [1] }
   yield 2
 }
-g().collect()' "$GEN_IN_DEFER at 2:11."
+g().collect()' "$GEN_IN_DEFER
+  at t.cul:2:11"
 check_eq "yield in lambda, the text" 'let f = |x| if x { yield 1 }
-f(true)' "$GEN_ORPHAN at 1:20."
+f(true)' "$GEN_ORPHAN
+  at t.cul:1:20"
 check_eq "yield in new, the text" 'class B {
   new() {
     yield 1
   }
-}' "$GEN_ORPHAN at 3:5."
+}' "$GEN_ORPHAN
+  at t.cul:3:5"
 check_eq "yield from in drop"     'class B {
   __drop__() {
     yield from [1]
   }
-}' "$GEN_ORPHAN at 3:5."
-check_eq "yield top level, the text" 'yield 1' "$GEN_ORPHAN at 1:1."
+}' "$GEN_ORPHAN
+  at t.cul:3:5"
+check_eq "yield top level, the text" 'yield 1' "$GEN_ORPHAN
+  at t.cul:1:1"
 # A handler clause is a function of its own, and a yield in it would make it a
 # generator handing the handle an iterator: refused, in a `with op(k)` clause and
 # in a `with return(v)` one, wherever the handle sits.
@@ -300,7 +326,8 @@ fn g() {
     k(2)
   }
 }
-g().collect()' "$GEN_IN_CLAUSE at 6:5."
+g().collect()' "$GEN_IN_CLAUSE
+  at t.cul:6:5"
 check_eq "yield in a return clause" 'effect fn ask()
 fn g() {
   yield handle {
@@ -310,7 +337,8 @@ fn g() {
     v
   }
 }
-g().collect()' "$GEN_IN_CLAUSE at 6:5."
+g().collect()' "$GEN_IN_CLAUSE
+  at t.cul:6:5"
 
 # A generator declared in a function value inside another generator's body is
 # held to the same rules (the walk goes on into a generator's body).
@@ -321,7 +349,8 @@ check_eq "generator in a fn value in a generator" 'fn g() {
   }
   yield f()
 }
-g().collect()' "$GEN_IN_DEFER at 3:26."
+g().collect()' "$GEN_IN_DEFER
+  at t.cul:3:26"
 
 # Reading an unknown member of a builtin namespace raises AttributeError at the
 # access site (naming the member), instead of silently yielding nil and failing
@@ -492,7 +521,8 @@ check_same "sized array spread" 'let a = [9, ...[8]](3)'
 # Braces are an Object's: a list of values in them, the Set literal they once
 # were, is a SyntaxError at its `{` that names `Set(...)`.
 check_eq "brace set" 'let s = [{1, 2}]' \
-  'SyntaxError: braces build an Object; a Set is written `Set(a, b)` at 1:10.'
+  'SyntaxError: braces build an Object; a Set is written `Set(a, b)`
+  at t.cul:1:10'
 # A SharedBuffer view's method throws positionless in the runtime; every lane
 # reports it at the call.
 check_eq "view method error" '@packable
@@ -502,7 +532,7 @@ class S {
 let buf = SharedBuffer.new(1, S)
 let a = buf[0].a
 a.push(1)
-a.push(2)' 'IndexError: BoundedArray is full (capacity 1) at 8:1.
+a.push(2)' 'IndexError: BoundedArray is full (capacity 1)
   at t.cul:8:1'
 # Set(...)'s unhashable throw is positionless in the runtime; every lane
 # reports it at the call.
@@ -899,7 +929,8 @@ fn local() {
 }
 @value class Holder {
   t: Tag
-}" 'SyntaxError: @value class `Holder`: field `t` has non-value type `Tag` (expected Long, Float, Bool, or another @value class) at 7:3.'
+}" 'SyntaxError: @value class `Holder`: field `t` has non-value type `Tag` (expected Long, Float, Bool, or another @value class)
+  at t.cul:7:3'
 check_eq "value field, plain class declared later" "@value class Tag { new(@n: Long) {} }
 @value class Holder {
   t: Tag
@@ -907,7 +938,8 @@ check_eq "value field, plain class declared later" "@value class Tag { new(@n: L
 fn local() {
   class Tag { new(@s) {} }
   Tag.new('a').s
-}" 'SyntaxError: @value class `Holder`: field `t` has non-value type `Tag` (expected Long, Float, Bool, or another @value class) at 3:3.'
+}" 'SyntaxError: @value class `Holder`: field `t` has non-value type `Tag` (expected Long, Float, Bool, or another @value class)
+  at t.cul:3:3'
 check_eq "value field, every class of the name a value" "@value class Tag { new(@n: Long) {} }
 fn local() {
   @value class Tag { new(@f: Float) {} }
@@ -923,19 +955,22 @@ println([local(), Holder.new(Tag.new(2)).t.n])" '[1.5, 2]'
 check_eq "value field, the program's Vector3 holding itself" "@value class Vector3 {
   n: Long
   inner: Vector3
-}" 'SyntaxError: @value class `Vector3`: field `inner` has non-value type `Vector3` (expected Long, Float, Bool, or another @value class) at 3:3.'
+}" 'SyntaxError: @value class `Vector3`: field `inner` has non-value type `Vector3` (expected Long, Float, Bool, or another @value class)
+  at t.cul:3:3'
 check_eq "value field, the program's Vector2 and Vector3 holding each other" "@value class Vector2 {
   b: Vector3
 }
 @value class Vector3 {
   a: Vector2
-}" 'SyntaxError: @value class `Vector2`: field `b` has non-value type `Vector3` (expected Long, Float, Bool, or another @value class) at 2:3.'
+}" 'SyntaxError: @value class `Vector2`: field `b` has non-value type `Vector3` (expected Long, Float, Bool, or another @value class)
+  at t.cul:2:3'
 check_eq "value field, a trait named Vector2" "trait Vector2 {
   len() -> Float
 }
 @value class Body {
   shape: Vector2
-}" 'SyntaxError: @value class `Body`: field `shape` has non-value type `Vector2` (expected Long, Float, Bool, or another @value class) at 5:3.'
+}" 'SyntaxError: @value class `Body`: field `shape` has non-value type `Vector2` (expected Long, Float, Bool, or another @value class)
+  at t.cul:5:3'
 check_same "value drop method"         "@value class A {
   x: Long
   __drop__() { 1 }
@@ -983,21 +1018,21 @@ A.new(1, '"'"'nope'"'"').y"
 export CULEBRA_AUDIO=off CULEBRA_CANVAS_HEADLESS=1
 check_eq "stdlib native, uncaught" 'let ok = 1
 let s = Audio.Sound("not audio")' \
-  'ValueError: not a valid WAV, MP3 or Ogg audio stream at 2:9.
+  'ValueError: not a valid WAV, MP3 or Ogg audio stream
   at t.cul:2:9'
 check_eq "stdlib native, two modules" 'Canvas.init(4, 4)
 let s = Audio.Sound("not audio")' \
-  'ValueError: not a valid WAV, MP3 or Ogg audio stream at 2:9.
+  'ValueError: not a valid WAV, MP3 or Ogg audio stream
   at t.cul:2:9'
 check_eq "stdlib throw, uncaught" 'let ok = 1
 let m = StateMachine.new({initial: "a", states: {a: 1}})' \
-  "TypeError: type error: expected Object for state 'initial', got String at 2:9.
+  "TypeError: expected Object for state 'initial', got String
   at t.cul:2:9"
 
 check_eq "stdlib dunder, uncaught" 'let d = Time.seconds(1)
 let n = "x".size()
 let e = d + 5' \
-  "TypeError: type error: expected Duration, got Long at 3:9.
+  "TypeError: expected Duration, got Long
   at t.cul:3:9"
 
 # An exception no `catch` clause takes goes on as it was raised: the report
@@ -1015,7 +1050,7 @@ check_passthrough() {
   out_i=$("$CULEBRA" --vm "$TMP/t.cul" 2>&1); rc_i=$?
   out_j=$("$CULEBRA" --jit "$TMP/t.cul" 2>&1); rc_j=$?
   want=${want//bare.cul/t.cul}
-  [[ -n "$untraced" ]] && want=${want%%$'\n'*}
+  [[ -n "$untraced" ]] && want="${want%%$'\n'*}"$'\n  at 2:3'
   if [[ "$out_i" != "$want" || $rc_i -ne $rc_want ]]; then
     echo "FAIL passthrough [$name vm]: want (rc $rc_want) $want"
     echo "  got (rc $rc_i): $out_i"
@@ -1038,6 +1073,39 @@ check_passthrough "from a callee"   '  (fn () { [1][5] })()'    'catch NoSuchTyp
 # the guard's.
 check_passthrough "guard catches"   '  throw "boom"' \
   'catch e if (try { throw "inner" } catch _ { false }) { 1 }' untraced
+
+# The line of code under the first call, which `check_same`'s wanted text leaves
+# out: what stands before the position is counted as a terminal shows it (a
+# wide character two, a tab itself), a line too long for one is cut around it,
+# and one with nothing to see is not shown.
+check_code() {
+  local name="$1" body="$2" want="$3" lane out
+  printf '%s\n' "$body" > "$TMP/t.cul"
+  for lane in --vm --jit; do
+    out=$(cd "$TMP" && "$CULEBRA" "$lane" t.cul 2>&1)
+    out=$(sed 1,2d <<< "$out")
+    if [[ "$out" != "$want" ]]; then
+      echo "FAIL code line [$name $lane]:"; echo "$out"
+      echo "  want:"; echo "$want"
+      fail=1
+    fi
+  done
+}
+check_code "indented" 'fn f(x) {
+  x.size() + x.no()
+}
+f("a")' \
+'      2 |   x.size() + x.no()
+        |              ^
+  at t.cul:4:1'
+check_code "wide, tab" $'let r = ["\u65e5\u672c",\t1 + "x"]' \
+$'      1 | let r = ["\u65e5\u672c",\t1 + "x"]\n        |                 \t^'
+pad=$(printf 'a%.0s' {1..200})
+check_code "long" "let r = ['$pad', 1 + 'x', '$pad']" \
+"      1 | ...${pad:0:57}', 1 + 'x', '${pad:0:50}...
+        | $(printf ' %.0s' {1..63})^"
+check_code "nothing to see" 'let r = (1 +
+' ""
 
 if [[ $fail -eq 0 ]]; then echo "jit_error_pos_test OK"; exit 0; fi
 exit 1

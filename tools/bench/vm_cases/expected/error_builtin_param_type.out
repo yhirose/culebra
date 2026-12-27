@@ -1,2 +1,4 @@
-TypeError: type error: parameter 'n' expects Long at 5:5.
+TypeError: parameter 'n' expects Long
   at error_builtin_param_type.cul:5:5
+      5 |     'x'))
+        |     ^

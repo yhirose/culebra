@@ -16,6 +16,7 @@
 #include "frontend/module_members.h"
 #include "frontend/embed_paths.h"
 #include "frontend/parser.h"
+#include "frontend/source_excerpt.h"
 #include "base/shared.h"
 #include "base/io_record.h"  // --record-io: the modules loaded
 
@@ -92,6 +93,52 @@ inline std::filesystem::path resolve_module_path(
   auto canon = std::filesystem::weakly_canonical(abs, ec);
   if (ec) canon = std::filesystem::absolute(abs).lexically_normal();
   return canon;
+}
+
+// Name the file of an error raised over the source `path` before any of it
+// runs, by the check or the compile that found it: a trace of the file alone,
+// where a run's error has its calls. One that has its file keeps it.
+inline void set_error_file(CulebraError& e, std::string_view path) {
+  if (e.trace || path.empty() || is_library_path(path) || !is_user_line(e.line))
+    return;
+  auto trace = std::make_shared<ErrorTrace>();
+  trace->frames.push_back({intern_trace_names(display_path(path), "")});
+  e.trace = std::move(trace);
+  culebra_note_pending_error(e);
+}
+
+// `body`, which reads the source `path`, with its errors so named.
+template <class Body>
+decltype(auto) naming_error_file(std::string_view path, Body&& body) {
+  try {
+    return body();
+  } catch (CulebraError& e) {
+    set_error_file(e, path);
+    throw;
+  }
+}
+
+// The AST of `source`, the text of `path`, as the grammar builds it; one that
+// does not parse throws. The text is kept for the reports of the run it is
+// read for, its newlines settled first: what every position counts in.
+inline std::shared_ptr<peg::Ast> parse_to_run(
+    const std::string& path, const std::shared_ptr<std::string>& source) {
+  normalize_source_newlines(*source);
+  if (!is_library_path(path)) keep_source(display_path(path), source);
+  std::vector<ParseFailure> failures;
+  auto ast = parse(path, *source, failures);
+  if (!ast) throw_parse_failure(failures);
+  return ast;
+}
+
+// A program of one source, about to run: parsed and lowered, or its
+// SyntaxError thrown under `path`. The loader's modules take the same steps
+// with their checks between them.
+inline std::shared_ptr<peg::Ast> read_program(
+    const std::string& path, const std::shared_ptr<std::string>& source) {
+  return naming_error_file(path, [&] {
+    return apply_transforms(parse_to_run(path, source), path, *source);
+  });
 }
 
 // Walks the dependency graph reachable from an entry module, returning
@@ -200,7 +247,9 @@ inline std::vector<LoadedModule> ModuleLoader::load_program(
   // this loader), so a sound diagnostic aborts before any of them eval.
   if (check)
     for (const auto& m : loaded_)
-      lint::check_module(*m.ast, m.scope_diagnostics);
+      naming_error_file(m.abs_path.string(), [&] {
+        lint::check_module(*m.ast, m.scope_diagnostics);
+      });
   return std::move(loaded_);
 }
 
@@ -239,29 +288,21 @@ inline void ModuleLoader::load_recursive(
     }
   }
 
-  std::vector<ParseFailure> failures;
-  auto ast = culebra::parse(abs_path.string(), *src_buf, failures);
-  if (!ast) {
-    // Fold the PEG diagnostics (path:line:col: ...) into the error so the
-    // CLI catch handler prints the actual hint.
-    auto shown = display_path(abs_path.string());
-    std::string detail;
-    for (const auto& f : failures)
-      detail += "\n  " + format_parse_failure(shown, f);
-    throw CulebraError("SyntaxError",
-                       std::format("failed to parse module '{}'{}", shown,
-                                   detail));
-  }
-  // The scope checks read the module as written, so before the lowerings.
-  auto scope = lint::scope_diagnostics(*ast);
-  ast = culebra::apply_transforms(ast, abs_path.string(), *src_buf);
+  std::shared_ptr<peg::Ast> ast;
+  std::vector<lint::Diagnostic> scope;
+  naming_error_file(key, [&] {
+    ast = parse_to_run(key, src_buf);
+    // The scope checks read the module as written, so before the lowerings.
+    scope = lint::scope_diagnostics(*ast);
+    ast = culebra::apply_transforms(ast, key, *src_buf);
+    validate_module(*ast);
+  });
   // A module's `Dir.embedded` names the directory next to it, as its imports
   // name modules next to it; the runtime and the build resolve a name from
   // the entry script's directory.
   if (abs_path != entry_abs_ && !is_library_path(abs_path.string()))
     rebase_embedded_calls(
         *ast, embed_base(abs_path.parent_path(), entry_abs_.parent_path()));
-  validate_module(*ast);
   auto deps = module_imports(*ast, abs_path.parent_path());
 
   // Recurse before recording self so dependencies sit at lower indices

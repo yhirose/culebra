@@ -122,8 +122,8 @@ fn check_dir(d) {
   assert_throws("IndexError", || d.read_at('a.txt', big, big), message: "Dir.read_at: {big} bytes from {big} are not all in 'a.txt' (5 bytes)")
   assert_throws("IOError", || d.read_at('nope', 0, 1), message: "Dir.read_at: no such file 'nope'")
   assert_throws("IOError", || d.read_at('img', 0, 1), message: "Dir.read_at: 'img' is a directory")
-  assert_throws("TypeError", || d.read_at('a.txt', '0', 1), message: "type error: parameter 'at' expects Long")
-  assert_throws("TypeError", || d.read_at('a.txt', 0, 1.0), message: "type error: parameter 'size' expects Long")
+  assert_throws("TypeError", || d.read_at('a.txt', '0', 1), message: "parameter 'at' expects Long")
+  assert_throws("TypeError", || d.read_at('a.txt', 0, 1.0), message: "parameter 'size' expects Long")
 
   # glob: files only, `*` `?` `[...]` within a segment, `**` across them.
   assert_eq(d.glob('*.txt'), ['a.txt', 'b-c.txt', 'empty.txt', 'foo..txt', 'img-b.txt', 'img0.txt'])
@@ -182,7 +182,7 @@ let a_file = FS.join(root, 'a.txt')
 assert_true(caught(|| Dir.disk(missing)).starts_with("IOError: Dir.disk: no such directory"))
 assert_true(caught(|| Dir.disk(a_file)).starts_with("IOError: Dir.disk: no such directory"))
 assert_throws("TypeError", || Dir.disk(5),
-  message: 'type error: Dir.disk expects String|Path, got Long')
+  message: 'Dir.disk expects String|Path, got Long')
 
 # --- Dir.memory ---
 let mem = Dir.memory(FILES)
@@ -191,7 +191,7 @@ check_dir(mem)
 # Keys are normalized when the Dir is made.
 assert_eq(Dir.memory({'./a//b.txt': 'x'}).files(), ['a/b.txt'])
 assert_throws("TypeError", || Dir.memory(5),
-  message: 'type error: Dir.memory expects Object, got Long')
+  message: 'Dir.memory expects Object, got Long')
 assert_throws("TypeError", || Dir.memory({img: {'x.png': 'x'}}),
   message: "Dir.memory: 'img' holds Object, not String (a file in a subdirectory is a key like 'sub/name.txt')")
 assert_true(caught(|| Dir.memory({'a': 1})).starts_with("TypeError: Dir.memory: 'a' holds Long"))
@@ -227,10 +227,10 @@ assert_eq(type_of(emb), 'EmbedDir')
 assert_eq(emb.keys(), ['name'])
 check_dir(emb)
 assert_throws("TypeError", || Dir.embedded(5),
-  message: 'type error: Dir.embedded expects String, got Long')
+  message: 'Dir.embedded expects String, got Long')
 # A native Dir's method binds its arguments as any function does.
 assert_throws("TypeError", || emb.read(42),
-  message: "type error: parameter 'path' expects StringLike")
+  message: "parameter 'path' expects StringLike")
 assert_throws("ArityError", || emb.exists(), message: "missing required argument 'path'")
 
 # Dir.embedded names the directory next to the file that calls it, as import
@@ -306,9 +306,9 @@ assert_false(FS.exists(FS.join(trap, 'escaped.txt')))
 assert_false(FS.exists(FS.join(trap, 'in')))
 # The destination is a path on disk.
 assert_throws("TypeError", || own.copy_to(nil),
-  message: "type error: parameter 'dest' expects String | Path")
+  message: "parameter 'dest' expects String | Path")
 assert_throws("TypeError", || own.glob(5),
-  message: "type error: parameter 'pattern' expects StringLike")
+  message: "parameter 'pattern' expects StringLike")
 
 # Dir.disk follows a symlink while it leads somewhere inside the root; one
 # that leads out is not there, and a loop is walked once.

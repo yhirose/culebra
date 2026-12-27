@@ -20,5 +20,5 @@ true
 [7, 'none']
 missing payload ::: err=ArityError|missing required argument '_0'
 unknown member ::: ok=nil
-nullary called ::: err=TypeError|type error: expected Function, got Object
+nullary called ::: err=TypeError|expected Function, got Object
 8000

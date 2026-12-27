@@ -1,3 +1,5 @@
-ImmutableError: cannot reassign 'a' (declared without 'mut') at 4:3.
+ImmutableError: cannot reassign 'a' (declared without 'mut')
   at error_fn_pattern_immutable.cul:4:3 in <lambda>
+      4 |   a = 5
+        |   ^
   at error_fn_pattern_immutable.cul:7:1

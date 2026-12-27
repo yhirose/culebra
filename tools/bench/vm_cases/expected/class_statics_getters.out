@@ -41,5 +41,7 @@ getter
 ['v']
 ['g', 'g', ['p']]
 dict
-TypeError: type error: cannot read 'name' of Long at 148:10.
+TypeError: cannot read 'name' of Long
   at class_statics_getters.cul:148:10
+    148 | println([(5).name, 'ab'.params, [1, 2].return_type, nil.name])
+        |          ^

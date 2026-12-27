@@ -30,15 +30,15 @@ Set(3, 4)
 300
 IndexError: index out of range
 IndexError: index out of range
-TypeError: type error: parameter 'i' expects Long
-TypeError: type error: parameter 'i' expects Long
-TypeError: type error: parameter 'other' expects Array
+TypeError: parameter 'i' expects Long
+TypeError: parameter 'i' expects Long
+TypeError: parameter 'other' expects Array
 [1, 2]
-TypeError: type error: 'push' is not a method of Long
+TypeError: 'push' is not a method of Long
 ran 2
-TypeError: type error: 'push' is not a method of String
-TypeError: type error: 'reverse' is not a method of Tuple
-TypeError: type error: 'pop' is not a method of Iterator
+TypeError: 'push' is not a method of String
+TypeError: 'reverse' is not a method of Tuple
+TypeError: 'pop' is not a method of Iterator
 ran 3
 ZeroDivisionError
 [1]

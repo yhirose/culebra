@@ -1,2 +1,4 @@
-TypeError: type error: expected Array, got String at 4:1.
+TypeError: expected Array, got String
   at error_index_write_receiver.cul:4:1
+      4 | s[0] = 1
+        | ^

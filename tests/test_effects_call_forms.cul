@@ -76,7 +76,7 @@ let cf_ret_delegated = try {
 } catch e {
   [e.kind, e.message]
 }
-assert_eq(cf_ret_delegated, ['TypeError', 'type error: return value expects Long'])
+assert_eq(cf_ret_delegated, ['TypeError', 'return value expects Long'])
 
 // --- a function local called as a method, in an effect body -----------------
 // A local of a handle body or an effect fn body lives on the computation the

@@ -1,2 +1,4 @@
-ValueError: destructure pattern did not match value at 3:16.
+ValueError: destructure pattern did not match value
   at error_fn_pattern_mismatch.cul:3:16
+      3 | let f = fn (p, [a, b]) { a }
+        |                ^

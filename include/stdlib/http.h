@@ -248,7 +248,7 @@ inline bool split_url(const std::string& url, std::string& origin,
                       std::string& path, std::string& err) {
   auto scheme_end = url.find("://");
   if (scheme_end == std::string::npos) {
-    err = "Http: URL must include a scheme (http:// or https://): " + url;
+    err = "URL must include a scheme (http:// or https://): " + url;
     return false;
   }
   auto host_start = scheme_end + 3;
@@ -261,7 +261,7 @@ inline bool split_url(const std::string& url, std::string& origin,
     path = url.substr(path_start);
   }
   if (host_start >= url.size() || url[host_start] == '/') {
-    err = "Http: URL has no host: " + url;
+    err = "URL has no host: " + url;
     return false;
   }
   return true;
@@ -667,7 +667,7 @@ inline HttpResult _http_send(httplib::Client& cli, httplib::Request& hreq,
   throw_if_interrupted();  // pending Ctrl+C / cancel → cooperative Interrupted
 
   if (!res) {
-    out.error = "Http: " + httplib::to_string(res.error());
+    out.error = httplib::to_string(res.error());
     return out;
   }
   out.ok = true;
@@ -713,7 +713,7 @@ inline bool _http_tls_scheme_rejected(const std::string& url,
     std::string prefix = std::string(scheme) + "://";
     if (url.size() >= prefix.size() &&
         _iequals(std::string_view(url).substr(0, prefix.size()), prefix)) {
-      err = "Http: this binary was built with --no-tls, so " +
+      err = "this binary was built with --no-tls, so " +
             std::string(scheme) + " URLs are not supported: " + url;
       return true;
     }
@@ -749,7 +749,7 @@ CULEBRA_RT_HTTP_LINKAGE HttpResult http_request(const HttpRequest& req) {
 
   httplib::Client cli(origin);
   if (!cli.is_valid()) {
-    out.error = "Http: invalid URL or unsupported scheme: " + req.url;
+    out.error = "invalid URL or unsupported scheme: " + req.url;
     return out;
   }
   _http_configure(cli, req.timeout_sec, req.follow_redirects,
@@ -845,7 +845,7 @@ CULEBRA_RT_HTTP_LINKAGE int64_t http_client_open(const std::string& base_url,
   auto* c = new HttpClient(origin);
   if (!c->cli.is_valid()) {
     delete c;
-    err = "Http: invalid base_url or unsupported scheme: " + base_url;
+    err = "invalid base_url or unsupported scheme: " + base_url;
     return -1;
   }
   c->base_path = std::move(base_path);
@@ -875,7 +875,7 @@ CULEBRA_RT_HTTP_LINKAGE HttpResult http_client_request(int64_t id,
   HttpClient* c = _http_client_get(id);
   if (!c) {
     HttpResult out;
-    out.error = "Http: client is closed";
+    out.error = "client is closed";
     return out;
   }
   if (req.url.find("://") != std::string::npos) {
@@ -1396,7 +1396,7 @@ CULEBRA_RT_HTTP_LINKAGE void http_server_route(int64_t id,
 #else
   HttpServer* s = _http_server_get(id);
   if (!s) {
-    err = "Http: server is closed";
+    err = "server is closed";
     return;
   }
   // Adapt once: fill the neutral request and hand the backend handler an
@@ -1413,12 +1413,12 @@ CULEBRA_RT_HTTP_LINKAGE void http_server_route(int64_t id,
   else if (method == "DELETE") s->svr.Delete(pattern, std::move(h));
   else if (method == "PATCH") s->svr.Patch(pattern, std::move(h));
   else if (method == "OPTIONS") s->svr.Options(pattern, std::move(h));
-  else err = "Http: unsupported method: " + method;
+  else err = "unsupported method: " + method;
 #endif
 }
 
 inline constexpr const char* kHttpAlreadyStarted =
-    "Http: server already started (create a new server to serve again)";
+    "server already started (create a new server to serve again)";
 
 #if !defined(CULEBRA_RT_HTTP_REQUEST_WEAK)
 // Open and not yet served — what both bind and serve need before anything else,
@@ -1430,7 +1430,7 @@ inline constexpr const char* kHttpAlreadyStarted =
 // Reject it as a catchable error — serve again with a fresh Http.server().
 inline bool _http_server_open_unstarted(HttpServer* s, std::string& err) {
   if (!s) {
-    err = "Http: server is closed";
+    err = "server is closed";
     return false;
   }
   if (s->started) {
@@ -1454,7 +1454,7 @@ CULEBRA_RT_HTTP_LINKAGE void http_server_static(int64_t id,
   HttpServer* s = _http_server_get(id);
   if (!_http_server_open_unstarted(s, err)) return;
   if (!s->svr.set_mount_point(mount, dir)) {
-    err = "Http: cannot serve directory: " + dir;
+    err = "cannot serve directory: " + dir;
   }
 #endif
 }
@@ -1530,14 +1530,14 @@ CULEBRA_RT_HTTP_LINKAGE int http_server_bind(int64_t id,
   HttpServer* s = _http_server_get(id);
   if (!_http_server_open_unstarted(s, err)) return -1;
   if (s->bound_port >= 0) {
-    err = "Http: server already bound";
+    err = "server already bound";
     return -1;
   }
   int bound = port.value() == 0
                   ? s->svr.bind_to_any_port(host)
                   : (s->svr.bind_to_port(host, port.value()) ? port.value() : -1);
   if (bound < 0) {
-    err = "Http: failed to bind " + host + ":" + std::to_string(port.value());
+    err = "failed to bind " + host + ":" + std::to_string(port.value());
     // A failed bind decommissions the httplib server, and a decommissioned one
     // refuses every later bind. stop() is the only public way to clear that; on
     // a server that never ran it does nothing else. Without it "try the next
@@ -1564,7 +1564,7 @@ CULEBRA_RT_HTTP_LINKAGE bool http_server_serve_ready(int64_t id,
   HttpServer* s = _http_server_get(id);
   if (!_http_server_open_unstarted(s, err)) return false;
   if (s->bound_port < 0) {
-    err = "Http: server is not bound (call bind(port) first)";
+    err = "server is not bound (call bind(port) first)";
     return false;
   }
   return true;
@@ -1619,7 +1619,7 @@ CULEBRA_RT_HTTP_LINKAGE bool http_server_serve(
   if (!s) return false;
   bool ok = s->svr.listen_after_bind();
   throw_if_interrupted();  // pending Ctrl+C / cancel → cooperative Interrupted
-  if (!ok) err = "Http: serve loop failed";
+  if (!ok) err = "serve loop failed";
   return ok;
 #endif
 }
@@ -1690,7 +1690,7 @@ CULEBRA_RT_HTTP_LINKAGE void http_server_ws(int64_t id,
 #else
   HttpServer* s = _http_server_get(id);
   if (!s) {
-    err = "Http: server is closed";
+    err = "server is closed";
     return;
   }
   s->svr.WebSocket(

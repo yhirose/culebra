@@ -717,12 +717,13 @@ class Embed {
   // "uncaught: ..." text: Exec flattens the thrown object at the engine
   // boundary, the same line every lane prints for one.)
   Value eval(std::string_view source, std::string_view name = "<inline>") {
+    auto owned = std::make_shared<std::string>(source);
+    auto ast = read_program(std::string(name), owned);
     Value result;
     std::vector<std::string> msgs;
-    if (run_source(name, source, result, msgs)) return result;
+    if (run(ast, std::move(owned), result, msgs)) return result;
     if (auto e = units_.take_last_error()) throw *e;
-    // A parse failure never reaches the session — the text is all there is.
-    throw culebra::CulebraError("SyntaxError", join(msgs));
+    throw culebra::CulebraError("RuntimeError", join(msgs));
   }
 
   // Parse-and-run convenience: copies `source`, parses it under `name`, and
@@ -730,8 +731,13 @@ class Embed {
   bool run_source(std::string_view name, std::string_view source,
                   Value& result, std::vector<std::string>& msgs) {
     auto owned = std::make_shared<std::string>(source);
-    auto ast = parse_with_transforms(std::string(name), *owned, msgs);
-    if (!ast) return false;
+    std::shared_ptr<peg::Ast> ast;
+    try {
+      ast = read_program(std::string(name), owned);
+    } catch (const culebra::CulebraError& e) {
+      msgs.push_back(format_error_report(e));
+      return false;
+    }
     return run(ast, std::move(owned), result, msgs);
   }
 
@@ -833,7 +839,7 @@ class Embed {
     try {
       return body();
     } catch (const Interrupted& e) {
-      msgs.push_back(format_error_message(e));
+      msgs.push_back(format_error_report(e));
       return false;
     }
   }

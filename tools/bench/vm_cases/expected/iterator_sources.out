@@ -27,11 +27,11 @@
 [0, 1, 2]
 [0, 1]
 [0, 10, 20]
-{kind: 'TypeError', message: 'type error: 'iter' is not a method of Long', line: 67, col: 15}
-{kind: 'TypeError', message: 'type error: 'code_points' is not a method of Array', line: 68, col: 15}
-{kind: 'TypeError', message: 'type error: parameter 'sep' expects StringLike', line: 69, col: 31}
-{kind: 'TypeError', message: 'type error: to_object expects (key, value) tuples', line: 70, col: 15}
-{kind: 'TypeError', message: 'type error: unzip expects (a, b) tuples or {first, second} objects', line: 71, col: 15}
+{kind: 'TypeError', message: ''iter' is not a method of Long', line: 67, col: 15}
+{kind: 'TypeError', message: ''code_points' is not a method of Array', line: 68, col: 15}
+{kind: 'TypeError', message: 'parameter 'sep' expects StringLike', line: 69, col: 31}
+{kind: 'TypeError', message: 'to_object expects (key, value) tuples', line: 70, col: 15}
+{kind: 'TypeError', message: 'unzip expects (a, b) tuples or {first, second} objects', line: 71, col: 15}
 {kind: 'ArityError', message: ''count' takes 1 argument but 0 given', line: 72, col: 27}
 {kind: 'ArityError', message: ''count' takes 0 arguments but 1 given', line: 73, col: 32}
 2000

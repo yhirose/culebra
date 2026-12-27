@@ -400,27 +400,6 @@ inline constexpr LineCol unpack_pos(int64_t packed) {
   return {packed >> 32, packed & 0xffffffff};
 }
 
-// The one spelling of an uncaught error: "Kind: msg", plus " at L:C." when
-// the error carries a position. Every engine and runner prints this same
-// text — doctest `# !!` patterns match against it, so a reworded copy in one
-// lane would split doc-block results between engines.
-inline std::string format_error_message(std::string_view kind,
-                                        std::string_view msg, int64_t line,
-                                        int64_t col) {
-  // A position still marked has no user line (vm.md §6.2).
-  if (is_library_line(line)) line = col = 0;
-  if (line <= 0 && col <= 0) return culebra::format("{}: {}", kind, msg);
-  // A message that runs to several lines — the matchers put each operand on
-  // its own — would otherwise end "...  right: bar at 3:1.", where the
-  // position reads as part of the last value. Lead with it instead.
-  if (msg.find('\n') != std::string_view::npos)
-    return culebra::format("{} at {}:{}: {}", kind, line, col, msg);
-  return culebra::format("{}: {} at {}:{}.", kind, msg, line, col);
-}
-inline std::string format_error_message(const CulebraError& e) {
-  return format_error_message(e.kind, e.what(), e.line, e.col);
-}
-
 // The position of `f`, frame `i` of a trace whose error is at line:col: the
 // innermost frame stands for the error's own (ErrorTrace::Frame).
 inline LineCol trace_frame_pos(const ErrorTrace::Frame& f, size_t i,
@@ -430,21 +409,42 @@ inline LineCol trace_frame_pos(const ErrorTrace::Frame& f, size_t i,
   return {f.line, f.col};
 }
 
-// What an uncaught error prints under its first line: one line per call,
-// innermost first — "  at FILE:L:C in FN", or "  at FILE:L:C" at a module's
-// top level. A run of one line, which a recursion makes, prints three times
-// and then how many more there were, as Python's traceback does. Empty when
-// the error carries no trace. Every engine and the AOT bootstrap print it
-// through uncaught_report and format_uncaught_throw.
-inline std::string format_error_trace(const ErrorTrace* t, int64_t line,
-                                      int64_t col) {
-  if (!t) return {};
+// The line of code at a position of `file`, as a report shows it: the module
+// loader's (frontend/source_excerpt.h), which has the text. Null in an AOT
+// binary, which carries none of its source.
+inline constinit std::atomic<std::string (*)(const std::string& file,
+                                             int64_t line, int64_t col)>
+    culebra_source_excerpt_hook{nullptr};
+
+// The one spelling of an uncaught error: "Kind: msg", then one line per call,
+// innermost first: "  at FILE:L:C in FN", or "  at FILE:L:C" at a module's
+// top level. The innermost is where the error was raised, and shows its line
+// of code where the text is known. A run of one line, which a recursion
+// makes, prints three times and then how many more there were, as Python's
+// traceback does. An error with no trace has its position alone, "  at L:C".
+// Every engine and runner prints this same text: doctest `# !!` patterns
+// match against it, so a reworded copy in one lane would split doc-block
+// results between engines.
+inline std::string format_error_report(std::string_view kind,
+                                       std::string_view msg,
+                                       const ErrorTrace* t, int64_t line,
+                                       int64_t col) {
+  // to_string, not culebra::format: every AOT binary prints reports, and
+  // each format instance costs it a kilobyte (check_aot_feature_axes).
+  auto pos = [](int64_t l, int64_t c) {
+    return std::to_string(l) + ":" + std::to_string(c);
+  };
+  std::string out(kind);
+  out.append(": ").append(msg);
+  if (!t || t->frames.empty()) {
+    // A position still marked has no user line (vm.md §6.2).
+    if (is_user_line(line)) out += "\n  at " + pos(line, col);
+    return out;
+  }
   constexpr size_t kShown = 3;
-  std::string out, last;
+  std::string last;
   size_t repeats = 0;
   auto flush = [&] {
-    // to_string, not culebra::format: every AOT binary prints traces, and
-    // each format instance costs it a kilobyte (check_aot_feature_axes).
     if (repeats > kShown)
       out += "\n  [previous line repeated " + std::to_string(repeats - kShown) +
              (repeats - kShown == 1 ? " more time]" : " more times]");
@@ -453,7 +453,7 @@ inline std::string format_error_trace(const ErrorTrace* t, int64_t line,
     const auto& f = t->frames[i];
     auto [l, c] = trace_frame_pos(f, i, line, col);
     std::string at = f.names->file;
-    if (l > 0) at += ":" + std::to_string(l) + ":" + std::to_string(c);
+    if (l > 0) at += ":" + pos(l, c);
     if (!f.names->function.empty()) at += " in " + f.names->function;
     if (at == last) {
       if (++repeats <= kShown) out += "\n  at " + at;
@@ -461,15 +461,22 @@ inline std::string format_error_trace(const ErrorTrace* t, int64_t line,
     }
     flush();
     out += "\n  at " + at;
+    if (i == 0)
+      if (auto* excerpt =
+              culebra_source_excerpt_hook.load(std::memory_order_relaxed))
+        out += excerpt(f.names->file, l, c);
     last = std::move(at);
     repeats = 1;
   }
   flush();
   return out;
 }
+inline std::string format_error_report(const CulebraError& e) {
+  return format_error_report(e.kind, e.what(), e.trace.get(), e.line, e.col);
+}
 
 // The same, for an interrupt a loop host reports rather than propagates.
-inline std::string format_error_message(const Interrupted& e) {
+inline std::string format_error_report(const Interrupted& e) {
   return culebra::format("Interrupted: {}", e.what());
 }
 
@@ -484,8 +491,7 @@ inline UncaughtReport uncaught_report(std::string line) {
   return {std::move(line), kUncaughtExitStatus};
 }
 inline UncaughtReport uncaught_report(const CulebraError& e) {
-  return uncaught_report(format_error_message(e) +
-                         format_error_trace(e.trace.get(), e.line, e.col));
+  return uncaught_report(format_error_report(e));
 }
 inline UncaughtReport uncaught_report(const std::exception& e) {
   return uncaught_report(std::string(e.what()));
@@ -625,18 +631,18 @@ inline std::string positional_kw_conflict_message(std::string_view name) {
                          name);
 }
 
-// "type error: parameter 'name' expects Type" — an argument its declared
+// "parameter 'name' expects Type" — an argument its declared
 // parameter type rejects.
 inline std::string param_type_error_message(std::string_view name,
                                             std::string_view type) {
-  return culebra::format("type error: parameter '{}' expects {}", name, type);
+  return culebra::format("parameter '{}' expects {}", name, type);
 }
 
 // A method call whose member read nil: a missing member reads as nil, so the
 // call is where a misspelt or absent method surfaces. Says so first, naming
 // the member and what it was asked of, rather than the nil it found. The
-// runtime raises it as a TypeError ("type error: " ahead of it); `culebra
-// lint` reports the same sentence before the program runs.
+// runtime raises it as a TypeError; `culebra lint` reports the same sentence
+// before the program runs.
 inline std::string missing_method_text(std::string_view name,
                                        std::string_view receiver_type) {
   return culebra::format("'{}' is not a method of {}", name, receiver_type);
@@ -646,20 +652,20 @@ inline std::string missing_method_text(std::string_view name,
 // Object (`[1].x = 2`): the member's name and what it was asked of.
 inline std::string member_read_reject_message(std::string_view name,
                                               std::string_view receiver_type) {
-  return culebra::format("type error: cannot read '{}' of {}", name,
+  return culebra::format("cannot read '{}' of {}", name,
                          receiver_type);
 }
 
 inline std::string member_set_reject_message(std::string_view name,
                                                std::string_view receiver_type) {
-  return culebra::format("type error: cannot set '{}' on {}", name,
+  return culebra::format("cannot set '{}' on {}", name,
                          receiver_type);
 }
 
-// "type error: expected X, got Y" — an argument/receiver type mismatch.
+// "expected X, got Y" — an argument/receiver type mismatch.
 inline std::string type_mismatch_message(std::string_view expected,
                                          std::string_view got) {
-  return culebra::format("type error: expected {}, got {}", expected, got);
+  return culebra::format("expected {}, got {}", expected, got);
 }
 
 // Throw TypeError "takes N positional argument(s) but M given" when M
@@ -944,7 +950,7 @@ class SizedThread {
 // fixed arity renders `'push' takes 1 argument but 3 given`; an optional
 // range renders `'slice' takes 1 to 2 arguments but 3 given`. The `given`
 // count drives nothing; `min`/`max` drive the singular/plural of the
-// expected noun (no period — the printer appends ` at L:C.`).
+// expected noun.
 inline std::string builtin_arity_error_message(std::string_view method,
                                                int64_t min, int64_t max,
                                                int64_t got) {
@@ -1493,13 +1499,6 @@ inline std::string url_decode(std::string_view in) {
   return out;
 }
 
-// Location lives in the CulebraError's line/col fields; the top-level
-// printer (src/main.cc) appends ` at L:C.` once, so messages must not
-// embed it themselves (else it prints twice).
-[[noreturn]] inline void throw_type_error_at(int64_t line, int64_t col) {
-  throw CulebraError("TypeError", "type error", line, col);
-}
-
 // Shared by interp's `eval_destructure_assign` and JIT's
 // `compile_destructure_assign` so both backends report the same
 // structured error (`ValueError` + descriptive message + location)
@@ -1594,7 +1593,7 @@ inline std::string shadow_error_msg(std::string_view name) {
                                                 std::string_view rhs,
                                                 int64_t line = 0, int64_t col = 0) {
   throw CulebraError("TypeError",
-                     "type error: cannot apply '" + std::string(op) +
+                     "cannot apply '" + std::string(op) +
                          "' to " + std::string(lhs) + " and " +
                          std::string(rhs),
                      line, col);
@@ -1608,7 +1607,7 @@ inline std::string shadow_error_msg(std::string_view name) {
                                                   int64_t line = 0,
                                                   int64_t col = 0) {
   throw CulebraError("TypeError",
-                     "type error: cannot compare " + std::string(lhs) +
+                     "cannot compare " + std::string(lhs) +
                          " and " + std::string(rhs),
                      line, col);
 }
@@ -1620,7 +1619,7 @@ inline std::string shadow_error_msg(std::string_view name) {
                                                           int64_t line = 0,
                                                           int64_t col = 0) {
   throw CulebraError("TypeError",
-                     "type error: cannot compare Tuple and Tuple (lengths " +
+                     "cannot compare Tuple and Tuple (lengths " +
                          std::to_string(lhs) + " and " + std::to_string(rhs) +
                          ")",
                      line, col);
@@ -1681,10 +1680,8 @@ inline std::vector<size_t> stable_sort_permutation(size_t n, Less less) {
 [[noreturn]] inline void throw_type_mismatch(std::string_view expected,
                                              std::string_view got,
                                              int64_t line = 0, int64_t col = 0) {
-  throw CulebraError("TypeError",
-                     "type error: expected " + std::string(expected) +
-                         ", got " + std::string(got),
-                     line, col);
+  throw CulebraError("TypeError", type_mismatch_message(expected, got), line,
+                     col);
 }
 
 // Integer power by squaring. `exp` must be non-negative; result wraps
@@ -2624,7 +2621,7 @@ inline double parse_float_literal(std::string_view tok) {
 // a ValueError (mapped from std::format_error).
 
 // Context label for the type check on a nested spec field (`"{s:>{w}}"`).
-// Shared so interp and JIT render the same "type error: ... expects Long".
+// Shared so interp and JIT render the same "... expects Long".
 // A field is spliced in as decimal text, and a computed width or precision
 // is the whole point of the shape, so Long is the only value that fits.
 inline constexpr std::string_view kSpecFieldContext = "format spec field";
@@ -3729,14 +3726,13 @@ inline std::string well_known_prop_contract_text(std::string_view name) {
 [[noreturn]] inline void throw_well_known_prop_contract_error(
     std::string_view name) {
   throw CulebraError("DropContractError",
-                     "type error: " + well_known_prop_contract_text(name));
+                     well_known_prop_contract_text(name));
 }
 
 // A trait default under the release hook's name would never run: a class
 // releases by its own hook, and no default stands in for one (a trait is
 // declared, and redeclared, after instances exist). Refused where it is
-// declared (a DropContractError, "type error: " and this) instead of being
-// accepted and silent.
+// declared (a DropContractError) instead of being accepted and silent.
 inline std::string drop_hook_trait_default_text() {
   const std::string hook = kDropHook;
   return "'" + hook +
@@ -3752,13 +3748,13 @@ inline std::string drop_hook_trait_default_text() {
 // supplies the position (0/0 leaves it to the positionless-error backfill).
 [[noreturn]] inline void throw_iter_not_object(int64_t line = 0, int64_t col = 0) {
   throw CulebraError("TypeError",
-                     "type error: iter() did not return an Object", line, col);
+                     "iter() did not return an Object", line, col);
 }
 
 [[noreturn]] inline void throw_iter_missing_protocol(int64_t line = 0,
                                                      int64_t col = 0) {
   throw CulebraError("TypeError",
-                     "type error: iterator missing has_next()/next()", line,
+                     "iterator missing has_next()/next()", line,
                      col);
 }
 

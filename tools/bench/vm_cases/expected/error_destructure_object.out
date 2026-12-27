@@ -1,2 +1,4 @@
-ValueError: destructure pattern did not match value at 2:1.
+ValueError: destructure pattern did not match value
   at error_destructure_object.cul:2:1
+      2 | let {iter, missing} = range(0, 2)
+        | ^

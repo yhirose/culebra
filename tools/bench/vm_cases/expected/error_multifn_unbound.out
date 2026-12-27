@@ -1,4 +1,6 @@
 before
-NameError: undefined variable 'early' at 2:26.
+NameError: undefined variable 'early'
   at error_multifn_unbound.cul:2:26 in <lambda>
+      2 | let call_early = fn () { early(1) }
+        |                          ^
   at error_multifn_unbound.cul:4:9

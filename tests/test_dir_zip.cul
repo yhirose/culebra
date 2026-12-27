@@ -63,14 +63,14 @@ class Two {
 assert_eq(Dir.zip(bytes: Compress.zip(Two())).read('two'), 'body of two')
 
 assert_throws("TypeError", || Compress.zip(5),
-  message: 'type error: Compress.zip expects Object|Dir, got Long')
+  message: 'Compress.zip expects Object|Dir, got Long')
 assert_throws("TypeError", || Compress.zip([1]),
-  message: 'type error: Compress.zip expects Object|Dir, got Array')
+  message: 'Compress.zip expects Object|Dir, got Array')
 class NotADir {
   new(@x) {}
 }
 assert_throws("TypeError", || Compress.zip(NotADir(1)),
-  message: 'type error: Compress.zip expects Object|Dir, got NotADir')
+  message: 'Compress.zip expects Object|Dir, got NotADir')
 assert_throws("TypeError", || Compress.zip({a: {b: 'c'}}),
   message: "Compress.zip: 'a' holds Object, not String")
 assert_throws("ValueError", || Compress.zip({'../x': 'y'}),
@@ -187,11 +187,11 @@ assert_throws("ValueError", || Dir.zip(bytes: 'not a zip'),
 assert_throws("ValueError", || Dir.zip(bytes: ''),
   message: 'Dir.zip: not a ZIP archive, or a damaged one')
 assert_throws("TypeError", || Dir.zip(),
-  message: 'type error: Dir.zip takes a path or bytes:, one of the two')
+  message: 'Dir.zip takes a path or bytes:, one of the two')
 assert_throws("TypeError", || Dir.zip('a.zip', bytes: packed),
-  message: 'type error: Dir.zip takes a path or bytes:, one of the two')
+  message: 'Dir.zip takes a path or bytes:, one of the two')
 assert_throws("TypeError", || Dir.zip(bytes: 5),
-  message: 'type error: Dir.zip bytes: expects String, got Long')
+  message: 'Dir.zip bytes: expects String, got Long')
 
 # --- Dir.zip(path): a file, read off its central directory ---
 let tmp = FS.mkdtemp('culebra-dir-zip')

@@ -193,7 +193,7 @@ fn setup_cases() {
   assert_throws("ArityError", fn () { LLM.openai_compatible() },
     message: "missing required argument 'base_url'")
   assert_throws("TypeError", fn () { LLM.openai_compatible(base_url: 1) },
-    message: "type error: parameter 'base_url' expects String")
+    message: "parameter 'base_url' expects String")
 }
 setup_cases()
 

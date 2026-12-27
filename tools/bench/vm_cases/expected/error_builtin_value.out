@@ -1,2 +1,4 @@
-ValueError: repeat() n must not be negative at 2:9.
+ValueError: repeat() n must not be negative
   at error_builtin_value.cul:2:9
+      2 | println('ab'.repeat(-1))
+        |         ^

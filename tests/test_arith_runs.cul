@@ -84,9 +84,9 @@ fn caught(f) {
     "{e.kind}: {e.message} at {e.line}:{e.col}"
   }
 }
-assert_eq(caught(|| poly('a', 2.0, 1.0)), "TypeError: type error: cannot apply '*' to String and Float at 11:3")
-assert_eq(caught(|| poly(1.0, 2.0, 'x')), "TypeError: type error: cannot apply '+' to Float and String at 11:3")
-assert_eq(caught(|| from_fields(P(1.0, 2.0, nil))), "TypeError: type error: cannot apply '+' to Float and Nil at 16:3")
+assert_eq(caught(|| poly('a', 2.0, 1.0)), "TypeError: cannot apply '*' to String and Float at 11:3")
+assert_eq(caught(|| poly(1.0, 2.0, 'x')), "TypeError: cannot apply '+' to Float and String at 11:3")
+assert_eq(caught(|| from_fields(P(1.0, 2.0, nil))), "TypeError: cannot apply '+' to Float and Nil at 16:3")
 
 fn ratio(a, b, c) {
   a / b + c

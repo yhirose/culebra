@@ -1,2 +1,4 @@
-TypeError: type error: expected Long or Float, got String at 3:9.
+TypeError: expected Long or Float, got String
   at error_slice_endpoint_type.cul:3:9
+      3 | let r = 'a'..3
+        |         ^

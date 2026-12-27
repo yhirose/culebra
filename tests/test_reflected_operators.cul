@@ -101,7 +101,7 @@ assert_eq(5 - Typed(), 4)
 assert_throws(
   "TypeError",
   || 'a' - Typed(),
-  message: "type error: parameter 'o' expects Long",
+  message: "parameter 'o' expects Long",
 )
 class Overloaded {
   __rsub__(o: Long) {
@@ -128,7 +128,7 @@ class Picky {
 assert_throws(
   "TypeError",
   || Picky() - r,
-  message: "type error: parameter 'o' expects Long",
+  message: "parameter 'o' expects Long",
 )
 
 # A trait's default stands in for the class's own method.
@@ -160,6 +160,6 @@ assert_eq((100 - Money(30)).cents, 70)
 let e = assert_throws(
   "TypeError",
   || 1.5 - Plain(),
-  message: "type error: cannot apply '-' to Float and Object",
+  message: "cannot apply '-' to Float and Object",
 )
 assert_eq([e.line, e.col], [162, 6])

@@ -93,7 +93,7 @@ test_static_field_typed_mismatch = fn () {
     Wrong.PI
   }
   assert_eq(try { declare() } catch e { [e.kind, e.message] },
-            ['TypeError', "type error: static field 'PI' expects Long"])
+            ['TypeError', "static field 'PI' expects Long"])
 }
 
 # A class's type parameter in a static's annotation checks as Any, as it does

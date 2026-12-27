@@ -358,7 +358,7 @@ try {
   perr = e
 }
 assert_eq(perr.kind, "TypeError")
-assert_eq(perr.message, "type error: iter() did not return an Object")
+assert_eq(perr.message, "iter() did not return an Object")
 
 perr = nil
 try {
@@ -372,7 +372,7 @@ try {
   perr = e
 }
 assert_eq(perr.kind, "TypeError")
-assert_eq(perr.message, "type error: iterator missing has_next()/next()")
+assert_eq(perr.message, "iterator missing has_next()/next()")
 
 # The same error surfaces from a lazy chain — at the terminal that drives it,
 # since building the chain pulls nothing.
@@ -392,7 +392,7 @@ try {
   perr = e
 }
 assert_eq(perr.kind, "TypeError")
-assert_eq(perr.message, "type error: iterator missing has_next()/next()")
+assert_eq(perr.message, "iterator missing has_next()/next()")
 
 # Terminal join on a lazy iterator — no intermediate .collect() needed.
 # Mirrors Array.join (str_display of each element, joined by sep).

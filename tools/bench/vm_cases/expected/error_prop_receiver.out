@@ -1,2 +1,4 @@
-TypeError: type error: cannot set 'k' on Array at 4:1.
+TypeError: cannot set 'k' on Array
   at error_prop_receiver.cul:4:1
+      4 | a.k = 9
+        | ^

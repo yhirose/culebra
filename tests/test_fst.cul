@@ -130,7 +130,7 @@ assert_eq(try { FST.Set.new(untrailed) } catch e { e.kind }, "FSTError")
 
 // --- Build-time key errors name the offending index ---
 assert_eq(try { FST.compile_set(["dup", "dup"]) } catch e { e.message },
-  "FST: duplicate key at index 1")
+  "duplicate key at index 1")
 assert_eq(try { FST.compile_set([""]) } catch e { e.kind }, "FSTError")
 
 // --- IndexMap values are bounded; out of range is refused at build ---

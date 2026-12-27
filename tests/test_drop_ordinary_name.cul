@@ -154,19 +154,19 @@ assert_eq(
   miss(fn () {
     Plain().drop()
   }),
-  "TypeError: type error: 'drop' is not a method of Plain",
+  "TypeError: 'drop' is not a method of Plain",
 )
 assert_eq(
   miss(fn () {
     (5).drop()
   }),
-  "TypeError: type error: 'drop' is not a method of Long",
+  "TypeError: 'drop' is not a method of Long",
 )
 assert_eq(
   miss(fn () {
     Plain().__drop__()
   }),
-  "TypeError: type error: '__drop__' is not a method of Plain",
+  "TypeError: '__drop__' is not a method of Plain",
 )
 
 # --- (9) read as values: `drop` is nothing on an object without one, the

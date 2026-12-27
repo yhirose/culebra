@@ -462,7 +462,7 @@ inline void line(int64_t x1, int64_t y1, int64_t x2, int64_t y2,
 // The one message both backends raise for a `points` element that is neither
 // Long nor Float, so the polygon contract reads identically everywhere.
 inline constexpr auto kPolygonPointsError =
-    "type error: parameter 'points' expects an Array of Long|Float";
+    "parameter 'points' expects an Array of Long|Float";
 
 // Filled polygon, even-odd rule. `pts` is a flat x0,y0,x1,y1,... of `n`
 // vertices; the outline closes automatically. Rows are half-open and each

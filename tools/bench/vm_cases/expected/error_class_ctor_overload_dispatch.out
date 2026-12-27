@@ -1,3 +1,5 @@
 before
-DispatchError: no matching method for `new` at 13:9.
+DispatchError: no matching method for `new`
   at error_class_ctor_overload_dispatch.cul:13:9
+     13 | println(Point(1, 2, 3).tag)
+        |         ^

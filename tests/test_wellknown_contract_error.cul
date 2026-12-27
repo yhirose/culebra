@@ -9,7 +9,7 @@ fn at(e) {
   [e.line, e.col]
 }
 fn says(name, use) {
-  "type error: '{name}' must be a Function taking no arguments: {use}. " +
+  "'{name}' must be a Function taking no arguments: {use}. " +
     'Give a function that takes arguments another name.'
 }
 
@@ -167,7 +167,7 @@ let c9 = try {
 assert_eq(c9.kind, 'DropContractError')
 assert_eq(
   c9.message,
-  "type error: '__drop__' cannot be a trait default: the runtime runs a " +
+  "'__drop__' cannot be a trait default: the runtime runs a " +
     "class's own `__drop__`, never a default. Define it on the class.",
 )
 assert_eq(at(c9), [159, 5])

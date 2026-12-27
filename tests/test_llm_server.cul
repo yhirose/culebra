@@ -453,9 +453,9 @@ fn an_cases() {
   assert_throws("LLMError", || LLM.anthropic(api_key: ""),
     message: "LLM: no API key: set ANTHROPIC_API_KEY or pass api_key:")
   assert_throws("TypeError", || LLM.anthropic(api_key: 3),
-    message: "type error: parameter 'api_key' expects String | Nil")
+    message: "parameter 'api_key' expects String | Nil")
   assert_throws("TypeError", || LLM.anthropic(api_key: "k", timeout: "9"),
-    message: "type error: parameter 'timeout' expects Long")
+    message: "parameter 'timeout' expects Long")
 
   # A chat keeps what the provider asked to have back, a quotation here, whether
   # the answer was streamed or not.

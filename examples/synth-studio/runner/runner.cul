@@ -12,7 +12,7 @@
 # place, a thrown value as it is (an isolate's join keeps no place for it).
 fn failure_text(e) {
   e is Object && e.kind is String
-    ? "{e.kind}: {e.message} at {e.line}:{e.col}.\n"
+    ? "{e.kind}: {e.message}\n  at {e.line}:{e.col}\n"
     : "uncaught: {e}\n"
 }
 

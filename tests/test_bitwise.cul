@@ -80,12 +80,12 @@ assert_eq(e, "TypeError")
 mut effects = []
 fn traced(v) { effects = effects + [v]; v }
 let em = try { 1.5 | traced(2) } catch er { er.message }
-assert_eq(em, "type error: expected Long, got Float")
+assert_eq(em, "expected Long, got Float")
 assert_eq(effects, [2])  // rhs ran before the check
 let em2 = try { 1 & traced("x") } catch er { er.message }
-assert_eq(em2, "type error: expected Long, got String")
+assert_eq(em2, "expected Long, got String")
 let em3 = try { ~1.5 } catch er { er.message }
-assert_eq(em3, "type error: expected Long, got Float")
+assert_eq(em3, "expected Long, got Float")
 
 // --- Compound assignment: `&=` `|=` `^=` `<<=` `>>=` `>>>=` ---
 mut b = 0b1100
@@ -146,11 +146,11 @@ assert_eq(nested, [[1]])
 
 // Same errors as the spelled-out `x = x | y`.
 let ce = try { mut s = "a"; s |= 1; nil } catch er { er.message }
-assert_eq(ce, "type error: expected Long, got String")
+assert_eq(ce, "expected Long, got String")
 let ce2 = try { mut f = 1; f <<= 1.5; nil } catch er { er.message }
-assert_eq(ce2, "type error: expected Long, got Float")
+assert_eq(ce2, "expected Long, got Float")
 let ce4 = try { mut u = "a"; u >>>= 1; nil } catch er { er.message }
-assert_eq(ce4, "type error: expected Long, got String")
+assert_eq(ce4, "expected Long, got String")
 let ce3 = try { let k = 1; k ^= 2; nil } catch er { er.kind }
 assert_eq(ce3, "ImmutableError")
 

@@ -156,8 +156,27 @@ check reworded-stale 0 "$PY" --baseline same_b.txt --head same_h.txt \
   --allow allow_rew.txt --cases 2
 says reworded-stale "is not on"
 
+# A `- <regex>` entry names text this build no longer says: a case that lost it
+# and nothing else is allowed, and so is one that another entry covers once it
+# is out. A case that moved too is still a change.
+mk "m|1|nope| ::: err=TypeError|type error: bad|1|1" \
+   "m|2|nope| ::: err=TypeError|type error: bad receiver Long|2|1" \
+   "m|3|nope| ::: err=TypeError|type error: bad|3|1" > drop_b.txt
+mk "m|1|nope| ::: err=TypeError|bad|1|1" \
+   "m|2|nope| ::: err=TypeError|'nope' is not on Long|2|1" \
+   "m|3|nope| ::: err=TypeError|bad|3|9" > drop_h.txt
+{ printf -- "- type error:\\s\n"; cat allow_rew.txt; } > allow_drop.txt
+check dropped 1 "$PY" --baseline drop_b.txt --head drop_h.txt \
+  --allow allow_drop.txt --cases 3
+says dropped "3 changed, 2 allowed, 1 unlisted"
+
+# One that drops nothing is reported like a glob that matches nothing.
+check dropped-stale 0 "$PY" --baseline same_b.txt --head same_h.txt \
+  --allow allow_drop.txt --cases 2
+says dropped-stale "type error:"
+
 if [ "$fails" != 0 ]; then
   echo "release-diff selftest: $fails case(s) failed" >&2
   exit 1
 fi
-echo "release-diff selftest OK (14 cases)"
+echo "release-diff selftest OK (16 cases)"

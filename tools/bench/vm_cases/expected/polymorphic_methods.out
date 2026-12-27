@@ -49,16 +49,16 @@ true
 'el'
 300
 ['[300, 301]']
-TypeError: type error: 'slice' is not a method of Long
+TypeError: 'slice' is not a method of Long
 ran 2
-TypeError: type error: 'slice' is not a method of Set
+TypeError: 'slice' is not a method of Set
 ran 3
-TypeError: type error: 'index_of' is not a method of Tuple
+TypeError: 'index_of' is not a method of Tuple
 ran 4
-TypeError: type error: 'slice' is not a method of Iterator
-TypeError: type error: parameter 'start' expects Long
-TypeError: type error: parameter 'end' expects Long
-TypeError: type error: parameter 'sub' expects StringLike
+TypeError: 'slice' is not a method of Iterator
+TypeError: parameter 'start' expects Long
+TypeError: parameter 'end' expects Long
+TypeError: parameter 'sub' expects StringLike
 TypeError: unhashable type: 'Array'
 IndexError: Tensor: slice out of bounds.
 7
@@ -87,11 +87,11 @@ Set(0, 1, 2, 3)
 1
 []
 Set()
-TypeError: type error: 'sum' is not a method of Long
+TypeError: 'sum' is not a method of Long
 ValueError: min of empty Array
-TypeError: type error: 'product' is not a method of Tensor
+TypeError: 'product' is not a method of Tensor
 ran 5
-TypeError: type error: parameter 'sep' expects String
+TypeError: parameter 'sep' expects String
 '3-1-2-1'
 300
 181800

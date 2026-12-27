@@ -1,2 +1,4 @@
-DispatchError: no matching method for `plus` at 7:9.
+DispatchError: no matching method for `plus`
   at error_class_overload_dispatch.cul:7:9
+      7 | println(Calc.new().plus(1, 2, 3))
+        |         ^

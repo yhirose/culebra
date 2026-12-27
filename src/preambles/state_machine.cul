@@ -36,7 +36,7 @@ let _state_machine_module = fn () {
   fn _want(what, got, where) {
     __raise(
       "TypeError",
-      "type error: expected {what} for {where}, got {type_of(got)}",
+      "expected {what} for {where}, got {type_of(got)}",
     )
   }
 

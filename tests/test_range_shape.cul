@@ -53,7 +53,7 @@ for fake in [complete, partial] {
   } catch e {
     caught = e.message
   }
-  assert_eq(caught, "type error: parameter 'x_range' expects Range")
+  assert_eq(caught, "parameter 'x_range' expects Range")
 }
 
 # Zero step is refused the way the literal's is.

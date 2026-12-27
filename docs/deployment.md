@@ -353,8 +353,9 @@ field. So the choice is yours to make at build time, and a binary built
 this way refuses a TLS URL rather than falling back to plaintext:
 
 ```
-HttpError: Http: this binary was built with --no-tls, so https URLs are
-not supported: https://example.com/  at 1:9.
+HttpError: this binary was built with --no-tls, so https URLs are
+not supported: https://example.com/
+  at 1:9
 ```
 
 `wss://` refuses the same way. Everything else is unchanged: `http://`,
@@ -388,12 +389,13 @@ outputs (`--target`) stop after the link step, since the host's
 
 ### Error traces
 
-By default a built binary reports an uncaught error by its first line,
-`Kind: message at LINE:COL.`, and a caught one's `e.trace` is `nil`. The
-line, column and message are the same either way.
+By default a built binary reports an uncaught error by its message and
+position, `Kind: message` and `  at LINE:COL` under it, and a caught one's
+`e.trace` is `nil`. The line, column and message are the same either way.
 
 `--error-trace` adds the calls that led to it, in the report and in
-`e.trace`, as `culebra` and `culebra --jit` give them
+`e.trace`, as `culebra` and `culebra --jit` give them but for the line of
+source, which a binary does not carry
 ([language.md §15](language.md#15-error-handling)):
 
 ```sh
@@ -1128,7 +1130,7 @@ from: pass `build_object` a sixth argument, a path for it to write that
 table's object to (`build_object(modules, "prog.o", 2, false, "",
 "prog.trace.o")`), and link the object beside `prog.o`. `culebra build
 --error-trace` does both. A binary built without it reports each error by
-its first line alone, and its `e.trace` is `nil`.
+its message and position alone, and its `e.trace` is `nil`.
 
 Rather than transcribing these rules, run the driver once with
 `CULEBRA_VERBOSE=1 culebra build prog.cul -o prog` — it prints the exact

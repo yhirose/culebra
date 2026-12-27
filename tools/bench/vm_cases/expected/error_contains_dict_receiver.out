@@ -1,3 +1,5 @@
 ran 1
-TypeError: type error: 'contains' is not a method of Object at 8:9.
+TypeError: 'contains' is not a method of Object
   at error_contains_dict_receiver.cul:8:9
+      8 | println(JSON.parse('{"a": 1}').contains(seen(1)))
+        |         ^

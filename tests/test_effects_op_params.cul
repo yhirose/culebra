@@ -80,9 +80,9 @@ fn op_typed_plain() {
 }
 assert_eq(handle { perform op_typed() } with op_typed(k) { k(3) }, 3)
 assert_eq(op_outcome(|| handle { perform op_typed() } with op_typed(k) { k('x') }),
-          ['TypeError', 'type error: return value expects Long'])
+          ['TypeError', 'return value expects Long'])
 assert_eq(op_outcome(|| handle { op_typed_plain() } with op_typed(k) { k('x') }),
-          ['TypeError', 'type error: return value expects Long'])
+          ['TypeError', 'return value expects Long'])
 
 // --- an operation the perform does not see declared ---------------------------
 // Its arguments go as written, and a clause that takes another count is

@@ -3207,10 +3207,20 @@ struct ParseFailure {
   std::string message;
 };
 
-// A failure as every CLI prints it: `path:line:col: message`, newline included.
+// A failure as a tool that lists them prints it: `path:line:col: SyntaxError:
+// message`, newline included.
 inline std::string format_parse_failure(const std::string& path,
                                         const ParseFailure& f) {
-  return std::format("{}:{}:{}: {}\n", path, f.line, f.col, f.message);
+  return std::format("{}:{}:{}: SyntaxError: {}\n", path, f.line, f.col,
+                     f.message);
+}
+
+// And as the error it is, where the source was to run.
+[[noreturn]] inline void throw_parse_failure(
+    const std::vector<ParseFailure>& failures) {
+  const auto& f = failures.front();
+  throw CulebraError("SyntaxError", f.message, static_cast<int64_t>(f.line),
+                     static_cast<int64_t>(f.col));
 }
 
 // What a syntax error adds when a double-quoted string that opened on an

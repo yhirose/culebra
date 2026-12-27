@@ -1,2 +1,4 @@
-ValueError: invalid format spec 'zz' for Long at 2:14.
+ValueError: invalid format spec 'zz' for Long
   at error_format_spec.cul:2:14
+      2 | let s = "abc {1:zz} def"
+        |              ^

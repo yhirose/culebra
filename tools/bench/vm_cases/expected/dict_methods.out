@@ -24,17 +24,17 @@ false
 1
 ArityError: missing required argument 'a'
 ArityError: expected 1 positional argument, got 0
-TypeError: type error: parameter 'i' expects Long
+TypeError: parameter 'i' expects Long
 TypeError: unhashable type: 'Array'
 TypeError: unhashable type: 'Array'
-TypeError: type error: 'get' is not a method of Long
+TypeError: 'get' is not a method of Long
 ran 3
 ran 4
-TypeError: type error: 'get_or_put' is not a method of String
+TypeError: 'get_or_put' is not a method of String
 'mine'
 ran 5
 ran 6
-TypeError: type error: expected Function, got Long
+TypeError: expected Function, got Long
 21
 300
 nil

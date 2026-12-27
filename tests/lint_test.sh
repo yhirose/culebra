@@ -31,10 +31,12 @@ expect_accept() {
 # the diagnostic carries the expected substring. The wrappers below pin one
 # message each — break/continue outside a loop (what the compiler also raises
 # at compile time), and `return` outside a function.
+# `$4`, when given, is where: LINE:COL.
 expect_syntax_reject() {
   printf 'inspect("RAN")\n%s\n' "$3" > "$TMP/t.cul"
   out=$("$CULEBRA" --vm "$TMP/t.cul" 2>&1)
-  if [[ "$out" == *RAN* || "$out" != *SyntaxError* || "$out" != *"$2"* ]]; then
+  if [[ "$out" == *RAN* || "$out" != *SyntaxError* || "$out" != *"$2"* ||
+        "$out" != *"/t.cul:${4-}"* ]]; then
     echo "FAIL syntax-reject [$1]: $out"; fail=1
   fi
 }
@@ -42,68 +44,68 @@ expect_loop_reject() { expect_syntax_reject "$1" "outside loop" "$2"; }
 
 # A range pattern's bounds are numeric literals: a `by` step or a bare `..`
 # does not parse as a pattern.
-expect_syntax_reject "range pattern with by" "syntax error" \
+expect_syntax_reject "range pattern with by" "expecting" \
   'match 1 { 0..10 by 2 => 1, _ => 0 }'
-expect_syntax_reject "bare range pattern" "syntax error" \
+expect_syntax_reject "bare range pattern" "expecting" \
   'match 1 { .. => 1, _ => 0 }'
 
 # What a syntax error says was expected (frontend/syntax_error.h): the token
 # that was missing by name, the operators that may follow any expression as
 # "an operator", what may start one as "an expression", and never whitespace.
-expect_syntax_message() { expect_syntax_reject "$1" "syntax error$3" "$2"; }
+expect_syntax_message() { expect_syntax_reject "$1" "SyntaxError: $3" "$2"; }
 expect_syntax_message "unclosed array"      'x = [1, 2' \
-  ", expecting ',', ']' or an operator."
+  "expecting ',', ']' or an operator."
 expect_syntax_message "unclosed call"       'foo(1 2)' \
-  ", unexpected '2', expecting ',', ')' or an operator."
+  "unexpected '2', expecting ',', ')' or an operator."
 expect_syntax_message "missing operand"     'y = (1 +' \
-  ", expecting an expression."
+  "expecting an expression."
 expect_syntax_message "operator as operand" 'x = 1 +* 2' \
-  ", unexpected '*', expecting an expression."
+  "unexpected '*', expecting an expression."
 # The comma makes a Tuple, so parentheses round a lone spread are no literal.
 expect_syntax_message "lone spread"         'let b = (...[1])' \
-  ", unexpected ')', expecting ','"
+  "unexpected ')', expecting ','"
 expect_syntax_message "empty argument list" 'foo(' \
-  ", expecting '**', '*', ')' or an expression."
+  "expecting '**', '*', ')' or an expression."
 expect_syntax_message "dangling else"       'if x { 1 } else' \
-  ", expecting 'if' or '{'."
+  "expecting 'if' or '{'."
 expect_syntax_message "condition, no block" 'while true 1' \
-  ", unexpected '1', expecting '{' or an operator."
+  "unexpected '1', expecting '{' or an operator."
 expect_syntax_message "for without in"      'for x xs { }' \
-  ", unexpected 'xs', expecting ',' or 'in'."
+  "unexpected 'xs', expecting ',' or 'in'."
 expect_syntax_message "member access"       'x.' \
-  ", expecting <IDENTIFIER>."
+  "expecting <IDENTIFIER>."
 expect_syntax_message "parameter list"      'fn f(a b) { }' \
-  ", unexpected 'b', expecting ':', '=', ',' or ')'."
+  "unexpected 'b', expecting ':', '=', ',' or ')'."
 expect_syntax_message "class body"          'class C { 1 }' \
-  ", unexpected '1', expecting 'static', 'get', '}' or <IDENTIFIER>."
+  "unexpected '1', expecting 'static', 'get', '}' or <IDENTIFIER>."
 # A digit separator sits between digits: not doubled, trailing, or after a
 # radix prefix.
-expect_syntax_reject "doubled digit separator"   "syntax error" 'x = 1__0'
-expect_syntax_reject "trailing digit separator"  "syntax error" 'x = 1_'
-expect_syntax_reject "separator after a prefix"  "syntax error" 'x = 0x_ff'
+expect_syntax_reject "doubled digit separator"   "expecting" 'x = 1__0'
+expect_syntax_reject "trailing digit separator"  "expecting" 'x = 1_'
+expect_syntax_reject "separator after a prefix"  "expecting" 'x = 0x_ff'
 # A `"..."` escape that is not one of the table's is a syntax error at its
 # backslash (line 2 and on: the harness puts a line first), wherever the string
 # sits; a malformed `\x` says where too.
 bs_tail='a backslash is `\\`, or the string goes in single quotes, which have no escapes'
 expect_syntax_reject "unknown escape" \
-  't.cul:2:11: unknown escape `\0` in a string: a byte is written `\xHH` (the byte 0 is `\x00`)' \
-  'let s = "a\0b"'
-expect_syntax_reject "escape in a regex" "t.cul:3:14: unknown escape \`\\d\` in a string: $bs_tail" \
+  'unknown escape `\0` in a string: a byte is written `\xHH` (the byte 0 is `\x00`)' \
+  'let s = "a\0b"' 2:11
+expect_syntax_reject "escape in a regex" "unknown escape \`\\d\` in a string: $bs_tail" \
   'let x = 1
-let r = "{x}(\d+)"'
-expect_syntax_reject "escape in a triple string" "t.cul:3:3: unknown escape \`\\é\` in a string: $bs_tail" \
+let r = "{x}(\d+)"' 3:14
+expect_syntax_reject "escape in a triple string" "unknown escape \`\\é\` in a string: $bs_tail" \
   'let t = """
   \é
-  """'
-expect_syntax_reject "escape in a nested string" "t.cul:2:12: unknown escape \`\\q\` in a string: $bs_tail" \
-  'let s = "{"\q"}"'
+  """' 3:3
+expect_syntax_reject "escape in a nested string" "unknown escape \`\\q\` in a string: $bs_tail" \
+  'let s = "{"\q"}"' 2:12
 # A line break after the backslash is named, not printed.
 expect_syntax_reject "escape before a line break" \
-  "t.cul:2:11: unknown escape \`\\\` before a line break in a string: $bs_tail" \
+  "unknown escape \`\\\` before a line break in a string: $bs_tail" \
   'let s = "a\
-b"'
-expect_syntax_reject "short hex escape" 't.cul:2:10: invalid \x escape: expected two hex digits (\xHH).' \
-  'let s = "\x4"'
+b"' 2:11
+expect_syntax_reject "short hex escape" 'invalid \x escape: expected two hex digits (\xHH).' \
+  'let s = "\x4"' 2:10
 # An object pattern's `...rest` comes last and there is one.
 expect_syntax_reject "object rest not last" "invalid variable name" 'let {...r, a} = {}'
 expect_syntax_reject "two object rests"     "invalid variable name" 'let {...r, ...s} = {}'
@@ -127,10 +129,10 @@ fi
 # literal: the newline that may precede the block is still not what was
 # missing.
 expect_syntax_message "else, no block"      'if x { 1 } else 2' \
-  ", unexpected '2', expecting 'if' or '{'."
+  "unexpected '2', expecting 'if' or '{'."
 # A comment left open wants its closer, though nothing lists its opener.
 expect_syntax_message "unclosed comment"    'x = 1 /* open' \
-  ", expecting '*/'."
+  "expecting '*/'."
 
 # A double-quoted string that opened on an earlier line and was still open
 # where the parse stopped is named after the message (frontend/parser.h,
@@ -139,9 +141,9 @@ expect_syntax_message "unclosed comment"    'x = 1 /* open' \
 # where the string began and which brace it was. The case is line 2 of the
 # file, after the `inspect("RAN")` line.
 expect_syntax_message "brace in a string" $'if s == "{" {\n  f("x")\n}\nf("y")' \
-  ", unexpected 'y', expecting '}' or an operator. The string opened at 2:9 is still open: its '{' at 2:10 starts an interpolation (write '\\{' for a brace)."
+  "unexpected 'y', expecting '}' or an operator. The string opened at 2:9 is still open: its '{' at 2:10 starts an interpolation (write '\\{' for a brace)."
 expect_syntax_message "brace in a triple-quoted string" $'let t = """\n  a { b\n"""' \
-  ", unexpected '\"', expecting '}' or an operator. The string opened at 2:9 is still open: its '{' at 3:5 starts an interpolation (write '\\{' for a brace)."
+  "unexpected '\"', expecting '}' or an operator. The string opened at 2:9 is still open: its '{' at 3:5 starts an interpolation (write '\\{' for a brace)."
 # One `"` does not close a triple-quoted string, so the brace after it counts.
 expect_syntax_reject "quote before the brace" \
   " The string opened at 2:9 is still open: its '{' at 3:12 starts an interpolation (write '\\{' for a brace)." \
@@ -155,13 +157,13 @@ expect_syntax_reject "second interpolation is the open one" \
   " The string opened at 2:9 is still open: its '{' at 4:5 starts an interpolation" \
   $'let p = """\n  a {n}\n  b {n.}\n"""'
 expect_syntax_message "string never closed" $'let s = "open\nlet b = 2' \
-  ", expecting '\\', '{', '\"' or <INTERPOLATED_CONTENT>. The string opened at 2:9 is not closed."
+  "expecting '\\', '{', '\"' or <INTERPOLATED_CONTENT>. The string opened at 2:9 is not closed."
 # Nothing is added where no such string is open: a failure on the string's
 # own line, an escaped brace, or an error that has nothing to do with one.
 expect_no_string_note() {
   printf 'inspect("RAN")\n%s\n' "$2" > "$TMP/t.cul"
   out=$("$CULEBRA" --vm "$TMP/t.cul" 2>&1)
-  if [[ "$out" != *"syntax error"* || "$out" == *"The string opened"* ]]; then
+  if [[ "$out" != *"expecting"* || "$out" == *"The string opened"* ]]; then
     echo "FAIL no-string-note [$1]: $out"; fail=1
   fi
 }
@@ -192,7 +194,7 @@ expect_syntax_reject "postfix import" "must be at the top level" \
   "import m from './m.cul' if true"
 # A clause with its binding left out is not one whose pattern is `{ err }`
 # and whose body is the block on the next line.
-expect_syntax_reject "catch without a binding, block below" "syntax error" \
+expect_syntax_reject "catch without a binding, block below" "expecting" \
   'let err = 1
 try { 1 } catch { err }
 { inspect(2) }'

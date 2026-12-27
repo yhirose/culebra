@@ -131,7 +131,7 @@ assert_eq(JSON.parse("[1, 2]"), [1, 2])
 // `lines` is the 2nd positional of parse (Bool); a non-Bool is a type error
 // at that argument, naming the param — same kind/message/wording on both.
 assert_throws("TypeError", || JSON.parse("[1]", 2),
-  message: "type error: parameter 'lines' expects Bool")
+  message: "parameter 'lines' expects Bool")
 // `lines: true` as a positional Bool works (JSON Lines mode).
 assert_eq(JSON.parse("1\n2\n", true), [1, 2])
 
@@ -142,7 +142,7 @@ let parse = JSON.parse
 assert_eq(parse("[1, 2]", number_mode: "float"), [1.0, 2.0])
 // A wrong-typed kwarg through the value path is the interp's typed-param error.
 assert_throws("TypeError", || strfy({a: 1}, indent: "no"),
-  message: "type error: parameter 'indent' expects Long")
+  message: "parameter 'indent' expects Long")
 // An invalid `number_mode` is a ValueError on both backends (the JIT used to
 // silently treat any non-"float" value as "auto").
 let nme = assert_throws('ValueError', || JSON.parse("[1]", number_mode: "bogus"))

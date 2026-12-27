@@ -1,4 +1,6 @@
 cleanup
-IndexError: index out of range at 7:3.
+IndexError: index out of range
   at error_rethrow_handle.cul:7:3 in body
+      7 |   [1][9]
+        |   ^
   at error_rethrow_handle.cul:9:1

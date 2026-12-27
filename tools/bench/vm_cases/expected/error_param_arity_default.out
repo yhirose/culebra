@@ -1,2 +1,4 @@
-ArityError: missing required argument 'b' at 4:9.
+ArityError: missing required argument 'b'
   at error_param_arity_default.cul:4:9
+      4 | println(f(1))
+        |         ^

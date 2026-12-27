@@ -225,7 +225,7 @@ inline thread_local IdRegistry<Segmenter> g_segmenters;
 
 inline const Segmenter& segmenter_entry(int64_t id) {
   auto* p = g_segmenters.get(id);
-  if (!p) throw CulebraError("SearchError", "Search: segmenter was closed", 0, 0);
+  if (!p) throw CulebraError("SearchError", "segmenter was closed", 0, 0);
   return *p;
 }
 
@@ -353,7 +353,7 @@ struct Index {
 [[noreturn]] inline void throw_readonly(const char *what) {
   throw CulebraError(
       "SearchError",
-      culebra::format("Search: {} needs a writable index, and this one was "
+      culebra::format("{} needs a writable index, and this one was "
                       "loaded with readonly: true",
                       what),
       0, 0);
@@ -371,7 +371,7 @@ inline thread_local IdRegistry<Index> g_indexes;
 // part of it).
 inline Held<Index> index_use(int64_t id) {
   auto use = g_indexes.use(id);
-  if (!use) throw CulebraError("SearchError", "Search: index was dropped", 0, 0);
+  if (!use) throw CulebraError("SearchError", "index was dropped", 0, 0);
   if (use->writing) {
     throw CulebraError(
         "ValueError",
@@ -408,14 +408,14 @@ inline std::string read_envelope(std::istream &is, std::string_view path) {
   if (!is || std::memcmp(magic, kEnvelopeMagic, sizeof(magic)) != 0) {
     throw CulebraError(
         "SearchError",
-        culebra::format("Search: {} is not a culebra index file", path), 0, 0);
+        culebra::format("{} is not a culebra index file", path), 0, 0);
   }
   uint32_t version = 0;
   is.read(reinterpret_cast<char *>(&version), sizeof(version));
   if (!is || version != kEnvelopeVersion) {
     throw CulebraError(
         "SearchError",
-        culebra::format("Search: {} is a version {} index and this culebra "
+        culebra::format("{} is a version {} index and this culebra "
                         "writes version {}; rebuild it",
                         path, version, kEnvelopeVersion),
         0, 0);
@@ -427,7 +427,7 @@ inline std::string read_envelope(std::istream &is, std::string_view path) {
   if (!is) {
     throw CulebraError(
         "SearchError",
-        culebra::format("Search: {} ends mid-header", path), 0, 0);
+        culebra::format("{} ends mid-header", path), 0, 0);
   }
   return shape;
 }
@@ -442,7 +442,7 @@ inline void check_shape(std::string_view want, std::string_view got,
   if (want == got) return;
   throw CulebraError(
       "SearchError",
-      culebra::format("Search: {} was built with a different analyzer "
+      culebra::format("{} was built with a different analyzer "
                       "(saved {}, opened with {}); an index has to be searched "
                       "with the analyzer that built it",
                       path, want.empty() ? "none" : want,
@@ -451,12 +451,12 @@ inline void check_shape(std::string_view want, std::string_view got,
 }
 
 // searchlib prefixes its own messages with "searchlib: "; drop it so a
-// surfaced error reads with one prefix, the namespace's own.
+// surfaced error does not name the library behind the namespace.
 [[noreturn]] inline void rethrow(const std::exception& e) {
   std::string_view what = e.what();
   constexpr std::string_view kPrefix = "searchlib: ";
   if (what.substr(0, kPrefix.size()) == kPrefix) what.remove_prefix(kPrefix.size());
-  throw CulebraError("SearchError", culebra::format("Search: {}", what), 0, 0);
+  throw CulebraError("SearchError", std::string(what), 0, 0);
 }
 
 }  // namespace detail
@@ -476,7 +476,7 @@ CULEBRA_RT_SEARCH_LINKAGE int64_t index_load(std::string_view path,
     std::ifstream is(std::string(path), std::ios::binary);
     if (!is) {
       throw CulebraError("SearchError",
-                         culebra::format("Search: cannot read {}", path), 0, 0);
+                         culebra::format("cannot read {}", path), 0, 0);
     }
     detail::check_shape(detail::read_envelope(is, path), analyzer.shape, path);
     if (readonly) {
@@ -551,7 +551,7 @@ CULEBRA_RT_SEARCH_LINKAGE std::vector<Hit> index_search(int64_t id,
   }
   if (!expr) {
     throw CulebraError("SearchError",
-                       culebra::format("Search: invalid query: {}", query), 0,
+                       culebra::format("invalid query: {}", query), 0,
                        0);
   }
   std::vector<Hit> hits;
@@ -592,7 +592,7 @@ CULEBRA_RT_SEARCH_LINKAGE void index_save(int64_t id, std::string_view path) {
     if (!os) {
       throw CulebraError(
           "SearchError",
-          culebra::format("Search: cannot write {}", path), 0, 0);
+          culebra::format("cannot write {}", path), 0, 0);
     }
     detail::write_envelope(os, index.shape);
     index.invidx->save(os, {}, searchlib::IndexFormat::Compressed);
@@ -600,7 +600,7 @@ CULEBRA_RT_SEARCH_LINKAGE void index_save(int64_t id, std::string_view path) {
     if (!os) {
       throw CulebraError(
           "SearchError",
-          culebra::format("Search: could not finish writing {}", path), 0, 0);
+          culebra::format("could not finish writing {}", path), 0, 0);
     }
   } catch (const CulebraError&) {
     throw;  // an analyzer hook's own error, already shaped

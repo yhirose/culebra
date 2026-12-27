@@ -2569,7 +2569,7 @@ inline void _jit_sv_get(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t s
         if (rn.kind() == K::Array) {
           if (args[0].tag != TAG_LONG)
             throw culebra::CulebraError(
-                "TypeError", "type error: parameter 'i' expects Long");
+                "TypeError", "parameter 'i' expects Long");
           int64_t len = rn.count();
           int64_t i = args[0].data < 0 ? args[0].data + len : args[0].data;
           if (i >= 0 && i < len) at = static_cast<size_t>(i);

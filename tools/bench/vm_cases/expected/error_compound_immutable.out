@@ -1,2 +1,4 @@
-ImmutableError: cannot reassign 'x' (declared without 'mut') at 4:1.
+ImmutableError: cannot reassign 'x' (declared without 'mut')
   at error_compound_immutable.cul:4:1
+      4 | x += 1
+        | ^

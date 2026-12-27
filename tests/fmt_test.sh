@@ -510,7 +510,7 @@ EOF
 if "$CULEBRA" fmt "$TMP/set1_in.cul" > "$TMP/set1_got.cul" 2>"$TMP/set1_err"; then
   echo "FAIL brace set: fmt accepted it"
   fail=1
-elif ! grep -q "set1_in.cul:2:11: braces build an Object; a Set is written \`Set(a, b)\`" "$TMP/set1_err"; then
+elif ! grep -q "set1_in.cul:2:11: SyntaxError: braces build an Object; a Set is written \`Set(a, b)\`" "$TMP/set1_err"; then
   echo "FAIL brace set: unexpected error"
   cat "$TMP/set1_err"
   fail=1

@@ -1,3 +1,5 @@
 rhs
-ValueError: destructure pattern did not match value at 6:1.
+ValueError: destructure pattern did not match value
   at error_place_mismatch.cul:6:1
+      6 | (a, b) = v()
+        | ^

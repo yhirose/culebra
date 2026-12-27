@@ -111,13 +111,13 @@ let axis_err = fn (f) {
   }
 }
 assert_eq(axis_err(fn () { R.sum('x') }),
-          "type error: parameter 'axis' expects Long?")
+          "parameter 'axis' expects Long?")
 assert_eq(axis_err(fn () { R.mean(1.5) }),
-          "type error: parameter 'axis' expects Long?")
+          "parameter 'axis' expects Long?")
 assert_eq(axis_err(fn () { R.max(true) }),
-          "type error: parameter 'axis' expects Long?")
+          "parameter 'axis' expects Long?")
 assert_eq(axis_err(fn () { R.argmax('x') }),
-          "type error: parameter 'axis' expects Long")
+          "parameter 'axis' expects Long")
 assert_eq(axis_err(fn () { R.sum(0, 1) }),
           "takes 1 positional argument but 2 given " +
             "('keepdims' is keyword-only: write keepdims: ...)")

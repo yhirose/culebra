@@ -50,7 +50,7 @@ assert_throws("ValueError", || LLM.tool(weather, "w", cty: "typo"),
 assert_throws("ValueError", || LLM.tool(|x| x, "anonymous"),
   message: "LLM.tool: the function has no name; declare it with `fn name(...)`")
 assert_throws("TypeError", || LLM.tool("weather", "w"),
-  message: "type error: parameter 'f' expects Function")
+  message: "parameter 'f' expects Function")
 assert_throws("ArityError", || LLM.chat(), message: "missing required argument 'provider'")
 assert_throws("LLMError", || LLM.anthropic(api_key: ""),
   message: "LLM: no API key: set ANTHROPIC_API_KEY or pass api_key:")
@@ -61,29 +61,29 @@ let nowhere_provider = LLM.anthropic(**nowhere)
 assert_throws("TypeError", || LLM.chat(provider: nowhere_provider, model: "m", tools: [weather]),
   message: "LLM.chat: tools takes what LLM.tool makes, got Function")
 assert_throws("TypeError", || LLM.chat(provider: 3, model: "m"),
-  message: "type error: parameter 'provider' expects a provider (an object with a turn method)")
+  message: "parameter 'provider' expects a provider (an object with a turn method)")
 assert_throws("LLMError", || LLM.chat(provider: nowhere_provider),
   message: "LLM: model: is required for anthropic")
 assert_throws("LLMError", || LLM.ask("hi", provider: nowhere_provider),
   message: "LLM: model: is required for anthropic")
 assert_throws("TypeError", || LLM.chat(provider: nowhere_provider, model: 3),
-  message: "type error: parameter 'model' expects String | Nil")
+  message: "parameter 'model' expects String | Nil")
 assert_throws("TypeError", || LLM.chat(provider: nowhere_provider, model: "m", system: 3),
-  message: "type error: parameter 'system' expects String | Nil")
+  message: "parameter 'system' expects String | Nil")
 assert_throws("TypeError", || LLM.chat(provider: nowhere_provider, model: "m", max_tokens: "9"),
-  message: "type error: parameter 'max_tokens' expects Long")
+  message: "parameter 'max_tokens' expects Long")
 assert_throws("TypeError", || LLM.chat(provider: nowhere_provider, model: "m", max_turns: "9"),
-  message: "type error: parameter 'max_turns' expects Long")
+  message: "parameter 'max_turns' expects Long")
 assert_throws("TypeError", || LLM.ask(3, provider: nowhere_provider, model: "m"),
-  message: "type error: parameter 'prompt' expects String")
+  message: "parameter 'prompt' expects String")
 assert_throws("TypeError", || LLM.ask("hi", provider: nowhere_provider, model: "m", on_text: 3),
-  message: "type error: parameter 'on_text' expects Function | Nil")
+  message: "parameter 'on_text' expects Function | Nil")
 assert_throws("TypeError", || LLM.request([], provider: nowhere_provider),
-  message: "type error: parameter 'body' expects Object")
+  message: "parameter 'body' expects Object")
 assert_throws("TypeError", || LLM.request({}, provider: nowhere_provider, headers: "x"),
-  message: "type error: parameter 'headers' expects Object | Nil")
+  message: "parameter 'headers' expects Object | Nil")
 assert_throws("TypeError", || LLM.request({}, provider: 3),
-  message: "type error: parameter 'provider' expects a provider (an object with a turn method)")
+  message: "parameter 'provider' expects a provider (an object with a turn method)")
 # A provider takes a request as it is only if it says how.
 assert_throws("LLMError", || LLM.request({}, provider: {name: "plain", turn: fn (request, on_text) { {} }}),
   message: "LLM.request: plain does not take a request as it is")
@@ -196,9 +196,9 @@ for i, history in rp_histories.enumerate() {
 }
 
 assert_throws("TypeError", || LLM.repair("x"),
-  message: "type error: parameter 'messages' expects Array")
+  message: "parameter 'messages' expects Array")
 assert_throws("TypeError", || LLM.repair([rp_user("hi"), 3]),
-  message: "type error: messages[1] expects Object")
+  message: "messages[1] expects Object")
 
 # --- LLM is a namespace, as Time and Log are ---------------------------------------
 

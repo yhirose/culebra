@@ -1,2 +1,4 @@
-IndexError: index out of range at 3:9.
+IndexError: index out of range
   at error_safe_index_oob.cul:3:9
+      3 | println([1]?[5])
+        |         ^

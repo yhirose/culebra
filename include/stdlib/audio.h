@@ -293,11 +293,11 @@ inline std::unordered_map<int64_t, double>& sound_loudness_table() {
 }
 
 inline constexpr auto kSamplesError =
-    "type error: parameter 'samples' expects an Array of Long|Float";
+    "parameter 'samples' expects an Array of Long|Float";
 inline constexpr auto kF0Error =
-    "type error: parameter 'f0' expects an Array of Long|Float|Nil";
+    "parameter 'f0' expects an Array of Long|Float|Nil";
 inline constexpr auto kScheduleEventsError =
-    "type error: parameter 'events' expects an Array of Long|Float";
+    "parameter 'events' expects an Array of Long|Float";
 
 // Sound, Music and PCM handles: one counter for every backend, so a
 // handle's lifecycle reads the same whether or not a host can play it.

@@ -231,7 +231,7 @@ for c in calls {
   } catch e {
     to_string(e.message ?? e)
   }
-  let head = "type error: parameter '"
+  let head = "parameter '"
   let tail = "' expects Function"
   continue if !msg.starts_with(head) || !msg.contains(tail)
   let p = msg.slice(head.size(), msg.index_of(tail)).to_string()

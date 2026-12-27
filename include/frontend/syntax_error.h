@@ -98,13 +98,24 @@ inline std::string format_syntax_error(const peg::ErrorReport& r,
   if (expression) parts.push_back("an expression");
   if (operators) parts.push_back("an operator");
 
-  std::string msg = "syntax error";
-  if (!r.unexpected_token.empty())
-    msg += ", unexpected '" + r.unexpected_token + "'";
+  // culebra's own is a SyntaxError, which says so before the message.
+  std::string msg = cls ? "" : "syntax error";
+  auto clause = [&](const char* word) {
+    msg += msg.empty() ? "" : ", ";
+    msg += word;
+  };
+  if (!r.unexpected_token.empty()) {
+    clause("unexpected '");
+    msg += r.unexpected_token + "'";
+  }
   for (size_t i = 0; i < parts.size(); ++i) {
-    msg += i == 0 ? ", expecting " : i + 1 == parts.size() ? " or " : ", ";
+    if (i == 0)
+      clause("expecting ");
+    else
+      msg += i + 1 == parts.size() ? " or " : ", ";
     msg += parts[i];
   }
+  if (msg.empty()) msg = "cannot be read as a program";
   msg += '.';
   // A parameter list offers `@` and `mut` but no expression: a `.` there is
   // the old `new(.x)`. (Where an expression is due, `@` and `mut` are offered

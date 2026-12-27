@@ -377,10 +377,10 @@ assert_eq(XML.events('<a/>').next().find, nil)
 assert_throws("ArityError", || m.find(), message: "missing required argument 'path'")
 assert_throws("ArityError", || m.find('item', {}, 3),
   message: 'expected 2 positional arguments, got 3')
-assert_throws("TypeError", || m.find(1), message: "type error: parameter 'path' expects String")
+assert_throws("TypeError", || m.find(1), message: "parameter 'path' expects String")
 assert_throws("ValueError", || m.find('q:x'),
   message: "XML.find: unknown namespace prefix 'q' at column 1")
 assert_throws("TypeError", || m.stringify(indent: 'x'),
-  message: "type error: parameter 'indent' expects Long")
+  message: "parameter 'indent' expects Long")
 let bound = m.find
 assert_eq(bound('item').attrs.id, '1')

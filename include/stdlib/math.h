@@ -53,7 +53,8 @@ template <class PosFn>
 int64_t pow_long(int64_t base, int64_t exp, PosFn&& pos) {
   if (exp < 0) {
     auto [line, col] = pos();
-    throw_type_error_at(line, col);
+    throw CulebraError("TypeError", "a Long's exponent cannot be negative",
+                       line, col);
   }
   return ipow_nonneg(base, exp);
 }
@@ -87,7 +88,7 @@ template <class GetNum, class PosFn>
 Num reduce_min_max(int64_t n, bool pick_less, GetNum&& get, PosFn&& pos) {
   if (n < 1) {
     auto [line, col] = pos();
-    throw_type_error_at(line, col);
+    throw CulebraError("TypeError", "expected at least one number", line, col);
   }
   bool any_float = false;
   for (int64_t i = 0; i < n; i++) {

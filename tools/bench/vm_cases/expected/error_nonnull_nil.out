@@ -1,2 +1,4 @@
-NilError: `!!` applied to nil at 4:13.
+NilError: `!!` applied to nil
   at error_nonnull_nil.cul:4:13
+      4 | println(a[1]!!)
+        |             ^

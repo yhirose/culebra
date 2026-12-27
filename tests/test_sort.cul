@@ -96,7 +96,7 @@ let e3 = try {
 } catch e {
   e.message
 }
-assert_eq(e3, "type error: cannot compare Array and Long")
+assert_eq(e3, "cannot compare Array and Long")
 
 // A throwing comparison leaves the receiver as it was — the elements are never
 // moved while comparisons run.
@@ -117,7 +117,7 @@ let e4 = try {
 } catch e {
   e.message
 }
-assert_eq(e4, "type error: cannot compare String and Long")
+assert_eq(e4, "cannot compare String and Long")
 let ks = [3, "a", 1]
 let e5 = try {
   ks.sort_by(fn (x) {
@@ -127,7 +127,7 @@ let e5 = try {
 } catch e {
   e.message
 }
-assert_eq(e5, "type error: cannot compare Long and String")
+assert_eq(e5, "cannot compare Long and String")
 assert_eq(ks, [3, "a", 1])
 
 // Long and Float are one comparison class — mixing them never throws, so these

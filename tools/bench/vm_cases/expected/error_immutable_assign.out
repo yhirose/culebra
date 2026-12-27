@@ -1,1 +1,4 @@
-ImmutableError: cannot reassign 'x' (declared without 'mut') at 4:12.
+ImmutableError: cannot reassign 'x' (declared without 'mut')
+  at error_immutable_assign.cul:4:12
+      4 | if false { x = 2 }
+        |            ^

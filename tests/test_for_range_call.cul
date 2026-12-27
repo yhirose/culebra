@@ -58,7 +58,7 @@ let r = try {
 } catch e {
   "{e.kind}: {e.message}"
 }
-assert_eq(r, 'TypeError: type error: expected Long, got Float')
+assert_eq(r, 'TypeError: expected Long, got Float')
 assert_eq(log, ['start', 'end'])
 
 log = []

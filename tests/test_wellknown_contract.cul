@@ -20,7 +20,7 @@ let r1 = try {
 assert_eq(r1.kind, 'DropContractError')
 assert_eq(
   r1.message,
-  "type error: '__drop__' must be a Function taking no arguments: the runtime " +
+  "'__drop__' must be a Function taking no arguments: the runtime " +
     'calls it when the object is released. Give a function that takes ' +
     'arguments another name.',
 )
@@ -298,7 +298,7 @@ let r7 = try {
 assert_eq(r7.kind, 'DropContractError')
 assert_eq(
   r7.message,
-  "type error: 'next' must be a Function taking no arguments: a `for` calls " +
+  "'next' must be a Function taking no arguments: a `for` calls " +
     'it for each element. Give a function that takes arguments another name.',
 )
 

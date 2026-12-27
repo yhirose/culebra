@@ -1,2 +1,4 @@
-ValueError: destructure pattern did not match value at 3:1.
+ValueError: destructure pattern did not match value
   at error_destructure_nested.cul:3:1
+      3 | let [a, [b, c]] = [1, [2]]
+        | ^

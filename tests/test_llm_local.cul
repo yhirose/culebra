@@ -68,7 +68,7 @@ class LcNoChat {
 }
 # (up to the parenthesis: the rest names the namespace some builds do not carry)
 fn lc_refused(thunk) {
-  lc_failure(thunk).starts_with("TypeError: type error: parameter 'engine' expects an engine")
+  lc_failure(thunk).starts_with("TypeError: parameter 'engine' expects an engine")
 }
 assert_eq(lc_refused(|| LLM.local(1)), true)
 assert_eq(lc_refused(|| LLM.local({chat: 1})), true)

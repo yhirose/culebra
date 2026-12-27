@@ -9,7 +9,7 @@ import {
 } from "./vendor/codemirror.js";
 import { culebraLanguage, culebraHighlightStyle } from "./culebra-lang.js";
 
-// Error-line highlight: a failed run carries `at LINE:COL` in its message (see
+// Error-line highlight: a failed run names the line under its message (see
 // app.js), and we mark that line — the jump-to-the-error affordance the Rust/Go
 // playgrounds have. A StateField holds at most one line decoration; a
 // `setErrorLine` effect sets or clears it, and any edit clears it (a stale

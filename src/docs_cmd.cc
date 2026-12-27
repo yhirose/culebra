@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "cli/docs_embedded.h"
-#include "stdlib/term.h"
+#include "base/unicode_str.h"
 
 namespace culebra {
 namespace {
@@ -278,7 +278,7 @@ std::string tokens_label(std::string_view text) {
 // its summaries are short in characters and long in bytes, and CJK occupies
 // two cells besides. Pad by what the terminal will actually show.
 std::string pad_to(std::string_view s, int cells) {
-  int w = _term_detail::width(std::string(s));
+  int w = display_width(s);
   return std::string(s) + std::string(std::max(0, cells - w), ' ');
 }
 

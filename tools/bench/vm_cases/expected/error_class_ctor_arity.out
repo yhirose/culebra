@@ -1,2 +1,4 @@
-ArityError: missing required argument 'b' at 10:1.
+ArityError: missing required argument 'b'
   at error_class_ctor_arity.cul:10:1
+     10 | P.new(1)
+        | ^

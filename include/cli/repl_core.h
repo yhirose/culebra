@@ -16,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-#include <frontend/parser.h>           // parse_with_transforms, peg::Ast
+#include <frontend/module_loader.h>    // read_program
 #include <vm/script_teardown.h>  // ScriptTeardownGuard
 #include <base/shared.h>           // install_sigint_handler
 
@@ -188,7 +188,7 @@ inline int repl_loop(bool print_ast, const ReplEval& eval) {
   // accept. A very long-running REPL (>>10K accepted inputs) would
   // accumulate noticeably; an LRU-style eviction is the natural
   // future cleanup.
-  std::deque<std::string> retained_sources_;
+  std::deque<std::shared_ptr<std::string>> retained_sources_;
 
   for (;;) {
     bool continuing = !accum.empty();
@@ -228,10 +228,9 @@ inline int repl_loop(bool print_ast, const ReplEval& eval) {
       // hold `string_view` tokens into it, and the AST the session keeps
       // does not own it. Bounded by session length (one entry per accepted
       // input).
-      retained_sources_.push_back(full_line);
-      auto& src = retained_sources_.back();  // parse normalizes it in place
-      auto ast = parse_with_transforms("(repl)", src, msgs);
-      if (ast) {
+      retained_sources_.push_back(std::make_shared<std::string>(full_line));
+      try {
+        auto ast = read_program("(repl)", retained_sources_.back());
         if (print_ast) {
           cout << peg::ast_to_s(ast);
         }
@@ -240,16 +239,16 @@ inline int repl_loop(bool print_ast, const ReplEval& eval) {
         // wedged eval.
         culebra_g_sigint.store(false, std::memory_order_relaxed);
 
-        try {
-          if (eval(ast, msgs)) {
-            add_history(full_line);
-            continue;
-          }
-        } catch (const Interrupted& e) {
-          // The prompt is what an interrupt returns to; the session reports
-          // every other error itself.
-          msgs.push_back(format_error_message(e));
+        if (eval(ast, msgs)) {
+          add_history(full_line);
+          continue;
         }
+      } catch (const Interrupted& e) {
+        // The prompt is what an interrupt returns to; the session reports
+        // what a run raises itself.
+        msgs.push_back(format_error_report(e));
+      } catch (const CulebraError& e) {
+        msgs.push_back(format_error_report(e));
       }
 
       for (const auto& msg : msgs) {

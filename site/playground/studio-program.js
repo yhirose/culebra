@@ -69,24 +69,24 @@ export function buildProgram(source, selection, seconds, out = "file") {
   return { src: `${HEAD}\n${body}\n${tail(seconds, out)}`, lines: body.split("\n").length };
 }
 
-// What a run printed, for the editor: when it failed, the error's location
-// in the program put back as the editor's, and `line` that line (null when
-// there is none). Only an error's own forms are read — a message's closing
-// ` at LINE:COL.` and a syntax error's `<entry>:LINE:COL` — so what the
-// program printed stays as it was. A location past the editor's lines is in
-// the head or the tail: it says nothing about the code, so it is left out.
-const LOCATION = new RegExp(
-  String.raw`( at )(\d+):(\d+)(?=\.$)|(${ENTRY.replace(/[.]/g, "\\.")}:)(\d+):(\d+)`, "gm");
+// What a run printed, for the editor: when it failed, the calls of its error
+// that are in the program put back as the editor's, and `line` the innermost's
+// (null when there is none). Only an error's own lines are read, `  at
+// <entry>:LINE:COL` (without the entry where it has no trace) and the code
+// under one, so what the program printed stays as it was. A call past the
+// editor's lines is in the head or the tail: it says nothing about the code,
+// so it is left out.
+const CALL = new RegExp(
+  String.raw`^(  at (?:${ENTRY.replace(/[.]/g, "\\.")}:)?)(\d+)(:\d+.*\n?)(?: +\d+( \| .*\n +\| .*\n?))?`, "gm");
 
 export function editorReport(text, failed, lines) {
   if (!failed) return { text, line: null };
   let line = null;
-  const out = text.replace(LOCATION, (whole, at, al, ac, path, pl, pc) => {
-    const lead = at ?? path;
-    const n = Number(al ?? pl) - LINE_OFFSET;
-    if (n < 1 || n > lines) return at ? "" : whole;
+  const out = text.replace(CALL, (whole, at, l, rest, code) => {
+    const n = Number(l) - LINE_OFFSET;
+    if (n < 1 || n > lines) return "";
     if (line === null) line = n;
-    return `${lead}${n}:${ac ?? pc}`;
+    return `${at}${n}${rest}${code ? String(n).padStart(7) + code : ""}`;
   });
   return { text: out, line };
 }

@@ -1,6 +1,6 @@
 let _time_module = fn () {
   let _type_error = fn (want, got) {
-    __raise("TypeError", "type error: expected {want}, got {type_of(got)}")
+    __raise("TypeError", "expected {want}, got {type_of(got)}")
   }
   # Nanoseconds are a Long, so every step checks the ±292-year range rather
   # than letting the count wrap; a Float rounds to the nearest nanosecond.

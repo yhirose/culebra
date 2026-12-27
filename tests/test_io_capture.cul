@@ -40,7 +40,7 @@ let e = try {
   e
 }
 assert_eq(e.kind, 'TypeError')
-assert_eq(e.message, "type error: parameter 'f' expects Function")
+assert_eq(e.message, "parameter 'f' expects Function")
 
 # The redirect is the calling thread's, so two at once take only their own
 # output. A process-wide std::cout swap crashed here instead: whichever

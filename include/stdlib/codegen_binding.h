@@ -58,7 +58,7 @@ inline void codegen_program_run_thunk(JitValue* __ret, JitClosure*,
   if (natives.tag != TAG_NIL && natives.tag != TAG_OBJECT) {
     const auto pos = _jit_arg_pos(2);
     throw culebra::CulebraError(
-        "TypeError", "type error: parameter 'natives' expects Object",
+        "TypeError", "parameter 'natives' expects Object",
         pos.line, pos.col);
   }
   // The same guard the deduced thunks end with: a native body's own C++

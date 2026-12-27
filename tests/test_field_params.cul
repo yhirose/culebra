@@ -138,7 +138,7 @@ test_store_type_check = fn () {
   } catch er {
     er.message
   }
-  assert_eq(e, "type error: field 'x' expects Float")
+  assert_eq(e, "field 'x' expects Float")
   assert_eq(F(1.5).x, 1.5)
 }
 test_store_type_check()
@@ -207,7 +207,7 @@ test_parameter_declares_the_field = fn () {
   } catch er {
     er.message
   }
-  assert_eq(e, "type error: field 'w' expects Long")  # typed: checked on write
+  assert_eq(e, "field 'w' expects Long")  # typed: checked on write
 }
 test_parameter_declares_the_field()
 
@@ -272,7 +272,7 @@ test_value_splice = fn () {
   } catch er {
     er.message
   }
-  assert_eq(boxed, "type error: parameter 'y' expects Float")
+  assert_eq(boxed, "parameter 'y' expects Float")
   assert_eq(inlined, boxed)
 }
 test_value_splice()

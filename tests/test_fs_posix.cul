@@ -51,7 +51,7 @@ assert_eq(try {
 } catch e {
   e.kind
 }, "TypeError")
-// A StringView (e.g. a slice) is a name, not a type error: it reaches name
+// A StringView (e.g. a slice) is a name, not a it reaches name
 // resolution -> unknown-user IOError, identically on both backends.
 assert_eq(try {
   FS.chown(cf, owner: "no_such_user_zzz"[0..5])

@@ -181,7 +181,7 @@ assert_eq(no_match(|| objv(1)), 'DispatchError: no matching method for `objv`')
 
 // `Function` takes an instance the scorer cannot tell from a callable; the
 // body's check is what refuses it, as it was before the gate.
-assert_eq(no_match(|| takesfn(Other())), "TypeError: type error: parameter 'f' expects Function")
+assert_eq(no_match(|| takesfn(Other())), "TypeError: parameter 'f' expects Function")
 
 fn boxlong(x: Box | Long) {
   'boxlong'
@@ -310,9 +310,9 @@ fn made_box(v) -> Box? {
 }
 assert_eq(made_box(nil), nil)
 assert_eq(made_box(Box(1)).v, 1)
-assert_eq(no_match(|| made_box(Other())), 'TypeError: type error: return value expects Box?')
+assert_eq(no_match(|| made_box(Other())), 'TypeError: return value expects Box?')
 assert_eq(no_match(fn () { let y: Box | Long = 'x' }),
-  'TypeError: type error: assignment expects Box | Long')
+  'TypeError: assignment expects Box | Long')
 
 // --- a call the compiler resolved to an annotated lone overload enters the
 // body only past the gate (Reach::MonoGated): a recursive call, and one the

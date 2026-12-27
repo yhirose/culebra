@@ -1,2 +1,4 @@
-TypeError: type error: cannot apply '+' to Function and Long at 4:1.
+TypeError: cannot apply '+' to Function and Long
   at error_compound_builtin.cul:4:1
+      4 | to_string += 1
+        | ^

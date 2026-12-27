@@ -121,12 +121,16 @@ const broken = "let {saw} = Synth\n\nlet y = Math.abss(1)\nsaw(110.0)\n";
   assert.equal(r.failed, true);
   assert.equal(r.wav, null);
   assert.equal(r.line, 3, r.text);
-  const at = r.text.match(/ at (3:\d+)/)?.[1];
+  const at = r.text.match(/  at studio\/main\.cul:(3:\d+)/)?.[1];
   assert.ok(at, r.text);
+  // The line of code is the editor's as it is now, run after run.
+  assert.match(r.text, /\n +3 \| let y = Math\.abss\(1\)\n +\| +\^/);
+  const again = await play(broken.replace("abss(1)", "abss(23)"));
+  assert.match(again.text, /\n +3 \| let y = Math\.abss\(23\)\n +\| +\^/);
   // A selection from the middle of that line reports the same line and column.
   const sel = await play(broken, select(broken, "Math.abss(1)\nsaw"));
   assert.equal(sel.line, 3, sel.text);
-  assert.equal(sel.text.match(/ at (\d+:\d+)/)?.[1], at, sel.text);
+  assert.equal(sel.text.match(/  at \S+?:(\d+:\d+)/)?.[1], at, sel.text);
 }
 {
   const r = await play("let {saw} = Synth\nsaw(110.0))\n");
@@ -145,7 +149,7 @@ const broken = "let {saw} = Synth\n\nlet y = Math.abss(1)\nsaw(110.0)\n";
   const src = 'let y = ["ああ", Math.abss(1)]\nSynth.saw(110.0)\n';
   const whole = await play(src);
   const sel = await play(src, select(src, "Math.abss(1)"));
-  assert.equal(sel.text.match(/ at (\d+:\d+)/)?.[1], whole.text.match(/ at (\d+:\d+)/)?.[1], sel.text);
+  assert.equal(sel.text.match(/  at \S+?:(\d+:\d+)/)?.[1], whole.text.match(/  at \S+?:(\d+:\d+)/)?.[1], sel.text);
 }
 {
   // What a program prints is its own, even where it reads like a location.
@@ -166,7 +170,7 @@ const broken = "let {saw} = Synth\n\nlet y = Math.abss(1)\nsaw(110.0)\n";
   assert.equal(r.failed, true);
   assert.match(r.text, /Studio plays the value of the last expression.*this one is Long/);
   assert.equal(r.line, null, r.text);
-  assert.doesNotMatch(r.text, / at \d+:\d+/);
+  assert.doesNotMatch(r.text, /  at /);
 }
 
 // --- every sample the page offers plays, and none clips -----------------------

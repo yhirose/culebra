@@ -44,7 +44,7 @@ assert_eq(caught(|| Isolate.spawn_source("secret + 1").join()).split(" ")[0], "N
 
 # A failure arrives with its kind and its place in the source.
 assert_eq(caught(|| Isolate.spawn_source("let x = 1\nx + 'a'").join()),
-          "TypeError 2:1 type error: cannot apply '+' to Long and String")
+          "TypeError 2:1 cannot apply '+' to Long and String")
 assert_true(caught(|| Isolate.spawn_source("let = 1").join()).starts_with("SyntaxError 1:"))
 assert_true(caught(|| Isolate.spawn_source("1 +", name: "studio.cul").join())
               .starts_with("SyntaxError 1:"))

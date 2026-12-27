@@ -12,7 +12,7 @@ fn mm_said(f) {
   }
 }
 fn mm_miss(name, type) {
-  "TypeError: type error: '{name}' is not a method of {type}"
+  "TypeError: '{name}' is not a method of {type}"
 }
 
 class MmPoint {
@@ -60,9 +60,9 @@ assert_eq(mm_log, ['arg ran'])
 
 # --- what it does not change ---
 # A member that is there and is not a function: the value's type, no name.
-assert_throws("TypeError", || mm_obj.m(), message: 'type error: expected Function, got Long')
+assert_throws("TypeError", || mm_obj.m(), message: 'expected Function, got Long')
 # A plain call on nil has no member to name.
-assert_throws("TypeError", || mm_nil(), message: 'type error: expected Function, got Nil')
+assert_throws("TypeError", || mm_nil(), message: 'expected Function, got Nil')
 # Nor has one in an effect body, where the lowering keeps the body's locals
 # on a state object and `cb(n)` reaches the call as a method call on it: by
 # position and by keyword, the two ways that call compiles.
@@ -76,9 +76,9 @@ effect fn mm_run_kw(cb) {
   cb(k: n)
 }
 assert_throws("TypeError", || handle { mm_run(nil) } with mm_ask(k) { k(1) },
-  message: 'type error: expected Function, got Nil')
+  message: 'expected Function, got Nil')
 assert_throws("TypeError", || handle { mm_run_kw(nil) } with mm_ask(k) { k(1) },
-  message: 'type error: expected Function, got Nil')
+  message: 'expected Function, got Nil')
 # A method that is missing there is still named.
 effect fn mm_run_miss(xs) {
   let n = perform mm_ask()

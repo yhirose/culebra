@@ -46,6 +46,6 @@ let r_call = try {
   e
 }
 assert_eq(r_call.kind, 'TypeError')
-assert_eq(r_call.message, "type error: 'nope' is not a method of Array")
+assert_eq(r_call.message, "'nope' is not a method of Array")
 
 inspect("test_member_access OK")

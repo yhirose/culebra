@@ -308,7 +308,8 @@ if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
 fi
 # The table an error's trace is read from (rt/runtime.inc.h, TraceTable) and
 # its reader link only under --error-trace, whose report is then `culebra`'s
-# own; without it an error is its first line and its `e.trace` is nil.
+# own but for the line of code: a binary carries no source. Without it an error
+# is its message and position, and its `e.trace` is nil.
 trace_syms='culebra_runtime_register_trace_table|TraceTableCode'
 # Enough code for the table's size to show: 20 functions of a dozen calls.
 trace_prog=$(for i in {1..20}; do
@@ -325,13 +326,20 @@ expect_absent none "$trace_syms" "the trace table's reader, no --error-trace"
 expect_absent untraced "$trace_syms" "the trace table's reader, no --error-trace"
 expect_present traced 'culebra_runtime_register_trace_table' "--error-trace"
 trace_want=$("$bin" --vm "$work/traced.cul" 2>&1 || true)
-[[ "$trace_want" == *"  at "*" in f20"* ]] || {
+[[ "$trace_want" == *"  at "*" in f20"* && "$trace_want" == *" | "*"x.none()"* ]] || {
   echo "check_aot_feature_axes FAIL: the trace probe has no trace to compare" >&2
   fail=1
 }
+trace_want=$(sed -E '/^ +[0-9]* \| /d' <<<"$trace_want")
 expect_report traced "$trace_want" "--error-trace: what culebra reports"
-expect_report untraced "$(sed -e '/^  at /d' -e 's/^false$/true/' <<<"$trace_want")" \
-  "no --error-trace: the first line, and e.trace nil"
+expect_report untraced "$(sed -E 's/^false$/true/' <<<"$trace_want" | awk '
+  !/^  (at |\[)/ { print; next }
+  !seen++ { sub(/ in .*/, ""); sub(/  at .*cul:/, "  at "); print }')" \
+  "no --error-trace: the message and position, and e.trace nil"
+if grep -qF 'x.none()' "$work/traced"; then
+  echo "check_aot_feature_axes FAIL: the binary carries its source" >&2
+  fail=1
+fi
 # What the table costs, for code of a fixed size: written out at every row
 # instead of once, its calls take four times this.
 if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then

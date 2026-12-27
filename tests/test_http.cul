@@ -10,11 +10,11 @@
 
 // --- URL validation: a missing scheme is an HttpError, not a crash ---
 assert_throws("HttpError", || Http.get("example.com"),
-  message: 'Http.get: Http: URL must include a scheme (http:// or https://): example.com')
+  message: 'Http.get: URL must include a scheme (http:// or https://): example.com')
 
 // Http.request shares the same validation, tagged with its own context.
 assert_throws("HttpError", || Http.request("PATCH", "example.com"),
-  message: 'Http.request: Http: URL must include a scheme (http:// or https://): example.com')
+  message: 'Http.request: URL must include a scheme (http:// or https://): example.com')
 
 // --- headers kwarg: must be an Object of String (checked before any I/O) ---
 assert_throws("TypeError", || Http.get("http://127.0.0.1:1", headers: "nope"),
@@ -197,7 +197,7 @@ assert_throws("HttpError", fn () {
 
 // a bad base_url (no scheme) fails to open with an HttpError.
 assert_throws("HttpError", || Http.client("example.com"),
-  message: 'Http.client: Http: URL must include a scheme (http:// or https://): example.com')
+  message: 'Http.client: URL must include a scheme (http:// or https://): example.com')
 
 // a transport failure on a client request surfaces as HttpError (dead port).
 let cl = Http.client("http://127.0.0.1:1")
@@ -236,6 +236,6 @@ assert_throws("HttpError", || cl.request("GET /".split(" ")[0], cl_pathstr[0..2]
 
 // a closed client errors cleanly (no crash) on further use.
 cl.close()
-assert_throws("HttpError", || cl.get("/x"), message: 'client.get: Http: client is closed')
+assert_throws("HttpError", || cl.get("/x"), message: 'client.get: client is closed')
 
 inspect("test_http: ok")

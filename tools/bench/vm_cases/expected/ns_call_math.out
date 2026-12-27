@@ -37,34 +37,36 @@ pi: 3.141592653589793
 chain: '4.0'
 nested: 3
 ufcs-like: [2.0, 3.0]
-sqrt str: {kind: 'TypeError', message: 'type error', line: 66, col: 21}
-sqrt nil: {kind: 'TypeError', message: 'type error', line: 67, col: 21}
+sqrt str: {kind: 'TypeError', message: 'expected Long or Float, got String', line: 66, col: 21}
+sqrt nil: {kind: 'TypeError', message: 'expected Long or Float, got Nil', line: 67, col: 21}
 sqrt none: {kind: 'ArityError', message: 'expected 1 positional argument, got 0', line: 68, col: 22}
 sqrt two: {kind: 'ArityError', message: 'expected 1 positional argument, got 2', line: 69, col: 21}
-min none: {kind: 'TypeError', message: 'type error', line: 70, col: 21}
-min str: {kind: 'TypeError', message: 'type error', line: 71, col: 20}
-max bad: {kind: 'TypeError', message: 'type error', line: 72, col: 20}
-pow float: {kind: 'TypeError', message: 'type error: parameter 'base' expects Long', line: 73, col: 31}
-pow neg: {kind: 'TypeError', message: 'type error', line: 74, col: 20}
-pow str2: {kind: 'TypeError', message: 'type error: parameter 'exp' expects Long', line: 75, col: 33}
+min none: {kind: 'TypeError', message: 'expected at least one number', line: 70, col: 21}
+min str: {kind: 'TypeError', message: 'expected Long or Float, got String', line: 71, col: 20}
+max bad: {kind: 'TypeError', message: 'expected Long or Float, got Array', line: 72, col: 20}
+pow float: {kind: 'TypeError', message: 'parameter 'base' expects Long', line: 73, col: 31}
+pow neg: {kind: 'TypeError', message: 'a Long's exponent cannot be negative', line: 74, col: 20}
+pow str2: {kind: 'TypeError', message: 'parameter 'exp' expects Long', line: 75, col: 33}
 wrap zero: {kind: 'ZeroDivisionError', message: 'divide by 0 error', line: 76, col: 22}
-wrap float: {kind: 'TypeError', message: 'type error: parameter 'x' expects Long', line: 77, col: 33}
-sign float: {kind: 'TypeError', message: 'type error: parameter 'x' expects Long', line: 78, col: 33}
-abs nil: {kind: 'TypeError', message: 'type error', line: 79, col: 20}
-clamp str: {kind: 'TypeError', message: 'type error', line: 80, col: 22}
+wrap float: {kind: 'TypeError', message: 'parameter 'x' expects Long', line: 77, col: 33}
+sign float: {kind: 'TypeError', message: 'parameter 'x' expects Long', line: 78, col: 33}
+abs nil: {kind: 'TypeError', message: 'expected Long or Float, got Nil', line: 79, col: 20}
+clamp str: {kind: 'TypeError', message: 'expected Long or Float, got String', line: 80, col: 22}
 clamp arity: {kind: 'ArityError', message: 'expected 3 positional arguments, got 2', line: 81, col: 24}
-atan2 str: {kind: 'TypeError', message: 'type error', line: 82, col: 22}
+atan2 str: {kind: 'TypeError', message: 'expected Long or Float, got String', line: 82, col: 22}
 atan2 arity: {kind: 'ArityError', message: 'expected 2 positional arguments, got 1', line: 83, col: 24}
-floor str: {kind: 'TypeError', message: 'type error', line: 84, col: 22}
+floor str: {kind: 'TypeError', message: 'expected Long or Float, got String', line: 84, col: 22}
 kwarg: 2.0
 bad kwarg: {kind: 'ArityError', message: 'missing required argument 'x'', line: 86, col: 22}
 missing: {kind: 'AttributeError', message: 'namespace 'Math' has no member 'nope'', line: 87, col: 20}
-as value: {kind: 'TypeError', message: 'type error', line: 90, col: 3}
+as value: {kind: 'TypeError', message: 'expected Long or Float, got String', line: 90, col: 3}
 as value ok: 3.0
-ns value: {kind: 'TypeError', message: 'type error', line: 98, col: 3}
+ns value: {kind: 'TypeError', message: 'expected Long or Float, got String', line: 98, col: 3}
 ns value ok: 3.0
 shadowed: 9
 safe nav: 3.0
 uncaught below: 0
-TypeError: type error at 110:1.
+TypeError: expected Long or Float, got String
   at ns_call_math.cul:110:1
+    110 | Math.sqrt("boom")
+        | ^

@@ -1,2 +1,4 @@
-IndexError: index out of range at 5:1.
+IndexError: index out of range
   at error_index_neg_write.cul:5:1
+      5 | a[-3] += 1
+        | ^

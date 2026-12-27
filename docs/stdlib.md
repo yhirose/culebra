@@ -26,8 +26,7 @@ Conventions used below:
 
 * Types follow the annotations described in [§14 of the language
   spec](language.md). `Any` denotes any value.
-* Throws clauses describe runtime errors of the form
-  `type error at L:C.` etc. See [§15 of the language spec](language.md).
+* Throws clauses name the kind of the runtime error (`TypeError` etc.). See [§15 of the language spec](language.md).
 * Namespaces are **closed**: reading a member a namespace doesn't have
   raises `AttributeError: namespace 'IO' has no member 'read_all'` at the
   access site, rather than yielding `nil`. This turns a typo or a use of a
@@ -237,7 +236,7 @@ inspect(Math.abs(-7.5))  # => 7.5
 Smallest / largest of one or more numeric arguments; one argument is
 its own answer. Returns `Long` when every argument is `Long`; any
 `Float` argument promotes the result to `Float`. No argument at all, or
-any non-numeric one, raises `type error`.
+any non-numeric one, raises `TypeError`.
 
 ```culebra
 inspect(Math.min(3, 1, 4, 1, 5))  # => 1
@@ -324,7 +323,7 @@ inspect(Math.f32(16777217))  # => 1.6777216e+07
 Integer exponentiation. `base ** exp`, computed by repeated squaring.
 `Math.pow(x, 0)` is `1` for every `x` (including `0`).
 
-**Throws**: `type error at L:C.` if `exp < 0`.
+**Throws**: `TypeError` if `exp < 0`.
 
 Kept for back-compat; **prefer the `**` operator** which also handles
 `Float` and negative exponents (see language spec §7).
@@ -1361,7 +1360,7 @@ Random.seed(42)
 ### `Random.int(lo: Long, hi: Long) -> Long`
 
 Uniform integer in the half-open range `[lo, hi)`. Requires `hi > lo`,
-otherwise `type error`.
+otherwise `TypeError`.
 
 ```culebra
 Random.seed(0)
@@ -1391,7 +1390,7 @@ mutated.
 
 Draw a single element from `pop` with probability proportional to the
 matching `weights` entry. Weights must all be numeric and of the same
-length as `pop`; empty or mismatched inputs raise `type error`.
+length as `pop`; empty or mismatched inputs raise `TypeError`.
 Weights of `0` are never selected. A negative or non-finite weight, or
 weights that are all `0`, raise `ValueError`.
 
@@ -1402,7 +1401,7 @@ Random.weighted_choice(['hit', 'miss'], [1, 9])  # ~10% 'hit'
 ### `Random.choice(pop: Array) -> Any`
 
 Draw a single element from `pop` with uniform probability. An empty
-`pop` raises `type error`.
+`pop` raises `TypeError`.
 
 ```culebra
 Random.seed(0)
@@ -1460,9 +1459,8 @@ if error_occurred {
 ### `Sys.on_uncaught(f: Function) -> Nil`
 
 Have `f` called once as the program ends on an error nothing caught, with
-the text the program is about to print on stderr: `Kind: message at
-LINE:COL.`, then the calls that led to it where the program has them. It is
-for a program whose stderr no one sees (a game started by a double click) to
+the text the program is about to print on stderr: `Kind: message`, then
+where it was raised and the calls that led to it. It is for a program whose stderr no one sees (a game started by a double click) to
 keep the reason in a file. Nothing else changes: the text is still printed,
 and the exit status is the same.
 
@@ -1483,8 +1481,11 @@ Sys.on_uncaught(fn (report) {
   File.with('crash.txt', 'a', |f| f.write("{Time.now().iso()} {report}\n"))
 })
 throw 'no map'
-# stderr:     uncaught: no map at 4:1.
-# crash.txt:  2026-01-02T03:04:05Z uncaught: no map at 4:1.
+# stderr:     uncaught: no map
+#               at prog.cul:4:1
+#                   4 | throw 'no map'
+#                     | ^
+# crash.txt:  2026-01-02T03:04:05Z uncaught: no map, and the same lines
 ```
 
 ### `Sys.env(name: String, fallback = '') -> Any`
@@ -4052,9 +4053,12 @@ required). Failure throws a Culebra Object with the conventional
 An uncaught failure reports the position of the `assert_*` call:
 
 ```
-AssertionError at 12:1: assert_eq failed:
+AssertionError: assert_eq failed:
   left:  foo
   right: bar
+  at prog.cul:12:1
+     12 | assert_eq(name, 'bar')
+        | ^
 ```
 
 Every matcher but `assert_throws` also takes an optional trailing
@@ -8323,7 +8327,7 @@ inspect(try {
   parser.parse("1")
 } catch e {
   e.message
-})  # => 'PEG: no such rule 'Nope''
+})  # => 'no such rule 'Nope''
 ```
 
 Whatever an action itself throws — a culebra `throw`, a `TypeError` from

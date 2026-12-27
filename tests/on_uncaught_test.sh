@@ -88,14 +88,14 @@ check() { # <label> <command...>
   expect "$l" fine 0 "done${nl}defer" "" "$@"
   expect "$l" exit 3 "" "" "$@"
   expect "$l" caught 0 "caught x${nl}defer" "" "$@"
-  expect "$l" unset 1 "defer" "uncaught: boom at*" "$@"
-  expect "$l" throw 1 "defer${nl}told: @REPORT@" "uncaught: boom at*" "$@"
+  expect "$l" unset 1 "defer" "uncaught: boom" "$@"
+  expect "$l" throw 1 "defer${nl}told: @REPORT@" "uncaught: boom" "$@"
   local boom
   boom=$(head -1 "$TMP/err")
   expect "$l" runtime 1 "defer${nl}told: @REPORT@" "IndexError: *" "$@"
   expect "$l" deep 1 "defer${nl}told: @REPORT@" "RecursionError: *" "$@"
   # Before the entry's own defer is there to run.
-  expect "$l" import 1 "told: @REPORT@" "uncaught: no data at*" "$@"
+  expect "$l" import 1 "told: @REPORT@" "uncaught: no data" "$@"
   expect "$l" isolate 1 "defer${nl}told: @REPORT@" "uncaught: from a worker*" "$@"
   expect "$l" raises 1 "defer${nl}told: @REPORT@" "in Sys.on_uncaught's function: *" "$@"
   # It ends the program there, with nothing printed.

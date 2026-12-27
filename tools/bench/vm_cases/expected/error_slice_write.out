@@ -1,2 +1,4 @@
-TypeError: type error: expected Long, got Object at 4:1.
+TypeError: expected Long, got Object
   at error_slice_write.cul:4:1
+      4 | a[1..2] = 9
+        | ^

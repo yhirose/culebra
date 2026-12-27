@@ -550,7 +550,7 @@ inline void _culebra_callback_type_precheck(int8_t fn_tag, int64_t fn_data,
   if (fn_tag == TAG_FUNC || _culebra_has_call_operator(fn_tag, fn_data)) return;
   _culebra_value_release_impl(fn_tag, fn_data);  // the callee-consumes +1
   throw culebra::CulebraError("TypeError",
-      culebra::format("type error: parameter '{}' expects Function", param_name),
+      culebra::param_type_error_message(param_name, "Function"),
       _jit_thread.callback_line, _jit_thread.callback_col);
 }
 
@@ -1379,7 +1379,7 @@ culebra_runtime_strlike_to_cstr(int8_t tag, int64_t data);
 
 // Coerce any iterable (Array / Object-with-iter / already-iterator) into an
 // iterator Object Value. Returns a fresh +1 (caller owns the result).
-// Throws `type error at line:col.` on non-iterable input.
+// Throws a TypeError at line:col on non-iterable input.
 // Forward decl: a range value iterates via the same fast iterator as
 // _range_iter_new, which is defined further down next to its fast fn.
 inline JitObject* _range_iter_new(int64_t start, int64_t end, int64_t step,
@@ -2479,7 +2479,7 @@ inline culebra::RangeBounds _grid_bounds_from_range(int8_t t, int64_t d,
   if (t != TAG_OBJECT ||
       !_jit_is_range_shaped(reinterpret_cast<JitObject*>(d))) {
     throw culebra::CulebraError(
-        "TypeError", culebra::format("type error: {} expects Range", ctx), line,
+        "TypeError", culebra::format("{} expects Range", ctx), line,
         col);
   }
   auto b = _range_bounds_from_object(reinterpret_cast<JitObject*>(d),
@@ -2642,7 +2642,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_check_callback_type(
   if (fn_tag == TAG_FUNC || _culebra_has_call_operator(fn_tag, fn_data)) return;
   throw culebra::CulebraError(
       "TypeError",
-      culebra::format("type error: parameter '{}' expects Function", param_name),
+      culebra::param_type_error_message(param_name, "Function"),
       _jit_thread.callback_line, _jit_thread.callback_col);
 }
 
@@ -2674,7 +2674,7 @@ inline JitClosure* _culebra_expect_callback(int8_t fn_tag, int64_t fn_data,
     if (auto call_cls = _culebra_call_operator(fn_tag, fn_data)) {
       if (!accepts(call_cls)) {
         throw culebra::CulebraError("TypeError", culebra::format(
-            "type error: {} expects a {}-parameter function",
+            "{} expects a {}-parameter function",
             method_name, expected_arity), line, col);
       }
       // Capture the instance and its __call__ closure (each +1, released
@@ -2696,13 +2696,13 @@ inline JitClosure* _culebra_expect_callback(int8_t fn_tag, int64_t fn_data,
     // both the param name (f/p, per method) and the position (the JIT stores
     // the argument site in _jit_thread.callback_* just before the HOF call).
     throw culebra::CulebraError("TypeError",
-        culebra::format("type error: parameter '{}' expects Function", param_name),
+        culebra::param_type_error_message(param_name, "Function"),
         _jit_thread.callback_line, _jit_thread.callback_col);
   }
   auto* fn = reinterpret_cast<JitClosure*>(fn_data);
   if (!accepts(fn)) {
     throw culebra::CulebraError("TypeError", culebra::format(
-        "type error: {} expects a {}-parameter function",
+        "{} expects a {}-parameter function",
         method_name, expected_arity), line, col);
   }
   return fn;
@@ -2967,7 +2967,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_array_flat_map(
     if (r.tag != TAG_ARRAY) {
       _culebra_value_release_impl(r.tag, r.data);
       throw culebra::CulebraError("TypeError",
-          "type error: flat_map callback must return an Array", line, col);
+          "flat_map callback must return an Array", line, col);
     }
     auto* inner = reinterpret_cast<JitArray*>(r.data);
     for (size_t j = 0; j < inner->size; j++) {
@@ -4126,7 +4126,7 @@ inline JitObject* _collect_to_object_jit(Each each, int64_t line, int64_t col) {
         v.tag == TAG_TUPLE ? reinterpret_cast<JitArray*>(v.data) : nullptr;
     if (pair == nullptr || pair->size != 2) {
       throw culebra::CulebraError(
-          "TypeError", "type error: to_object expects (key, value) tuples",
+          "TypeError", "to_object expects (key, value) tuples",
           line, col);
     }
     auto k = pair->items[0];
@@ -4232,7 +4232,7 @@ inline JitArray* _collect_unzip_jit(Each each, int64_t line, int64_t col) {
     } else {
       throw culebra::CulebraError(
           "TypeError",
-          "type error: unzip expects (a, b) tuples or {first, second} "
+          "unzip expects (a, b) tuples or {first, second} "
           "objects",
           line, col);
     }

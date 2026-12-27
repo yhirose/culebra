@@ -26,10 +26,12 @@ inline int64_t _culebra_double_to_bits(double d) {
 // throws a terse TypeError — callers that have the operator + both tags
 // (the arithmetic helpers below) should guard with `_arith_guard_numeric`
 // first so the user sees the detailed `cannot apply 'op' to L and R`.
-inline double _culebra_coerce_num(int8_t tag, int64_t data) {
+inline double _culebra_coerce_num(int8_t tag, int64_t data, int64_t line = 0,
+                                  int64_t col = 0) {
   if (tag == TAG_LONG) return static_cast<double>(data);
   if (tag == TAG_FLOAT) return _culebra_float_to_double(data);
-  throw culebra::CulebraError("TypeError", "type error");
+  culebra::throw_type_mismatch("Long or Float", _culebra_tag_name(tag), line,
+                               col);
 }
 
 // A Long above this lands on a double unchanged, so promoting it is exact and
@@ -767,11 +769,6 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int32_t culebra_runtime_str_cmp(const char* a,
   return static_cast<int32_t>(_str_sv(a).compare(_str_sv(b)));
 }
 
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_type_error(int64_t line,
-                                                             int64_t col) {
-  culebra::throw_type_error_at(line, col);
-}
-
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void
 culebra_runtime_destructure_mismatch(int64_t line, int64_t col) {
   culebra::throw_destructure_mismatch_at(line, col);
@@ -951,15 +948,6 @@ culebra_runtime_type_error_typed(int64_t line, int64_t col,
   }
   throw culebra::CulebraError("TypeError",
       culebra::type_mismatch_message(expected, got), line, col);
-}
-
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_arity_error(
-    int64_t got, int64_t declared, int64_t line, int64_t col) {
-  // Legacy entry point (kept for ABI continuity in JIT runtimes that
-  // were compiled before culebra_runtime_arity_missing existed).
-  throw culebra::CulebraError("ArityError", culebra::format(
-      "arguments error: called with {} argument(s), expected at least {}",
-      got, declared), line, col);
 }
 
 // Run `op`, backfilling a positionless error from the published call site.
@@ -1471,13 +1459,12 @@ inline std::string format_uncaught_throw(const CulebraException& e) {
   if (e.tag == TAG_OBJECT &&
       reinterpret_cast<const JitObject*>(e.data)->is_error) {
     auto r = describe_thrown_exception(e);
-    return culebra::format_error_message(r.kind, r.message, r.line, r.col) +
-           culebra::format_error_trace(r.trace.get(), r.line, r.col);
+    return culebra::format_error_report(r.kind, r.message, r.trace.get(),
+                                        r.line, r.col);
   }
-  return culebra::format_error_message(
-             "uncaught", _culebra_uncaught_display(e.tag, e.data), e.line,
-             e.col) +
-         culebra::format_error_trace(e.trace.get(), e.line, e.col);
+  return culebra::format_error_report(
+      "uncaught", _culebra_uncaught_display(e.tag, e.data), e.trace.get(),
+      e.line, e.col);
 }
 
 CULEBRA_RT_KEEP void culebra_runtime_value_retain(int8_t tag,
@@ -2218,7 +2205,7 @@ inline void _culebra_type_check(const culebra::TypeAnnotation& a, int8_t tag,
                                 int64_t line, int64_t col) {
   if (_culebra_annotation_admits(a, tag, data)) return;
   throw culebra::CulebraError("TypeError", culebra::format(
-      "type error: {} expects {}", context, a.text), line, col);
+      "{} expects {}", context, a.text), line, col);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_type_check(
@@ -2249,7 +2236,7 @@ inline void _culebra_type_check_param(const culebra::TypeAnnotation& a,
   if (_culebra_annotation_admits(a, tag, data)) return;
   auto pos = _jit_unpack_pos(culebra_runtime_param_pos(idx, def_line, def_col));
   throw culebra::CulebraError("TypeError", culebra::format(
-      "type error: {} expects {}", context, a.text),
+      "{} expects {}", context, a.text),
       pos.line, pos.col);
 }
 
@@ -2849,7 +2836,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_num_matmul_borrow(
 
 // Extract a boolean from a special method's +1 return value and release
 // the (potentially heap-backed) result. Matches `Value::to_bool`:
-// accepts Bool/Long/Float and throws `type error` on anything else, so
+// accepts Bool/Long/Float and throws a TypeError on anything else, so
 // a comparison method that forgets to return a boolean fails loudly.
 inline bool _extract_bool_and_release(JitValue v) {
   bool b;
@@ -3931,20 +3918,23 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_array_set_or_push(
 inline std::pair<culebra::Dtype, culebra::TensorShape>
 _culebra_parse_tensor_ctor_args(const JitValue* args, int64_t n, int64_t line,
                                 int64_t col) {
-  auto type_err = [&]() {
-    culebra::throw_type_error_at(line, col);
-  };
   culebra::Dtype dt = culebra::Dtype::F32;
   int64_t off = 0;
   if (n > 0 && (args[0].tag == TAG_STRING || args[0].tag == TAG_STRINGVIEW)) {
     auto d = culebra::parse_dtype(_culebra_str_view(args[0].tag, args[0].data));
-    if (!d) type_err();
+    if (!d)
+      throw culebra::CulebraError(
+          "TypeError",
+          culebra::format("unknown dtype '{}'",
+                          _culebra_str_view(args[0].tag, args[0].data)),
+          line, col);
     dt = *d;
     off = 1;
   }
   std::vector<int64_t> dims;
   auto push_long = [&](const JitValue& v) {
-    if (v.tag != TAG_LONG) type_err();
+    if (v.tag != TAG_LONG)
+      culebra::throw_type_mismatch("Long", _culebra_tag_name(v.tag), line, col);
     dims.push_back(v.data);
   };
   if (n - off == 1 && args[off].tag == TAG_ARRAY) {
@@ -3985,14 +3975,11 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitTensor* culebra_runtime_tensor_randn(
 // optional dtype tag arrives in M2.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitTensor* culebra_runtime_tensor_from(
     JitArray* a, int64_t line, int64_t col) {
-  auto type_err = [&]() {
-    culebra::throw_type_error_at(line, col);
+  auto expected = [&](const char* what, int8_t tag) {
+    culebra::throw_type_mismatch(what, _culebra_tag_name(tag), line, col);
   };
   auto coerce = [&](const JitValue& v) {
-    if (v.tag == TAG_LONG) return static_cast<double>(v.data);
-    if (v.tag == TAG_FLOAT) return _culebra_float_to_double(v.data);
-    type_err();
-    return 0.0;
+    return _culebra_coerce_num(v.tag, v.data, line, col);
   };
   using culebra::TensorImpl;
   using culebra::TensorShape;
@@ -4010,7 +3997,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitTensor* culebra_runtime_tensor_from(
     }
     return _culebra_jit_tensor_register(std::move(impl));
   }
-  if (a->items[0].tag != TAG_ARRAY) type_err();
+  if (a->items[0].tag != TAG_ARRAY)
+    expected("Long, Float, or Array", a->items[0].tag);
   auto* row0 = reinterpret_cast<JitArray*>(a->items[0].data);
   size_t cols = row0->size;
   size_t rows = a->size;
@@ -4019,9 +4007,12 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitTensor* culebra_runtime_tensor_from(
       Dtype::F32);
   auto* p = impl->data_as<float>();
   for (size_t i = 0; i < rows; i++) {
-    if (a->items[i].tag != TAG_ARRAY) type_err();
+    if (a->items[i].tag != TAG_ARRAY) expected("Array", a->items[i].tag);
     auto* row = reinterpret_cast<JitArray*>(a->items[i].data);
-    if (row->size != cols) type_err();
+    if (row->size != cols)
+      throw culebra::CulebraError(
+          "TypeError", "Tensor.from: the rows must be of one length", line,
+          col);
     for (size_t j = 0; j < cols; j++) {
       p[i * cols + j] = static_cast<float>(coerce(row->items[j]));
     }
@@ -4035,7 +4026,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitTensor* culebra_runtime_tensor_concat(
   std::vector<culebra::TensorPtr> parts;
   parts.reserve(a->size);
   for (size_t i = 0; i < a->size; i++) {
-    if (a->items[i].tag != TAG_TENSOR) culebra::throw_type_error_at(line, col);
+    if (a->items[i].tag != TAG_TENSOR)
+      culebra::throw_type_mismatch(
+          "Tensor", _culebra_tag_name(a->items[i].tag), line, col);
     parts.push_back(reinterpret_cast<JitTensor*>(a->items[i].data)->impl);
   }
   return _culebra_jit_tensor_register(
@@ -4095,7 +4088,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitTensor* culebra_runtime_tensor_permute(
   ax.reserve(axes->size);
   for (size_t i = 0; i < axes->size; i++) {
     if (axes->items[i].tag != TAG_LONG) {
-      throw culebra::CulebraError("TypeError", "type error");
+      culebra::throw_type_mismatch("Long",
+                                   _culebra_tag_name(axes->items[i].tag));
     }
     ax.push_back(axes->items[i].data);
   }
@@ -4184,7 +4178,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitTensor* culebra_runtime_tensor_index_add(
   dims.reserve(target_shape->size);
   for (size_t i = 0; i < target_shape->size; i++) {
     if (target_shape->items[i].tag != TAG_LONG) {
-      throw culebra::CulebraError("TypeError", "type error");
+      culebra::throw_type_mismatch("Long",
+                                   _culebra_tag_name(target_shape->items[i].tag));
     }
     dims.push_back(target_shape->items[i].data);
   }
@@ -4353,7 +4348,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitTensor* culebra_runtime_tensor_reshape(
   new_dims.reserve(dims->size);
   for (size_t i = 0; i < dims->size; i++) {
     if (dims->items[i].tag != TAG_LONG) {
-      throw culebra::CulebraError("TypeError", "type error");
+      culebra::throw_type_mismatch("Long",
+                                   _culebra_tag_name(dims->items[i].tag));
     }
     new_dims.push_back(dims->items[i].data);
   }
@@ -4915,7 +4911,7 @@ inline bool _jit_value_fits_field(int8_t tag, int64_t data,
     const culebra::TypeAnnotation* annotation, int64_t line, int64_t col) {
   throw culebra::CulebraError(
       "TypeError",
-      culebra::format("type error: field '{}' expects {}", key.view(),
+      culebra::format("field '{}' expects {}", key.view(),
                       t == culebra::FieldType::Named
                           ? std::string_view(annotation->text)
                           : std::string_view(culebra::field_type_name(t))),
@@ -5570,12 +5566,12 @@ inline void _jit_packable_write_field(uint8_t* base,
     if (tag == TAG_LONG) return static_cast<double>(data);
     if (tag == TAG_FLOAT) return _culebra_float_to_double(data);
     throw culebra::CulebraError("TypeError",
-        "type error: expected Long or Float");
+        "expected Long or Float");
   };
   auto as_long = [&]() -> int64_t {
     if (tag == TAG_LONG) return data;
     if (tag == TAG_FLOAT) return culebra::double_to_long(_culebra_float_to_double(data), 0, 0);
-    throw culebra::CulebraError("TypeError", "type error: expected Long");
+    throw culebra::CulebraError("TypeError", "expected Long");
   };
   if (f.type == "Float32") {
     float v = static_cast<float>(culebra::scalar_bytes::round_f32(as_double()));
@@ -5595,7 +5591,7 @@ inline void _jit_packable_write_field(uint8_t* base,
     if (tag == TAG_BOOL || tag == TAG_LONG) b = (data != 0);
     else if (tag == TAG_FLOAT) b = (_culebra_float_to_double(data) != 0.0);
     else throw culebra::CulebraError("TypeError",
-             "type error: expected Bool, Long, or Float");
+             "expected Bool, Long, or Float");
     uint8_t v = b ? 1 : 0; std::memcpy(p, &v, 1); return;
   }
 }

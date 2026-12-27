@@ -9,6 +9,6 @@
 immutable Long ::: err=ImmutableError|cannot reassign 'n' (declared without 'mut')
 immutable Array ::: err=ImmutableError|cannot reassign 'a' (declared without 'mut')
 immutable property, non-Tensor ::: err=ImmutableError|immutable property 'n'
-a rhs the tensor op cannot lift ::: err=TypeError|type error: cannot apply '-' to Tensor and String
-matmul has no in-place form ::: err=TypeError|type error: cannot apply '@' to Tensor and Tensor
+a rhs the tensor op cannot lift ::: err=TypeError|cannot apply '-' to Tensor and String
+matmul has no in-place form ::: err=TypeError|cannot apply '@' to Tensor and Tensor
 [[1.0, 1.0], [1.0, 1.0]]

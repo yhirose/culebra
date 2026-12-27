@@ -1,5 +1,7 @@
 work defer
 top defer
-uncaught: {code: 7} at 9:3.
+uncaught: {code: 7}
   at error_catch_passes.cul:9:3 in work
+      9 |   throw {code: 7}
+        |   ^
   at error_catch_passes.cul:13:3

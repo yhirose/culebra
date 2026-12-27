@@ -510,11 +510,15 @@ function run({ holdFirstFrame = false } = {}) {
   });
 }
 
-// culebra errors end with `at LINE:COL`; surface the first such location in the
-// editor so a failed run points at the offending line, not just red text.
+// An error lists its calls as `  at FILE:LINE:COL`, innermost first; surface the
+// first in the editor's own file so a failed run points at the offending line,
+// not just red text.
 function markErrorFromOutput() {
-  const m = output.textContent.match(/\bat (\d+):(\d+)/);
-  if (m) editor.setError(parseInt(m[1], 10));
+  for (const [, file, line] of output.textContent.matchAll(/^  at (?:(.+?):)?(\d+):\d+/gm)) {
+    if (file !== undefined && file !== project.entry) continue;
+    editor.setError(parseInt(line, 10));
+    return;
+  }
 }
 
 function stop() {

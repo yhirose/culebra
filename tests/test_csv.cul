@@ -141,6 +141,6 @@ assert_throws("TypeError", || CSV.parse(tdata, header: true, types: "nope"),
 // header: is a typed Bool param — a non-Bool is the binder's typed-param error
 // (interp/JIT must agree on the exact wording, kwarg form included)
 assert_throws("TypeError", || CSV.parse(tdata, header: 5),
-  message: "type error: parameter 'header' expects Bool")
+  message: "parameter 'header' expects Bool")
 
 inspect("csv tests passed")

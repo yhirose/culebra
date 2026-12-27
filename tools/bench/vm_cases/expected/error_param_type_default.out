@@ -1,2 +1,4 @@
-TypeError: type error: parameter 'b' expects Long at 4:9.
+TypeError: parameter 'b' expects Long
   at error_param_type_default.cul:4:9
+      4 | println(f(2))
+        |         ^

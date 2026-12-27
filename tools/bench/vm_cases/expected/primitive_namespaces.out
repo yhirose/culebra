@@ -33,11 +33,11 @@ false
 7200.0
 3
 --- errors
-TypeError: type error: parameter 'x' expects Long|Float
-TypeError: type error: parameter 'utc' expects Bool
+TypeError: parameter 'x' expects Long|Float
+TypeError: parameter 'utc' expects Bool
 ArityError: expected 2 positional arguments, got 1
 ArityError: expected 0 positional arguments, got 1
-TypeError: type error: parameter 'utc' expects Bool
+TypeError: parameter 'utc' expects Bool
 ArityError: expected 2 positional arguments, got 3
 --- churn
 4000

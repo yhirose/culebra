@@ -92,7 +92,7 @@ class VmDebugEngine : public DebugEngine {
       modules = loader.load_program(program, src, msgs);
       splice_stdlib_preamble(modules);
     } catch (const CulebraError& e) {
-      diag(format_error_message(e) + "\n");
+      diag(format_error_report(e) + "\n");
       return 1;
     }
     if (modules.empty()) {
@@ -119,7 +119,7 @@ class VmDebugEngine : public DebugEngine {
           vm::Compiler::compile_modules(modules, vm::Debug::Step));
       vm::run_program(*prog_);
     } catch (const CulebraError& e) {
-      diag(format_error_message(e) + "\n");
+      diag(format_error_report(e) + "\n");
       code = 1;
     } catch (const std::exception& e) {
       // Exec::run has already turned an uncaught user throw into the

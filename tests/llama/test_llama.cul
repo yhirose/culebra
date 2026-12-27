@@ -23,15 +23,15 @@ fn only(text) {
 
 # The reason comes from llama.cpp's own log, not just that it failed.
 let refused = failure(|| Llama.load("/nonexistent/model.gguf"))
-let because = "LlamaError: Llama: Failed to load model: "
+let because = "LlamaError: Failed to load model: "
 assert_eq(refused.starts_with(because), true)
 assert_eq(refused.size() > because.size() + 10, true)
 
-assert_eq(failure(|| Llama.load(1)), "TypeError: type error: parameter 'path' expects String")
+assert_eq(failure(|| Llama.load(1)), "TypeError: parameter 'path' expects String")
 assert_eq(failure(|| Llama.load("m.gguf", n_ctx: "big")),
-          "TypeError: type error: parameter 'n_ctx' expects Long")
+          "TypeError: parameter 'n_ctx' expects Long")
 assert_eq(failure(|| Llama.load("m.gguf", gpu: 1)),
-          "TypeError: type error: parameter 'gpu' expects Bool")
+          "TypeError: parameter 'gpu' expects Bool")
 assert_eq(failure(|| Llama.load("m.gguf", n_ctx: 0)),
           "ValueError: Llama: n_ctx must be between 1 and 16777216")
 assert_eq(failure(|| Llama.load("m.gguf", n_batch: -1)),
@@ -154,7 +154,7 @@ fn with_a_model(path) {
     let b = m.chat(messages, max_tokens: 24, temperature: 0).text
     assert_eq(b, a)
   } else {
-    assert_eq(formatted, "LlamaError: Llama: The model has no chat template")
+    assert_eq(formatted, "LlamaError: The model has no chat template")
     assert_eq(failure(|| m.chat(messages)), formatted)
   }
 
@@ -174,46 +174,46 @@ fn with_a_model(path) {
   }
 
   # What it is given is checked before anything runs.
-  assert_eq(failure(|| m.generate(1)), "TypeError: type error: parameter 'prompt' expects String")
+  assert_eq(failure(|| m.generate(1)), "TypeError: parameter 'prompt' expects String")
   assert_eq(failure(|| m.generate()), "ArityError: missing required argument 'prompt'")
   assert_eq(failure(|| m.generate("x", max_tokens: "a")),
-            "TypeError: type error: parameter 'max_tokens' expects Long")
+            "TypeError: parameter 'max_tokens' expects Long")
   assert_eq(failure(|| m.generate("x", max_tokens: 0)),
             "ValueError: Llama: max_tokens must be at least 1")
   assert_eq(failure(|| m.generate("x", stop: "a")),
-            "TypeError: type error: parameter 'stop' expects Array")
+            "TypeError: parameter 'stop' expects Array")
   assert_eq(failure(|| m.generate("x", stop: [1])),
-            "TypeError: type error: parameter 'stop' expects Array<String>")
+            "TypeError: parameter 'stop' expects Array<String>")
   assert_eq(failure(|| m.generate("x", temperature: "hot")),
-            "TypeError: type error: parameter 'temperature' expects Float")
+            "TypeError: parameter 'temperature' expects Float")
   assert_eq(failure(|| m.generate("x", temperature: -1)),
             "ValueError: Llama: temperature must not be negative")
   assert_eq(failure(|| m.generate("x", seed: "a")),
-            "TypeError: type error: parameter 'seed' expects Long")
+            "TypeError: parameter 'seed' expects Long")
   assert_eq(failure(|| m.generate("x", seed: -1)),
             "ValueError: Llama: seed must fit in 32 bits")
   assert_eq(failure(|| m.generate("x", grammar: 1)),
-            "TypeError: type error: parameter 'grammar' expects String")
+            "TypeError: parameter 'grammar' expects String")
   assert_eq(failure(|| m.generate("x", cache: 1)),
-            "TypeError: type error: parameter 'cache' expects Bool")
+            "TypeError: parameter 'cache' expects Bool")
   assert_eq(failure(|| m.generate("x", on_text: 1)),
-            "TypeError: type error: parameter 'on_text' expects Function")
-  assert_eq(failure(|| m.chat("hi")), "TypeError: type error: parameter 'messages' expects Array")
-  assert_eq(failure(|| m.chat([1])), "TypeError: type error: messages[0] expects Object")
+            "TypeError: parameter 'on_text' expects Function")
+  assert_eq(failure(|| m.chat("hi")), "TypeError: parameter 'messages' expects Array")
+  assert_eq(failure(|| m.chat([1])), "TypeError: messages[0] expects Object")
   assert_eq(failure(|| m.chat([{role: "user"}])),
-            "TypeError: type error: messages[0].content expects String")
+            "TypeError: messages[0].content expects String")
   assert_eq(failure(|| m.chat([{role: "wizard", content: "hi"}])),
             "ValueError: Llama: messages[0].role must be system, user or assistant")
-  assert_eq(failure(|| m.count_tokens(1)), "TypeError: type error: parameter 'text' expects String")
+  assert_eq(failure(|| m.count_tokens(1)), "TypeError: parameter 'text' expects String")
 
   # A prompt that does not fit says so.
   let long = "word ".repeat(m.n_ctx() + 100)
-  assert_eq(failure(|| m.generate(long)).starts_with("LlamaError: Llama: Prompt too long"), true)
+  assert_eq(failure(|| m.generate(long)).starts_with("LlamaError: Prompt too long"), true)
 
   # Closed, it refuses, and closing again is fine.
   m.close()
-  assert_eq(failure(|| m.generate("x")), "LlamaError: Llama: the model is closed")
-  assert_eq(failure(|| m.device()), "LlamaError: Llama: the model is closed")
+  assert_eq(failure(|| m.generate("x")), "LlamaError: the model is closed")
+  assert_eq(failure(|| m.device()), "LlamaError: the model is closed")
   assert_eq(m.n_ctx(), 0)
   m.close()
 }

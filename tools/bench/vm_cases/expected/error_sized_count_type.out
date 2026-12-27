@@ -1,2 +1,4 @@
-TypeError: type error: expected Long, got String at 3:9.
+TypeError: expected Long, got String
   at error_sized_count_type.cul:3:9
+      3 | let x = [0]('x')
+        |         ^

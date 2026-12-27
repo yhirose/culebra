@@ -223,10 +223,10 @@ let bad_answers = ["/bad_status", "/bad_ct", "/bad_body", "/bad_hdr"].map(
     let rb = Http.get(BASE + bad)
     "{rb.status} | {rb.body}"
   })
-assert_eq(bad_answers, ['500 | type error: expected Long, got String',
-                        '500 | type error: expected String, got Long',
-                        '500 | type error: expected String, got Long',
-                        '500 | type error: expected String, got Long'])
+assert_eq(bad_answers, ['500 | expected Long, got String',
+                        '500 | expected String, got Long',
+                        '500 | expected String, got Long',
+                        '500 | expected String, got Long'])
 
 # Streaming: the client buffers the reassembled chunked body.
 rc = Http.get(BASE + "/count")
@@ -701,7 +701,7 @@ try {
 } catch e {
   unbound = e.message
 }
-assert_eq(unbound, 'server.serve_async: Http: server is not bound (call bind(port) first)')
+assert_eq(unbound, 'server.serve_async: server is not bound (call bind(port) first)')
 
 # A rejected serve leaves the recorded routes alone — the same handle can serve
 # them afterwards (below). Both backends must agree on that, so a failed attempt
@@ -713,14 +713,14 @@ try {
 } catch e {
   rebound = e.message
 }
-assert_eq(rebound, 'server.bind: Http: server already bound')
+assert_eq(rebound, 'server.bind: server already bound')
 mut relisten = "none"
 try {
   ssrv.listen_async(0)
 } catch e {
   relisten = e.message
 }
-assert_eq(relisten, 'server.listen_async: Http: server already bound')
+assert_eq(relisten, 'server.listen_async: server already bound')
 
 # Routes registered after bind still take effect — bind only opens the socket.
 ssrv.get("/late", fn (req) {

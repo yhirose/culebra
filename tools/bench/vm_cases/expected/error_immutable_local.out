@@ -1,1 +1,4 @@
-ImmutableError: cannot reassign 'y' (declared without 'mut') at 5:1.
+ImmutableError: cannot reassign 'y' (declared without 'mut')
+  at error_immutable_local.cul:5:1
+      5 | y = 6
+        | ^

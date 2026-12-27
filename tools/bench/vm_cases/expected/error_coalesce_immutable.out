@@ -1,3 +1,5 @@
 rhs ran
-ImmutableError: cannot reassign 'z' (declared without 'mut') at 5:1.
+ImmutableError: cannot reassign 'z' (declared without 'mut')
   at error_coalesce_immutable.cul:5:1
+      5 | z ??= loud()
+        | ^

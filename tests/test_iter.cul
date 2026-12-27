@@ -170,7 +170,7 @@ assert_eq((1..=3).zip('abc'.code_points()).map(|p| p.first).collect(), [1, 2, 3]
 assert_eq(type_of((1..3).map(|x| x)), 'Object')
 assert_eq((1..4).sorted(reverse: true), [3, 2, 1])
 assert_throws('TypeError', || (0.0..1.0).map(|x| x),
-  message: 'type error: expected Long, got Float')
+  message: 'expected Long, got Float')
 let rr = 1..3
 assert_throws('TypeError', || rr.map)
 assert_throws('ArityError', || rr.take(1, 2))

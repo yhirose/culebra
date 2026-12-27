@@ -156,7 +156,7 @@ let _synth_module = fn () {
     if v is Array {
       __raise("ValueError", "Synth: an Array of channels has one or more") if v.empty()
       if !v.all(|c| (c is Long | Float | SynthEnvelope) || (c is SynthPart && c.kind != "bundle")) {
-        __raise("TypeError", "type error: a channel is one Long | Float | SynthPart | SynthEnvelope")
+        __raise("TypeError", "a channel is one Long | Float | SynthPart | SynthEnvelope")
       }
       return v
     }
@@ -448,7 +448,7 @@ let _synth_module = fn () {
   }
   let mix_parts = fn (parts: Array) {
     __raise("ValueError", "Synth.mix: nothing to mix") if parts.empty()
-    __raise("TypeError", "type error: Synth.mix takes an Array of Long | Float | SynthSignal | SynthEnvelope | Array") unless parts.all(|p| p is Long | Float | SynthSignal | SynthEnvelope | Array)
+    __raise("TypeError", "Synth.mix takes an Array of Long | Float | SynthSignal | SynthEnvelope | Array") unless parts.all(|p| p is Long | Float | SynthSignal | SynthEnvelope | Array)
     node("mix", parts, {}, {})
   }
 
@@ -458,7 +458,7 @@ let _synth_module = fn () {
   let feedback_loop = fn (f: Function) {
     let x = SynthPart("loop", [], {}, {})
     let body = as_signal(f(x))
-    __raise("TypeError", "type error: Synth.feedback's function returns a SynthPart") unless body is SynthPart
+    __raise("TypeError", "Synth.feedback's function returns a SynthPart") unless body is SynthPart
     __raise("ValueError", "Synth.feedback: a loop is one channel; mix the channels first, .mix()") if body.kind == "bundle"
     if undelayed(body, x) {
       __raise("ValueError", "Synth.feedback: the expression hears x with no delay between (x.delay(t) hears it t seconds back)")
@@ -1194,7 +1194,7 @@ let _synth_module = fn () {
       @voices = iota(count).map(fn (i) {
         let pitch = SynthPart("pitch", [], {}, {of: name})
         let expr = as_signal(builder(pitch))
-        __raise("TypeError", "type error: {whose} builder returns a SynthPart or a SynthEnvelope") unless expr is SynthPart | SynthEnvelope
+        __raise("TypeError", "{whose} builder returns a SynthPart or a SynthEnvelope") unless expr is SynthPart | SynthEnvelope
         let sound = to_part(expr)
         check_playable(sound)
         # `notes` is a Voices': the notes it put on the voice.

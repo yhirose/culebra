@@ -1,1 +1,4 @@
-SyntaxError: static field `LIMIT` in class `E` needs a value at 4:10.
+SyntaxError: static field `LIMIT` in class `E` needs a value
+  at error_class_static_field_value.cul:4:10
+      4 |   static LIMIT: Long
+        |          ^

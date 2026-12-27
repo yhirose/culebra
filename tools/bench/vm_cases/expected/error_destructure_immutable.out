@@ -1,2 +1,4 @@
-ImmutableError: cannot reassign 'frozen' (declared without 'mut') at 5:1.
+ImmutableError: cannot reassign 'frozen' (declared without 'mut')
   at error_destructure_immutable.cul:5:1
+      5 | [first, frozen] = [2, 3]
+        | ^

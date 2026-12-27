@@ -24,7 +24,7 @@ let _path_module = fn () {
     } else if _is_path(o) {
       to_string(o)
     } else {
-      __raise("TypeError", "type error: expected String|Path, got {type_of(o)}")
+      __raise("TypeError", "expected String|Path, got {type_of(o)}")
     }
   }
   class Path {

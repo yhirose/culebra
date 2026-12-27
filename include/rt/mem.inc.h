@@ -1199,7 +1199,6 @@ inline constexpr auto register_trait_default
 inline constexpr auto trait_defaults_reset
     = "culebra_runtime_trait_defaults_reset";
 inline constexpr auto register_trait      = "culebra_runtime_register_trait";
-inline constexpr auto type_error          = "culebra_runtime_type_error";
 inline constexpr auto destructure_mismatch
     = "culebra_runtime_destructure_mismatch";
 inline constexpr auto immutable_assign
@@ -1227,7 +1226,6 @@ inline constexpr auto multifn_register_and_install =
     "culebra_runtime_multifn_register_and_install";
 inline constexpr auto multifn_self        = "culebra_runtime_multifn_self";
 inline constexpr auto class_self          = "culebra_runtime_class_self";
-inline constexpr auto arity_error         = "culebra_runtime_arity_error";
 inline constexpr auto arity_missing       = "culebra_runtime_arity_missing";
 inline constexpr auto args_slice_to_array =
     "culebra_runtime_args_slice_to_array";

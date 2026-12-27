@@ -222,7 +222,7 @@ let refused = try {
 } catch e {
   [e.message, e.line]
 }
-assert_eq(refused, ["type error: parameter 'p' expects Labeled", 217])
+assert_eq(refused, ["parameter 'p' expects Labeled", 217])
 
 class Shelf<Elem: Labeled> {
   item: Elem

@@ -207,8 +207,7 @@ class Session {
       body();
       return true;
     } catch (const CulebraError& e) {
-      // interpret()'s formatter, which is main.cc's.
-      msgs.push_back(format_error_message(e));
+      msgs.push_back(format_error_report(e));
       last_error_ = e;
     } catch (const std::exception& e) {
       // Exec::run has already turned an uncaught user throw into the

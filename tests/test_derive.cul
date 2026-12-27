@@ -135,14 +135,14 @@ let cmp_array = try {
 } catch e {
   e.kind + ": " + e.message
 }
-assert_eq(cmp_array, "TypeError: type error: cannot compare Array and Array")
+assert_eq(cmp_array, "TypeError: cannot compare Array and Array")
 let cmp_mixed = try {
   Holder.new(1).cmp(Holder.new("a"))
   "no-error"
 } catch e {
   e.kind + ": " + e.message
 }
-assert_eq(cmp_mixed, "TypeError: type error: cannot compare Long and String")
+assert_eq(cmp_mixed, "TypeError: cannot compare Long and String")
 // Equal fields never reach the ordering, so a same-valued Array pair is fine.
 assert_eq(Holder.new([1]).cmp(Holder.new([1])), 0)
 

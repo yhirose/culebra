@@ -16,6 +16,20 @@
 
 namespace culebra {
 
+// Display width (terminal columns) of a UTF-8 string, measured per extended
+// grapheme cluster — so an emoji ZWJ sequence, a flag, a keycap, or a
+// base+variation-selector pair counts as one cell group rather than the sum
+// of its scalars. Delegates to cpp-unicodelib (UAX #11 + UTS #51), which
+// tracks the Unicode version the vendored library is pinned to; width thus
+// stays consistent with the grapheme / category / case-folding the rest of
+// culebra already sources from there. Ambiguous-width characters count as 1
+// (the modern non-East-Asian terminal convention).
+inline int display_width(std::string_view s) {
+  std::u32string u32;
+  unicode::utf8::decode(s.data(), s.size(), u32);
+  return unicode::width(u32.data(), u32.size());
+}
+
 // One step of a byte walk: either a decodable UTF-8 scalar or a single
 // undecodable byte. culebra Strings may hold arbitrary bytes (§18.1:
 // `String.from_bytes` does not validate, `iter()` yields bad bytes as they

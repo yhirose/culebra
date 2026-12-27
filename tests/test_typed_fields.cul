@@ -141,7 +141,7 @@ assert_eq(Order().b, 2)
 
 assert_eq(v.s, '')
 assert_eq(try { v.s = 42 } catch e { e.message },
-          "type error: field 's' expects String")
+          "field 's' expects String")
 assert_eq(v.s, '')
 v.s = 'hello world'.slice(0, 5)
 assert_eq(v.s, 'hello')
@@ -173,7 +173,7 @@ let refused_opt = try {
 } catch e {
   [e.message, e.line]
 }
-assert_eq(refused_opt, ["type error: field 'n' expects Long?", 172])
+assert_eq(refused_opt, ["field 'n' expects Long?", 172])
 assert_eq(opt.n, nil)
 
 class Car {
@@ -208,10 +208,10 @@ let refused_writes = [
   try { garage.either = 'text' } catch e { e.message },
 ]
 assert_eq(refused_writes, [
-  "type error: field 'car' expects Car",
-  "type error: field 'car' expects Car",
-  "type error: field 'kinds' expects Array",
-  "type error: field 'either' expects Car | Long",
+  "field 'car' expects Car",
+  "field 'car' expects Car",
+  "field 'kinds' expects Array",
+  "field 'either' expects Car | Long",
 ])
 garage.car = nil
 assert_eq(garage.car, nil)
@@ -231,7 +231,7 @@ spelled.b = 7
 spelled.w = 'anything'
 assert_eq([spelled.a, spelled.b, spelled.w], [3, 7, 'anything'])
 assert_eq(try { spelled.a = 1.5 } catch e { e.message },
-          "type error: field 'a' expects Long?")
+          "field 'a' expects Long?")
 spelled.remove('w')
 assert_eq(spelled.keys(), ['a', 'b'])
 
@@ -371,7 +371,7 @@ try {
 } catch e {
   msg = e.message
 }
-assert_eq(msg, "type error: field 'f' expects Float")
+assert_eq(msg, "field 'f' expects Float")
 
 # --- a @value class's fields are declared, so they are checked too ---
 
@@ -422,7 +422,7 @@ let late = try {
   e.message
 }
 assert_eq([late, garage.car.speed],
-          ["type error: field 'car' expects Car", 2.0])
+          ["field 'car' expects Car", 2.0])
 let frozen = {n: 1}
 let set_frozen = fn (o) {
   o.n = 2
@@ -692,10 +692,10 @@ fn primitive_function() {
 }
 
 assert_eq(primitive_long(), [3, 'no matching method for `add_one`',
-                             'type error: return value expects Long',
-                             'type error: assignment expects Long'])
+                             'return value expects Long',
+                             'assignment expects Long'])
 assert_eq(primitive_set(), 'no matching method for `first`')
-assert_eq(primitive_function(), [42, "type error: parameter 'f' expects Function"])
+assert_eq(primitive_function(), [42, "parameter 'f' expects Function"])
 
 # a library function's typed parameter is read the same way
 fn primitive_array() {
@@ -705,7 +705,7 @@ fn primitive_array() {
   primitive_thrown(|| Random.shuffle(Array(1)))
 }
 
-assert_eq(primitive_array(), "type error: parameter 'a' expects Array")
+assert_eq(primitive_array(), "parameter 'a' expects Array")
 
 # a variant of the name is no such value either, and a multimethod picks by
 # what the value is; a constructor pattern still names the variant, and a trait
@@ -768,7 +768,7 @@ fn named_like_a_trait() {
 }
 
 assert_eq(named_like_a_trait(),
-          "type error: 'builtin_lent' is not a method of Dot")
+          "'builtin_lent' is not a method of Dot")
 
 # a field annotated with the class's own type parameter names no class,
 # whatever else is called that

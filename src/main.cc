@@ -139,11 +139,10 @@ optional<string> read_stdin() {
   return buff;
 }
 
-// Report a CulebraError on stderr in the CLI's canonical shape —
-// `Kind: message at LINE:COL.`, position omitted when unknown. Shared so the
+// Report a CulebraError on stderr in the CLI's canonical shape. Shared so the
 // `build`, script-run and top-level handlers can't drift apart.
 void print_culebra_error(const culebra::CulebraError& e) {
-  cerr << culebra::format_error_message(e) << endl;
+  cerr << culebra::format_error_report(e) << endl;
 }
 
 // Load the entry script plus its import graph, to run it (`to_run`) or only to
@@ -1841,7 +1840,7 @@ enum class RunnerEngine { Jit, Vm };
 // `# !!` pattern matches the same string whichever engine ran it (the
 // engines' shared wording, formatted at the engine boundary).
 culebra::DocRunOutcome doc_error_outcome(const culebra::CulebraError& e) {
-  return {false, "RuntimeError", culebra::format_error_message(e)};
+  return {false, "RuntimeError", culebra::format_error_report(e)};
 }
 
 // One doc block as the compiled lanes see a script: its own module, with the
@@ -1853,18 +1852,11 @@ bool doc_block_modules(const std::string& name, const std::string& code,
                        std::vector<culebra::LoadedModule>& modules,
                        culebra::DocRunOutcome& fail) {
   auto buf = std::make_shared<std::string>(code);
-  std::vector<std::string> msgs;
   culebra::LoadedModule m;
   try {
-    m.ast = culebra::parse_with_transforms(name, *buf, msgs);
+    m.ast = culebra::read_program(name, buf);
   } catch (const culebra::CulebraError& e) {
-    // A transform's reject (`yield` outside a generator, ...) throws rather
-    // than reporting through msgs.
-    fail = {false, "SyntaxError", std::string(e.what())};
-    return false;
-  }
-  if (!m.ast) {
-    fail = {false, "SyntaxError", culebra::join_messages(msgs)};
+    fail = {false, "SyntaxError", culebra::format_error_report(e)};
     return false;
   }
   m.abs_path = name;

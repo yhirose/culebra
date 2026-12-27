@@ -377,7 +377,7 @@ without that promotion, which past 2^53 would land two different
 `Long`s on one `Float`. Outside that numeric pair there is no
 implicit conversion between types, and
 arithmetic, comparison, or boolean operators given the wrong kind of
-value raise `type error` (see §15).
+value raise `TypeError` (see §15).
 
 `Any` is only valid in type annotations and matches any value.
 
@@ -431,7 +431,7 @@ Ordering (`<`, `<=`, `>`, `>=`) is defined for:
   two Tuples with no such pair are equal (`(1, 2) < (1, 3)`,
   `(1, 2) <= (1, 2)`). The two must have the same length — a shorter
   Tuple is not a smaller one, so `(1, 2) < (1, 2, 3)` raises
-  `type error`. See *Tuples*.
+  `TypeError`. See *Tuples*.
 * `Nil` — `nil` compares equal to `nil` and always returns `false`
   for ordering comparisons.
 * An `Object` whose class defines `__lt__` or `cmp` — see
@@ -441,7 +441,7 @@ Ordering (`<`, `<=`, `>`, `>=`) is defined for:
 
 Ordering values of different types (outside the numeric pair and the
 two string flavors) raises
-`type error`, and so does ordering two `Array`s, `Set`s, or `Object`s
+`TypeError`, and so does ordering two `Array`s, `Set`s, or `Object`s
 with neither method.
 
 This one rule is what everything that orders uses: the four operators,
@@ -725,7 +725,7 @@ natural.
 ### Arithmetic
 
 `+`, `-`, `*`, `/`, `%`, `**` take two numeric operands (`Long` or
-`Float`); a non-numeric operand raises `type error`.
+`Float`); a non-numeric operand raises `TypeError`.
 
 * **Both `Long` → `Long`.** Integer arithmetic; division and modulo
   truncate toward zero (not floored, so the sign of the operands does
@@ -738,7 +738,7 @@ natural.
   promoted to `Float` and the operation runs in IEEE 754 binary64.
   `1 + 2.0 == 3.0`, `3 / 2.0 == 1.5`.
 
-Division or modulo by zero raises `divide by 0 error at L:C` for both
+Division or modulo by zero raises `divide by 0 error` for both
 `Long / 0` and `Float / 0.0`.
 
 `**` (exponentiation) has a slightly richer rule:
@@ -759,7 +759,7 @@ Division or modulo by zero raises `divide by 0 error at L:C` for both
 `|` (or), `&` (and), `^` (xor), `<<` / `>>` / `>>>` (left /
 arithmetic-right / logical-right shift), and unary `~` (complement) operate
 on **two `Long` operands** (one for `~`); any non-`Long` operand raises
-`type error`. `>>` is an arithmetic (sign-preserving) shift, matching
+`TypeError`. `>>` is an arithmetic (sign-preserving) shift, matching
 `Long`'s signedness; `>>>` reads the `Long` as an unsigned 64-bit number
 and brings in zeros, so `-1 >>> 60 == 15` where `-1 >> 60 == -1` (Java's and
 JavaScript's `>>>`, for a hash or an unsigned wire format). Shifts
@@ -795,7 +795,7 @@ parentheses there: `|x = (A | B)|`. `||` remains logical-or.
 * `<`, `<=`, `>`, `>=`: same-typed operands, with two exceptions:
   `Long` and `Float` compare by numeric value (`1 < 1.5` works), and
   `String` and `StringView` by bytes, as `==` compares them. Any other
-  cross-type ordering raises `type error`. §5 lists the types that
+  cross-type ordering raises `TypeError`. §5 lists the types that
   order.
 * **Chaining**: `a < b < c` means `(a < b) && (b < c)` — the middle
   operand `b` is evaluated once, and the chain short-circuits to `false`
@@ -853,7 +853,7 @@ Only `Bool`, `Long`, and `Float` are convertible to bool:
   not "is this a usable number".
 * `Nil`, `String`, `Array`, `Object`, `Function`: **not convertible** —
   using one in a boolean context (e.g., `if s { ... }`) raises
-  `type error`.
+  `TypeError`.
 
 (This is intentionally strict. Wrap with an explicit check such as
 `s != nil` or `!arr.empty()` if needed.)
@@ -1208,7 +1208,7 @@ The copy is shallow: elements are shared with the operands, as with
     arr.size()        # element count (Long)
     arr.push(x)       # append to end, returns nil
 
-`arr[i]` out of range raises `index out of range at L:C`.
+`arr[i]` out of range raises `index out of range`.
 
 ### Slicing
 
@@ -1360,7 +1360,7 @@ defines its own `size`; a free function `size(o)` answers for these receivers
 through UFCS.
 
 Assigning to an *existing* property that was declared without `mut`
-raises `immutable property 'key' at L:C`. A property created at
+raises `immutable property 'key'`. A property created at
 runtime by `obj.key = v` (or `obj[k] = v`, `get_or_put`, `to_object`,
 `group_by`) is mutable by default — the same rule the `{...spread}`
 merge already uses ("merged entries are mutable"). Only an Object
@@ -1852,7 +1852,7 @@ Semantics:
   `ImmutableError`) and not visible through instances.
   `static NAME: Type = EXPRESSION` annotates the value's type, checked
   once at declaration time like a typed `let` (`static PI: Long = 3.14`
-  raises `TypeError: type error: static field 'PI' expects Long`). A
+  raises `TypeError: static field 'PI' expects Long`). A
   static field always has a value: `static NAME: Type` alone is a
   `SyntaxError` at load time.
 * `NAME = EXPRESSION` / `NAME: Type` / `NAME: Type = EXPRESSION`
@@ -2056,7 +2056,7 @@ their instances are plain `Object`s with methods attached.
 | `a / b`      | `__div__`      | `__rdiv__`         |                                       |
 | `a % b`      | `__mod__`      | `__rmod__`         |                                       |
 | `a ** b`     | `__pow__`      | `__rpow__`         |                                       |
-| `a @ b`      | `__matmul__`   | `__rmatmul__`      | Matrix multiply (PEP 465). Same precedence as `*`. Has no built-in numeric meaning: operands with neither method raise `type error`. |
+| `a @ b`      | `__matmul__`   | `__rmatmul__`      | Matrix multiply (PEP 465). Same precedence as `*`. Has no built-in numeric meaning: operands with neither method raise `TypeError`. |
 | `-a`         | `__neg__`      |                    | 0-arg method on `a`                   |
 | `a == b`     | `__eq__`       |                    | `!=` derives by negation              |
 | `a < b`      | `__lt__`       |                    | `>=` derives by negation              |
@@ -2082,7 +2082,7 @@ Example:
 hand-written `eq` / `cmp` class usable with operators directly —
 `a == b` and `a < b` work without writing `__eq__` / `__lt__`.
 Precedence is **explicit dunder > trait method > default** (structural
-equality for `==`; a `type error` for ordering an `Object` with neither).
+equality for `==`; a `TypeError` for ordering an `Object` with neither).
 Routing `==` through a written `eq` also keeps the operator consistent
 with the key equality used by `Object` / `Set` lookups, which asks the
 same `eq`. A *derived* `eq` is not written: it only says the instances
@@ -2326,7 +2326,7 @@ inspect((1, 2) <= (1, 2))  # => true
 ```
 
 Only the deciding pair is ordered, so a pair `<` refuses raises the
-same `type error` there and nowhere else: `(1, 'a') < (1, 2)` raises
+same `TypeError` there and nowhere else: `(1, 'a') < (1, 2)` raises
 (`cannot compare String and Long`), `(1, 'a') < (2, 0)` is `true`. The
 two Tuples must have the same length — a shorter one is not a smaller
 one:
@@ -3414,7 +3414,7 @@ for i, v in xs.enumerate() { ... }                  # (index, value) tuples
 The iterator protocol (see §18.5) requires the target to be either an
 `Object` (or subtype `Array`) with an `iter` method, or an object
 already playing the iterator role with `has_next` / `next` methods.
-Passing any other type raises `type error`.
+Passing any other type raises `TypeError`.
 
 Iterating a `Set` walks a snapshot of the members taken when the iterator
 is created: mutations made by the loop body change the set but not the
@@ -3832,7 +3832,7 @@ for every check — a parameter (a stdlib function's too), a return type,
 `let`, a field, `is` and a type pattern. `StringView` accepts only a
 view, and `type_of` names the representation.
 
-Unknown type names fail the check and raise `type error`. Class names
+Unknown type names fail the check and raise `TypeError`. Class names
 declared with `class C { ... }` are also valid annotations and accept
 any instance of that class. An enum name
 accepts any of its variants, a variant name accepts that variant of any
@@ -3865,7 +3865,7 @@ check accepts the value when it matches **any** alternative.
     fn show(x: Long | Float) -> String { to_string(x) }
     show(1)      # → '1'
     show(2.5)    # → '2.5'
-    show("hi")   # !! type error
+    show("hi")   # !! TypeError
 
     fn lookup(k: String) -> Long | Nil {
       if k == "answer" { 42 } else { nil }
@@ -3945,7 +3945,7 @@ Like Generic element types, the parameter and return types are
 is callable, not its arity or the types it actually accepts. A
 non-callable is rejected:
 
-    apply(99, 21)               # !! type error: ... expects fn(Long) -> Long
+    apply(99, 21)               # !! ... expects fn(Long) -> Long
 
 The return is a single type, so a top-level `|` after `->` belongs to
 the surrounding Union: `fn(A) -> B | C` parses as `(fn(A) -> B) | C` (a
@@ -3955,7 +3955,7 @@ Union of *a function returning B* and *C*). An optional **return** uses
 
     fn run(f: fn(Long) -> Long?) -> Long { f(0) ?? -1 }
     run(|n| nil)                # → -1
-    run(nil)                    # !! type error (a function is required)
+    run(nil)                    # !! TypeError (a function is required)
 
 Multimethod dispatch ([§20](#20-multimethods)) treats a function-type
 parameter like `Function`: a closure or `__call__` instance routes to
@@ -4886,10 +4886,10 @@ inspect(try { try { throw 'other' } catch ApiError { 'http' } } catch e { e })
 # => 'other'
 ```
 * An uncaught `throw` at the top level is reported with
-  `uncaught: ... at LINE:COL.` — the position of the `throw` itself — and
+  `uncaught: ...`, at the position of the `throw` itself, and
   the program exits with status 1. The exception is a caught
   runtime error thrown again (`catch e { throw e }`): it reports as that
-  error, `Kind: message at LINE:COL.` at the position it was raised.
+  error, `Kind: message`, at the position it was raised.
 * `throw` is distinct from `return`: a function's early `return`
   unwinds only that function; a user `throw` travels past enclosing
   functions.
@@ -5119,7 +5119,7 @@ a class is what its class says, whatever it keeps in a field named
 
 The two differ in what else they carry. A runtime error has the `line`
 and `col` it was raised at — for one the standard library raises, the
-call into the library — and is reported as `Kind: message at L:C.`
+call into the library — and is reported there as `Kind: message`
 when nothing catches it. A thrown Object has the keys it was written
 with, and is reported as `uncaught: {...}` at its `throw`.
 
@@ -5178,8 +5178,10 @@ A source that does not parse is refused before any of it runs, with the
 position the parser could not get past and what would have let it go on
 from there:
 
-    SyntaxError: failed to parse module 'prog.cul'
-      prog.cul:1:7: syntax error, unexpected '2', expecting ',', ')' or an operator.
+    SyntaxError: unexpected '2', expecting ',', ')' or an operator.
+      at prog.cul:1:7
+          1 | add(1 2)
+            |       ^
 
 A token that was due at that point is listed by its text: a closing
 bracket, a keyword, a separator. The operators that may follow any
@@ -5187,31 +5189,33 @@ complete expression are named together as `an operator`, and whatever may
 start an expression as `an expression`. Whitespace and comments are never
 listed.
 
-Uncaught errors print as `Kind: message at LINE:COL.`, followed by the
-calls that led there (`e.trace`), and exit with status 1 (an uncaught
-Ctrl+C prints `interrupted` and exits with 130), from `culebra` and from a
-`culebra build` binary alike, the binary listing the calls only when built
-with `--error-trace`:
+Uncaught errors print as `Kind: message`, followed by the calls that led
+there (`e.trace`) with the line of code the error was raised on under the
+first of them, and exit with status 1 (an uncaught Ctrl+C prints
+`interrupted` and exits with 130):
 
-    TypeError: type error: 'size' is not a method of Nil at 2:3.
+    TypeError: 'size' is not a method of Nil
       at lib.cul:2:3 in inner
+          2 |   x.size()
+            |   ^
       at lib.cul:5:3 in outer
       at main.cul:2:1
+
+A `culebra build` binary has no source to show a line of, and lists the
+calls only when built with `--error-trace`; without it the position alone
+follows the message (`  at 2:3`).
 
 The same line more than three times in a row prints three times and then
 as `[previous line repeated N more times]`, so a `RecursionError` takes a
 few lines rather than a thousand. A value the program throws prints the
 calls that led to its `throw` the same way. User-thrown
 values via `throw expr` print as
-`uncaught: {value} at LINE:COL.`, the position being the `throw`'s own —
+`uncaught: {value}`, the position being the `throw`'s own —
 unless the value is the error a `catch` received for a runtime error,
 which reports as that error at the position it was raised, even when it
 crossed an isolate boundary first.
 A value re-raised across an isolate boundary carries no position — the
 `throw` that produced it ran on another thread — and prints without one.
-A message that runs to several lines leads with the position instead
-(`Kind at LINE:COL: message`), so it cannot be read as part of the last
-line's value.
 
 An exception that is not culebra's (a C++ exception of its own type that
 a native function or an embedding host's function lets out, or an
@@ -5272,7 +5276,7 @@ format and run identically on every backend.
 * **`NameError` (statically undefined)** — a read of a name for which no
   declaration is visible at that point under the scope rules of §6, and
   that is not a builtin. The message is `NameError: undefined variable
-  'x' at LINE:COL`. It is reported before anything runs, whether or not
+  'x'`. It is reported before anything runs, whether or not
   the code would be reached. This includes a name bound nowhere; a read
   after the scope that declared the name has closed (after a `{ ... }`
   block, after a loop body including the `for` variable, after a `match`
@@ -6493,7 +6497,7 @@ for each element). The names are the protocol's, so a method that takes
 arguments needs another one:
 
 ```culebra
-# !! DropContractError: type error: 'next' must be a Function taking no arguments
+# !! DropContractError: 'next' must be a Function taking no arguments
 class Machine {
   next(state) {
     state
@@ -6513,8 +6517,8 @@ nothing, so that is where the error appears:
 
 | Situation | Error | Reported at |
 |---|---|---|
-| `iter()` returned a non-`Object` | `TypeError: type error: iter() did not return an Object` | the iterable expression |
-| iterator missing `has_next` or `next` | `TypeError: type error: iterator missing has_next()/next()` | the iterable expression, or the terminal that drove the chain |
+| `iter()` returned a non-`Object` | `TypeError: iter() did not return an Object` | the iterable expression |
+| iterator missing `has_next` or `next` | `TypeError: iterator missing has_next()/next()` | the iterable expression, or the terminal that drove the chain |
 
 A built-in iterator is a handle: its methods are read and called like any
 `Object`'s, and it has no entries: `keys()` is empty, and assigning to it
@@ -6845,7 +6849,7 @@ Convert `v` to `Long`:
 * `String` → parsed as a signed integer in `base`; leading/trailing
   whitespace is allowed, anything else fails, and so does an integer past
   the Long range, since a String has no truncation to fall back on.
-* Other types raise `type error`.
+* Other types raise `TypeError`.
 
 `base` is keyword-only and ranges over 2–36. For base 16 / 8 / 2 the
 matching `0x` / `0o` / `0b` prefix is accepted, so a literal copied out
@@ -6880,7 +6884,7 @@ Convert `v` to `Float`:
   largest Float to an infinity, below the smallest subnormal to `0.0`,
   and in between to the subnormal. Text that is not a number is a
   `TypeError` that shows it (`to_float: 'abc' is not a number`).
-* Other types raise `type error`.
+* Other types raise `TypeError`.
 
 ```culebra
 inspect(to_float(3))       # => 3.0
@@ -7012,7 +7016,7 @@ part of a sort key: `rows.sort_by(|r| (desc(r.name), r.age))` sorts by
 name descending, then by age ascending. Two `desc` values order as their
 `x`s do under `<`, turned round, so a `desc` of text, a Tuple or an
 Object with `cmp` works as one of a number does; a `desc` against
-anything else raises `type error`, as two values of different types do.
+anything else raises `TypeError`, as two values of different types do.
 Under `==` they compare by `x`. The value is an `Object` of class
 `Desc` whose one field, `value`, is `x` and cannot be assigned. Every
 sort is stable, so rows whose keys are equal keep their order, `desc`
@@ -8222,8 +8226,8 @@ builds:
 * **Error reporting.** Every `kind` listed in §15 fires under the
   same trigger condition on both backends; `e.message`, `e.line`,
   `e.col` and `e.trace` are populated identically. Uncaught errors print
-  as `Kind: message at L:C.` and the same trace. An AOT build has a trace
-  only with `--error-trace` (§15).
+  the same report. An AOT build has no source line in it, and a trace only
+  with `--error-trace` (§15).
 * **Class sugar (§10), `static` methods, immutable `self`, and the
   auto-synthesized `parameters()` reflection.**
 * **Module-scope evaluation.** Statement order, top-level closures,

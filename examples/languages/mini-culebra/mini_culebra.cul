@@ -411,7 +411,7 @@ fn __truthy(v, line, col) {
   if t == 'bool' { return v }
   if t == 'int' { return v != 0 }
   if t == 'double' { return v != 0.0 }
-  __raise('TypeError', 'type error: expected Bool, Long, or Float, got ' +
+  __raise('TypeError', 'expected Bool, Long, or Float, got ' +
           __type_name(v), line, col)
 }
 
@@ -419,7 +419,7 @@ fn __expect_num(v, line, col) {
   let t = __typeof(v)
   if t != 'int' {
     if t != 'double' {
-      __raise('TypeError', 'type error: expected Long or Float, got ' +
+      __raise('TypeError', 'expected Long or Float, got ' +
               __type_name(v), line, col)
     }
   }
@@ -452,7 +452,7 @@ fn __cmp_ok(a, b, line, col) {
   if __is_num(a) {
     if __is_num(b) { return nil }
   }
-  __raise('TypeError', 'type error: cannot compare ' + __type_name(a) +
+  __raise('TypeError', 'cannot compare ' + __type_name(a) +
           ' and ' + __type_name(b), line, col)
 }
 
@@ -514,7 +514,7 @@ fn __arith_ok(op, a, b, line, col) {
   if __is_num(a) {
     if __is_num(b) { return nil }
   }
-  __raise('TypeError', "type error: cannot apply '" + op + "' to " +
+  __raise('TypeError', "cannot apply '" + op + "' to " +
           __type_name(a) + ' and ' + __type_name(b), line, col)
 }
 
@@ -604,11 +604,11 @@ fn __neg(v, line, col) {
 
 fn __long2(a, b, line, col) {
   if __typeof(a) != 'int' {
-    __raise('TypeError', 'type error: expected Long, got ' +
+    __raise('TypeError', 'expected Long, got ' +
             __type_name(a), line, col)
   }
   if __typeof(b) != 'int' {
-    __raise('TypeError', 'type error: expected Long, got ' +
+    __raise('TypeError', 'expected Long, got ' +
             __type_name(b), line, col)
   }
   nil
@@ -636,7 +636,7 @@ fn __shr(a, b, line, col) {
 }
 fn __bnot(v, line, col) {
   if __typeof(v) != 'int' {
-    __raise('TypeError', 'type error: expected Long, got ' +
+    __raise('TypeError', 'expected Long, got ' +
             __type_name(v), line, col)
   }
   ~v
@@ -657,7 +657,7 @@ fn __getprop(v, name, line, col) {
     # cannot be read through at all
     let t = __typeof(v)
     if t == 'string' || t == 'array' || t == 'function' { return nil }
-    __raise('TypeError', 'type error: expected Object, Array, or Tensor, got ' +
+    __raise('TypeError', 'expected Object, Array, or Tensor, got ' +
             __type_name(v), line, col)
   }
   if __is_instance(v) {
@@ -701,7 +701,7 @@ fn __inst_conf(v, tname) {
 
 fn __construct(cls, pos, kws, apos, line, col) {
   if !__is_class(cls) {
-    __raise('TypeError', 'type error: expected Function, got ' +
+    __raise('TypeError', 'expected Function, got ' +
             __type_name(cls), line, col)
   }
   mut inst = {}
@@ -835,7 +835,7 @@ fn __bind_args(spec2, pos, kws, strict, apos, line, col) {
         # a positional type is what dispatch selects on; a Function
         # parameter is checked after selection, like the keywords below
         if !strict && rec[1] != '@fn' { return nil }
-        __raise('TypeError', "type error: parameter '" + pname + "' expects " + rec[2],
+        __raise('TypeError', "parameter '" + pname + "' expects " + rec[2],
                 __apos(apos, pi, 0, line), __apos(apos, pi, 1, col))
       }
       __arraypush(args, v)
@@ -843,7 +843,7 @@ fn __bind_args(spec2, pos, kws, strict, apos, line, col) {
     } else if ki >= 0 {
       let v = kwv[ki]
       if !__ty_ok(v, rec[1]) {
-        __raise('TypeError', "type error: parameter '" + pname + "' expects " + rec[2],
+        __raise('TypeError', "parameter '" + pname + "' expects " + rec[2],
                 line, col)
       }
       __arraypush(args, v)
@@ -915,7 +915,7 @@ fn __bind_args(spec2, pos, kws, strict, apos, line, col) {
 
 fn __spec_arg(v, line, col) {
   if __typeof(v) != 'int' {
-    __raise('TypeError', 'type error: expected Long, got ' + __type_name(v), line, col)
+    __raise('TypeError', 'expected Long, got ' + __type_name(v), line, col)
   }
   __tostr(v)
 }
@@ -1313,7 +1313,7 @@ fn __call_nk(v, pos, kws, apos, line, col) {
     return __call_selfk(v["\zc"]['methods']['__call__'], v, pos, kws, apos, line, col)
   }
   if __typeof(v) != 'function' {
-    __raise('TypeError', 'type error: expected Function, got ' +
+    __raise('TypeError', 'expected Function, got ' +
             __type_name(v), line, col)
   }
   __call_n(v, __with_kw_values(pos, kws), line, col)
@@ -1323,11 +1323,11 @@ fn __call_nk(v, pos, kws, apos, line, col) {
 # ones all the one fill value (nil when absent); a longer literal is kept.
 fn __array_sized(items, args, line, col) {
   if __len(args) < 1 || __len(args) > 2 {
-    __raise('TypeError', 'type error: expected Function, got Array', line, col)
+    __raise('TypeError', 'expected Function, got Array', line, col)
   }
   let n = args[0]
   if __typeof(n) != 'int' {
-    __raise('TypeError', 'type error: expected Long, got ' + __type_name(n),
+    __raise('TypeError', 'expected Long, got ' + __type_name(n),
             line, col)
   }
   if n < 0 { __raise('ValueError', 'array size must not be negative', line, col) }
@@ -1362,7 +1362,7 @@ fn __ret_check(v, tcs, opt, text, line, col) {
     if __ty_ok(v, tcs[i]) { return v }
     i = i + 1
   }
-  __raise('TypeError', 'type error: return value expects ' + text, line, col)
+  __raise('TypeError', 'return value expects ' + text, line, col)
 }
 
 # An object that a call site accepts besides a function: a class, or an
@@ -1469,7 +1469,7 @@ fn __order(a, b, line, col) {
   if __inst_dunder(a, 'cmp') {
     let r = __call_self(a["\zc"]['methods']['cmp'], a, [b], line, col)
     if __typeof(r) != 'int' {
-      __raise('TypeError', 'type error: cannot compare ' + __type_name(a) +
+      __raise('TypeError', 'cannot compare ' + __type_name(a) +
               ' and ' + __type_name(b), line, col)
     }
     return r
@@ -1501,7 +1501,7 @@ fn __tuple_order(a, b, line, col) {
   let xs = __titems(a)
   let ys = __titems(b)
   if __len(xs) != __len(ys) {
-    __raise('TypeError', 'type error: cannot compare Tuple and Tuple (lengths ' +
+    __raise('TypeError', 'cannot compare Tuple and Tuple (lengths ' +
             __tostr(__len(xs)) + ' and ' + __tostr(__len(ys)) + ')', line, col)
   }
   mut i = 0
@@ -1635,7 +1635,7 @@ fn __type_of(v, line, col) {
 # a method call on a name the receiver does not have: the TypeError naming
 # the method and what it was asked of
 fn __method_miss(recv, name, line, col) {
-  __raise('TypeError', "type error: '" + name + "' is not a method of " +
+  __raise('TypeError', "'" + name + "' is not a method of " +
           __type_of(recv, line, col), line, col)
 }
 
@@ -1863,7 +1863,7 @@ fn __setindex(recv, key, val, is_prop, line, col) {
   let t = __typeof(recv)
   if t == 'array' {
     if __typeof(key) != 'int' {
-      __raise('TypeError', 'type error: expected Long, got ' +
+      __raise('TypeError', 'expected Long, got ' +
               __type_name(key), line, col)
     }
     if key < 0 { __raise('IndexError', 'index out of range', line, col) }
@@ -1875,11 +1875,11 @@ fn __setindex(recv, key, val, is_prop, line, col) {
   }
   if t == 'object' {
     if __is_tuple(recv) {
-      __raise('TypeError', 'type error: expected Object, Array, or Tensor, got Tuple',
+      __raise('TypeError', 'expected Object, Array, or Tensor, got Tuple',
               line, col)
     }
     if __is_set(recv) {
-      __raise('TypeError', 'type error: expected Object, Array, or Tensor, got Set',
+      __raise('TypeError', 'expected Object, Array, or Tensor, got Set',
               line, col)
     }
     let pk = __hkey(key, line, col)
@@ -1918,7 +1918,7 @@ fn __setindex(recv, key, val, is_prop, line, col) {
     if __is_class(recv) { return __obj_put(recv, pk, key, val, 0, line, col) }
     return __obj_put(recv, pk, key, val, is_prop, line, col)
   }
-  __raise('TypeError', 'type error: expected Object, Array, or Tensor, got ' +
+  __raise('TypeError', 'expected Object, Array, or Tensor, got ' +
           __type_name(recv), line, col)
 }
 
@@ -2023,7 +2023,7 @@ fn __getindex(v, k, line, col) {
       return __slice_arr(v, b[0], b[1])
     }
     if __typeof(k) != 'int' {
-      __raise('TypeError', 'type error: expected Long, got ' +
+      __raise('TypeError', 'expected Long, got ' +
               __type_name(k), line, col)
     }
     mut i = k
@@ -2040,7 +2040,7 @@ fn __getindex(v, k, line, col) {
         return __mk_tuple(__slice_arr(__titems(v), b[0], b[1]))
       }
       if __typeof(k) != 'int' {
-        __raise('TypeError', 'type error: expected Long, got ' +
+        __raise('TypeError', 'expected Long, got ' +
                 __type_name(k), line, col)
       }
       let items = __titems(v)
@@ -2058,7 +2058,7 @@ fn __getindex(v, k, line, col) {
       }
     }
     if __is_set(v) {
-      __raise('TypeError', 'type error: expected Array, got Set', line, col)
+      __raise('TypeError', 'expected Array, got Set', line, col)
     }
     let pk = __hkey(k, line, col)
     if !__objecthas(v, pk) {
@@ -2072,7 +2072,7 @@ fn __getindex(v, k, line, col) {
       return __str_slice(v, b[0], b[1])
     }
   }
-  __raise('TypeError', 'type error: expected Object, Array, or Tensor, got ' +
+  __raise('TypeError', 'expected Object, Array, or Tensor, got ' +
           __type_name(v), line, col)
 }
 
@@ -2206,6 +2206,10 @@ fn __inspect(v, line, col) {
 
 fn __to_string(v, line, col) { __display(v) }
 
+fn __no_number(name, text, what, line, col) {
+  __raise('TypeError', name + ": '" + text + "' is not " + what, line, col)
+}
+
 fn __to_long(v, line, col) {
   let t = __typeof(v)
   if t == 'int' { return v }
@@ -2219,18 +2223,19 @@ fn __to_long(v, line, col) {
         i = 1
       }
     }
-    if i >= __len(v) { __raise('TypeError', 'type error', line, col) }
+    if i >= __len(v) { __no_number('to_long', v, 'an integer', line, col) }
     mut out = 0
     while i < __len(v) {
       let c = v[i]
-      if c < '0' { __raise('TypeError', 'type error', line, col) }
-      if c > '9' { __raise('TypeError', 'type error', line, col) }
+      if c < '0' { __no_number('to_long', v, 'an integer', line, col) }
+      if c > '9' { __no_number('to_long', v, 'an integer', line, col) }
       out = out * 10 + __digit(c)
       i = i + 1
     }
     return sign * out
   }
-  __raise('TypeError', 'type error', line, col)
+  __raise('TypeError', 'expected Long, Float, or String, got ' +
+          __type_name(v), line, col)
 }
 
 fn __digit(c) {
@@ -2251,7 +2256,8 @@ fn __to_float(v, line, col) {
   if t == 'int' { return __todouble(v) }
   if t == 'double' { return v }
   if t == 'string' { return __parse_float(v, line, col) }
-  __raise('TypeError', 'type error', line, col)
+  __raise('TypeError', 'expected Long, Float, or String, got ' +
+          __type_name(v), line, col)
 }
 
 fn __parse_float(v, line, col) {
@@ -2281,7 +2287,7 @@ fn __parse_float(v, line, col) {
       i = i + 1
     }
   }
-  if digits == 0 { __raise('TypeError', 'type error', line, col) }
+  if digits == 0 { __no_number('to_float', v, 'a number', line, col) }
   if i < n && (v[i] == 'e' || v[i] == 'E') {
     i = i + 1
     mut esign = 1
@@ -2296,10 +2302,10 @@ fn __parse_float(v, line, col) {
       ed = ed + 1
       i = i + 1
     }
-    if ed == 0 { __raise('TypeError', 'type error', line, col) }
+    if ed == 0 { __no_number('to_float', v, 'a number', line, col) }
     mant = mant * __fpow(10.0, __todouble(esign * e))
   }
-  if i != n { __raise('TypeError', 'type error', line, col) }
+  if i != n { __no_number('to_float', v, 'a number', line, col) }
   sign * mant
 }
 
@@ -2349,7 +2355,7 @@ fn __call_n(f0, a, line, col) {
 }
 
 fn __too_many(line, col) {
-  __raise('TypeError', 'type error: too many arguments', line, col)
+  __raise('TypeError', 'too many arguments', line, col)
 }
 
 fn __check_fn(v, line, col) {
@@ -2359,7 +2365,7 @@ fn __check_fn(v, line, col) {
     return __bindn(v["\zc"]['methods']['__call__'], v, line, col)
   }
   if __typeof(v) != 'function' {
-    __raise('TypeError', 'type error: expected Function, got ' +
+    __raise('TypeError', 'expected Function, got ' +
             __type_name(v), line, col)
   }
   v
@@ -2464,7 +2470,7 @@ fn __method(recv, name, pos, kws, apos, line, col) {
       if __len(args) >= 1 {
         if __typeof(args[0]) != 'string' {
           let pn = cond { name == 'starts_with' => 'prefix', name == 'ends_with' => 'suffix', _ => 'sub' }
-          __raise('TypeError', "type error: parameter '" + pn + "' expects StringLike",
+          __raise('TypeError', "parameter '" + pn + "' expects StringLike",
                   __apos(apos, 0, 0, line), __apos(apos, 0, 1, col))
         }
       }
@@ -2684,7 +2690,7 @@ fn __array_method(a, name, args, line, col) {
   if name == 'extend' {
     __nargs(name, args, 1, line, col)
     if __typeof(args[0]) != 'array' {
-      __raise('TypeError', "type error: parameter 'other' expects Array", line, col)
+      __raise('TypeError', "parameter 'other' expects Array", line, col)
     }
     let other = args[0]
     let n = __len(other)
@@ -2764,7 +2770,7 @@ fn __array_method(a, name, args, line, col) {
     while i < __len(a) {
       let r = f(a[i])
       if __typeof(r) != 'array' {
-        __raise('TypeError', 'type error: flat_map callback must return an Array',
+        __raise('TypeError', 'flat_map callback must return an Array',
                 line, col)
       }
       mut j = 0
@@ -3136,7 +3142,7 @@ fn __hash_of(v, line, col) {
   if __inst_dunder(v, 'hash') {
     let h = __call_self(v["\zc"]['methods']['hash'], v, [], line, col)
     if __typeof(h) != 'int' {
-      __raise('TypeError', 'type error: hash() must return Long', line, col)
+      __raise('TypeError', 'hash() must return Long', line, col)
     }
     return h
   }
@@ -3345,7 +3351,7 @@ fn __set_all_in(a, b, line, col) {
 
 fn __set_arg(v, line, col) {
   if !__is_set(v) {
-    __raise('TypeError', "type error: parameter 'other' expects Set", line, col)
+    __raise('TypeError', "parameter 'other' expects Set", line, col)
   }
   v
 }
@@ -3623,11 +3629,11 @@ fn __iter_or_nil(v, line, col) {
     if __has_proto(v, 'iter') {
       let it = __invoke(v, 'iter', [], line, col)
       if __typeof(it) != 'object' {
-        __raise('TypeError', 'type error: iter() did not return an Object',
+        __raise('TypeError', 'iter() did not return an Object',
                 line, col)
       }
       if !__is_iterator(it) {
-        __raise('TypeError', 'type error: iterator missing has_next()/next()',
+        __raise('TypeError', 'iterator missing has_next()/next()',
                 line, col)
       }
       return __norm_iter(it)
@@ -3640,7 +3646,7 @@ fn __iter_or_nil(v, line, col) {
 fn __iter(v, line, col) {
   let it = __iter_or_nil(v, line, col)
   if __typeof(it) == 'nil' {
-    __raise('TypeError', 'type error: expected an iterable, got ' +
+    __raise('TypeError', 'expected an iterable, got ' +
             __type_name(v), line, col)
   }
   it
@@ -3651,7 +3657,7 @@ fn __iter_coerce(v, line, col) {
   let it = __iter_or_nil(v, line, col)
   if __typeof(it) == 'nil' {
     __raise('TypeError',
-            'type error: expected Array, Tuple, Set, Object, or String, got ' +
+            'expected Array, Tuple, Set, Object, or String, got ' +
             __type_name(v), line, col)
   }
   it
@@ -3983,7 +3989,7 @@ fn __pair_of(v, line, col) {
     }
   }
   __raise('TypeError',
-          'type error: unzip expects (a, b) tuples or {first, second} objects',
+          'unzip expects (a, b) tuples or {first, second} objects',
           line, col)
 }
 
@@ -4265,7 +4271,7 @@ fn __iter_method(src, name, args, line, col) {
           if __len(__titems(v)) == 2 { ok = true }
         }
         if !ok {
-          __raise('TypeError', 'type error: to_object expects (key, value) tuples',
+          __raise('TypeError', 'to_object expects (key, value) tuples',
                   line, col)
         }
         let kv = __titems(v)
@@ -4441,7 +4447,7 @@ fn __invokek(o, name, pos, kws, apos, line, col) {
     return __call_selfk(o["\zc"]['methods'][name], o, pos, kws, apos, line, col)
   }
   if !__objecthas(o, name) {
-    __raise('TypeError', 'type error: iterator missing has_next()/next()',
+    __raise('TypeError', 'iterator missing has_next()/next()',
             line, col)
   }
   let f = o[name]
@@ -4985,7 +4991,7 @@ fn __ns_missing(o, name, line, col) {
 
 fn __from_cp(cp, line, col) {
   if __typeof(cp) != 'int' {
-    __raise('TypeError', 'type error: expected Long, got ' + __type_name(cp),
+    __raise('TypeError', 'expected Long, got ' + __type_name(cp),
             line, col)
   }
   if cp < 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343) {
@@ -4997,13 +5003,14 @@ fn __from_cp(cp, line, col) {
 
 fn __from_cps(cps, line, col) {
   if __typeof(cps) != 'array' {
-    __raise('TypeError', 'type error', line, col)
+    __raise('TypeError', "parameter 'cps' expects Array", line, col)
   }
   mut out = ''
   mut i = 0
   while i < __len(cps) {
     if __typeof(cps[i]) != 'int' {
-      __raise('TypeError', 'type error', line, col)
+      __raise('TypeError', 'expected Long, got ' + __type_name(cps[i]),
+              line, col)
     }
     out = out + __from_cp(cps[i], line, col)
     i = i + 1
@@ -5013,14 +5020,15 @@ fn __from_cps(cps, line, col) {
 
 fn __from_bytes(bs, line, col) {
   if __typeof(bs) != 'array' {
-    __raise('TypeError', 'type error', line, col)
+    __raise('TypeError', "parameter 'bytes' expects Array", line, col)
   }
   mut out = ''
   mut i = 0
   while i < __len(bs) {
     let b = bs[i]
     if __typeof(b) != 'int' {
-      __raise('TypeError', 'type error', line, col)
+      __raise('TypeError', 'expected Long, got ' + __type_name(b),
+              line, col)
     }
     if b < 0 || b > 255 {
       __raise('ValueError', 'String.from_bytes: ' + __tostr(b) +
@@ -5045,7 +5053,7 @@ fn __nargs_range(name, args, lo, hi, pname, line, col) {
 
 fn __str_arg(v, line, col) {
   if __typeof(v) != 'string' {
-    __raise('TypeError', 'type error: expected String, got ' +
+    __raise('TypeError', 'expected String, got ' +
             __type_name(v), line, col)
   }
   v
@@ -5326,7 +5334,7 @@ fn __range_iter3(a, b, step, incl) {
 # is the identity __is_range checks; no source can write that key.
 fn __mk_range(a, b, incl, step, line, col) {
   if __typeof(a) != 'int' && __typeof(a) != 'nil' {
-    __raise('TypeError', 'type error: expected Long, got ' + __type_name(a),
+    __raise('TypeError', 'expected Long, got ' + __type_name(a),
             line, col)
   }
   mut st = 1
@@ -5334,7 +5342,7 @@ fn __mk_range(a, b, incl, step, line, col) {
   if st == 0 { __raise('ValueError', 'range step must not be zero', line, col) }
   if __typeof(b) != 'nil' {
     if __typeof(b) != 'int' {
-      __raise('TypeError', 'type error: expected Long, got ' + __type_name(b),
+      __raise('TypeError', 'expected Long, got ' + __type_name(b),
               line, col)
     }
   }
@@ -5373,12 +5381,12 @@ fn __report_uncaught(e0) {
       if __objecthas(e, 'kind') {
         if __typeof(e['kind']) == 'string' { head = e['kind'] + ': ' }
       }
-      println(head + e['message'] + ' at ' + __tostr(e['line']) + ':' +
-              __tostr(e['col']) + '.')
+      println(head + e['message'])
+      println('  at ' + __tostr(e['line']) + ':' + __tostr(e['col']))
       throw "\zexit"
     }
   }
-  println('uncaught: ' + __display(e) + '.')
+  println('uncaught: ' + __display(e))
   throw "\zexit"
 }
 
@@ -5414,10 +5422,10 @@ fn __fnval_inspect() { __fnval1(__inspect) }
 # varying fastest.
 fn __grid(xr, yr, line, col) {
   if !__is_range(xr) {
-    __raise('TypeError', "type error: parameter 'x_range' expects Range", line, col)
+    __raise('TypeError', "parameter 'x_range' expects Range", line, col)
   }
   if !__is_range(yr) {
-    __raise('TypeError', "type error: parameter 'y_range' expects Range", line, col)
+    __raise('TypeError', "parameter 'y_range' expects Range", line, col)
   }
   mut i = 0
   while i < 2 {
@@ -5527,7 +5535,7 @@ fn __bind_contract(o, key, f, line, col) {
   if !ok {
     let why = __contract_use(key) + '. Give a function that takes arguments another name.'
     __raise('DropContractError',
-            "type error: '" + key + "' must be a Function taking no arguments: " + why, line, col)
+            "'" + key + "' must be a Function taking no arguments: " + why, line, col)
   }
   if key == '__drop__' { __arm_drop(o, f) }
   nil
@@ -5611,7 +5619,7 @@ fn __cb(v, name, line, col) {
   let n = __cb_arity(name)
   if n >= 0 && __is_callable(v) {
     if !__cb_accepts(v, n) {
-      __raise('TypeError', 'type error: ' + name + ' expects a ' + __tostr(n) +
+      __raise('TypeError', name + ' expects a ' + __tostr(n) +
               '-parameter function', line, col)
     }
   }
@@ -5623,7 +5631,7 @@ fn __cb(v, name, line, col) {
 # zero. The contract is culebra's: a Function taking no arguments.
 fn __obj_spread(o, src, line, col) {
   if __typeof(src) != 'object' {
-    __raise('TypeError', 'type error: expected Object, got ' + __type_name(src),
+    __raise('TypeError', 'expected Object, got ' + __type_name(src),
             line, col)
   }
   let ks = __visible_keys(src)
@@ -5680,7 +5688,7 @@ fn __assert_throws(kind, f, label, line, col) {
 
 fn __range3(a0, b0, step, line, col) {
   if __typeof(step) != 'int' {
-    __raise('TypeError', 'type error: expected Long, got ' + __type_name(step),
+    __raise('TypeError', 'expected Long, got ' + __type_name(step),
             line, col)
   }
   if step == 0 { __raise('ValueError', 'range step must not be zero', line, col) }
@@ -9330,7 +9338,7 @@ fn emit_dispatch(m, f, name, fns, arg_nodes, recv_extra, at) {
         [
           ir.str_literal('TypeError', at),
           ir.str_literal(
-            "type error: parameter '" + pname + "' expects " + ty,
+            "parameter '" + pname + "' expects " + ty,
             at,
           ),
           pl,
@@ -11120,7 +11128,7 @@ fn emit_funcs(m) {
                     [
                       ir.str_literal('TypeError', ORIGIN),
                       ir.str_literal(
-                        "type error: parameter '" +
+                        "parameter '" +
                           rec.pname +
                           "' expects " +
                           rec.ty,

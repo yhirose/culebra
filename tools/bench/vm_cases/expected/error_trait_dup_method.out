@@ -1,1 +1,4 @@
-SyntaxError: duplicate method 'd' in trait `T` at 8:3.
+SyntaxError: duplicate method 'd' in trait `T`
+  at error_trait_dup_method.cul:8:3
+      8 |   d(a) -> Long {
+        |   ^

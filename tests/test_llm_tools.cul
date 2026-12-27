@@ -131,24 +131,24 @@ assert_eq([ran, unread], [[], []])
 assert_eq(LLM.run_tools([w], [{...broken_call, name: "nope"}]).content[0],
           result("a", "no tool named 'nope'", true))
 assert_throws("TypeError", || LLM.run_tools([w], [{...broken_call, error: 1}]),
-  message: "type error: calls[0].error expects String")
+  message: "calls[0].error expects String")
 
 # --- the arguments -------------------------------------------------------------------------------
 
 assert_throws("TypeError", || LLM.run_tools(3, [call("a", "weather", {})]),
-  message: "type error: parameter 'tools' expects Array")
+  message: "parameter 'tools' expects Array")
 assert_throws("TypeError", || LLM.run_tools([weather], [call("a", "weather", {})]),
   message: "LLM.run_tools: tools takes what LLM.tool makes, got Function")
 assert_throws("TypeError", || LLM.run_tools([w], 3),
-  message: "type error: parameter 'calls' expects Array")
+  message: "parameter 'calls' expects Array")
 assert_throws("TypeError", || LLM.run_tools([w], [call("a", "weather", {}), 3]),
-  message: "type error: calls[1] expects Object")
+  message: "calls[1] expects Object")
 assert_throws("TypeError", || LLM.run_tools([w], [{id: "a", args: {}}]),
-  message: "type error: calls[0].name expects String")
+  message: "calls[0].name expects String")
 assert_throws("TypeError", || LLM.run_tools([w], [{id: "a", name: "weather", args: 3}]),
-  message: "type error: calls[0].args expects Object")
+  message: "calls[0].args expects Object")
 assert_throws("TypeError", || LLM.run_tools([w], [call("a", "weather", {})], approve: 3),
-  message: "type error: parameter 'approve' expects Function | Nil")
+  message: "parameter 'approve' expects Function | Nil")
 assert_throws("LLMError", || LLM.run_tools([w], []), message: "LLM.run_tools: no calls")
 
 # --- a tool whose schema is given ---------------------------------------------------------------------
@@ -168,13 +168,13 @@ assert_eq(LLM.run_tools([LLM.tool_from_schema("w", "weather", {type: "object"}, 
 assert_throws("ValueError", || LLM.tool_from_schema("", "d", {}, weather),
   message: "LLM.tool_from_schema: the name is empty")
 assert_throws("TypeError", || LLM.tool_from_schema(3, "d", {}, weather),
-  message: "type error: parameter 'name' expects String")
+  message: "parameter 'name' expects String")
 assert_throws("TypeError", || LLM.tool_from_schema("n", 3, {}, weather),
-  message: "type error: parameter 'description' expects String")
+  message: "parameter 'description' expects String")
 assert_throws("TypeError", || LLM.tool_from_schema("n", "d", [], weather),
-  message: "type error: parameter 'schema' expects Object")
+  message: "parameter 'schema' expects Object")
 assert_throws("TypeError", || LLM.tool_from_schema("n", "d", {}, 3),
-  message: "type error: parameter 'f' expects Function")
+  message: "parameter 'f' expects Function")
 
 # --- in a chat ---------------------------------------------------------------------------------------
 
@@ -226,4 +226,4 @@ assert_throws("ValueError", || failing.ask("go"), message: "no tty")
 assert_eq(failing.messages, [])
 
 assert_throws("TypeError", || LLM.chat(provider: asking(), approve: 3),
-  message: "type error: parameter 'approve' expects Function | Nil")
+  message: "parameter 'approve' expects Function | Nil")

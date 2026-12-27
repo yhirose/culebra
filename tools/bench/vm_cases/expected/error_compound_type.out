@@ -1,2 +1,4 @@
-TypeError: type error: cannot apply '+' to Long and String at 4:1.
+TypeError: cannot apply '+' to Long and String
   at error_compound_type.cul:4:1
+      4 | x += 'a'
+        | ^

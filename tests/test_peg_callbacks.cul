@@ -281,7 +281,7 @@ for member in ["action", "predicate", "enter", "leave"] {
   let typo = PEG.parser(sum)
   typo["Nope"][member] = |vs| true
   let e = try { typo.parse("1") } catch err { err }
-  assert_eq([e.kind, e.message], ["PEGError", "PEG: no such rule 'Nope'"])
+  assert_eq([e.kind, e.message], ["PEGError", "no such rule 'Nope'"])
 }
 // reading `parser["Nope"]` alone installs nothing
 let untouched = PEG.parser(sum)

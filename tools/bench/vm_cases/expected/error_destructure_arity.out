@@ -1,2 +1,4 @@
-ValueError: destructure pattern did not match value at 4:1.
+ValueError: destructure pattern did not match value
   at error_destructure_arity.cul:4:1
+      4 | let [a, b] = xs
+        | ^

@@ -89,16 +89,38 @@ moved test_a.cul:13'
 # The snippet is of the test file, so only its own lines have one.
 [[ $(grep -c '"snippet":""' <<< "$json") -eq 5 ]] || { echo "FAIL snippets: $json"; fail=1; }
 out=$(cd "$TMP/files" && "$CULEBRA" test --vm test_a.cul 2>&1)
-for line in "Long and String at 2:21 (in $TMP/files/test_a.cul)" \
-            "Long and String at lib/mid.cul:2:16 (in $TMP/files/test_a.cul)"; do
+for line in "  FAIL own — TypeError: cannot apply '+' to Long and String
+    at test_a.cul:2:21 in <lambda>
+        2 | test('own', fn () { 1 + 'a' })
+          |                     ^
+" \
+            "  FAIL raised — TypeError: cannot apply '+' to Long and String
+    at lib/mid.cul:2:16 in raises
+        2 | fn raises(x) { x + 'a' }
+          |                ^
+    at test_a.cul:4:24 in <lambda>
+"; do
   [[ "$out" == *"$line"* ]] || { echo "FAIL files: no '$line': $out"; fail=1; }
 done
 
-# The same for a module that fails as it is imported.
+# The same for a module that fails as it is imported, or is read to be.
 printf "let a = 1\nlet b = a + 'x'\nexport { b }\n" > "$TMP/files/lib/bad.cul"
 printf "import bad from './lib/bad.cul'\ntest('b', fn () { bad.b })\n" > "$TMP/files/test_b.cul"
 out=$(cd "$TMP/files" && "$CULEBRA" test --vm test_b.cul 2>&1)
-[[ "$out" == *$'at 2:9.\n  at lib/bad.cul:2:9\n'* ]] ||
+[[ "$out" == *$'String\n  at lib/bad.cul:2:9\n      2 | let b = a + \'x\'\n        |         ^\n'* ]] ||
   { echo "FAIL import: $out"; fail=1; }
+printf "let a = 1\nexport { a, a }\n" > "$TMP/files/lib/bad.cul"
+out=$(cd "$TMP/files" && "$CULEBRA" test --vm test_b.cul 2>&1)
+[[ "$out" == *$'name \'a\'\n  at lib/bad.cul:2:13\n      2 | export { a, a }\n'* ]] ||
+  { echo "FAIL import, read: $out"; fail=1; }
+json=$(cd "$TMP/files" && "$CULEBRA" test --vm --reporter json test_b.cul 2>&1)
+[[ "$json" == *'"file":"lib/bad.cul","line":2,"col":13'* ]] ||
+  { echo "FAIL import (json): $json"; fail=1; }
+
+# A doc block that does not parse is reported the same way.
+printf '```culebra\nf(1 2)\n```\n' > "$TMP/files/d.md"
+out=$(cd "$TMP/files" && "$CULEBRA" test --vm --doc d.md 2>&1)
+[[ "$out" == *"/d.md#1 — SyntaxError: unexpected '2', "*$'\n    at d.md#1:1:5\n        1 | f(1 2)\n          |     ^\n'* ]] ||
+  { echo "FAIL doc block: $out"; fail=1; }
 
 exit $fail

@@ -1,2 +1,4 @@
-TypeError: type error: expected Array, got Long at 3:9.
+TypeError: expected Array, got Long
   at error_safe_index_receiver.cul:3:9
+      3 | println(1?[0])
+        |         ^

@@ -1,3 +1,5 @@
 before
-ZeroDivisionError: divide by 0 error at 3:24.
+ZeroDivisionError: divide by 0 error
   at error_match_arm_throw.cul:3:24
+      3 | println(match 2 { 2 => 1 / 0, _ => "no" })
+        |                        ^

@@ -208,9 +208,9 @@ assert_eq(c21.messages.size(), 4)
 # --- the arguments ------------------------------------------------------------------------------------
 
 let c22 = LLM.chat(provider: scripted([reply([text("x")], "end")]))
-assert_throws("TypeError", || c22.ask(3), message: "type error: parameter 'prompt' expects String")
+assert_throws("TypeError", || c22.ask(3), message: "parameter 'prompt' expects String")
 assert_throws("TypeError", || c22.ask("hi", on_text: 3),
-  message: "type error: parameter 'on_text' expects Function | Nil")
+  message: "parameter 'on_text' expects Function | Nil")
 assert_eq(c22.messages, [])
 assert_throws("TypeError", || LLM.chat(provider: scripted([]), tools: 3),
-  message: "type error: parameter 'tools' expects Array")
+  message: "parameter 'tools' expects Array")

@@ -44,7 +44,7 @@ let r10 = try {
   e
 }
 assert_eq(r10.kind, 'TypeError')
-assert_eq(r10.message, 'type error: reduce expects a 2-parameter function')
+assert_eq(r10.message, 'reduce expects a 2-parameter function')
 
 # A 2-parameter function can't be a 1-arg mapper (was silently accepted in interp).
 let rm2 = try {
@@ -56,7 +56,7 @@ let rm2 = try {
   e
 }
 assert_eq(rm2.kind, 'TypeError')
-assert_eq(rm2.message, 'type error: map expects a 1-parameter function')
+assert_eq(rm2.message, 'map expects a 1-parameter function')
 
 # A 0-parameter function can't be a 1-arg mapper either.
 let rm0 = try {
@@ -137,7 +137,7 @@ let rc = try {
   e
 }  # 2-arg __call__ to map
 assert_eq(rc.kind, 'TypeError')
-assert_eq(rc.message, 'type error: map expects a 1-parameter function')
+assert_eq(rc.message, 'map expects a 1-parameter function')
 
 # --- The same rule applies to LAZY iterator combinators ---------------------
 # map/filter/take_while/flat_map validate the callback when the combinator is
@@ -153,7 +153,7 @@ let lm = try {
   e
 }
 assert_eq(lm.kind, 'TypeError')
-assert_eq(lm.message, 'type error: map expects a 1-parameter function')
+assert_eq(lm.message, 'map expects a 1-parameter function')
 let lf = try {
   range(1, 4).filter(fn (a, b) {
     a
@@ -163,7 +163,7 @@ let lf = try {
   e
 }
 assert_eq(lf.kind, 'TypeError')
-assert_eq(lf.message, 'type error: filter expects a 1-parameter function')
+assert_eq(lf.message, 'filter expects a 1-parameter function')
 let ltw = try {
   range(1, 9).take_while(fn (a, b) {
     a
@@ -172,7 +172,7 @@ let ltw = try {
 } catch e {
   e
 }
-assert_eq(ltw.message, 'type error: take_while expects a 1-parameter function')
+assert_eq(ltw.message, 'take_while expects a 1-parameter function')
 let lfm = try {
   range(1, 4).flat_map(fn (a, b) {
     [a]
@@ -181,7 +181,7 @@ let lfm = try {
 } catch e {
   e
 }
-assert_eq(lfm.message, 'type error: flat_map expects a 1-parameter function')
+assert_eq(lfm.message, 'flat_map expects a 1-parameter function')
 
 # A `*args` callback still works through every lazy stage.
 assert_eq(range(1, 4).map(fn (*xs) {
@@ -200,7 +200,7 @@ let lnf = try {
   e
 }
 assert_eq(lnf.kind, 'TypeError')
-assert_eq(lnf.message, "type error: parameter 'f' expects Function")
+assert_eq(lnf.message, "parameter 'f' expects Function")
 
 # --- Expression defaults bind in callbacks exactly like a direct call -------
 # A `*args` callback whose earlier param carries an expression default used to
@@ -268,7 +268,7 @@ let rn = try {
   e
 }
 assert_eq(rn.kind, 'TypeError')
-assert_eq(rn.message, 'type error: map expects a 1-parameter function')
+assert_eq(rn.message, 'map expects a 1-parameter function')
 
 # --- A multi-arg stdlib method as a 1-arg callback is rejected ---------------
 # JSON.stringify is (value, indent=0, sort_keys=false, lines=false): max arity
@@ -282,7 +282,7 @@ let rj = try {
   e
 }
 assert_eq(rj.kind, 'TypeError')
-assert_eq(rj.message, 'type error: map expects a 1-parameter function')
+assert_eq(rj.message, 'map expects a 1-parameter function')
 
 # --- A destructuring pattern param works on every HOF path -------------------
 # The JIT's inline fusion (literal lambda map/filter/reduce, iter fusion) used

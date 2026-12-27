@@ -388,7 +388,7 @@ let assign_err = try {
   e
 }
 assert_eq(assign_err.kind, "TypeError")
-assert_eq(assign_err.message, "type error: assignment expects Left.Same")
+assert_eq(assign_err.message, "assignment expects Left.Same")
 
 // Introspection canonicalizes it like any other name.
 fn shown(x: Left.Same?) {

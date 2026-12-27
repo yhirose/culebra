@@ -154,7 +154,7 @@ inline int64_t _jit_view_index(int8_t tag, int64_t data, int64_t line, int64_t c
   if (tag == TAG_LONG) return data;
   if (tag == TAG_FLOAT)
     return culebra::double_to_long(_culebra_float_to_double(data), line, col);
-  throw culebra::CulebraError("TypeError", "type error: expected Long or Float",
+  throw culebra::CulebraError("TypeError", "expected Long or Float",
                               line, col);
 }
 
@@ -1938,10 +1938,9 @@ culebra_runtime_method_not_callable(int64_t line, int64_t col,
                      : nullptr;
   throw culebra::CulebraError(
       "TypeError",
-      "type error: " +
-          culebra::missing_method_text(
-              name, handle ? handle->noun()
-                           : _culebra_type_of_name(recv_tag, recv_data)),
+      culebra::missing_method_text(
+          name, handle ? handle->noun()
+                       : _culebra_type_of_name(recv_tag, recv_data)),
       line, col);
 }
 

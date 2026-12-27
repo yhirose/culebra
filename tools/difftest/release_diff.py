@@ -27,6 +27,11 @@ and a `~ <old regex> => <new regex>` entry names both wordings: a case is
 allowed when the baseline matches the old as often as this build matches the
 new, and the two outputs are the same once those matches are removed.
 
+Text every message of a kind loses is a third: a `- <regex>` entry names what
+the baseline said and this build does not.  It is taken out of the baseline
+before anything else is asked, so a case that also gained or reworded a clause
+is still allowed by the entry that names that.
+
 Usage: release_diff.py --baseline F --head F --allow F --cases N
                        [--baseline-name S] [--head-name S]
 """
@@ -77,12 +82,14 @@ def compile_glob(pattern):
 
 
 ADDED = "+ "
+DROPPED = "- "
 REWORDED = "~ "
 REWORDED_SEP = " => "
 
 
 def read_allow(path):
-    """Read the allowlist into label globs, added-text and reworded regexes.
+    """Read the allowlist into label globs, dropped-text, added-text and
+    reworded regexes.
 
     Each is [(text, regex)] — a reworded entry's regex is the (old, new)
     pair — keeping the text for reports.
@@ -90,7 +97,7 @@ def read_allow(path):
     # No FileNotFoundError arm: the file is committed, so a missing one means a
     # mistyped --allow, and returning [] there would report every difference as
     # unlisted or — with no differences — print OK having read nothing.
-    labels, added, reworded = [], [], []
+    labels, dropped, added, reworded = [], [], [], []
     text = open(path, encoding="utf-8").read()
     for line in text.splitlines():
         line = line.strip()
@@ -98,6 +105,8 @@ def read_allow(path):
             continue
         if line.startswith(ADDED):
             added.append((line, re.compile(line[len(ADDED):])))
+        elif line.startswith(DROPPED):
+            dropped.append((line, re.compile(line[len(DROPPED):])))
         elif line.startswith(REWORDED):
             old, sep, new = line[len(REWORDED):].partition(REWORDED_SEP)
             if not sep:
@@ -105,7 +114,17 @@ def read_allow(path):
             reworded.append((line, (re.compile(old), re.compile(new))))
         else:
             labels.append((line, compile_glob(line)))
-    return labels, added, reworded
+    return labels, dropped, added, reworded
+
+
+def without_dropped(baseline, dropped):
+    """The baseline less every dropped text, and the entries that took some."""
+    hits = []
+    for text, rx in dropped:
+        baseline, n = rx.subn("", baseline)
+        if n:
+            hits.append(text)
+    return baseline, hits
 
 
 def without_added(body, baseline, added):
@@ -167,7 +186,7 @@ def main():
         )
         return 1
 
-    patterns, added, reworded = read_allow(args.allow)
+    patterns, dropped, added, reworded = read_allow(args.allow)
     changed, unlisted, used = [], [], set()
     for (blabel, bbody), (hlabel, hbody) in zip(base, head):
         if blabel != hlabel:
@@ -190,19 +209,23 @@ def main():
         hit = next((text for text, rx in patterns if rx.match(blabel)), None)
         if hit is not None:
             used.add(hit)
-        elif (hits := without_added(hbody, bbody, added)) is not None:
-            used.update(hits)
-        elif (hits := rewordings(hbody, bbody, reworded)) is not None:
-            used.update(hits)
-        else:
+            continue
+        kept, drops = without_dropped(bbody, dropped)
+        if kept == hbody:
+            hits = []
+        elif (hits := without_added(hbody, kept, added)) is None:
+            hits = rewordings(hbody, kept, reworded)
+        if hits is None:
             unlisted.append((blabel, bbody, hbody))
+        else:
+            used.update(drops, hits)
 
     print(
         f"  {len(changed)} changed, {len(changed) - len(unlisted)} allowed, "
         f"{len(unlisted)} unlisted"
     )
 
-    stale = [text for text, _ in patterns + added + reworded if text not in used]
+    stale = [text for text, _ in patterns + dropped + added + reworded if text not in used]
     if stale:
         # Advisory, not a failure: the release that needed the entry may not
         # have shipped yet, and a gate that fails on an entry being *too*

@@ -1,3 +1,5 @@
 traced
-TypeError: type error: expected Long, got Float at 4:9.
+TypeError: expected Long, got Float
   at error_bitwise_type.cul:4:9
+      4 | println(1.5 | traced(2))
+        |         ^

@@ -1,11 +1,11 @@
-TypeError|type error: 'to_string' is not a method of Sc
-TypeError|type error: 'to_string' is not a method of Long
-TypeError|type error: 'to_string' is not a method of Array
+TypeError|'to_string' is not a method of Sc
+TypeError|'to_string' is not a method of Long
+TypeError|'to_string' is not a method of Array
 ab
-TypeError|type error: 'to_string' is not a method of Nil
+TypeError|'to_string' is not a method of Nil
 1
 2
-TypeError|type error: 'size' is not a method of Long
+TypeError|'size' is not a method of Long
 ArityError|'size' takes 0 arguments but 1 given
-TypeError|type error: 'take' is not a method of Array
+TypeError|'take' is not a method of Array
 [0]

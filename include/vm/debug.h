@@ -71,14 +71,11 @@ class VmDebugSession {
       cell->value = val;  // minted holding the sentinel, so nothing to free
       swap.session.set_mut(name, v.sd->is_mut);
     }
-    std::vector<std::string> msgs;
     auto source = std::make_shared<std::string>(expr);
-    auto ast = parse_with_transforms("(dap)", *source, msgs);
-    if (!ast) {
-      err = msgs.empty() ? "parse error" : msgs.front();
-      return false;
-    }
-    bool ok = run(ast, source, err);
+    std::shared_ptr<peg::Ast> ast;
+    bool ok = for_debugger(err, [&] { ast = read_program("(dap)", source); });
+    if (!ok) return false;
+    ok = run(ast, source, err);
     // Even a throwing expression may have written before it threw, so the
     // frame takes what the session holds either way.
     for (const auto& [name, v] : vis) {

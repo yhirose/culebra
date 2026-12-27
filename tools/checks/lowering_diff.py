@@ -40,6 +40,7 @@ import collections
 import concurrent.futures
 import itertools
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -474,6 +475,10 @@ def run(src):
         # The binary names the file by its real path (/private/tmp on macOS).
         for p in (os.path.realpath(path), path):
             out = out.replace(p, '<file>')
+        # An error's report shows its line of code, which is where the three
+        # programs differ by construction; the position above it is compared.
+        out = re.sub(r'(\n  at <file>:[^\n]*)\n +\d+ \| [^\n]*\n +\| +\^(?=\n|$)',
+                     r'\1', out)
         return ' | '.join(out.splitlines()) or f'<no output, rc={r.returncode}>'
     except subprocess.TimeoutExpired:
         return '<timeout>'

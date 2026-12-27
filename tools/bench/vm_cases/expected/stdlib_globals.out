@@ -6,5 +6,7 @@ already
 [1, [2, 3], 'x']
 8
 3
-TypeError: type error at 12:9.
+TypeError: expected Long, Float, or String, got Bool
   at stdlib_globals.cul:12:9
+     12 | println(to_long(true))
+        |         ^

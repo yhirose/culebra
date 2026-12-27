@@ -274,7 +274,7 @@ inline Handle load(std::string_view grammar, std::string_view start,
 inline Handle compile(std::string_view grammar, std::string_view start) {
   std::vector<Diag> diags;
   if (auto h = load(grammar, start, diags)) return h;
-  _fail(culebra::format("PEG: grammar:{}:{}: {}", diags.front().line,
+  _fail(culebra::format("grammar:{}:{}: {}", diags.front().line,
                         diags.front().col, diags.front().msg));
 }
 
@@ -501,13 +501,12 @@ struct Parsed {
 };
 
 // A subject that did not parse, as a PEGError. A caller who named the subject
-// (`path`) gets a message that reads like any other compiler diagnostic; one
-// who didn't gets the engine-prefixed form regex.h's own errors use.
+// (`path`) gets a message that reads like any other compiler diagnostic.
 [[noreturn]] inline void fail(const Parsed& r, std::string_view path) {
   std::string_view msg = r.err.msg;
   if (msg.empty()) msg = "syntax error";
   _fail(path.empty()
-            ? culebra::format("PEG: {}:{}: {}", r.err.line, r.err.col, msg)
+            ? culebra::format("{}:{}: {}", r.err.line, r.err.col, msg)
             : culebra::format("{}:{}:{}: {}", path, r.err.line, r.err.col,
                               msg));
 }
@@ -526,7 +525,7 @@ inline Parsed run(Compiled& c, std::string_view text, const Hooks& hooks,
   auto check = [&](const auto& map) {
     for (const auto& [rule, fn] : map) {
       if (!rules.contains(rule)) {
-        _fail(culebra::format("PEG: no such rule '{}'", rule));
+        _fail(culebra::format("no such rule '{}'", rule));
       }
     }
   };

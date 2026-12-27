@@ -11,14 +11,14 @@ the hook by its own name
   drop 4
   = nil
   = nil
-  = TypeError|type error: 'drop' is not a method of Plain
-  = TypeError|type error: 'drop' is not a method of Object
-  = TypeError|type error: 'drop' is not a method of Array
-  = TypeError|type error: 'drop' is not a method of String
-  = TypeError|type error: 'drop' is not a method of Long
-  = TypeError|type error: 'drop' is not a method of Nil
+  = TypeError|'drop' is not a method of Plain
+  = TypeError|'drop' is not a method of Object
+  = TypeError|'drop' is not a method of Array
+  = TypeError|'drop' is not a method of String
+  = TypeError|'drop' is not a method of Long
+  = TypeError|'drop' is not a method of Nil
   = AttributeError|namespace 'Math' has no member 'drop'
-  = TypeError|type error: '__drop__' is not a method of Plain
+  = TypeError|'__drop__' is not a method of Plain
   own drop
   = 7
 a method and a hook
@@ -31,15 +31,15 @@ a method and a hook
   literal hook
   = nil
   drop 5
-  = TypeError|type error: 'drop' is not a method of R
-  = TypeError|type error: 'drop' is not a method of Plain
+  = TypeError|'drop' is not a method of R
+  = TypeError|'drop' is not a method of Plain
   = []
   = [Plain {mut n: 1}]
   = own parameters
   = [Plain {mut n: 1}]
-  = TypeError|type error: 'parameters' is not a method of Object
-  = TypeError|type error: 'parameters' is not a method of Array
-  = TypeError|type error: 'parameters' is not a method of Long
+  = TypeError|'parameters' is not a method of Object
+  = TypeError|'parameters' is not a method of Array
+  = TypeError|'parameters' is not a method of Long
   = AttributeError|namespace 'Math' has no member 'parameters'
   = dict parameters
 4000

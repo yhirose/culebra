@@ -209,7 +209,7 @@ test_callable_function_param = fn () {
   } catch e {
     msg = e.message
   }
-  assert_eq(msg, "type error: parameter 'cb' expects Function")
+  assert_eq(msg, "parameter 'cb' expects Function")
 }
 
 # Acceptance (c): trait-based scalar DeZero. The autograd graph is built

@@ -1,3 +1,5 @@
 rhs
-AttributeError: compound assignment on missing property. at 5:3.
+AttributeError: compound assignment on missing property.
   at error_prop_compound_miss.cul:5:3
+      5 | o.a += v()
+        |   ^

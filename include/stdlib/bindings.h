@@ -83,13 +83,12 @@
 
 using culebra::parse_double_strict;
 using culebra::parse_long_strict;
-using culebra::throw_type_error_at;
 
 extern "C" {
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_to_long(
     const char* s, int64_t line, int64_t col) {
-  if (!s) throw_type_error_at(line, col);
+  if (!s) culebra::throw_type_mismatch("String", "Nil", line, col);
   return parse_long_strict(s, line, col);
 }
 
@@ -113,7 +112,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_to_long_any(
     return {TAG_LONG,
             parse_long_strict(std::string(sv).c_str(), line, col, base)};
   }
-  throw_type_error_at(line, col);
+  culebra::throw_type_mismatch("Long, Float, or String", _culebra_tag_name(tag),
+                               line, col);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_to_float_any(
@@ -127,7 +127,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_to_float_any(
     auto d = parse_double_strict(std::string(sv).c_str(), line, col);
     return {TAG_FLOAT, _culebra_double_to_bits(d)};
   }
-  throw_type_error_at(line, col);
+  culebra::throw_type_mismatch("Long, Float, or String", _culebra_tag_name(tag),
+                               line, col);
 }
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE const char* culebra_runtime_type_of(int8_t tag) {
@@ -213,7 +214,8 @@ inline culebra::math::Num _math_num(int8_t tag, int64_t data, int64_t line,
   if (tag == TAG_LONG) return culebra::math::num_long(data);
   if (tag == TAG_FLOAT)
     return culebra::math::num_float(_culebra_float_to_double(data));
-  throw_type_error_at(line, col);
+  culebra::throw_type_mismatch("Long or Float", _culebra_tag_name(tag),
+                               line, col);
 }
 inline JitValue _math_out(const culebra::math::Num& n) {
   return n.is_float ? JitValue{TAG_FLOAT, _culebra_double_to_bits(n.d)}
@@ -346,7 +348,8 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_ns_call(
     case NsFn::MathCeil: return unary(culebra_runtime_math_ceil);
     case NsFn::MathRound: return unary(culebra_runtime_math_round);
   }
-  throw_type_error_at(line, col);  // an id the compiler never emits
+  throw culebra::CulebraError("InternalError", "no such Math function", line,
+                              col);  // an id the compiler never emits
 }
 
 // --- Random ---
@@ -357,7 +360,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_random_seed(int64_t n) {
 
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_random_int(
     int64_t lo, int64_t hi, int64_t line, int64_t col) {
-  if (hi <= lo) throw_type_error_at(line, col);
+  if (hi <= lo)
+    throw culebra::CulebraError(
+        "TypeError", "Random.int: hi must be above lo", line, col);
   std::uniform_int_distribution<int64_t> d(lo, hi - 1);
   return d(culebra::random_engine());
 }
@@ -368,13 +373,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_random_int(
       int64_t line, int64_t col) {                                      \
     /* Reject non-numeric operands with a positioned error (the inline  \
        fast path passes the call site; the as-value adapter passes 0,0  \
-       and the dispatch backfills) — matching the interp's positioned   \
-       `type error`, which was positionless under the JIT before. */     \
-    if ((lt != TAG_LONG && lt != TAG_FLOAT) ||                          \
-        (rt != TAG_LONG && rt != TAG_FLOAT))                            \
-      throw_type_error_at(line, col);                                   \
-    auto a = _culebra_coerce_num(lt, ld);                               \
-    auto b = _culebra_coerce_num(rt, rd);                               \
+       and the dispatch backfills). */                                  \
+    auto a = _culebra_coerce_num(lt, ld, line, col);                    \
+    auto b = _culebra_coerce_num(rt, rd, line, col);                    \
     Dist d(a, b);                                                       \
     return {TAG_FLOAT,                                                  \
             _culebra_double_to_bits(d(culebra::random_engine()))};      \
@@ -395,7 +396,11 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_random_weighted_choic
     JitArray* pop, JitArray* weights, int64_t line, int64_t col) {
   if (!pop || !weights || pop->size == 0 ||
       pop->size != weights->size) {
-    throw_type_error_at(line, col);
+    throw culebra::CulebraError(
+        "TypeError",
+        "Random.weighted_choice: pop and weights must be Arrays of one "
+        "length, and not empty",
+        line, col);
   }
   // Reused between calls to avoid a heap allocation per draw (the
   // microgpt inference path calls this per token).
@@ -404,10 +409,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_random_weighted_choic
   scratch.reserve(weights->size);
   for (size_t i = 0; i < weights->size; i++) {
     const auto& v = weights->items[i];
-    if (v.tag != TAG_LONG && v.tag != TAG_FLOAT) {
-      throw_type_error_at(line, col);
-    }
-    scratch.push_back(_culebra_coerce_num(v.tag, v.data));
+    scratch.push_back(_culebra_coerce_num(v.tag, v.data, line, col));
   }
   // std::discrete_distribution leaves a negative or non-finite weight, and a
   // sum of zero, undefined; the draw would be a silent wrong answer.
@@ -443,7 +445,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_random_weighted_choic
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_random_choice(
     JitArray* pop, int64_t line, int64_t col) {
   if (!pop || pop->size == 0) {
-    throw_type_error_at(line, col);
+    throw culebra::CulebraError(
+        "TypeError", "Random.choice: pop must be an Array, and not empty", line,
+        col);
   }
   std::uniform_int_distribution<size_t> d(0, pop->size - 1);
   auto picked = pop->items[d(culebra::random_engine())];
@@ -966,7 +970,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_term_resized() {
 }
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_term_width(
     const char* s) {
-  return culebra::_term_detail::width(s ? s : "");
+  return culebra::display_width(s ? s : "");
 }
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE int64_t culebra_runtime_term_color_level() {
   return culebra::_term_detail::color_level();
@@ -1877,7 +1881,7 @@ class _JitKwargResolver {
     merged_.erase(it);
     if (v.tag != TAG_STRING && v.tag != TAG_STRINGVIEW) {
       _culebra_value_release_impl(v.tag, v.data);
-      fail(culebra::format("type error: parameter '{}' expects String", name));
+      fail(culebra::param_type_error_message(name, "String"));
     }
     std::string s(_culebra_str_view(v.tag, v.data));
     _culebra_value_release_impl(v.tag, v.data);
@@ -1895,7 +1899,7 @@ class _JitKwargResolver {
     if (v.tag == TAG_NIL) return std::nullopt;
     if (v.tag != TAG_STRING && v.tag != TAG_STRINGVIEW) {
       _culebra_value_release_impl(v.tag, v.data);
-      fail(culebra::format("type error: parameter '{}' expects String?", name));
+      fail(culebra::param_type_error_message(name, "String?"));
     }
     std::string s(_culebra_str_view(v.tag, v.data));
     _culebra_value_release_impl(v.tag, v.data);
@@ -1914,7 +1918,7 @@ class _JitKwargResolver {
     if (raw.tag == TAG_NIL) return false;
     if (raw.tag != TAG_OBJECT) {
       _culebra_value_release_impl(raw.tag, raw.data);
-      fail("type error: parameter 'env' expects Object?");
+      fail("parameter 'env' expects Object?");
     }
     bool ok = _ns_env_object_pairs(reinterpret_cast<JitObject*>(raw.data), out);
     _culebra_value_release_impl(raw.tag, raw.data);
@@ -1958,14 +1962,12 @@ class _JitKwargResolver {
     fail(culebra::unknown_kwarg_message(culebra::canonical_unknown_kwarg(merged_)));
   }
 
-  // Format and throw a structured CulebraError with " at L:C." in the
-  // message (so eval's outer catch doesn't relocate it). Releases the
-  // merged map's remaining values before throwing.
+  // Throw a CulebraError at the call's position. Releases the merged map's
+  // remaining values before throwing.
   [[noreturn]] void fail(const std::string& msg,
                           std::string_view kind = "TypeError") {
     release_merged();
-    throw culebra::CulebraError(std::string(kind), culebra::format("{}", msg),
-        line_, col_);
+    throw culebra::CulebraError(std::string(kind), msg, line_, col_);
   }
 
  private:
@@ -3291,8 +3293,7 @@ inline JitValue _culebra_stdin_build_handle() {
 
 [[noreturn]] inline void _jit_sqlite_throw(const std::string& msg,
                                                       int64_t line, int64_t col) {
-  throw culebra::CulebraError("SQLiteError", culebra::format("SQLite: {}", msg),
-                              line, col);
+  throw culebra::CulebraError("SQLiteError", msg, line, col);
 }
 
 // culebra JitValue -> neutral BindVal (mirrors interp _sqlite_to_bind).
@@ -4254,7 +4255,7 @@ inline int64_t require_long(JitValue v, const char* param) {
   if (v.tag != TAG_LONG) {
     culebra::throw_runtime_error_at(
         "TypeError",
-        culebra::format("type error: parameter '{}' expects Long", param), 0, 0);
+        culebra::param_type_error_message(param, "Long"), 0, 0);
   }
   return v.data;
 }
@@ -4262,7 +4263,7 @@ inline bool require_bool(JitValue v, const char* param) {
   if (v.tag != TAG_BOOL) {
     culebra::throw_runtime_error_at(
         "TypeError",
-        culebra::format("type error: parameter '{}' expects Bool", param), 0, 0);
+        culebra::param_type_error_message(param, "Bool"), 0, 0);
   }
   return v.data != 0;
 }
@@ -4270,7 +4271,7 @@ inline JitObject* require_object(JitValue v, const char* param) {
   if (v.tag != TAG_OBJECT) {
     culebra::throw_runtime_error_at(
         "TypeError",
-        culebra::format("type error: parameter '{}' expects Object", param), 0,
+        culebra::param_type_error_message(param, "Object"), 0,
         0);
   }
   return reinterpret_cast<JitObject*>(v.data);
@@ -4286,7 +4287,7 @@ inline JitClosure* require_func(JitValue v, const char* param) {
   if (v.tag != TAG_FUNC) {
     culebra::throw_runtime_error_at(
         "TypeError",
-        culebra::format("type error: parameter '{}' expects Function", param), 0, 0);
+        culebra::param_type_error_message(param, "Function"), 0, 0);
   }
   return reinterpret_cast<JitClosure*>(v.data);
 }
@@ -4973,8 +4974,7 @@ inline JitValue _ns_sqlite_version(JitValue*, int64_t) {
 
 [[noreturn]] inline void _jit_llama_throw(const std::string& msg, int64_t line,
                                           int64_t col) {
-  throw culebra::CulebraError("LlamaError", culebra::format("Llama: {}", msg),
-                              line, col);
+  throw culebra::CulebraError("LlamaError", msg, line, col);
 }
 
 [[noreturn]] inline void _jit_llama_bad_value(const std::string& msg, int64_t line,
@@ -5090,7 +5090,7 @@ inline std::vector<culebra::llama::Message> _jit_llama_messages(JitValue v,
     if (f.tag != TAG_STRING && f.tag != TAG_STRINGVIEW) {
       throw culebra::CulebraError(
           "TypeError",
-          culebra::format("type error: messages[{}].{} expects String", i,
+          culebra::format("messages[{}].{} expects String", i,
                           key.view()),
           _jit_arg_pos(static_cast<int>(slot)).line, _jit_arg_pos(static_cast<int>(slot)).col);
     }
@@ -5100,7 +5100,7 @@ inline std::vector<culebra::llama::Message> _jit_llama_messages(JitValue v,
     JitValue m = arr->items[i];
     if (m.tag != TAG_OBJECT) {
       throw culebra::CulebraError(
-          "TypeError", culebra::format("type error: messages[{}] expects Object", i),
+          "TypeError", culebra::format("messages[{}] expects Object", i),
           _jit_arg_pos(static_cast<int>(slot)).line, _jit_arg_pos(static_cast<int>(slot)).col);
     }
     auto* o = reinterpret_cast<JitObject*>(m.data);
@@ -6147,7 +6147,7 @@ inline JitValue _ns_audio_istft(JitValue* a, int64_t) {
   // Each frame a row of `bins` numbers, the rows read whole into `flat`.
   auto rows = [&](JitValue v, const char* param, std::vector<double>& flat) {
     auto* xs = _ns_adapt::take_array(v);
-    auto error = culebra::format("type error: parameter '{}' expects an Array of Arrays of Long|Float", param);
+    auto error = culebra::format("parameter '{}' expects an Array of Arrays of Long|Float", param);
     std::vector<double> row;
     flat.clear();
     for (size_t t = 0; xs && t < xs->size; t++) {
@@ -6540,9 +6540,9 @@ inline JitValue _ns_audio_graph_part(JitValue* a, int64_t) {
   auto kind = _ns_adapt::require_sv(a[2], "kind");
   std::vector<double> ins, opt;
   std::vector<int> inputs;
-  _ns_audio_numbers(a[3], ins, "type error: an Audio.Graph part takes in parts of its graph");
+  _ns_audio_numbers(a[3], ins, "an Audio.Graph part takes in parts of its graph");
   for (double p : ins) inputs.push_back(_ns_audio_graph_index(g, p));
-  _ns_audio_numbers(a[4], opt, "type error: an Audio.Graph part is set up by numbers");
+  _ns_audio_numbers(a[4], opt, "an Audio.Graph part is set up by numbers");
   double rate = g.rate();
   auto fam = std::ranges::find(ad::kPartFamilyInfo, family, &ad::PartFamilyInfo::name);
   if (fam == std::end(ad::kPartFamilyInfo)) {
@@ -6551,7 +6551,7 @@ inline JitValue _ns_audio_graph_part(JitValue* a, int64_t) {
   }
   ad::PartSpec spec{static_cast<ad::PartFamily>(fam - std::begin(ad::kPartFamilyInfo)), 0, opt};
   if (!ad::options_fit(spec.family, opt.size()))
-    culebra::throw_runtime_error_at("TypeError", "type error: an Audio.Graph part is set up by numbers", 0, 0);
+    culebra::throw_runtime_error_at("TypeError", "an Audio.Graph part is set up by numbers", 0, 0);
   // What only some families check, before their values are.
   switch (spec.family) {
     case ad::PartFamily::Wave: {
@@ -6678,7 +6678,7 @@ inline JitValue _ns_audio_graph_schedule(JitValue* a, int64_t) {
   int64_t id = _ns_adapt::take_long(a[0]);
   auto& g = _ns_audio_graph(a[0]);
   std::vector<double> xs;
-  _ns_audio_numbers(a[1], xs, "type error: an Audio.Graph change is numbers");
+  _ns_audio_numbers(a[1], xs, "an Audio.Graph change is numbers");
   for (size_t k = 0; k + 4 < xs.size(); k += 5) {
     if (!(xs[k + 3] >= 0 && xs[k + 3] * g.rate() < 1e12))
       _ns_audio_fail("Audio.Graph: a change's time is 0 or more");
@@ -6939,7 +6939,7 @@ inline int64_t _fs_chown_id(JitValue v, const char* param, bool is_user) {
   }
   culebra::throw_runtime_error_at(
       "TypeError",
-      culebra::format("type error: parameter '{}' expects String, Long, or Nil",
+      culebra::format("parameter '{}' expects String, Long, or Nil",
                       param),
       0, 0);
   return -1;  // unreachable
@@ -6958,11 +6958,13 @@ inline JitValue _ns_fs_watch(JitValue* a, int64_t n) {
   std::vector<std::string> exts;
   if (match.tag != TAG_NIL) {
     ::JitArray* arr = _ns_adapt::take_array(match);
-    if (!arr) throw_type_error_at(0, 0);
+    if (!arr)
+      culebra::throw_type_mismatch("Array", _culebra_tag_name(match.tag), 0, 0);
     for (size_t i = 0; i < arr->size; i++) {
       if (arr->items[i].tag != ::TAG_STRING &&
           arr->items[i].tag != ::TAG_STRINGVIEW)
-        throw_type_error_at(0, 0);
+        culebra::throw_type_mismatch(
+            "String", _culebra_tag_name(arr->items[i].tag), 0, 0);
       exts.push_back(culebra::fswatch::normalize_ext(
           _culebra_str_view(arr->items[i].tag, arr->items[i].data)));
     }
@@ -8640,7 +8642,7 @@ inline JitValue _ns_sharedbuffer_new(JitValue* a, int64_t n) {
   }
   if (a[0].tag != TAG_LONG) {
     // Match interp's `count.to_long()`, which raises the canonical
-    // `type error: expected Long, got <T>` (position backfilled by dispatch).
+    // `expected Long, got <T>` (position backfilled by dispatch).
     culebra::throw_type_mismatch("Long", _culebra_tag_name(a[0].tag), 0, 0);
   }
   int64_t count = a[0].data;
@@ -8969,7 +8971,7 @@ inline JitValue _ns_compress_zip(JitValue* a, int64_t) {
   auto bad_type = [](std::string_view got) {
     culebra::throw_runtime_error_at(
         "TypeError",
-        culebra::format("type error: Compress.zip expects Object|Dir, got {}",
+        culebra::format("Compress.zip expects Object|Dir, got {}",
                         got),
         0, 0);
   };
@@ -9116,7 +9118,7 @@ inline JitValue _ns_csv_parse(JitValue* a, int64_t n) {
     // Match interp's typed-param binder wording (the kwarg resolver does no
     // per-param type check, so this adapter is where `header:` is validated).
     culebra::throw_runtime_error_at(
-        "TypeError", "type error: parameter 'header' expects Bool", 0, 0);
+        "TypeError", "parameter 'header' expects Bool", 0, 0);
   }
   JitValue tv = _proc_adapt::at(a, n, 3);
   bool has_types = tv.tag != TAG_NIL;
@@ -9185,7 +9187,8 @@ inline JitValue _ns_csv_stringify(JitValue* a, int64_t n) {
   std::vector<std::vector<std::string>> grid;
   for (size_t i = 0; i < rows->size; i++) {
     const JitValue& rv = rows->items[i];
-    if (rv.tag != TAG_ARRAY) culebra::throw_type_error_at(0, 0);
+    if (rv.tag != TAG_ARRAY)
+      culebra::throw_type_mismatch("Array", _culebra_tag_name(rv.tag), 0, 0);
     auto* r = reinterpret_cast<JitArray*>(rv.data);
     std::vector<std::string> out;
     for (size_t j = 0; j < r->size; j++) {
@@ -9738,7 +9741,9 @@ inline JitValue _ns_string_from_bytes(JitValue* a, int64_t) {
   std::string out;
   out.reserve(arr->size);
   for (size_t i = 0; i < arr->size; i++) {
-    if (arr->items[i].tag != ::TAG_LONG) throw_type_error_at(0, 0);
+    if (arr->items[i].tag != ::TAG_LONG)
+      culebra::throw_type_mismatch(
+          "Long", _culebra_tag_name(arr->items[i].tag), 0, 0);
     culebra::append_checked_byte(out, _ns_adapt::take_long(arr->items[i]));
   }
   return _ns_adapt::v_string(_culebra_heap_str(out));
@@ -9753,7 +9758,9 @@ inline JitValue _ns_string_from_code_points(JitValue* a, int64_t) {
   std::string out;
   out.reserve(arr->size);
   for (size_t i = 0; i < arr->size; i++) {
-    if (arr->items[i].tag != ::TAG_LONG) throw_type_error_at(0, 0);
+    if (arr->items[i].tag != ::TAG_LONG)
+      culebra::throw_type_mismatch(
+          "Long", _culebra_tag_name(arr->items[i].tag), 0, 0);
     culebra::append_checked_code_point(out, _ns_adapt::take_long(arr->items[i]));
   }
   return _ns_adapt::v_string(_culebra_heap_str(out));
@@ -12832,7 +12839,7 @@ inline JitValue _jit_ns_method_dispatch(const NsMethod* m, int64_t n_args,
     // wrong-typed leading positional (FS.read(5) → IOError, Tensor.from(5) →
     // empty), so reject it first. interp doesn't run a declared-type binder for
     // a callback — the method body's coercion fails with `Value::_throw_type_error`
-    // ("type error: expected <T>, got <actual>"); mirror that exact wording here
+    // ("expected <T>, got <actual>"); mirror that exact wording here
     // (not the binder's "parameter '<name>' expects <T>", which the syntactic
     // direct-call form emits inline in compile_ns_call). Reported at the
     // argument's position (arg0_line/col, threaded from the indirect call site).

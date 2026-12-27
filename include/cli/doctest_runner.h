@@ -262,9 +262,8 @@ inline TestRunSummary run_doctests(
                 << R"(,"message":)" << json_escape(message)
                 << R"(,"stdout":)" << json_escape(captured) << "}\n";
     } else {
-      std::string msg = "  FAIL " + name + " — " + kind + ": " + message +
-                        " (in " + source + ")";
-      std::cout << msg << "\n";
+      std::cout << "  FAIL " << name << " — "
+                << under_name(message) << "\n";
     }
   };
 

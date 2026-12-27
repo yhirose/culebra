@@ -314,8 +314,9 @@ macOS arm64で1行の`Http.get`を実測した値です。差の3.9 MBはコー�
 ビルドしたバイナリはTLSのURLを平文にフォールバックさせず拒否します:
 
 ```
-HttpError: Http: this binary was built with --no-tls, so https URLs are
-not supported: https://example.com/  at 1:9.
+HttpError: this binary was built with --no-tls, so https URLs are
+not supported: https://example.com/
+  at 1:9
 ```
 
 `wss://`も同じです。それ以外は変わりません。`http://`・`ws://`・
@@ -342,12 +343,13 @@ Linux x86-64で0.41 MBから0.34 MBになります。ローダが必要とする
 
 ### エラーのtrace
 
-ビルドしたバイナリは、既定では、捕まらなかったエラーを最初の1行
-（`Kind: message at LINE:COL.`）だけで報告し、捕まえたエラーの`e.trace`は
-`nil`です。行、列、メッセージはどちらでも同じです。
+ビルドしたバイナリは、既定では、捕まらなかったエラーをメッセージと位置
+（`Kind: message`と、その下の`  at LINE:COL`）だけで報告し、捕まえたエラーの
+`e.trace`は`nil`です。行、列、メッセージはどちらでも同じです。
 
 `--error-trace`を付けると、そこに至った呼び出しが、報告と`e.trace`に
-`culebra`や`culebra --jit`と同じ形で並びます
+`culebra`や`culebra --jit`と同じ形で並びます。ただしソースの行は、バイナリが
+持たないので出ません
 （[language.ja.md §15](language.ja.md#15-エラー処理)）:
 
 ```sh

@@ -1,3 +1,5 @@
 long
-DispatchError: no matching method for `g` at 6:9.
+DispatchError: no matching method for `g`
   at error_param_type_dispatch.cul:6:9
+      6 | println(g(1.5))
+        |         ^

@@ -1,2 +1,4 @@
-DropContractError: type error: 'next' must be a Function taking no arguments: a `for` calls it for each element. Give a function that takes arguments another name. at 6:3.
+DropContractError: 'next' must be a Function taking no arguments: a `for` calls it for each element. Give a function that takes arguments another name.
   at error_trait_wellknown.cul:6:3
+      6 |   next(a) -> Long {
+        |   ^

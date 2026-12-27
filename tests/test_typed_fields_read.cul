@@ -220,7 +220,7 @@ let swapped = try {
 } catch e {
   e.message
 }
-assert_eq(swapped, "type error: field 'engine' expects Engine")
+assert_eq(swapped, "field 'engine' expects Engine")
 assert_eq(v.through_local(), 12.5)
 
 

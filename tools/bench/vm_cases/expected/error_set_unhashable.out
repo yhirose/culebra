@@ -1,2 +1,4 @@
-TypeError: unhashable type: 'Array' at 3:9.
+TypeError: unhashable type: 'Array'
   at error_set_unhashable.cul:3:9
+      3 | let x = Set([1], 2)
+        |         ^

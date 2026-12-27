@@ -49,8 +49,6 @@
 #endif
 
 #include <base/os_compat.h>  // os_isatty + guarded <windows.h> (console size on Windows)
-#include <unicodelib.h>
-#include <unicodelib_encodings.h>
 
 namespace culebra {
 namespace _term_detail {
@@ -406,20 +404,6 @@ inline int color_level() {
 // block-buffered when stdout is not a tty and may not surface a frame that
 // lacks a trailing newline; a TUI builds a whole frame then flushes once.
 inline void flush() { std::cout.flush(); }
-
-// Display width (terminal columns) of a UTF-8 string, measured per extended
-// grapheme cluster — so an emoji ZWJ sequence, a flag, a keycap, or a
-// base+variation-selector pair counts as one cell group rather than the sum
-// of its scalars. Delegates to cpp-unicodelib (UAX #11 + UTS #51), which
-// tracks the Unicode version the vendored library is pinned to; width thus
-// stays consistent with the grapheme / category / case-folding the rest of
-// culebra already sources from there. Ambiguous-width characters count as 1
-// (the modern non-East-Asian terminal convention).
-inline int width(const std::string& s) {
-  std::u32string u32;
-  unicode::utf8::decode(s.data(), s.size(), u32);
-  return unicode::width(u32.data(), u32.size());
-}
 
 }  // namespace _term_detail
 }  // namespace culebra

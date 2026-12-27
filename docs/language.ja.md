@@ -357,7 +357,7 @@ class・enumバリアント・モジュール・イテレータ・stdlib namespa
 （§7参照）。比較はこの昇格を通さず値どうしを厳密に比べます。昇格すると
 2^53を超えたところで別々の`Long`が1つの`Float`に重なるためです。
 これ以外の型間の暗黙変換はなく、算術・比較・論理演算子が
-期待しない型を受け取ると`type error`となります（§15参照）。
+期待しない型を受け取ると`TypeError`となります（§15参照）。
 
 `Any`は型注釈でのみ有効で、任意の値に一致します。
 
@@ -406,13 +406,13 @@ LLVM ORC JITのどちらでも完全にサポートされています。Longの�
 * `Tuple` — 対ごと。`==`でない最初の対が結果を決め、そういう対が
   無ければ2つは等しくなります（`(1, 2) < (1, 3)`、`(1, 2) <= (1, 2)`）。
   長さは同じでなければなりません。短いTupleを小さいとはしないので、
-  `(1, 2) < (1, 2, 3)`は`type error`です。*タプル*を参照。
+  `(1, 2) < (1, 2, 3)`は`TypeError`です。*タプル*を参照。
 * `Nil` — `nil`同士は等価、順序比較は常に`false`。
 * クラスが`__lt__`か`cmp`を定義している`Object` —
   *traitメソッドへのフォールバック*を参照。
 * 2つの`desc(x)` — 中の`x`の順序の逆（§19）。
 
-（数値ペアと2種類の文字列以外の）異なる型同士の順序比較は`type error`になります。
+（数値ペアと2種類の文字列以外の）異なる型同士の順序比較は`TypeError`になります。
 `Array`どうし、`Set`どうし、どちらのメソッドも無い`Object`どうしも
 同じです。
 
@@ -687,7 +687,7 @@ Culebraはシャドウを3つの軸で独立に扱います:
 ### 算術
 
 `+`, `-`, `*`, `/`, `%`, `**`は数値（`Long`または`Float`）を2つ
-受け取ります。数値以外が混ざると`type error`です。
+受け取ります。数値以外が混ざると`TypeError`です。
 
 * **両辺`Long` → `Long`**。整数演算です。除算と剰余は0方向への切り
   捨てで、床方向ではないので、符号によって丸め方向は変わりません。
@@ -701,7 +701,7 @@ Culebraはシャドウを3つの軸で独立に扱います:
   `3 / 2.0 == 1.5`。
 
 0除算 / 剰余は`Long / 0`でも`Float / 0.0`でも
-`divide by 0 error at L:C`を投げます。
+`divide by 0 error`を投げます。
 
 `**`（冪乗）はやや複雑なルールです：
 
@@ -720,7 +720,7 @@ Culebraはシャドウを3つの軸で独立に扱います:
 
 `|`（or）、`&`（and）、`^`（xor）、`<<` / `>>` / `>>>`（左 / 算術右 /
 論理右シフト）、単項`~`（補数）は **2つの`Long`**（`~`は1つ）に作用します。
-`Long`以外は`type error`です。`>>`は符号を保つ算術シフトです。`>>>`は`Long`を
+`Long`以外は`TypeError`です。`>>`は符号を保つ算術シフトです。`>>>`は`Long`を
 符号なし64ビットの数として読み、0を詰めます。`-1 >> 60 == -1`に対して
 `-1 >>> 60 == 15`です（JavaとJavaScriptの`>>>`。ハッシュや符号なしの
 ワイヤ形式に使います）。シフトも他の`Long`演算
@@ -753,7 +753,7 @@ Culebraはシャドウを3つの軸で独立に扱います:
 * `<`, `<=`, `>`, `>=`: 原則として同じ型同士です。ただし`Long`と
   `Float`は数値として比較でき（`1 < 1.5`が有効）、`String`と
   `StringView`は`==`と同じくバイト列として比較できます。これ以外
-  の型をまたぐ順序比較は`type error`です。順序を持つ型は§5にあります。
+  の型をまたぐ順序比較は`TypeError`です。順序を持つ型は§5にあります。
 * **チェーン**: `a < b < c`は`(a < b) && (b < c)`の意味です。中間の
   `b`は一度だけ評価され、最初に偽になった所で短絡します。
   比較演算子は混在できます: `0 <= i < n`、`lo < x <= hi`、`a == b == c`。
@@ -804,7 +804,7 @@ Culebraはシャドウを3つの軸で独立に扱います:
   `NaN`は真です。真偽値変換が問うのは「そもそも数値か」であって
   「使える数値か」ではありません。
 * `Nil`, `String`, `Array`, `Object`, `Function`: **変換不可**です。真偽値
-  文脈（例: `if s { ... }`）に渡すと`type error`。
+  文脈（例: `if s { ... }`）に渡すと`TypeError`。
 
 （これは意図的に厳格です。必要なら`s != nil`や`!arr.empty()`と
 明示的に書いてください。）
@@ -1138,7 +1138,7 @@ ownedな`String`です。文字列と非文字列の連結（`'n: ' + 1`）は
     arr.size()        # 要素数（Long）
     arr.push(x)       # 末尾追加、nilを返す
 
-`arr[i]`の範囲外アクセスは`index out of range at L:C`を投げます。
+`arr[i]`の範囲外アクセスは`index out of range`を投げます。
 
 ### スライス
 
@@ -1281,7 +1281,7 @@ fallbackを返し、`p['m']`は`KeyError`を投げます。メソッド名への
 UFCSでこれらの受け手に対して答えます。
 
 `mut`指定なしで既存プロパティに代入すると
-`immutable property 'key' at L:C`になります。実行時に`obj.key = v`
+`immutable property 'key'`になります。実行時に`obj.key = v`
 （や`obj[k] = v`・`get_or_put`・`to_object`・`group_by`）で作ったプロパティは
 デフォルトでmutableです。これは`{...spread}`のマージ（「取り込んだ
 エントリは可変」）と同じ規則で、デフォルトでimmutableなのはObject
@@ -1765,7 +1765,7 @@ importしたモジュールの要素で、モジュールをimportしたとこ�
   インスタンス経由では参照できません。
   `static NAME: Type = EXPRESSION`は値の型を注釈し、型つきの`let`と
   同じくclass宣言時に1度検査されます（`static PI: Long = 3.14`は
-  `TypeError: type error: static field 'PI' expects Long`を投げます）。
+  `TypeError: static field 'PI' expects Long`を投げます）。
   static fieldは必ず値を持つので、`static NAME: Type`だけを書くと
   ロード時の`SyntaxError`になります。
 * `NAME = EXPRESSION` / `NAME: Type` / `NAME: Type = EXPRESSION`は
@@ -1958,7 +1958,7 @@ importしたモジュールの要素で、モジュールをimportしたとこ�
 | `a / b`       | `__div__`    | `__rdiv__`              |                                        |
 | `a % b`       | `__mod__`    | `__rmod__`              |                                        |
 | `a ** b`      | `__pow__`    | `__rpow__`              |                                        |
-| `a @ b`       | `__matmul__` | `__rmatmul__`           | 行列積（PEP 465）。優先度は`*`と同じ。組み込み数値での意味はなく、どちらのメソッドも無ければ`type error`。 |
+| `a @ b`       | `__matmul__` | `__rmatmul__`           | 行列積（PEP 465）。優先度は`*`と同じ。組み込み数値での意味はなく、どちらのメソッドも無ければ`TypeError`。 |
 | `-a`          | `__neg__`    |                         | `a`に対する0引数メソッド            |
 | `a == b`      | `__eq__`     |                         | `!=`は否定から導出                    |
 | `a < b`       | `__lt__`     |                         | `>=`は否定から導出                    |
@@ -1983,7 +1983,7 @@ traitのメソッドにフォールバックします。`==` / `!=`はクラス�
 正準メソッド）を経由します。これにより手書きの`eq` / `cmp`クラスが、
 `__eq__` / `__lt__`を書かずに`a == b` / `a < b`をそのまま使えます。
 優先順位は **明示dunder > traitメソッド > 既定** です（`==`の既定は構造比較、
-順序比較はどちらも無い`Object`で`type error`）。書かれた`eq`を経由する
+順序比較はどちらも無い`Object`で`TypeError`）。書かれた`eq`を経由する
 ことで、演算子は同じ`eq`を使う`Object` / `Set`のキー等価と一致します。
 **派生した**`eq`は書かれたものではなく「インスタンスはfieldで一致する」
 と言っているだけなので、そのclassの`==`は既定の構造比較になり、
@@ -2223,7 +2223,7 @@ inspect((1, 2) <= (1, 2))  # => true
 ```
 
 順序を付けるのは結果を決める対だけなので、`<`が拒む対はそこでだけ
-同じ`type error`になります。`(1, 'a') < (1, 2)`は例外
+同じ`TypeError`になります。`(1, 'a') < (1, 2)`は例外
 （`cannot compare String and Long`）、`(1, 'a') < (2, 0)`は`true`です。
 2つのTupleの長さは同じでなければなりません。短いほうを小さいとは
 しません:
@@ -3273,7 +3273,7 @@ for i, v in xs.enumerate() { ... }                  # (index, value) タプル
 イテレータプロトコル（§18.5）により、対象は`iter`メソッドを持つ
 `Object`（サブ型の`Array`含む）、またはすでにイテレータとして
 振る舞う`has_next` / `next`メソッドを持つオブジェクトである必要が
-あります。それ以外の型は`type error`です。
+あります。それ以外の型は`TypeError`です。
 
 `Set`の反復は、イテレータ生成時点の要素のスナップショットを歩きます:
 ループ本体がSetを変更しても、歩みには影響しません。`Object`が
@@ -3672,7 +3672,7 @@ Culebraは動的型付けで、型注釈は任意です。注釈は以下3つの
 `is`、型パターン。`StringView`はviewだけを受け入れ、どちらの表現かは
 `type_of`が答えます。
 
-未知の型名は検査失敗で`type error`と
+未知の型名は検査失敗で`TypeError`と
 なります。`class C { ... }`で宣言したクラス名も有効な注釈で、
 そのインスタンスを受け入れます。enum名はそのenumの全variantを、
 variant名はどのenumのものでも同名variantを、修飾形
@@ -3704,7 +3704,7 @@ constructorパターンでは、そうしたvariantやクラスもその名前�
     fn show(x: Long | Float) -> String { to_string(x) }
     show(1)      # → '1'
     show(2.5)    # → '2.5'
-    show("hi")   # !! type error
+    show("hi")   # !! TypeError
 
     fn lookup(k: String) -> Long | Nil {
       if k == "answer" { 42 } else { nil }
@@ -3781,7 +3781,7 @@ Genericの要素型と同じく、引数型・戻り型は **MVPではdocumentat
 ランタイムは値がcallableかどうかだけを検査し、引数の数や実際に
 受け取る型は検査しません。callableでない値は拒否されます。
 
-    apply(99, 21)               # !! type error: ... expects fn(Long) -> Long
+    apply(99, 21)               # !! ... expects fn(Long) -> Long
 
 戻り型は単一の型なので、`->`の後のトップレベルの`|`は外側のUnionに
 属します。`fn(A) -> B | C`は`(fn(A) -> B) | C`（*Bを返す関数* と *C*
@@ -3791,7 +3791,7 @@ Genericの要素型と同じく、引数型・戻り型は **MVPではdocumentat
 
     fn run(f: fn(Long) -> Long?) -> Long { f(0) ?? -1 }
     run(|n| nil)                # → -1
-    run(nil)                    # !! type error（関数が必須）
+    run(nil)                    # !! TypeError（関数が必須）
 
 多重ディスパッチ ([§20](#20-多重ディスパッチ)) は関数型引数を`Function`
 と同様に扱います。クロージャや`__call__`インスタンスは
@@ -4658,10 +4658,10 @@ inspect(try { try { throw 'other' } catch ApiError { 'http' } } catch e { e })
 # => 'other'
 ```
 * トップレベルまで到達した未catchの`throw`は
-  `uncaught: ... at LINE:COL.`（`throw`自身の位置）と表示され、
+  `uncaught: ...`と、`throw`自身の位置で表示され、
   プログラムは終了コード1で終了します。例外はcatchした実行時エラーを
   そのまま投げ直した場合（`catch e { throw e }`）で、そのエラー自身として
-  `Kind: message at LINE:COL.`の形で、エラーが起きた位置で表示されます
+  `Kind: message`の形で、エラーが起きた位置で表示されます
 * `throw`は`return`と別: `return`は自分の関数だけを抜け、
   `throw`は外側の関数も貫通します
 * `throw`は式なので (§12)、ブロックで包まずに`match`のアーム全体に
@@ -4887,7 +4887,7 @@ inspect(try { nth_ratio([6], 5, 3) } catch e { e.kind })  # => 'IndexError'
 
 両者の違いは、ほかに何を持つかです。実行時エラーは発生した位置の
 `line`と`col`を持ちます（標準ライブラリが発生させたものは、ライブラリを
-呼んだ位置です）。誰も捕まえなければ`Kind: message at L:C.`の形で報告
+呼んだ位置です）。誰も捕まえなければ、その位置で`Kind: message`の形で報告
 されます。投げられたObjectは書かれたキーだけを持ち、`throw`の位置で
 `uncaught: {...}`として報告されます。
 
@@ -4947,37 +4947,41 @@ unionとしての順位で、`Object`より下です。
 パーサがそれ以上進めなかった位置と、そこで何があれば先へ進めたかを
 示します:
 
-    SyntaxError: failed to parse module 'prog.cul'
-      prog.cul:1:7: syntax error, unexpected '2', expecting ',', ')' or an operator.
+    SyntaxError: unexpected '2', expecting ',', ')' or an operator.
+      at prog.cul:1:7
+          1 | add(1 2)
+            |       ^
 
 その位置で必要だったトークン（閉じ括弧、キーワード、区切り）はその文字列で
 列挙されます。完結した式の後ならいつでも続けられる演算子はまとめて
 `an operator`、式の先頭になれるものは`an expression`と書かれます。空白と
 コメントは列挙されません。
 
-未catchのエラーは`Kind: message at LINE:COL.`形式の行と、そこに至った
-呼び出し（`e.trace`）を表示し、終了コード1で終了します（未catchのCtrl+Cは
-`interrupted`を表示して130）。`culebra`でも`culebra build`で作った
-バイナリでも同じですが、バイナリが呼び出しを表示するのは`--error-trace`を
-付けてビルドしたときだけです:
+未catchのエラーは`Kind: message`の行と、そこに至った呼び出し（`e.trace`）を
+表示し、終了コード1で終了します（未catchのCtrl+Cは`interrupted`を表示して
+130）。一番上の呼び出しの下には、エラーが起きた行のコードが出ます:
 
-    TypeError: type error: 'size' is not a method of Nil at 2:3.
+    TypeError: 'size' is not a method of Nil
       at lib.cul:2:3 in inner
+          2 |   x.size()
+            |   ^
       at lib.cul:5:3 in outer
       at main.cul:2:1
+
+`culebra build`で作ったバイナリはソースを持たないので、コードの行は出ません。
+呼び出しを表示するのも`--error-trace`を付けてビルドしたときだけで、付けないと
+メッセージの次に位置だけが出ます（`  at 2:3`）。
 
 同じ行が4回以上続くときは3回表示し、残りを
 `[previous line repeated N more times]`とまとめるので、`RecursionError`も
 千行ではなく数行で済みます。プログラムが投げた値も、その`throw`に至った
 呼び出しを同じように表示します。ユーザが`throw expr`で投げた
-値は`uncaught: {value} at LINE:COL.`
+値は`uncaught: {value}`
 で表示され、位置は`throw`自身のものです。ただし`catch`が実行時エラーと
 して受け取った値を投げた場合は、isolate境界を越えた後でも、そのエラー
 自身としてエラーが起きた位置で表示されます。isolate境界を越えて再raise
 された値は位置を持ちません（それを投げた`throw`は別スレッドで走った
-ため）。複数行にわたるmessageは位置を先頭に置く形
-（`Kind at LINE:COL: message`）になり、最終行の値の一部と読めてしまう
-のを避けます。
+ため）。
 
 culebraのものではない例外（ネイティブ関数や埋め込み側のホスト関数が
 外に出した独自の型のC++例外、システムのフレームワークが投げた
@@ -5033,7 +5037,7 @@ walkせずに答えます。より深い値の構築・index・破棄はどの�
   の「シャドウ禁止」を参照。
 * **`NameError`（静的に未定義）** — その位置で§6のスコープ規則のもとで
   見える宣言が無く、builtinでもない名前の読み取り。メッセージは
-  `NameError: undefined variable 'x' at LINE:COL`。何かが実行される前に、
+  `NameError: undefined variable 'x'`。何かが実行される前に、
   そのコードに到達するかどうかに関わらず報告されます。どこにも束縛されて
   いない名前に加えて、宣言したスコープが閉じた後の読み取り（`{ ... }`
   ブロックの後、ループ本体の後（`for`の変数を含む）、`match`アームの後、
@@ -6214,7 +6218,7 @@ inspect(prices.iter().map(|(k, v)| (v, k)).to_object())
 なので、引数を取るメソッドには別の名前を付けます。
 
 ```culebra
-# !! DropContractError: type error: 'next' must be a Function taking no arguments
+# !! DropContractError: 'next' must be a Function taking no arguments
 class Machine {
   next(state) {
     state
@@ -6236,8 +6240,8 @@ class Machine {
 
 | 状況 | エラー | 報告位置 |
 |---|---|---|
-| `iter()`が`Object`以外を返した | `TypeError: type error: iter() did not return an Object` | iterable式 |
-| イテレータが`has_next` / `next`を欠く | `TypeError: type error: iterator missing has_next()/next()` | iterable式、またはチェーンを駆動した終端 |
+| `iter()`が`Object`以外を返した | `TypeError: iter() did not return an Object` | iterable式 |
+| イテレータが`has_next` / `next`を欠く | `TypeError: iterator missing has_next()/next()` | iterable式、またはチェーンを駆動した終端 |
 
 組み込みイテレータはハンドルです。メソッドは`Object`と同じように読んで
 呼べますが、項目を持たないので、`keys()`は空で、代入と`remove`は
@@ -6562,7 +6566,7 @@ inspect(f(0, 10, step: 2).collect())  # => [0, 2, 4, 6, 8]
 * `String` → `base`の符号付き整数としてパース。前後の空白は許容、
   それ以外は失敗。Longの範囲を超える整数も失敗（Stringには切り捨てて
   収める先がない）。
-* 上記以外の型は`type error`。
+* 上記以外の型は`TypeError`。
 
 `base`はキーワード専用で2〜36。base 16 / 8 / 2では対応する
 `0x` / `0o` / `0b`接頭辞も受け付けるので、ソースからコピーした
@@ -6595,7 +6599,7 @@ inspect(to_long('0b1010', base: 2))  # => 10
   同じくIEEE 754のとおりに丸めます。最大のFloatを超えれば無限大、最小の
   非正規化数より小さければ`0.0`、その間は非正規化数です。数でない文字列は
   それを示す`TypeError`です（`to_float: 'abc' is not a number`）。
-* 上記以外の型は`type error`。
+* 上記以外の型は`TypeError`。
 
 ```culebra
 inspect(to_float(3))       # => 3.0
@@ -6724,7 +6728,7 @@ inspect(same('ab', 'xaby'.slice(1, 3)))           # => true
 名前の降順、次に年齢の昇順に並べます。2つの`desc`は中の`x`を`<`で
 比べた順序の逆になるので、文字列、Tuple、`cmp`を持つObjectの`desc`も
 数値の`desc`と同じように使えます。`desc`とそれ以外の値を比べると、
-型の違う2つの値と同じく`type error`です。`==`では`x`で比べます。
+型の違う2つの値と同じく`TypeError`です。`==`では`x`で比べます。
 値はクラス`Desc`の`Object`で、ただ1つのフィールド`value`が`x`です。
 `value`には代入できません。ソートはどれも安定なので、キーの等しい行は
 `desc`の部分も含めて元の順序を保ちます。
@@ -7887,8 +7891,8 @@ VM・JIT・AOTすべてのビルドで同一が保証されます:
   バックストップで発火します（コレクション駆動で順序は未規定、§17参照）。
 * **エラー報告.** §15に列挙された各`kind`は両backendで同じ
   条件で発生し、`e.message` / `e.line` / `e.col` / `e.trace`にも同じ値が
-  入ります。未捕捉エラーは`Kind: message at L:C.`の形式と同じtraceで
-  表示されます。AOTビルドがtraceを持つのは`--error-trace`を付けたときだけです（§15）。
+  入ります。未捕捉エラーも同じ文で報告されます。
+  AOTビルドの報告にはソースの行が無く、traceを持つのは`--error-trace`を付けたときだけです（§15）。
 * **`class`構文 (§10)、`static`メソッド、不変な`self`、
   自動合成される`parameters()`リフレクション。**
 * **モジュールスコープ評価.** 文の実行順、トップレベルclosure、

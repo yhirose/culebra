@@ -10,7 +10,7 @@ own
 ['a']
 iter-ufcs
 AttributeError: namespace 'Math' has no member 'dbl'
-TypeError: type error: 'nonfn' is not a method of Long
+TypeError: 'nonfn' is not a method of Long
 caught: B
 10
 one
@@ -34,7 +34,9 @@ DispatchError: no matching method for `two`
 ArityError: expected 1 positional argument, got 2
 TypeError: unhashable type: 'Array'
 TypeError: to_long: 'zz' is not an integer
-TypeError: type error: expected Long, got Float
+TypeError: expected Long, got Float
 300
-TypeError: unhashable type: 'Array' at 92:1.
+TypeError: unhashable type: 'Array'
   at ufcs.cul:92:1
+     92 | [1].h()
+        | ^

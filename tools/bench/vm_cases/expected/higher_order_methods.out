@@ -41,17 +41,17 @@ true
 nil
 0
 nil
-TypeError: type error: 'map' is not a method of Long
+TypeError: 'map' is not a method of Long
 ran 2
-TypeError: type error: 'map' is not a method of String
+TypeError: 'map' is not a method of String
 ran 3
 ran 4
-TypeError: type error: 'reduce' is not a method of Object
-TypeError: type error: parameter 'f' expects Function
-TypeError: type error: parameter 'f' expects Function
-TypeError: type error: map expects a 1-parameter function
+TypeError: 'reduce' is not a method of Object
+TypeError: parameter 'f' expects Function
+TypeError: parameter 'f' expects Function
+TypeError: map expects a 1-parameter function
 ValueError: min_by of empty Array
-TypeError: type error: flat_map callback must return an Array
+TypeError: flat_map callback must return an Array
 [30, 40, 50]
 1
 300

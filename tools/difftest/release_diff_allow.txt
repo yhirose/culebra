@@ -12,6 +12,8 @@
 # ADDS to what a case prints: the case is allowed when its output with every
 # match removed is the baseline's. That is the entry for a message that gained
 # a clause, which reaches more cases than a glob should be wide enough to name.
+# `- ` is the other way: a regex naming text the baseline said and this build
+# does not, taken out of the baseline before the other entries are tried.
 #
 # Put the "why" in a comment above the entry, the way leak_abort_allow.txt
 # does. This file is the draft of the next release's notes: an entry is a
@@ -343,7 +345,7 @@ filecheck|{ let f = File.open("/dev/null", "w"); f.write("abcd"[1..3]) }
 # 'x' of Nil". The baseline said "expected Object, Array, or Tensor, got
 # Float" for both. (A member write on anything but an Object, now "cannot set
 # 'x' on Array", reaches no case here.)
-~ type error: expected Object, Array, or Tensor, got \w+ => type error: (expected Function, got Nil \('[^']+' is not a method of \w+\)|cannot read '[^']+' of \w+)
+~ expected Object, Array, or Tensor, got \w+ => (expected Function, got Nil \('[^']+' is not a method of \w+\)|cannot read '[^']+' of \w+)
 
 # The well-known contract's error (a Function with parameters bound to
 # `drop`, `iter`, `has_next` or `next`) says what the runtime does with the
@@ -374,13 +376,16 @@ ufcsshadownest|__drop__|*
 # `to_long` and `to_float` of a String say what was wrong with it, where the
 # baseline said only "type error": `to_long: 'x' is not an integer` (`... in
 # base N` with a base), `to_long: '…' does not fit a Long`, `to_float: 'x' is
-# not a number`. A number out of a Float's range is no longer an error at all:
-# `to_float` rounds it as IEEE 754 does, and so does a literal now (libstdc++
-# used to clamp a literal like `1e400` to the largest finite Float). The old
-# wording is the whole message (after the record's `|` or a value's type, and
-# before a `|` or the end): a bare `type error` would match the start of every
-# other TypeError and leave it unaccounted for.
-~ (?<=[|:])type error(?=\||$) => to_(long|float): '[^']*' (is not an? (integer|number)( in base \d+)?|does not fit a Long)
+# not a number`. The other messages that said only "type error" say what they
+# were given too: `Math.sqrt('x')` is `expected Long or Float, got String`,
+# `Tensor.zeros('f64', 2)` is `unknown dtype 'f64'`. A number out of a Float's
+# range is no longer an error at all: `to_float` rounds it as IEEE 754 does,
+# and so does a literal now (libstdc++ used to clamp a literal like `1e400` to
+# the largest finite Float). The old wording is the whole message (after the
+# record's `|` or a value's type, and before a `|` or the end): a bare `type
+# error` would match the start of every other TypeError and leave it
+# unaccounted for.
+~ (?<=[|:])type error(?=\||$) => to_(long|float): '[^']*' (is not an? (integer|number)( in base \d+)?|does not fit a Long)|expected Long or Float, got \w+|expected at least one number|unknown dtype '\w+'
 
 # `s.byte_at(i)` is new: the baseline answers each case as an unknown member
 # where this build answers as a built-in, and a bare read of the name is now
@@ -456,3 +461,18 @@ bareread|*|flatten
 # A built-in iterator is a handle: it shows as `[Iterator]`, where the
 # baseline listed the closures it was made of.
 ~ \{iter: \[function\], has_next: \[function\], next: \[function\](, dispose: \[function\])?\} => \[Iterator\]
+
+# An error's message no longer opens with its own kind again: `type error: `,
+# `arguments error: `, and the library's `Http: `, `Regex: `, `FST: `, `PEG: `,
+# `SQLite: `, `Llama: ` and `Search: ` before an error whose kind is that name
+# are gone from `e.message` as well as from the report. A program that compares
+# or searches `e.message` for one of them has to drop it; `e.kind`, `e.line`,
+# `e.col` and `e.trace` are what they were. So is a response's `error` of an
+# `Http` call that asked for one.
+#
+# The report changes with it (no case here prints one): the first line is
+# `Kind: message` alone, the position is only in the calls below it, and under
+# the first of them is the line of code with a `^`. A syntax error is reported
+# the same way, under the file it is in. A `culebra build` binary has no
+# source to show and, without `--error-trace`, gives `  at LINE:COL`.
+- \b(type|arguments) error:\s

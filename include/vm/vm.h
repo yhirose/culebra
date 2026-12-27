@@ -5548,6 +5548,21 @@ class Compiler {
                          .value_decls = baked.value_decls});
   }
 
+  // `body` compiles (some of) module `m`: what it raises is under m's file,
+  // but for what a module compiled within it raised.
+  template <class Body>
+  static auto in_module(const peg::Ast& m, Body&& body) {
+    return culebra::naming_error_file(m.path, [&] {
+      try {
+        return body();
+      } catch (const Unsupported& u) {
+        throw CulebraError("VmError", "--vm: unsupported: " + u.what,
+                           static_cast<int64_t>(u.line),
+                           static_cast<int64_t>(u.col));
+      }
+    });
+  }
+
   struct UnitOpts {
     // The `<stdlib>` module the loader splices ahead of the entry one.
     const peg::Ast* stdlib = nullptr;
@@ -5588,7 +5603,7 @@ class Compiler {
   // holding; it rides the assert lane (`just test-assert`, CI's linux-assert),
   // so a release build pays nothing for it.
   static VmProgram compile_unit(const peg::Ast& ast, UnitOpts opts) {
-    try {
+    return in_module(ast, [&] {
       VmProgram prog = compile_module_impl(ast, opts);
       rc_detail::RcScratch scratch;
       for (Chunk& c : prog.chunks)
@@ -5623,11 +5638,7 @@ class Compiler {
       assert(pos_index_agrees(prog));
       assert(prop_sites_agree(prog));
       return prog;
-    } catch (const Unsupported& u) {
-      throw CulebraError("VmError", "--vm: unsupported: " + u.what,
-                         static_cast<int64_t>(u.line),
-                         static_cast<int64_t>(u.col));
-    }
+    });
   }
 
   static VmProgram compile_module_impl(const peg::Ast& ast, UnitOpts opts) {
@@ -5662,10 +5673,10 @@ class Compiler {
     // which locals need cells are per module, as the JIT's per-module
     // main_info_ is. A deque so the pointers handed to `main` stay put.
     std::deque<FuncInfo> dep_infos;
-    if (opts.deps) {
+    if (opts.deps)
       for (const auto* d : *opts.deps)
-        dep_infos.push_back(analysis.analyze_program(*d));
-    }
+        dep_infos.push_back(
+            in_module(*d, [&] { return analysis.analyze_program(*d); }));
     // lint::check_resolution (parity) + the per-fn FuncInfo compile_fn_chunk
     // reads; the returned top-level info carries chunk 0's captured_locals.
     auto session = opts.repl ? repl_session().declared_names()
@@ -5750,8 +5761,10 @@ class Compiler {
         main.push_scope(dep, /*owned_mark=*/false);
         main.publishing_ = publishing(dep);
         main.emit_module_enter(&dep);
-        run_prologue(&dep);
-        main.emit_module_export(dep);
+        in_module(dep, [&] {
+          run_prologue(&dep);
+          main.emit_module_export(dep);
+        });
         main.publishing_ = nullptr;
         main.pop_scope();
         main.info_ = saved;
@@ -9611,7 +9624,7 @@ class Compiler {
       if (culebra::is_drop_hook_trait_default(tv)) {
         StampGuard pos(*this, m);
         emit_raise("DropContractError",
-                   "type error: " + culebra::drop_hook_trait_default_text(),
+                   culebra::drop_hook_trait_default_text(),
                    tv.name_line, tv.name_col);
       } else if (culebra::trait_default_breaks_contract(tv)) {
         emit_wk_err(m, tv.name, tv.name_line, tv.name_col);

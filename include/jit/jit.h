@@ -3846,9 +3846,6 @@ struct JIT {
     auto ptrTy = llvm::PointerType::get(ctx_, 0);
     module_->getOrInsertFunction(rt::inspect, builder_.getVoidTy(),
                                  builder_.getInt8Ty(), builder_.getInt64Ty());
-    module_->getOrInsertFunction(rt::type_error,
-                                 builder_.getVoidTy(), builder_.getInt64Ty(),
-                                 builder_.getInt64Ty());
     module_->getOrInsertFunction(rt::type_error_typed,
                                  builder_.getVoidTy(), builder_.getInt64Ty(),
                                  builder_.getInt64Ty(), ptrTy,

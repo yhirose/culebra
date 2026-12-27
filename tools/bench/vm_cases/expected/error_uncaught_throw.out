@@ -1,2 +1,4 @@
-uncaught: unhandled at 4:1.
+uncaught: unhandled
   at error_uncaught_throw.cul:4:1
+      4 | throw "unhandled"
+        | ^

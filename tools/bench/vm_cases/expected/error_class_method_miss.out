@@ -1,2 +1,4 @@
-TypeError: type error: 'nope' is not a method of T at 6:1.
+TypeError: 'nope' is not a method of T
   at error_class_method_miss.cul:6:1
+      6 | T.new().nope()
+        | ^

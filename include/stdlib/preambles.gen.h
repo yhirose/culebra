@@ -4,7 +4,7 @@
 
 inline constexpr const char* TIME_MODULE_SOURCE = R"=culpre=(let _time_module = fn () {
   let _type_error = fn (want, got) {
-    __raise("TypeError", "type error: expected {want}, got {type_of(got)}")
+    __raise("TypeError", "expected {want}, got {type_of(got)}")
   }
   # Nanoseconds are a Long, so every step checks the ±292-year range rather
   # than letting the count wrap; a Float rounds to the nearest nanosecond.
@@ -1989,7 +1989,7 @@ inline constexpr const char* AUDIO_MODULE_SOURCE = R"=culpre=(let _audio_module 
         if class_of(p) != AudioGraphPart {
           __raise(
             "TypeError",
-            "type error: parameter 'inputs' expects an Array of AudioGraphPart",
+            "parameter 'inputs' expects an Array of AudioGraphPart",
           )
         }
         if p._graph._id != @_id {
@@ -6207,7 +6207,7 @@ let _synth_module = fn () {
     if v is Array {
       __raise("ValueError", "Synth: an Array of channels has one or more") if v.empty()
       if !v.all(|c| (c is Long | Float | SynthEnvelope) || (c is SynthPart && c.kind != "bundle")) {
-        __raise("TypeError", "type error: a channel is one Long | Float | SynthPart | SynthEnvelope")
+        __raise("TypeError", "a channel is one Long | Float | SynthPart | SynthEnvelope")
       }
       return v
     }
@@ -6499,7 +6499,7 @@ let _synth_module = fn () {
   }
   let mix_parts = fn (parts: Array) {
     __raise("ValueError", "Synth.mix: nothing to mix") if parts.empty()
-    __raise("TypeError", "type error: Synth.mix takes an Array of Long | Float | SynthSignal | SynthEnvelope | Array") unless parts.all(|p| p is Long | Float | SynthSignal | SynthEnvelope | Array)
+    __raise("TypeError", "Synth.mix takes an Array of Long | Float | SynthSignal | SynthEnvelope | Array") unless parts.all(|p| p is Long | Float | SynthSignal | SynthEnvelope | Array)
     node("mix", parts, {}, {})
   }
 
@@ -6509,7 +6509,7 @@ let _synth_module = fn () {
   let feedback_loop = fn (f: Function) {
     let x = SynthPart("loop", [], {}, {})
     let body = as_signal(f(x))
-    __raise("TypeError", "type error: Synth.feedback's function returns a SynthPart") unless body is SynthPart
+    __raise("TypeError", "Synth.feedback's function returns a SynthPart") unless body is SynthPart
     __raise("ValueError", "Synth.feedback: a loop is one channel; mix the channels first, .mix()") if body.kind == "bundle"
     if undelayed(body, x) {
       __raise("ValueError", "Synth.feedback: the expression hears x with no delay between (x.delay(t) hears it t seconds back)")
@@ -7245,7 +7245,7 @@ let _synth_module = fn () {
       @voices = iota(count).map(fn (i) {
         let pitch = SynthPart("pitch", [], {}, {of: name})
         let expr = as_signal(builder(pitch))
-        __raise("TypeError", "type error: {whose} builder returns a SynthPart or a SynthEnvelope") unless expr is SynthPart | SynthEnvelope
+        __raise("TypeError", "{whose} builder returns a SynthPart or a SynthEnvelope") unless expr is SynthPart | SynthEnvelope
         let sound = to_part(expr)
         check_playable(sound)
         # `notes` is a Voices': the notes it put on the voice.
@@ -9060,7 +9060,7 @@ let _path_module = fn () {
     } else if _is_path(o) {
       to_string(o)
     } else {
-      __raise("TypeError", "type error: expected String|Path, got {type_of(o)}")
+      __raise("TypeError", "expected String|Path, got {type_of(o)}")
     }
   }
   class Path {
@@ -9599,7 +9599,7 @@ let _state_machine_module = fn () {
   fn _want(what, got, where) {
     __raise(
       "TypeError",
-      "type error: expected {what} for {where}, got {type_of(got)}",
+      "expected {what} for {where}, got {type_of(got)}",
     )
   }
 
@@ -9962,13 +9962,13 @@ let _dir_module = fn () {
   let _disk_path = fn (who, p) {
     let t = type_of(p)
     if p !is String && t != 'Path' {
-      __raise('TypeError', "type error: {who} expects String|Path, got {t}")
+      __raise('TypeError', "{who} expects String|Path, got {t}")
     }
     to_string(p)
   }
   let _string_arg = fn (who, v) {
     if v !is String {
-      __raise('TypeError', "type error: {who} expects String, got {type_of(v)}")
+      __raise('TypeError', "{who} expects String, got {type_of(v)}")
     }
     to_string(v)
   }
@@ -10070,7 +10070,7 @@ let _dir_module = fn () {
       if type_of(files) != 'Object' {
         __raise(
           'TypeError',
-          "type error: Dir.memory expects Object, got {type_of(files)}",
+          "Dir.memory expects Object, got {type_of(files)}",
         )
       }
       mut contents = {}
@@ -10209,7 +10209,7 @@ let _dir_module = fn () {
       if (path == nil) == (bytes == nil) {
         __raise(
           'TypeError',
-          "type error: Dir.zip takes a path or bytes:, one of the two",
+          "Dir.zip takes a path or bytes:, one of the two",
         )
       }
       @path = nil
@@ -10221,7 +10221,7 @@ let _dir_module = fn () {
         if bytes !is String {
           __raise(
             'TypeError',
-            "type error: Dir.zip bytes: expects String, got {type_of(bytes)}",
+            "Dir.zip bytes: expects String, got {type_of(bytes)}",
           )
         }
         @bytes = bytes
@@ -10721,7 +10721,7 @@ let _llm_module = fn () {
 
   # A wrong argument gets the TypeError a typed parameter raises.
   fn _type_error(name, want) {
-    __raise("TypeError", "type error: parameter '{name}' expects {want}")
+    __raise("TypeError", "parameter '{name}' expects {want}")
   }
 
   # A String argument as an owned String: a slice is copied.
@@ -10915,7 +10915,7 @@ let _llm_module = fn () {
     _type_error("messages", "Array") if messages !is Array
     for i, m in messages.enumerate() {
       if type_of(m) != "Object" {
-        __raise("TypeError", "type error: messages[{i}] expects Object")
+        __raise("TypeError", "messages[{i}] expects Object")
       }
     }
     let orphans = _orphans(messages)
@@ -10950,11 +10950,11 @@ let _llm_module = fn () {
 
   fn _check_message(who, i, m) {
     if type_of(m) != "Object" {
-      __raise("TypeError", "type error: messages[{i}] expects Object")
+      __raise("TypeError", "messages[{i}] expects Object")
     }
     let role = m.get("role", nil)
     if role !is String {
-      __raise("TypeError", "type error: messages[{i}].role expects String")
+      __raise("TypeError", "messages[{i}].role expects String")
     }
     if !ROLES.contains(role) {
       __raise("ValueError", "{who}: messages[{i}]: unknown role '{role}'")
@@ -10968,15 +10968,15 @@ let _llm_module = fn () {
       return nil
     }
     if content !is Array {
-      __raise("TypeError", "type error: messages[{i}].content expects String | Array")
+      __raise("TypeError", "messages[{i}].content expects String | Array")
     }
     for j, part in content.enumerate() {
       if type_of(part) != "Object" {
-        __raise("TypeError", "type error: messages[{i}].content[{j}] expects Object")
+        __raise("TypeError", "messages[{i}].content[{j}] expects Object")
       }
       let kind = part.get("type", nil)
       if kind !is String {
-        __raise("TypeError", "type error: messages[{i}].content[{j}].type expects String")
+        __raise("TypeError", "messages[{i}].content[{j}].type expects String")
       }
       let roles = PART_ROLES.get(kind, nil)
       if roles == nil {
@@ -11756,7 +11756,7 @@ let _llm_module = fn () {
   fn local(engine) {
     if !_is_engine(engine) {
       __raise("TypeError",
-        "type error: parameter 'engine' expects an engine (what Llama.load returns)")
+        "parameter 'engine' expects an engine (what Llama.load returns)")
     }
     LLMLocal(engine)
   }
@@ -11807,16 +11807,16 @@ let _llm_module = fn () {
     }
     for i, c in calls.enumerate() {
       if type_of(c) != "Object" {
-        __raise("TypeError", "type error: calls[{i}] expects Object")
+        __raise("TypeError", "calls[{i}] expects Object")
       }
       if c.get("name", nil) !is String {
-        __raise("TypeError", "type error: calls[{i}].name expects String")
+        __raise("TypeError", "calls[{i}].name expects String")
       }
       if type_of(c.get("args", {})) != "Object" {
-        __raise("TypeError", "type error: calls[{i}].args expects Object")
+        __raise("TypeError", "calls[{i}].args expects Object")
       }
       if c.get("error", nil) != nil && c.error !is String {
-        __raise("TypeError", "type error: calls[{i}].error expects String")
+        __raise("TypeError", "calls[{i}].error expects String")
       }
     }
     _fail("LLM.run_tools: no calls") if calls.empty()

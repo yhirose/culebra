@@ -260,6 +260,14 @@ class FileTimer {
   double start_ = monotonic_seconds();
 };
 
+// A failure's report as the default reporter prints it after the failed name:
+// its further lines sit under that one.
+inline std::string under_name(std::string report) {
+  for (size_t nl = 0; (nl = report.find('\n', nl)) != report.npos; nl += 3)
+    report.insert(nl + 1, "  ");
+  return report;
+}
+
 // One entry of `failures`: where (the file, or a doc block's `file#line`)
 // and what (the test's name, or the error's kind). A line break in a name
 // reads as a space, so an entry stays one line, here and in the hand-off
@@ -319,11 +327,15 @@ inline void report_file_error(TestRunSummary& summary, Reporter reporter,
     std::cout << R"({"event":"file_error","source":)" << json_escape(source)
               << R"(,"kind":)" << json_escape(e.kind)
               << R"(,"message":)" << json_escape(e.message)
+              << R"(,"file":)"
+              << json_escape(position_file(e).empty() ? source
+                                                      : position_file(e))
               << R"(,"line":)" << to_user_line(e.line)
               << R"(,"col":)" << e.col << "}\n";
   } else {
-    std::cerr << "culebra test: " << e.kind << " for " << source << ": "
-              << e.message << "\n";
+    std::cerr << format_error_report("culebra test: " + e.kind + " for " + source,
+                                     e.message, e.trace.get(), e.line, e.col)
+              << "\n";
   }
 }
 
@@ -563,14 +575,13 @@ inline void run_cases(TestHost& host, std::vector<TestCase>& cases,
                   << R"(,"stdout":)" << json_escape(captured)
                   << "}\n";
       } else {
-        std::string loc = user_line > 0
-            ? " at " + (elsewhere ? file + ":" : "") +
-              std::to_string(user_line) + ":" + std::to_string(err.col)
-            : "";
-        std::string msg = std::string("  FAIL ") + c.name + " — "
-                          + err.kind + ": " + err.message + loc
-                          + " (in " + c.source_path + ")";
-        std::cout << msg << "\n";
+        std::cout << "  FAIL " << c.name << " — "
+                  << under_name(format_error_report(err.kind, err.message,
+                                                    err.trace.get(), err.line,
+                                                    err.col));
+        // With no call to name the file, the test's own is said.
+        if (file.empty()) std::cout << " (in " << c.source_path << ")";
+        std::cout << "\n";
       }
     }
     if (bailed_out(summary, bail_after)) break;

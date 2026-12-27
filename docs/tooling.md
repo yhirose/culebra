@@ -283,8 +283,9 @@ User `inspect(...)` from inside a test is captured into the event's
 failure events carry a `snippet` with the failing line marked `>` for
 context. `source` is the test's file and `file` the one `line` and `col`
 are in: an imported module's, when the error was raised there, and the
-`snippet` is then empty. The default reporter names that file before the
-position (`at lib/parse.cul:12:3 (in tests/test_parse.cul)`).
+`snippet` is then empty. The default reporter prints a failure as an
+uncaught error's report ([language.md §15](language.md#15-error-handling)),
+each call with its file.
 
 ### Doctests
 

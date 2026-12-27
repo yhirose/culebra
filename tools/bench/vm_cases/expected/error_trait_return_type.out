@@ -1,4 +1,6 @@
 before
-TypeError: type error: return value expects String at 18:1.
+TypeError: return value expects String
   at error_trait_return_type.cul:18:1 in Strict.as_str
+     18 | Two.new().as_str()
+        | ^
   at error_trait_return_type.cul:18:1

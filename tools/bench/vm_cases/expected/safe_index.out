@@ -21,5 +21,7 @@ nil
 bc
 20
 3
-KeyError: key not present at 54:9.
+KeyError: key not present
   at safe_index.cul:54:9
+     54 | println(ro?["start"])
+        |         ^

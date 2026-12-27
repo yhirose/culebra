@@ -219,11 +219,11 @@ assert_eq(StateMachine.new({a: {initial: true}}).in_state(""), false)
 
 # A caller passing the wrong type gets the standard kind, not this module's.
 assert_throws("TypeError", || StateMachine.new([]),
-  message: "type error: expected Object for a states description, got Array")
+  message: "expected Object for a states description, got Array")
 assert_throws("TypeError", || StateMachine.new({a: 1}),
-  message: "type error: expected Object for state 'a', got Long")
+  message: "expected Object for state 'a', got Long")
 assert_throws("TypeError", || StateMachine.new({a: {initial: true, on: {go: {guard: 1}}}}),
-  message: "type error: expected Function|String for guard at state 'a' on 'go', got Long")
+  message: "expected Function|String for guard at state 'a' on 'go', got Long")
 
 # `entry` / `exit` / `initial` bind only in a header, so an event may use them
 let ent = StateMachine.parse(

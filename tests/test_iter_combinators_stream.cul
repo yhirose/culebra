@@ -37,7 +37,7 @@ try {
   assert_eq(e.kind, "TypeError")
   assert_eq(
     e.message,
-    'type error: unzip expects (a, b) tuples or {first, second} objects',
+    'unzip expects (a, b) tuples or {first, second} objects',
   )
 }
 try {
@@ -78,7 +78,7 @@ try {
   [1].iter().scan(0, |x| x).collect()
   assert_true(false)
 } catch e {
-  assert_eq(e.message, "type error: scan expects a 2-parameter function")
+  assert_eq(e.message, "scan expects a 2-parameter function")
 }
 
 # --- distinct: first occurrence wins ---------------------------------------

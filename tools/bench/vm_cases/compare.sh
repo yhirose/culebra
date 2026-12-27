@@ -17,7 +17,9 @@
 # rewrites expected/<case>.out + its rc.tsv row from a --vm run and then
 # asserts --jit agrees); the diff review is where that intent is checked
 # (like release_diff's allowlist). stdout+stderr and the exit code are both
-# asserted (a SEGV must not read as agreement).
+# asserted (a SEGV must not read as agreement). A built binary carries no
+# source, so --aot is held to the same output without the line of code an
+# error's report shows; a case `culebra build` itself refuses is held to all.
 #
 # CULEBRA_CANVAS_HEADLESS is pinned here as well as in the gate: a freeze or
 # check without it bakes/reads `_Canvas.windowed() == true` and diverges
@@ -49,6 +51,19 @@ nocr() {
   # tr, not ${1//$'\r'/}: check_one reaches this through export -f, and MSYS
   # bash drops the literal CR when it re-reads an exported function.
   if [ "${OS:-}" = Windows_NT ]; then printf '%s' "$1" | tr -d '\r'; else printf '%s' "$1"; fi
+}
+
+# What a case is to print: the frozen output, and from a built binary (`built`)
+# without the two lines (the code, the caret) under an error's first `at`.
+expected_for() {
+  if [ -z "$2" ]; then cat "expected/$1.out"; return; fi
+  local out
+  out=$(awk '
+    held != "" { if (/^ +\| +\^$/) { held = ""; next } print held; held = "" }
+    after_at && /^ +[0-9]+ \| / { held = $0; after_at = 0; next }
+    { after_at = /^  at /; print }
+    END { if (held != "") print held }' "expected/$1.out")
+  printf '%s' "$out"
 }
 
 if [ "$FREEZE" = 1 ]; then
@@ -94,7 +109,7 @@ trap 'rm -rf "$work"' EXIT
 # order below, so output is stable whatever the completion order) and marks a
 # mismatch with a .fail file.
 check_one() {
-  local n="$1" lane="$2" want_rc="$3" log b b_rc
+  local n="$1" lane="$2" want_rc="$3" log b b_rc built=
   log="$work/$n.${lane#--}.log"
   # The runtime checks CULEBRA_GC_STRESS / CULEBRA_GC_REFS for presence, not
   # value, so each is set only when asked for.
@@ -104,21 +119,22 @@ check_one() {
   if [ "$lane" = --aot ]; then
     local exe="$work/$n.aot"
     b="$("$BIN" build --error-trace "$n.cul" -o "$exe" 2>&1 && env ${gc_env[@]+"${gc_env[@]}"} "$exe" 2>&1)"; b_rc=$?
+    [ -e "$exe" ] && built=1
   else
     b="$(env ${gc_env[@]+"${gc_env[@]}"} "$BIN" "$lane" "$n.cul" 2>&1)"; b_rc=$?
   fi
   b=$(nocr "$b")
-  if [ "$b_rc" = "$want_rc" ] && printf '%s' "$b" | cmp -s - "expected/$n.out"; then
+  if [ "$b_rc" = "$want_rc" ] && printf '%s' "$b" | cmp -s - <(expected_for "$n" "$built"); then
     echo "OK   $n.cul $lane$tag" > "$log"
   else
     {
       echo "FAIL $n.cul (expected rc=$want_rc, $lane$tag rc=$b_rc)"
-      diff "expected/$n.out" <(printf '%s' "$b") | sed 's/^/     /'
+      diff <(expected_for "$n" "$built") <(printf '%s' "$b") | sed 's/^/     /'
     } > "$log"
     : > "$work/$n.${lane#--}.fail"
   fi
 }
-export -f check_one nocr
+export -f check_one nocr expected_for
 export work BIN STRESS REFS tag
 
 # What the sweep cannot answer per lane: a case with no frozen expectation, and

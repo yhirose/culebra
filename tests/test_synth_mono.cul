@@ -156,7 +156,7 @@ assert_throws("ValueError", || m.note_on(60, velocity: 1.5), message: "Synth.Mon
 assert_throws("ValueError", || m.note_on(Math.nan), message: "Synth.Mono: note is a finite number")
 assert_throws("ValueError", || m.note_off(60, at: -1.0), message: "Synth.Mono: at is a finite number of seconds, 0 or more")
 assert_throws("ValueError", || m.sequence([60], step: 0.0), message: "Synth.Mono.sequence: step is more than 0")
-assert_throws("TypeError", || Mono(|f| 1.0), message: "type error: Synth.Mono's builder returns a SynthPart or a SynthEnvelope")
+assert_throws("TypeError", || Mono(|f| 1.0), message: "Synth.Mono's builder returns a SynthPart or a SynthEnvelope")
 {
   let leaked = {mut f: nil}
   Mono(fn (f) {

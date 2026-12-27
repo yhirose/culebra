@@ -124,7 +124,7 @@ let r_iw = try {
   e
 }
 assert_eq(r_iw.kind, 'TypeError')
-assert_eq(r_iw.message, 'type error: expected Array, got Tuple')
+assert_eq(r_iw.message, 'expected Array, got Tuple')
 let r_iwnc = try {
   let x = 1
   x[0] ??= 1
@@ -132,7 +132,7 @@ let r_iwnc = try {
   e
 }
 assert_eq(r_iwnc.kind, 'TypeError')
-assert_eq(r_iwnc.message, 'type error: expected Array, got Long')
+assert_eq(r_iwnc.message, 'expected Array, got Long')
 
 # --- DropContractError ---
 # a Function under a well-known name must take no arguments; a value that is
@@ -463,7 +463,7 @@ let r_cb1 = try {
   e
 }
 assert_eq(r_cb1.kind, 'TypeError')
-assert_eq(r_cb1.message, "type error: parameter 'f' expects Function")
+assert_eq(r_cb1.message, "parameter 'f' expects Function")
 
 let r_cb2 = try {
   let _ = [1, 2, 3].reduce(0, 5)
@@ -472,7 +472,7 @@ let r_cb2 = try {
   e
 }
 assert_eq(r_cb2.kind, 'TypeError')
-assert_eq(r_cb2.message, "type error: parameter 'f' expects Function")
+assert_eq(r_cb2.message, "parameter 'f' expects Function")
 
 let r_cb3 = try {
   let _ = [1, 2, 3].sort_by('x')
@@ -481,7 +481,7 @@ let r_cb3 = try {
   e
 }
 assert_eq(r_cb3.kind, 'TypeError')
-assert_eq(r_cb3.message, "type error: parameter 'f' expects Function")
+assert_eq(r_cb3.message, "parameter 'f' expects Function")
 
 # --- object-tag (iterator / dict) builtin arity (Phase 2) ---
 # Iterator-protocol methods and dict methods are TAG_OBJECT on the JIT,
@@ -556,7 +556,7 @@ let r_dmap = try {
   e
 }
 assert_eq(r_dmap.kind, 'TypeError')
-assert_eq(r_dmap.message, "type error: 'map' is not a method of Object")
+assert_eq(r_dmap.message, "'map' is not a method of Object")
 
 let r_dsum = try {
   {a: 1}.sum()
@@ -565,7 +565,7 @@ let r_dsum = try {
   e
 }
 assert_eq(r_dsum.kind, 'TypeError')
-assert_eq(r_dsum.message, "type error: 'sum' is not a method of Object")
+assert_eq(r_dsum.message, "'sum' is not a method of Object")
 
 # A reduction's 1-arg form is the Tensor axis reduction; on a non-Tensor
 # it is whatever interp resolves it to, NOT "expected Tensor". The JIT
@@ -586,7 +586,7 @@ let r_amean = try {
   e
 }  # Array has no mean
 assert_eq(r_amean.kind, 'TypeError')
-assert_eq(r_amean.message, "type error: 'mean' is not a method of Array")
+assert_eq(r_amean.message, "'mean' is not a method of Array")
 
 # Iterator-only methods (count/take/first/...) on a value type or scalar
 # follow interp's resolution: a value type that lacks them is method-miss,
@@ -598,7 +598,7 @@ let r_acoll = try {
   e
 }
 assert_eq(r_acoll.kind, 'TypeError')
-assert_eq(r_acoll.message, "type error: 'take' is not a method of Array")
+assert_eq(r_acoll.message, "'take' is not a method of Array")
 
 let r_scoll = try {
   5.collect()
@@ -609,7 +609,7 @@ let r_scoll = try {
 assert_eq(r_scoll.kind, 'TypeError')
 assert_eq(
   r_scoll.message,
-  "type error: 'collect' is not a method of Long",
+  "'collect' is not a method of Long",
 )
 
 # `.map(λ).collect()` on an Array is the eager map, then a copy: `collect`
@@ -636,7 +636,7 @@ let r_su = try {
 assert_eq(r_su.kind, 'TypeError')
 assert_eq(
   r_su.message,
-  "type error: 'upper' is not a method of Long",
+  "'upper' is not a method of Long",
 )
 
 let r_au = try {
@@ -646,7 +646,7 @@ let r_au = try {
   e
 }  # String method on Array
 assert_eq(r_au.kind, 'TypeError')
-assert_eq(r_au.message, "type error: 'upper' is not a method of Array")
+assert_eq(r_au.message, "'upper' is not a method of Array")
 
 let r_tp = try {
   2.pow(3)
@@ -657,7 +657,7 @@ let r_tp = try {
 assert_eq(r_tp.kind, 'TypeError')
 assert_eq(
   r_tp.message,
-  "type error: 'pow' is not a method of Long",
+  "'pow' is not a method of Long",
 )
 
 let r_su2 = try {
@@ -667,7 +667,7 @@ let r_su2 = try {
   e
 }  # Set method on Array
 assert_eq(r_su2.kind, 'TypeError')
-assert_eq(r_su2.message, "type error: 'union' is not a method of Array")
+assert_eq(r_su2.message, "'union' is not a method of Array")
 
 let r_ap = try {
   2.push(1)
@@ -678,7 +678,7 @@ let r_ap = try {
 assert_eq(r_ap.kind, 'TypeError')
 assert_eq(
   r_ap.message,
-  "type error: 'push' is not a method of Long",
+  "'push' is not a method of Long",
 )
 
 # range / iota take 1 or 2 positional args. Too few/many is an ArityError
@@ -787,7 +787,7 @@ let r_rs = try {
 assert_eq(r_rs.kind, 'TypeError')
 assert_eq(
   r_rs.message,
-  "type error: 'size' is not a method of Long",
+  "'size' is not a method of Long",
 )
 let r_rm = try {
   1.map(|x| x)
@@ -796,7 +796,7 @@ let r_rm = try {
 }
 assert_eq(
   r_rm.message,
-  "type error: 'map' is not a method of Long",
+  "'map' is not a method of Long",
 )
 let r_ri = try {
   true.iter()
@@ -805,7 +805,7 @@ let r_ri = try {
 }
 assert_eq(
   r_ri.message,
-  "type error: 'iter' is not a method of Bool",
+  "'iter' is not a method of Bool",
 )
 
 # A negative index stores where it reads, and so do the write-context reads
@@ -870,14 +870,14 @@ let by_fn = try {
 } catch e {
   e
 }
-assert_eq(by_fn.message, 'type error: expected Long, got Function')
+assert_eq(by_fn.message, 'expected Long, got Function')
 let by_set = try {
   [1, 2][Set(1, 2)]
   nil
 } catch e {
   e
 }
-assert_eq(by_set.message, 'type error: expected Long, got Set')
+assert_eq(by_set.message, 'expected Long, got Set')
 
 # --- arithmetic guards on the two operators that carry their own ----------
 assert_eq(try {
@@ -959,7 +959,7 @@ let r_topfn = try {
 assert_eq(r_topfn, ['NameError', "undefined variable 'fn'", 954, 5])
 
 # A member on a receiver that cannot carry members is named, read or written.
-let miss_round = "type error: 'round' is not a method of Float"
+let miss_round = "'round' is not a method of Float"
 assert_throws("TypeError", || 3.6.round(), message: miss_round)
 # A scalar's miss comes before the arguments run, built-in name or not.
 let mut member_args_ran = false
@@ -969,10 +969,10 @@ fn member_arg() {
 }
 assert_throws("TypeError", || 3.6.round(member_arg()), message: miss_round)
 assert_throws("TypeError", || nil.nope(member_arg()),
-  message: "type error: 'nope' is not a method of Nil")
+  message: "'nope' is not a method of Nil")
 assert_eq(member_args_ran, false)
-assert_throws("TypeError", || nil.x, message: "type error: cannot read 'x' of Nil")
-assert_throws("TypeError", || 3.abs, message: "type error: cannot read 'abs' of Long")
+assert_throws("TypeError", || nil.x, message: "cannot read 'x' of Nil")
+assert_throws("TypeError", || 3.abs, message: "cannot read 'abs' of Long")
 fn member_set(o) {
   o.y = 1
 }
@@ -982,7 +982,7 @@ fn member_add(o) {
 fn member_fill(o) {
   o.y ??= 1
 }
-assert_throws("TypeError", || member_set(nil), message: "type error: cannot set 'y' on Nil")
-assert_throws("TypeError", || member_set([1]), message: "type error: cannot set 'y' on Array")
-assert_throws("TypeError", || member_add(2), message: "type error: cannot set 'y' on Long")
-assert_throws("TypeError", || member_fill("s"), message: "type error: cannot set 'y' on String")
+assert_throws("TypeError", || member_set(nil), message: "cannot set 'y' on Nil")
+assert_throws("TypeError", || member_set([1]), message: "cannot set 'y' on Array")
+assert_throws("TypeError", || member_add(2), message: "cannot set 'y' on Long")
+assert_throws("TypeError", || member_fill("s"), message: "cannot set 'y' on String")

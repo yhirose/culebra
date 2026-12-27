@@ -76,7 +76,7 @@ inline void _check_compile(std::pair<::fst::Result, size_t> r) {
                      : r.first == R::UnsortedKey ? "key out of sorted order"
                                                  : "duplicate key";
   throw CulebraError("FSTError",
-                     culebra::format("FST: {} at index {}", what, r.second), 0,
+                     culebra::format("{} at index {}", what, r.second), 0,
                      0);
 }
 
@@ -87,7 +87,7 @@ inline void _require_valid(bool ok, const char* what) {
   if (!ok) {
     throw CulebraError(
         "FSTError",
-        culebra::format("FST: byte code is not a valid {}", what), 0, 0);
+        culebra::format("byte code is not a valid {}", what), 0, 0);
   }
 }
 

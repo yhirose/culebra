@@ -336,15 +336,15 @@ assert_throws("TypeError", || XML.find(lib, 'a', namespaces: {p: 1}),
   message: "XML.find: namespace 'p' must map to a String, got Long")
 
 // --- parameter types ---
-assert_throws("TypeError", || XML.parse(1), message: "type error: parameter 'text' expects String")
+assert_throws("TypeError", || XML.parse(1), message: "parameter 'text' expects String")
 assert_throws("TypeError", || XML.parse('<a/>', keep_space: 1),
-  message: "type error: parameter 'keep_space' expects Bool")
+  message: "parameter 'keep_space' expects Bool")
 assert_throws("TypeError", || XML.find('<a/>', 'a'),
-  message: "type error: parameter 'el' expects Object")
+  message: "parameter 'el' expects Object")
 assert_throws("TypeError", || XML.find(lib, 1),
-  message: "type error: parameter 'path' expects String")
+  message: "parameter 'path' expects String")
 assert_throws("TypeError", || XML.stringify(lib, indent: 'x'),
-  message: "type error: parameter 'indent' expects Long")
+  message: "parameter 'indent' expects Long")
 // As values, through the same adapters.
 let find = XML.find
 assert_eq(find(lib, 'shelf').attrs.id, 's1')

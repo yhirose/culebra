@@ -24,7 +24,7 @@
 
 * 型注釈は[言語仕様 §14](language.ja.md) に従います。`Any`は任意の
   値を示します。
-* 例外条項は`type error at L:C.`等の実行時エラーを示します。
+* 例外条項は実行時エラーの種類（`TypeError`等）を示します。
   [言語仕様 §15](language.ja.md) を参照。
 * 名前空間は**閉じて**います：名前空間が持たないメンバーを読むと、`nil`を
   返すのではなくアクセス地点で
@@ -229,7 +229,7 @@ inspect(Math.abs(-7.5))  # => 7.5
 
 1つ以上の数値引数から最小 / 最大を取ります。引数が1つならそれ自身が
 答えです。全て`Long`なら`Long`、1つでも`Float`が含まれれば結果は`Float`
-です。引数がない場合、または数値以外が混じる場合は`type error`になります。
+です。引数がない場合、または数値以外が混じる場合は`TypeError`になります。
 
 ```culebra
 inspect(Math.min(3, 1, 4, 1, 5))  # => 1
@@ -311,7 +311,7 @@ inspect(Math.f32(16777217))  # => 1.6777216e+07
 整数累乗。繰り返し二乗法で`base ** exp`を計算します。
 `Math.pow(x, 0)`は`x`に関わらず`1`（`0`を含む）。
 
-**例外**: `exp < 0`のとき`type error at L:C.`。
+**例外**: `exp < 0`のとき`TypeError`。
 
 後方互換のため残してあります。**基本は`**`演算子を使ってください**
 （`Float`・負指数も扱えます。言語仕様 §7）。
@@ -1321,7 +1321,7 @@ Random.seed(42)
 ### `Random.int(lo: Long, hi: Long) -> Long`
 
 半開区間`[lo, hi)`からの一様整数です。`hi > lo`が必須で、
-違反すると`type error`になります。
+違反すると`TypeError`になります。
 
 ```culebra
 Random.seed(0)
@@ -1351,7 +1351,7 @@ Fisher–Yatesによるインプレース置換。`nil`を返し、引数は破�
 
 対応する`weights`に比例する確率で`pop`から1要素を取り出します。
 `weights`はすべて数値かつ`pop`と同じ長さである必要があります。
-空の場合や長さが一致しない場合は`type error`です。重み`0`は選ばれません。負または
+空の場合や長さが一致しない場合は`TypeError`です。重み`0`は選ばれません。負または
 有限でない重み、およびすべてが`0`の重みは`ValueError`です。
 
 ```culebra
@@ -1360,7 +1360,7 @@ Random.weighted_choice(['hit', 'miss'], [1, 9])  # ~10% 'hit'
 
 ### `Random.choice(pop: Array) -> Any`
 
-`pop`から一様な確率で1要素を取り出します。`pop`が空なら`type error`。
+`pop`から一様な確率で1要素を取り出します。`pop`が空なら`TypeError`。
 
 ```culebra
 Random.seed(0)
@@ -1416,8 +1416,8 @@ if error_occurred {
 ### `Sys.on_uncaught(f: Function) -> Nil`
 
 捕まえられなかったエラーでプログラムが終わるときに、`f`を1回呼びます。引数は、
-プログラムがこれから標準エラーに出す文（`Kind: message at LINE:COL.`と、分かる
-ときはそこに至った呼び出し）です。標準エラーを誰も見ないプログラム（ダブル
+プログラムがこれから標準エラーに出す文（`Kind: message`と、起きた
+場所、そこに至った呼び出し）です。標準エラーを誰も見ないプログラム（ダブル
 クリックで開くゲームなど）が、理由をファイルに残すためのものです。ほかは何も
 変わりません。文は今までどおり出て、終了コードも同じです。
 
@@ -1437,8 +1437,11 @@ Sys.on_uncaught(fn (report) {
   File.with('crash.txt', 'a', |f| f.write("{Time.now().iso()} {report}\n"))
 })
 throw 'no map'
-# 標準エラー:  uncaught: no map at 4:1.
-# crash.txt:   2026-01-02T03:04:05Z uncaught: no map at 4:1.
+# 標準エラー:  uncaught: no map
+#                at prog.cul:4:1
+#                    4 | throw 'no map'
+#                      | ^
+# crash.txt:   2026-01-02T03:04:05Z uncaught: no map（続く行も同じ）
 ```
 
 ### `Sys.env(name: String, fallback = '') -> Any`
@@ -3930,9 +3933,12 @@ bindされています。失敗時は`{kind: "AssertionError", message: ...}`
 捕捉されなかった失敗は`assert_*`呼び出しの位置を報告します:
 
 ```
-AssertionError at 12:1: assert_eq failed:
+AssertionError: assert_eq failed:
   left:  foo
   right: bar
+  at prog.cul:12:1
+     12 | assert_eq(name, 'bar')
+        | ^
 ```
 
 `assert_throws`以外のmatcherは末尾に省略可能な`label`を取り、失敗
@@ -7971,7 +7977,7 @@ inspect(try {
   parser.parse("1")
 } catch e {
   e.message
-})  # => 'PEG: no such rule 'Nope''
+})  # => 'no such rule 'Nope''
 ```
 
 actionが投げたものは何であれ（culebraの`throw`、`vs`の誤用による`TypeError`など）

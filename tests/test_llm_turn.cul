@@ -106,19 +106,19 @@ assert_throws("LLMError", || tn_turn(tn_fake(), messages: []), message: "LLM.tur
 
 # A message is {role, content}: a wrong type is a TypeError, a wrong value a ValueError.
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: "x"),
-  message: "type error: parameter 'messages' expects Array")
+  message: "parameter 'messages' expects Array")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [tn_user("hi"), 3]),
-  message: "type error: messages[1] expects Object")
+  message: "messages[1] expects Object")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [{role: 3}]),
-  message: "type error: messages[0].role expects String")
+  message: "messages[0].role expects String")
 assert_throws("ValueError", || tn_turn(tn_fake(), messages: [{role: "bot", content: "x"}]),
   message: "LLM.turn: messages[0]: unknown role 'bot'")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [{role: "user", content: 3}]),
-  message: "type error: messages[0].content expects String | Array")
+  message: "messages[0].content expects String | Array")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [{role: "user", content: ["x"]}]),
-  message: "type error: messages[0].content[0] expects Object")
+  message: "messages[0].content[0] expects Object")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [{role: "user", content: [{text: "x"}]}]),
-  message: "type error: messages[0].content[0].type expects String")
+  message: "messages[0].content[0].type expects String")
 assert_throws("ValueError", || tn_turn(tn_fake(), messages: [{role: "user", content: [{type: "image"}]}]),
   message: "LLM.turn: messages[0].content[0]: unknown part type 'image'")
 assert_throws("ValueError", || tn_turn(tn_fake(),
@@ -151,27 +151,27 @@ assert_throws("LLMError", || tn_turn(tn_plain, messages: [tn_user("hi")], tools:
   message: "LLM.turn: plain does not take tools")
 
 # The arguments.
-let tn_not_provider = "type error: parameter 'provider' expects a provider (an object with a turn method)"
+let tn_not_provider = "parameter 'provider' expects a provider (an object with a turn method)"
 assert_throws("TypeError", || tn_turn(3, messages: [tn_user("hi")]), message: tn_not_provider)
 assert_throws("TypeError", || tn_turn({name: "x"}, messages: [tn_user("hi")]), message: tn_not_provider)
 assert_throws("TypeError", || LLM.turn(tn_fake(), model: 3, messages: [tn_user("hi")]),
-  message: "type error: parameter 'model' expects String | Nil")
+  message: "parameter 'model' expects String | Nil")
 assert_throws("TypeError", || tn_turn(tn_fake(), system: 3, messages: [tn_user("hi")]),
-  message: "type error: parameter 'system' expects String | Nil")
+  message: "parameter 'system' expects String | Nil")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [tn_user("hi")], tools: [weather]),
   message: "LLM.turn: tools takes what LLM.tool makes, got Function")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [tn_user("hi")], max_tokens: "9"),
-  message: "type error: parameter 'max_tokens' expects Long | Nil")
+  message: "parameter 'max_tokens' expects Long | Nil")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [tn_user("hi")], stop: "x"),
-  message: "type error: parameter 'stop' expects Array<String> | Nil")
+  message: "parameter 'stop' expects Array<String> | Nil")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [tn_user("hi")], stop: [1]),
-  message: "type error: parameter 'stop' expects Array<String> | Nil")
+  message: "parameter 'stop' expects Array<String> | Nil")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [tn_user("hi")], temperature: "hot"),
-  message: "type error: parameter 'temperature' expects Float | Nil")
+  message: "parameter 'temperature' expects Float | Nil")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [tn_user("hi")], extra: []),
-  message: "type error: parameter 'extra' expects Object | Nil")
+  message: "parameter 'extra' expects Object | Nil")
 assert_throws("TypeError", || tn_turn(tn_fake(), messages: [tn_user("hi")], on_text: 3),
-  message: "type error: parameter 'on_text' expects Function | Nil")
+  message: "parameter 'on_text' expects Function | Nil")
 assert_throws("ArityError", || tn_turn(tn_fake()), message: "missing required argument 'messages'")
 let tn_bad = tn_fake()
 tn_bad.reply = "not an object"
@@ -231,7 +231,7 @@ assert_throws("LLMError", || cn_count(cn_fake({count_tokens: true}), messages: [
 assert_throws("LLMError", || LLM.count_tokens(cn_fake(), messages: [tn_user("hi")]),
   message: "LLM: model: is required for fake")
 assert_throws("TypeError", || cn_count(3, messages: [tn_user("hi")]),
-  message: "type error: parameter 'provider' expects a provider (an object with a turn method)")
+  message: "parameter 'provider' expects a provider (an object with a turn method)")
 assert_throws("ValueError", || cn_count(cn_fake(), messages: [{role: "bot", content: "x"}]),
   message: "LLM.count_tokens: messages[0]: unknown role 'bot'")
 

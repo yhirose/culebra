@@ -10,6 +10,8 @@ outer own
 u defer
 drop u local
 top-level defer
-IndexError: index out of range at 40:13.
+IndexError: index out of range
   at defer_throw_replaces.cul:40:13 in u
+     40 |     defer { [1][5] }
+        |             ^
   at defer_throw_replaces.cul:45:1

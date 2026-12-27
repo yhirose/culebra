@@ -1,2 +1,4 @@
-TypeError: type error: parameter 'b' expects Long at 7:11.
+TypeError: parameter 'b' expects Long
   at error_param_type_eager.cul:7:11
+      7 |           'x'))
+        |           ^

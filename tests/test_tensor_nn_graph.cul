@@ -74,23 +74,23 @@ let op_err = fn (f) {
 }
 let ten_err = Tensor.from([1.0])
 assert_eq(op_err(fn () { ten_err + 'x' }),
-          "type error: cannot apply '+' to Tensor and String")
+          "cannot apply '+' to Tensor and String")
 assert_eq(op_err(fn () { 'x' * ten_err }),
-          "type error: cannot apply '*' to String and Tensor")
+          "cannot apply '*' to String and Tensor")
 assert_eq(op_err(fn () { ten_err - nil }),
-          "type error: cannot apply '-' to Tensor and Nil")
+          "cannot apply '-' to Tensor and Nil")
 assert_eq(op_err(fn () { ten_err / [1] }),
-          "type error: cannot apply '/' to Tensor and Array")
+          "cannot apply '/' to Tensor and Array")
 assert_eq(op_err(fn () { ten_err % 2 }),
-          "type error: cannot apply '%' to Tensor and Long")
+          "cannot apply '%' to Tensor and Long")
 assert_eq(op_err(fn () { ten_err @ ten_err }),
-          "type error: cannot apply '@' to Tensor and Tensor")
+          "cannot apply '@' to Tensor and Tensor")
 # The compound forms route through the in-place helper, which declines a
 # non-liftable rhs so the wording has a single source.
 assert_eq(op_err(fn () {
   mut c = Tensor.from([1.0])
   c += 'x'
-}), "type error: cannot apply '+' to Tensor and String")
+}), "cannot apply '+' to Tensor and String")
 
 # `requires_grad` / `backward` / `zero_grad` are chainable — each hands back
 # the receiver, so the result is the same tensor, not a second handle onto

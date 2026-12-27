@@ -36,12 +36,12 @@ assert_eq(
   answer_of("let x = 1\nx + 'a'"),
   {
     rc: 1,
-    text: "TypeError: type error: cannot apply '+' to Long and String at 2:1.\n",
+    text: "TypeError: cannot apply '+' to Long and String\n  at 2:1\n",
   },
 )
 let syntax = answer_of("let = 1").text
 assert_true(syntax.starts_with("SyntaxError: "))
-assert_true(syntax.ends_with(" at 1:5.\n"))
+assert_true(syntax.ends_with("\n  at 1:5\n"))
 assert_eq(answer_of("throw 'boom'"), {rc: 1, text: "uncaught: boom\n"})
 assert_eq(answer_of("throw [1, 2]"), {rc: 1, text: "uncaught: [1, 2]\n"})
 

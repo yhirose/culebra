@@ -31,7 +31,7 @@ let _llm_module = fn () {
 
   # A wrong argument gets the TypeError a typed parameter raises.
   fn _type_error(name, want) {
-    __raise("TypeError", "type error: parameter '{name}' expects {want}")
+    __raise("TypeError", "parameter '{name}' expects {want}")
   }
 
   # A String argument as an owned String: a slice is copied.
@@ -225,7 +225,7 @@ let _llm_module = fn () {
     _type_error("messages", "Array") if messages !is Array
     for i, m in messages.enumerate() {
       if type_of(m) != "Object" {
-        __raise("TypeError", "type error: messages[{i}] expects Object")
+        __raise("TypeError", "messages[{i}] expects Object")
       }
     }
     let orphans = _orphans(messages)
@@ -260,11 +260,11 @@ let _llm_module = fn () {
 
   fn _check_message(who, i, m) {
     if type_of(m) != "Object" {
-      __raise("TypeError", "type error: messages[{i}] expects Object")
+      __raise("TypeError", "messages[{i}] expects Object")
     }
     let role = m.get("role", nil)
     if role !is String {
-      __raise("TypeError", "type error: messages[{i}].role expects String")
+      __raise("TypeError", "messages[{i}].role expects String")
     }
     if !ROLES.contains(role) {
       __raise("ValueError", "{who}: messages[{i}]: unknown role '{role}'")
@@ -278,15 +278,15 @@ let _llm_module = fn () {
       return nil
     }
     if content !is Array {
-      __raise("TypeError", "type error: messages[{i}].content expects String | Array")
+      __raise("TypeError", "messages[{i}].content expects String | Array")
     }
     for j, part in content.enumerate() {
       if type_of(part) != "Object" {
-        __raise("TypeError", "type error: messages[{i}].content[{j}] expects Object")
+        __raise("TypeError", "messages[{i}].content[{j}] expects Object")
       }
       let kind = part.get("type", nil)
       if kind !is String {
-        __raise("TypeError", "type error: messages[{i}].content[{j}].type expects String")
+        __raise("TypeError", "messages[{i}].content[{j}].type expects String")
       }
       let roles = PART_ROLES.get(kind, nil)
       if roles == nil {
@@ -1066,7 +1066,7 @@ let _llm_module = fn () {
   fn local(engine) {
     if !_is_engine(engine) {
       __raise("TypeError",
-        "type error: parameter 'engine' expects an engine (what Llama.load returns)")
+        "parameter 'engine' expects an engine (what Llama.load returns)")
     }
     LLMLocal(engine)
   }
@@ -1117,16 +1117,16 @@ let _llm_module = fn () {
     }
     for i, c in calls.enumerate() {
       if type_of(c) != "Object" {
-        __raise("TypeError", "type error: calls[{i}] expects Object")
+        __raise("TypeError", "calls[{i}] expects Object")
       }
       if c.get("name", nil) !is String {
-        __raise("TypeError", "type error: calls[{i}].name expects String")
+        __raise("TypeError", "calls[{i}].name expects String")
       }
       if type_of(c.get("args", {})) != "Object" {
-        __raise("TypeError", "type error: calls[{i}].args expects Object")
+        __raise("TypeError", "calls[{i}].args expects Object")
       }
       if c.get("error", nil) != nil && c.error !is String {
-        __raise("TypeError", "type error: calls[{i}].error expects String")
+        __raise("TypeError", "calls[{i}].error expects String")
       }
     }
     _fail("LLM.run_tools: no calls") if calls.empty()

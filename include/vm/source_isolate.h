@@ -8,9 +8,8 @@
 // leaving (sendable.h).
 
 #include <conc/sendable.h>
-#include <frontend/effects_transform.h>  // apply_transforms
-#include <frontend/parser.h>             // parse, ParseFailure
-#include <stdlib/preamble.h>             // install_namespace_members
+#include <frontend/module_loader.h>  // read_program
+#include <stdlib/preamble.h>         // install_namespace_members
 #include <vm/session.h>
 
 #include <atomic>
@@ -34,14 +33,7 @@ inline JitValue _run_source_unit(Session& units, std::string source,
   }
   // The session owns the text the AST's tokens view into.
   auto owned = std::make_shared<std::string>(std::move(source));
-  std::vector<ParseFailure> failures;
-  auto ast = parse(name, *owned, failures);
-  if (!ast) {
-    const auto& f = failures.front();
-    throw CulebraError("SyntaxError", f.message, static_cast<int64_t>(f.line),
-                       static_cast<int64_t>(f.col));
-  }
-  ast = apply_transforms(ast, name, *owned);
+  auto ast = read_program(name, owned);
   if (!units.run_stdlib_delta(*ast, msgs)) {
     if (auto e = units.take_last_error()) throw *e;
     throw CulebraError("InternalError", msgs.front());

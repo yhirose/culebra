@@ -153,7 +153,7 @@ assert_eq(Shared.new([3, 1, 2]).iter().sum(), 6)
 # An Array view takes a Long and says so; the interpreter's key.to_long()
 # does not truncate a Float or accept a String either.
 let bad_key = try { pair_view['x']; nil } catch e { e }
-assert_eq(bad_key.message, 'type error: expected Long, got String')
+assert_eq(bad_key.message, 'expected Long, got String')
 assert_throws('IndexError', fn () { pair_view[99] })
 
 # A view's shape is never an Object's: a write site an Object with the

@@ -41,7 +41,7 @@ let named = Named()
 named.name = v
 assert_eq(named.name, 'hello')
 assert_throws('TypeError', fn () { named.name = 42 },
-  message: "type error: field 'name' expects String")
+  message: "field 'name' expects String")
 
 // --- dispatch: the narrower overload wins ---
 fn which(s: String) { 'String' }

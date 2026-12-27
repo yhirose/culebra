@@ -31,5 +31,5 @@ true
 21
 21
 TypeError
-type error: return value expects String
+return value expects String
 90900

@@ -1,2 +1,4 @@
-IndexError: index out of range at 5:5.
+IndexError: index out of range
   at error_rethrow_isolate.cul:5:5
+      5 |     [1][9]
+        |     ^

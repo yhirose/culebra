@@ -253,8 +253,8 @@ test_value_nested_holds_a_value = fn () {
     try { Holder(Loose('a')) } catch e { e.message },
     try { Holder(42) } catch e { e.message },
   ]
-  assert_eq(refused, ["type error: field 't' expects Tag",
-                      "type error: field 't' expects Tag"])
+  assert_eq(refused, ["field 't' expects Tag",
+                      "field 't' expects Tag"])
 }
 test_value_nested_holds_a_value()
 

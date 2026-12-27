@@ -33,8 +33,16 @@ out=$(session "fn g(a) {" "  a + 1" "}" "g(1)")
 # An empty line inside an open construct is part of it: a multi-line string
 # keeps it, and an error below it reports its own line.
 out=$(session 'let s = "a' '' 'b"' "s.size()" "fn k() {" "" "  throw 'x'" "}" "k()")
-[[ "$out" == *$'\n'"4"$'\n'*"at 3:3."* ]] ||
+[[ "$out" == *$'\n'"4"$'\n'*"(repl):3:3 in k"* ]] ||
   { echo "FAIL blank line in continuation: $out"; fail=1; }
+
+# An error lists the calls that led to it, as a program's does.
+out=$(session "fn f(x) { x + 'a' }" "f(1)")
+[[ "$out" == *"to Long and String"$'\n  at (repl):1:11 in f\n  at (repl):1:1' ]] ||
+  { echo "FAIL calls: $out"; fail=1; }
+out=$(session "f(1 2)")
+[[ "$out" == "SyntaxError: unexpected '2', "*$'\n  at (repl):1:5' ]] ||
+  { echo "FAIL syntax error: $out"; fail=1; }
 
 # Bindings outlive the line they were made on.
 out=$(session "let x = 1" "x + 1" "mut m = 5" "m = m + 1" "m")
@@ -136,7 +144,7 @@ out=$(session "class T {" "  __drop__() { println('DROP') }" \
               "class Z { __str__() { 1 / 0 } }" "Z()" \
               "class W { __str__() { 42 } }" "let w = W()" \
               "let z = [5, 6].map(|x| x)" "w" "1 + 1"); rc=$?
-[[ $rc -eq 0 && "$out" == "DROP"$'\n'"uncaught: boom at "*$'\n'"ZeroDivisionError: "*$'\n'"TypeError: __str__ must return a String"$'\n'"2" ]] ||
+[[ $rc -eq 0 && "$out" == "DROP"$'\n'"uncaught: boom"*$'\n'"ZeroDivisionError: "*$'\n'"TypeError: __str__ must return a String"$'\n'"2" ]] ||
   { echo "FAIL echo __str__: rc=$rc out=$out"; fail=1; }
 
 # A session name reached from two arms of the same function. The slot holding

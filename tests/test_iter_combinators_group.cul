@@ -108,13 +108,13 @@ try {
   [1, 2].to_object()
   assert_true(false)
 } catch e {
-  assert_eq(e.message, "type error: to_object expects (key, value) tuples")
+  assert_eq(e.message, "to_object expects (key, value) tuples")
 }
 try {
   [('a', 1, 2)].iter().to_object()
   assert_true(false)
 } catch e {
-  assert_eq(e.message, "type error: to_object expects (key, value) tuples")
+  assert_eq(e.message, "to_object expects (key, value) tuples")
 }
 try {
   [([1], 'v')].to_object()

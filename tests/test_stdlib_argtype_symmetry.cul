@@ -27,60 +27,60 @@ let e1 = err(fn () {
   FS.rename("a", 5)
 })
 assert_eq(e1.kind, 'TypeError')
-assert_eq(e1.message, "type error: parameter 'dst' expects String|Path")
+assert_eq(e1.message, "parameter 'dst' expects String|Path")
 
 let e2 = err(fn () {
   FS.rename(5, "b")
 })
-assert_eq(e2.message, "type error: parameter 'src' expects String|Path")
+assert_eq(e2.message, "parameter 'src' expects String|Path")
 
 let e3 = err(fn () {
   FS.symlink("a", 5)
 })
-assert_eq(e3.message, "type error: parameter 'link' expects String|Path")
+assert_eq(e3.message, "parameter 'link' expects String|Path")
 
 # --- Inline-fast-path numeric builtins: the named, arg-positioned message
 # (was a positionless `expected Long, got String` at the call site).
 let e4 = err(fn () {
   Math.pow(2, "x")
 })
-assert_eq(e4.message, "type error: parameter 'exp' expects Long")
+assert_eq(e4.message, "parameter 'exp' expects Long")
 let e5 = err(fn () {
   Math.pow("x", 2)
 })
-assert_eq(e5.message, "type error: parameter 'base' expects Long")
+assert_eq(e5.message, "parameter 'base' expects Long")
 let e6 = err(fn () {
   Math.wrap("x", 5)
 })
-assert_eq(e6.message, "type error: parameter 'x' expects Long")
+assert_eq(e6.message, "parameter 'x' expects Long")
 let e7 = err(fn () {
   Math.wrap(1, "x")
 })
-assert_eq(e7.message, "type error: parameter 'n' expects Long")
+assert_eq(e7.message, "parameter 'n' expects Long")
 let e8 = err(fn () {
   Random.int(1, "x")
 })
-assert_eq(e8.message, "type error: parameter 'hi' expects Long")
+assert_eq(e8.message, "parameter 'hi' expects Long")
 let e9 = err(fn () {
   Random.int("x", 5)
 })
-assert_eq(e9.message, "type error: parameter 'lo' expects Long")
+assert_eq(e9.message, "parameter 'lo' expects Long")
 # A strict-Long param rejects a Float, matching the interp binder.
 let e10 = err(fn () {
   Random.int(1.5, 5)
 })
-assert_eq(e10.message, "type error: parameter 'lo' expects Long")
+assert_eq(e10.message, "parameter 'lo' expects Long")
 
 # --- Same rule through the as-value (closure) path: the bound builtin checks
 # every positional, not just arg0 (the JIT used to skip the check entirely).
 let r = FS.rename
 assert_eq(err(fn () {
   r("a", 5)
-}).message, "type error: parameter 'dst' expects String|Path")
+}).message, "parameter 'dst' expects String|Path")
 let p = Math.pow
 assert_eq(err(fn () {
   p(2, "x")
-}).message, "type error: parameter 'exp' expects Long")
+}).message, "parameter 'exp' expects Long")
 
 # --- And through a higher-order callback.
 let e11 = err(fn () {
@@ -88,12 +88,12 @@ let e11 = err(fn () {
     Math.pow(x, "y")
   })
 })
-assert_eq(e11.message, "type error: parameter 'exp' expects Long")
+assert_eq(e11.message, "parameter 'exp' expects Long")
 
 # --- Adapter-error wording/position parity (no typed param) -----------------
 # Random.uniform/gauss take untyped numeric (Long or Float) operands; a
-# non-numeric operand raises a bare `type error` — but the JIT's inline fast
-# path used to drop the position (`type error` with no `at L:C`). The error is
+# non-numeric operand raises a TypeError — but the JIT's inline fast
+# path used to drop the position from it. The error is
 # now positioned on both backends. The interp==JIT harness already enforces the
 # byte match; these assertions pin the kind so the path stays exercised.
 assert_eq(err(fn () {
@@ -121,10 +121,10 @@ assert_eq(type_of(Math.clamp(5, 0, 10)), 'Long')
 # `expected Long, got <T>` (both reject Float too — strict Long).
 assert_eq(err(fn () {
   SharedBuffer.new("x", 1)
-}).message, 'type error: expected Long, got String')
+}).message, 'expected Long, got String')
 assert_eq(err(fn () {
   SharedBuffer.new(2.0, 1)
-}).message, 'type error: expected Long, got Float')
+}).message, 'expected Long, got Float')
 
 # --- Valid calls are unaffected.
 assert_eq(Math.pow(2, 10), 1024)
