@@ -6416,7 +6416,7 @@ GPUを必要とするためです）。位置とサイズは`Float`
 | `Scene.View.screen_width() -> Long` / `Scene.View.screen_height() -> Long` | そのディスプレイでウィンドウが使えるポイント数。タスクバー、またはメニューバーとDockを除く。ディスプレイが無ければ0 |
 | `view.gpu() -> String` | ウィンドウを描いているGPUと、そのドライバの版。ドライバの言うとおりの文（`"Apple M2, 4.1 Metal - 88"`）で、ログや不具合の報告のためのもの。分岐には使わない |
 | `view.display_density() -> Float` | ウィンドウが今あるディスプレイで、OSが1ポイントを縦横それぞれ何ピクセルで表示するか（Retinaでは2、1ポイントが1ピクセルなら1。下記） |
-| `view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)` | 視点位置・注視点・upベクトル・垂直FOV |
+| `view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov, shift_x = 0.0, shift_y = 0.0)` | 視点位置・注視点・upベクトル・垂直FOV・レンズのシフト（下記） |
 | `view.render_3d()` | シーングラフを描画し、2Dオーバーレイ用にフレームを開く |
 | `view.begin_2d()` | 純2Dフレームを開く（3Dパスなし） |
 | `view.present()` | フレームを確定して提示 |
@@ -6843,7 +6843,7 @@ LUTは`n`個のスライス（各`n`×`n`）を横に並べたストリップを
 
 ### 第2カメラ
 
-`view.render_to(tex, px,py,pz, tx,ty,tz, ux,uy,uz, fov)`は別のカメラからシーンを
+`view.render_to(tex, px,py,pz, tx,ty,tz, ux,uy,uz, fov, shift_x = 0.0, shift_y = 0.0)`は別のカメラからシーンを
 `render_target`テクスチャに描きます。`render_3d()`と同じlitパスで、post stackはありません。
 リアビューミラーは、そのターゲットを貼った板に`uv(-1.0, 1.0, 1.0, 0.0)`で像を
 左右反転したものです。毎フレーム`render_3d()`の前に呼んでください。テクスチャをサンプルする板は
@@ -6851,6 +6851,12 @@ LUTは`n`個のスライス（各`n`×`n`）を横に並べたストリップを
 `render_3d()`がメインカメラに合わせて張ったものをそのまま使います（同じ道を振り返る
 ミラーなら共有できます）。そのため最初のフレームのミラーには影がありません。render targetは
 canvasと同じく、メッシュ上でも`sprite`でも`uv()`越しでも正しい向きになります。
+
+`shift_x`と`shift_y`は、ここでも`view.camera`でも、レンズのシフト（あおり）です。カメラの向きと
+絵の倍率は変えずに、視線からその分だけ外れた所を写します。`shift_x`は絵の幅を1として右へ、
+`shift_y`は高さを1として上へ数えます。0.5なら注視点が絵の左端か下端に来ます。塔を見上げるカメラでは壁が
+上へすぼまって写ります。カメラを水平に向け、`Math.tan(pitch) / (2.0 * Math.tan(fov / 2.0))`
+（角度はラジアン）だけ上へシフトすると、見上げていた所は絵の同じ位置のままで、壁は平行に写ります。
 
 `view.render_target(w, h, supersample: n)`（`n`は1から4、既定は1）にすると、
 `render_to`は縦横`n`倍の描画先に描き、`n`×`n`の箱ごとに平均して`w`×`h`に縮めます。

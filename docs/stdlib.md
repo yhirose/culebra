@@ -6640,7 +6640,7 @@ or pure 2D (`begin_2d()` → draws → `present()`).
 | `Scene.View.screen_width() -> Long` / `Scene.View.screen_height() -> Long` | the points a window may take there, the taskbar or the menu bar and the dock left out; 0 with no display |
 | `view.gpu() -> String` | the GPU drawing the window and the version of its driver, in the driver's words (`"Apple M2, 4.1 Metal - 88"`): for a log or a report of a problem, not to branch on |
 | `view.display_density() -> Float` | how many of the display's pixels each way the OS shows a point as, on the display the window is on now (2 on a Retina panel, 1 where a point is a pixel; below) |
-| `view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)` | eye position, look-at target, up vector, vertical FOV |
+| `view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov, shift_x = 0.0, shift_y = 0.0)` | eye position, look-at target, up vector, vertical FOV, lens shift (below) |
 | `view.render_3d()` | render the scene graph, then open the frame for a 2D overlay |
 | `view.begin_2d()` | open a pure-2D frame (no 3D pass) |
 | `view.present()` | finish and show the frame |
@@ -7140,7 +7140,7 @@ grain (see 2D overlay below).
 
 ### A second camera
 
-`view.render_to(tex, px,py,pz, tx,ty,tz, ux,uy,uz, fov)` renders the scene
+`view.render_to(tex, px,py,pz, tx,ty,tz, ux,uy,uz, fov, shift_x = 0.0, shift_y = 0.0)` renders the scene
 from another camera into a `render_target` texture — the same lit pass as
 `render_3d()`, without the post stack — so a rear-view mirror is a plate
 textured with the target, its material given `uv(-1.0, 1.0, 1.0, 0.0)` to
@@ -7151,6 +7151,15 @@ fitted around the main camera, which a mirror looking back along the same
 road shares; the first frame's mirror is unshadowed. A render target, like a
 canvas, is upright wherever it is sampled — on a mesh, as a `sprite`, through
 `uv()`.
+
+`shift_x` and `shift_y`, here and on `view.camera`, are a lens shift: the
+picture shows what lies that far off the line of sight, in widths of the
+picture to the right and in heights of it up, the camera facing the same way
+and its scale unchanged. 0.5 puts the target on the picture's left or bottom
+edge. A camera that looks up at a tower draws its walls converging; one that
+looks level, shifted up by `Math.tan(pitch) / (2.0 * Math.tan(fov / 2.0))` (the
+angles in radians), has what it looked up at in the same place in the picture
+and the walls parallel.
 
 `view.render_target(w, h, supersample: n)` (`n` from 1 to 4, default 1) makes
 `render_to` draw into a target `n` times larger each way and average each

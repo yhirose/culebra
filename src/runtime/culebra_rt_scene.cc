@@ -3467,7 +3467,7 @@ class View {
   // view.sun_shadows' own, brought up to date here. `tex` is const: rendering into it changes GL state, not
   // the handle, and a mutable parameter would stale the caller's borrows.
   void render_to(const Texture& tex, double px, double py, double pz, double tx, double ty, double tz,
-                 double ux, double uy, double uz, double fov) {
+                 double ux, double uy, double uz, double fov, double shift_x, double shift_y) {
     if (!tex.is_rt || !tex.live()) {
       TraceLog(LOG_ERROR, "Scene: render_to() needs a render_target() of this view. Ignored.");
       return;
@@ -3490,7 +3490,8 @@ class View {
     // as opaque, not as 0.4% of itself.
     int n = tex.supersample();
     sun_pass(cam);
-    lit_target(Pass{tex.draw_target(), /*depth_in_alpha=*/false, (float)n * tex.line_scale}, cam, std::log2((float)n));
+    lit_target(Pass{tex.draw_target(), /*depth_in_alpha=*/false, (float)n * tex.line_scale}, cam,
+               Vector2{(float)shift_x, (float)shift_y}, std::log2((float)n));
     if (n > 1) resolve(tex, n);
     set_view_pos(cam_.position);
   }
@@ -3821,11 +3822,12 @@ class View {
   std::shared_ptr<Node> add_lines(double width, bool world, double widest) { return push(Node::make_lines(width, world, widest)); }
 
   void camera(double px, double py, double pz, double tx, double ty, double tz,
-              double ux, double uy, double uz, double fov) {
+              double ux, double uy, double uz, double fov, double shift_x, double shift_y) {
     cam_.position = Vector3{(float)px, (float)py, (float)pz};
     cam_.target = Vector3{(float)tx, (float)ty, (float)tz};
     cam_.up = Vector3{(float)ux, (float)uy, (float)uz};
     cam_.fovy = (float)fov;
+    cam_shift_ = Vector2{(float)shift_x, (float)shift_y};
   }
 
   // One shadow cascade: render scene depth from the sun over a square area
@@ -3854,11 +3856,36 @@ class View {
     return MatrixMultiply(lv, lp);
   }
 
+  // The middle of the main camera's picture (`aspect` wide for its height), as
+  // deep as the target, which a lens shift leaves aside of it.
+  Vector3 picture_middle(float aspect) const {
+    if (cam_shift_.x == 0.0f && cam_shift_.y == 0.0f) return cam_.target;
+    Vector3 ahead = Vector3Subtract(cam_.target, cam_.position);
+    Vector3 right = Vector3Normalize(Vector3CrossProduct(ahead, cam_.up));
+    Vector3 up = Vector3Normalize(Vector3CrossProduct(right, ahead));
+    float height = 2.0f * Vector3Length(ahead) * std::tan(cam_.fovy * DEG2RAD / 2.0f);
+    return Vector3Add(cam_.target,
+                      Vector3Add(Vector3Scale(right, cam_shift_.x * height * aspect),
+                                 Vector3Scale(up, cam_shift_.y * height)));
+  }
+
+  // The lens shift of the projection BeginMode3D installed: the picture is
+  // what lies `shift` (of its width and height, right and up) off the line of
+  // sight, its plane still square to it. Everything after reads the projection
+  // back from rlgl, so the frustum follows.
+  static void shift_lens(Vector2 shift) {
+    if (shift.x == 0.0f && shift.y == 0.0f) return;
+    Matrix p = rlGetMatrixProjection();
+    p.m8 += 2.0f * shift.x;
+    p.m9 += 2.0f * shift.y;
+    rlSetMatrixProjection(p);
+  }
+
   // The lit pass, inside a BeginMode3D: collect from the camera's point of
   // view, then emit. Shared by render_3d() (whose target the post pass reads,
   // so opaque alpha carries depth) and render_to() (whose target is an image,
   // so alpha is coverage). The frustum and the camera's rotation come from the
-  // matrices BeginMode3D just installed.
+  // matrices rlgl holds, a lens shift included.
   void lit_pass(const Camera3D& cam, const Pass& pass) {
     items_.clear();
     auto ctx = pass_ctx();
@@ -4108,7 +4135,7 @@ class View {
   //
   // `lod_bias` is log2 of a render target's supersample factor: drawn n times
   // larger, the GPU would pick finer mip levels than the output's own size does.
-  void lit_target(const Pass& pass, const Camera3D& cam, float lod_bias = 0.0f) {
+  void lit_target(const Pass& pass, const Camera3D& cam, Vector2 shift, float lod_bias = 0.0f) {
     const RenderTexture2D& rt = pass.rt;
     if (lod_bias != 0.0f) set_lod_bias(lod_bias);
     rlSetClipPlanes(near_, far_);
@@ -4122,6 +4149,7 @@ class View {
                              sky_top_, sky_bot_);
     rlDisableColorBlend();
     BeginMode3D(cam);
+    shift_lens(shift);
     lit_pass(cam, pass);
     EndMode3D();
     rlEnableColorBlend();
@@ -4134,7 +4162,7 @@ class View {
     sync_targets();
     make_shadowmaps();
     Matrix id = MatrixIdentity();
-    Vector3 focus = cam_.target;
+    Vector3 focus = picture_middle((float)scene_rt_.texture.width / scene_rt_.texture.height);
 
     // --- shadow passes: two cascades (near crisp, far wide) ----------------
     // Tight ortho clip range — the light sits ~300 m back and the scene fits
@@ -4152,7 +4180,7 @@ class View {
 
     // --- lit pass: render the scene into an off-screen target -------------
     // cascades are bound automatically via the lit materials' maps (set_cascades)
-    lit_target(Pass{scene_rt_, /*depth_in_alpha=*/true, (float)ss_}, cam_);
+    lit_target(Pass{scene_rt_, /*depth_in_alpha=*/true, (float)ss_}, cam_, cam_shift_);
 
     // --- post pass at supersample resolution (SSAO/DoF/bloom/tonemap/LUT) ---
     int sw = scene_rt_.texture.width, sh = scene_rt_.texture.height;
@@ -4601,6 +4629,7 @@ class View {
   }
 
   Camera3D cam_{};
+  Vector2 cam_shift_{};   // shift_lens
   Color bg_ = SKYBLUE;
   Color sky_top_{}, sky_bot_{};
   bool sky_backdrop_ = false;   // view.sky's gradient drawn behind the scene
@@ -4888,7 +4917,8 @@ const bool registered = [] {
       .method<&gfx::View::canvas_end>("canvas_end")
       .method<&gfx::View::render_target>("render_target", {"w", "h", {"supersample", 1}, {"line_scale", 1.0}})
       .method<&gfx::View::render_to>(
-          "render_to", {"tex", "px", "py", "pz", "tx", "ty", "tz", "ux", "uy", "uz", "fov"})
+          "render_to", {"tex", "px", "py", "pz", "tx", "ty", "tz", "ux", "uy", "uz", "fov",
+                        {"shift_x", 0.0}, {"shift_y", 0.0}})
       .method<&gfx::View::font>("font", {"path", "size", {"chars", ""}})
       .method<&gfx::View::font_bytes>("font_bytes", {"data", "size", {"chars", ""}})
       .method<&gfx::View::add_node>("add_node")
@@ -4904,7 +4934,8 @@ const bool registered = [] {
       .method<&gfx::View::add_mesh>("add_mesh")
       .method<&gfx::View::add_lines>("add_lines", {{"width", 1.0}, {"world", false}, {"widest", 0.0}})
       .method<&gfx::View::camera>(
-          "camera", {"px", "py", "pz", "tx", "ty", "tz", "ux", "uy", "uz", "fov"})
+          "camera", {"px", "py", "pz", "tx", "ty", "tz", "ux", "uy", "uz", "fov",
+                     {"shift_x", 0.0}, {"shift_y", 0.0}})
       .method<&gfx::View::render_3d>("render_3d")
       .method<&gfx::View::begin_2d>("begin_2d")
       .method<&gfx::View::present>("present")

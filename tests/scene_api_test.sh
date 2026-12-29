@@ -2299,6 +2299,120 @@ println("without it, the one behind: {bare[0] == 24 * 32 && bare[1] == 0}")
 view.drop()
 EOS
 
+# The lens shift: a 64 x 48 picture shifted is the part that far right and up of
+# a 96 x 72 one of the same camera and scale, whatever is in it: solids that
+# only the shifted one reaches (so the cull follows), a billboard, lines, a lit
+# surface that mirrors the sky. The window's camera shifts alike, and a later
+# one without a shift is back at the middle. The few pixels let differ are edges
+# a GPU may round either way.
+cat > scene_shift.cul <<'EOS'
+let view = Scene.View.new(200, 144, "scene shift")
+view.background(10, 20, 30)
+view.post_process(false)
+view.supersample(1)
+view.sky(40, 90, 200, 220, 210, 190, backdrop: false)
+view.fog(5.0, 60.0, 90, 110, 130)
+let flat = |r, g, b| view.add_material().rgb(r, g, b).unlit()
+# across the whole picture, at its corners and in its middle
+for i in 0..9 {
+  for j in 0..7 {
+    view.add_box(2.0, 3.0, 2.0)
+      .move(-24.0 + 6.0 * i, -18.0 + 6.0 * j, 0.5 * ((i + j) % 3))
+      .material(flat(60 + 20 * i, 240 - 30 * j, 40 + 14 * (i + j)))
+  }
+}
+view.add_box(3.0, 6.0, 0.02).move(15.0, 9.0, 1.0).billboard().material(flat(255, 0, 255))
+view.add_box(3.0, 6.0, 0.02).move(-13.0, -9.0, 1.0).billboard().material(flat(255, 255, 0))
+view.add_lines(3.0).material(flat(255, 255, 255)).segment(-24.0, -15.0, 1.0, 24.0, 15.0, 1.0).build()
+view.add_plane(90.0, 90.0).move(0.0, -16.0, 0.0).material(view.add_material().rgb(40, 80, 90).reflect_sky(0.1, 1.0))
+let WHOLE = 360.0 * Math.atan(1.5) / Math.pi   # the field of 72 rows where 48 have 90
+let whole = view.render_target(96, 72)
+let part = view.render_target(64, 48)
+Canvas.init(200, 144)
+fn shot(path) {
+  view.screenshot(path)
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read(path)).draw(0, 0)
+}
+fn pixels(left, w, h) {
+  iota(h).flat_map(|y| iota(w).map(|x| Canvas.get_pixel(left + x, y) & 0xffffff))
+}
+# how many of the part's pixels are not the whole's `dx` right and `dy` down of
+# its middle
+fn apart(dx, dy) {
+  mut n = 0
+  for y in 0..48 {
+    for x in 0..64 {
+      let (a, b) = (Canvas.get_pixel(100 + x, y), Canvas.get_pixel(16 + dx + x, 12 + dy + y))
+      let far = [0, 8, 16].any(|k| Math.abs(((a >> k) & 255) - ((b >> k) & 255)) > 2)
+      n += 1 if far
+    }
+  }
+  n
+}
+# tilted and rolled a little, as a flight's is
+let CAMERA = [1.0, 1.5, 12.0, 0.4, 0.0, 0.0, 0.1, 1.0, 0.0]
+view.render_to(whole, *CAMERA, WHOLE)
+fn draw(shift) {
+  view.render_to(part, *CAMERA, 90.0, **shift)
+  view.begin_2d()
+  view.sprite(whole, 0.0, 0.0, 96.0, 72.0)
+  view.sprite(part, 100.0, 0.0, 64.0, 48.0)
+  shot("shift.png")
+}
+draw({})
+let middle = apart(0, 0)
+let plain = pixels(100, 64, 48)
+draw({shift_x: 0.0, shift_y: 0.0})
+let zero = pixels(100, 64, 48)
+println("no shift is the middle, 0 none: {middle < 12} {zero == plain}")
+let ways = [(0.25, 0.25, 16, -12), (-0.25, -0.25, -16, 12), (0.125, -0.125, 8, 6), (0.0, 0.25, 0, -12)]
+let off = ways.map(|(shift_x, shift_y, dx, dy)| {
+  draw({shift_x, shift_y})
+  (apart(dx, dy), apart(0, 0))
+})
+println("shifted, the part right and up: {off.all(|(there, middle)| there < 12 && middle > 300)}")
+let same = view.render_target(200, 144)
+# how many of the window's pixels are not those of a target of its size (drawn
+# after it, by the same shadows)
+fn window_apart(shift) {
+  view.camera(*CAMERA, 70.0, **shift)
+  view.render_3d()
+  shot("shift_window.png")
+  let got = pixels(0, 200, 144)
+  view.render_to(same, *CAMERA, 70.0, **shift)
+  view.begin_2d()
+  view.sprite(same, 0.0, 0.0, 200.0, 144.0)
+  shot("shift_target.png")
+  let want = pixels(0, 200, 144)
+  iota(got.size()).filter(|i| got[i] != want[i]).size()
+}
+let shifted = window_apart({shift_x: 0.2, shift_y: 0.3})
+let back = window_apart({})
+println("the window's camera shifts alike, and is back: {shifted < 60} {back < 60}")
+# The shadows are the picture's, not the target's: ground seen from straight
+# above, 60 m aside by the shift, has the edge of a shadow as crisp as under
+# the camera. All a kilometre off from the rest.
+view.fog(1.0e6, 2.0e6, 0, 0, 0)
+view.sun(-1.0, -1.0, 0.0, 1.0, 255, 255, 255)
+view.ambient(0.2, 255, 255, 255)
+let ground = view.add_material().rgb(200, 200, 200)
+view.add_plane(400.0, 400.0).move(1000.0, 0.0, 0.0).material(ground)
+view.add_box(1.0, 6.0, 40.0).move(1005.5, 3.0, -60.0).material(ground)
+fn from_above(z, shift) {
+  view.camera(1000.0, 20.0, z, 1000.0, 0.0, z, 0.0, 0.0, -1.0, 10.0, **shift)
+  view.render_3d()
+  shot("shift_shadow.png")
+  pixels(0, 200, 144).map(|c| c & 255)
+}
+let under = from_above(-60.0, {})
+let aside = from_above(0.0, {shift_y: 60.0 / (40.0 * Math.tan(5.0 * Math.pi / 180.0))})
+let blurred = iota(under.size()).filter(|i| Math.abs(under[i] - aside[i]) > 20).size()
+println("a shadow falls, as crisp aside: {under.max() - under.min() > 60} {blurred < 60}")
+view.drop()
+EOS
+
 # distance_fade: two coplanar squares seen from 100 above, the near level
 # fading out from 115 to 135 and the far one in, a pair with the distances
 # swapped. At 1x every pixel is wholly one or the other (none empty, so the
@@ -3397,6 +3511,10 @@ run_pair tss "a 4x target is 16.0x16.0 to its readers: true" "1x is the default:
   "ValueError: view.render_target: line_scale must be a positive number, got 0" \
   "ValueError: view.render_target: 65536x65536 is too large"
 echo "OK: a supersampled render target averages its edges and keeps the output's mip levels"
+run_pair shift "no shift is the middle, 0 none: true true" "shifted, the part right and up: true" \
+  "the window's camera shifts alike, and is back: true true" \
+  "a shadow falls, as crisp aside: true true"
+echo "OK: a shifted lens shows what lies beside the picture, lines, billboards and all"
 run_pair bias "biased: the marking only: true" "unbiased: the ground shows through: true"
 echo "OK: depth_bias keeps a coplanar marking in front, near, far and grazing"
 run_pair far "far from the origin: the wall in front only: true" "without it, the one behind: true"

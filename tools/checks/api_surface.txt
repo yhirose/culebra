@@ -638,7 +638,7 @@ Scene.View.screen_width() -> Long
 Scene.View.screen_height() -> Long
 view.gpu() -> String
 view.display_density() -> Float
-view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov)
+view.camera(px,py,pz, tx,ty,tz, ux,uy,uz, fov, shift_x = 0.0, shift_y = 0.0)
 view.render_3d()
 view.begin_2d()
 view.present()
