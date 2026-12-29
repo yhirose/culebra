@@ -3842,12 +3842,14 @@ class View {
     light_.target = focus;
     BeginTextureMode(sm);
     ClearBackground(WHITE);
+    rlDisableColorBlend();   // the depth is packed over all four channels
     BeginMode3D(light_);
     Matrix lv = rlGetMatrixModelview();
     Matrix lp = rlGetMatrixProjection();
     auto ctx = pass_ctx(&depth_mat_);
     for (const auto& n : roots_) n->render(id, ctx);
     EndMode3D();
+    rlEnableColorBlend();
     EndTextureMode();
     return MatrixMultiply(lv, lp);
   }
