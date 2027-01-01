@@ -127,6 +127,30 @@ let anf_r = handle { anf_two() } with anf_emit(v, resume) {
 assert_eq(anf_order, [1, 2])
 assert_eq(anf_r, 30)
 
+// a chained comparison always runs its first two operands, and skips the rest
+// once a link fails
+fn anf_note(v) {
+  anf_order.push(v)
+  v
+}
+effect fn anf_chain(c) {
+  [perform anf_emit(1) < perform anf_emit(c) < anf_note(30), anf_order]
+}
+for c, want in {2: [true, [1, 2, 30]], 0: [false, [1, 0]]} {
+  anf_order = []
+  let got = handle { anf_chain(c) } with anf_emit(v, resume) {
+    anf_order.push(v)
+    resume(v * 10)
+  }
+  assert_eq(got, want)
+}
+// ... and a later one may hold a computation of its own
+effect fn anf_chain_handle() {
+  let low = perform anf_get()
+  0 < low < handle { perform anf_get() } with anf_get(resume) { resume(9) }
+}
+assert_eq(handle { anf_chain_handle() } with anf_get(resume) { resume(5) }, true)
+
 // nested perform inside a perform's argument (single handler)
 effect fn anf_wrap(v)
 effect fn anf_nested() {

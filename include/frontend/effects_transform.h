@@ -648,7 +648,8 @@ class EffectsLowerer {
   // arithmetic / comparison / bitwise chains, unary operators, positional
   // call arguments, subscripts, and array elements. A `perform` in a
   // conditionally-evaluated position (`&&` / `||` / `??` right arm, a
-  // ternary arm) or behind a non-trivial callee (a method chain whose
+  // ternary arm, `??=`'s right side, past the second operand of a chained
+  // comparison) or behind a non-trivial callee (a method chain whose
   // receiver would need freezing) is rejected with a symmetric SyntaxError —
   // generated-`if` guards and receiver freezing are the next sub-cycle.
   // Because this is a parse-time rewrite, interp / JIT / AOT stay in step
@@ -684,8 +685,9 @@ class EffectsLowerer {
     }
   }
 
-  // Infix chains whose operands are *all* evaluated left-to-right (no
-  // short-circuit), so any operand is a safe hoist site.
+  // Infix chains whose operands are evaluated left-to-right, so each is a safe
+  // hoist site. Of a comparison's only the first two are, and `anf` refuses a
+  // suspension past them.
   static bool is_eager_chain(unsigned int tag) {
     using namespace peg::udl;
     return tag == "ADDITIVE"_ || tag == "MULTIPLICATIVE"_ || tag == "POWER"_ ||
@@ -749,8 +751,16 @@ class EffectsLowerer {
   [[noreturn]] void reject_conditional(const peg::Ast& n) const {
     throw CulebraError(
         "SyntaxError",
-        "a `perform` in a short-circuit (`&&` / `||` / `??`) or ternary "
-        "(`? :`) operand is not supported yet — bind it first "
+        "a `perform` in a short-circuit (`&&` / `||` / `??` / `?\?=`) or "
+        "ternary (`? :`) operand is not supported yet — bind it first "
+        "(`let x = perform …`).",
+        err_pos(n).line, err_pos(n).col);
+  }
+  [[noreturn]] void reject_past_link(const peg::Ast& n) const {
+    throw CulebraError(
+        "SyntaxError",
+        "a `perform` past the second operand of a chained comparison "
+        "(`a < b < c`) is not supported yet — bind it first "
         "(`let x = perform …`).",
         err_pos(n).line, err_pos(n).col);
   }
@@ -866,6 +876,11 @@ class EffectsLowerer {
       std::vector<const peg::Ast*> ops;
       for (auto& c : node.nodes)
         if (!is_operator_node(*c)) ops.push_back(c.get());
+      // `a < b < c` skips `c`, and all after it, once a link fails.
+      if (node.tag == "CONDITION"_ &&
+          std::any_of(ops.begin() + 2, ops.end(),
+                      [&](const auto* op) { return has_suspension(*op); }))
+        reject_past_link(node);
       auto res = anf_operands(ops, ctr, hoists);
       return splice_operands(node, ops, res);
     }
@@ -967,6 +982,7 @@ class EffectsLowerer {
       auto av = view_assignment(*s);
       const peg::Ast* rhs = av.rhs;
       if (!has_suspension(*rhs)) return std::nullopt;
+      if (av.op_base == "??") reject_conditional(*s);
       MappedSource r;
       if (rhs->tag == "PERFORM"_ || is_effect_call(*rhs)) {
         if (!args_have_suspension(*rhs)) return std::nullopt;  // already clean

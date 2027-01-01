@@ -136,6 +136,22 @@ check_eq "effect body break in try" 'effect fn ask()
 handle { for i in 0..2 { try { break } catch x { 3 }
 perform ask() } } with ask(resume) { resume(1) }' "SyntaxError: a \`break\` $EXIT_REFUSED
   at t.cul:2:32"
+# What a failed link or a value already there skips is not run ahead of it.
+PAST_LINK_REFUSED="SyntaxError: a \`perform\` past the second operand of a chained comparison (\`a < b < c\`) is not supported yet — bind it first (\`let x = perform …\`)."
+check_eq "perform past a chain's second operand" 'effect fn ask()
+effect fn e() { let b = 2 < 1 < perform ask()
+b }
+handle { e() } with ask(resume) { resume(3) }' "$PAST_LINK_REFUSED
+  at t.cul:2:25"
+check_eq "effect fn past a chain's second operand" 'effect fn ask()
+effect fn g() { perform ask() }
+effect fn e() { [0 < 1 < 2 < -g()] }
+handle { e() } with ask(resume) { resume(3) }' "$PAST_LINK_REFUSED
+  at t.cul:3:18"
+check_eq "perform under ??=" 'effect fn ask()
+handle { mut o = {n: 1}
+o.n ??= 1 + perform ask() } with ask(resume) { resume(3) }' "SyntaxError: a \`perform\` in a short-circuit (\`&&\` / \`||\` / \`??\` / \`??=\`) or ternary (\`? :\`) operand is not supported yet — bind it first (\`let x = perform …\`).
+  at t.cul:3:1"
 # A call in an effect fn's body that no overload takes names the effect fn,
 # through `fn` as by its name, not the lowering's maker of its computation.
 check_eq "effect fn arity by fn" 'effect fn ask()

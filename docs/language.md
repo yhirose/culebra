@@ -5620,7 +5620,8 @@ inspect(doubled().collect())  # => [20, 7]
   such performs through an `effect fn` run under the `handle`.
 * Inside an **effect fn or `handle` body**, a `perform` is supported only in
   **statement position** or an unconditionally-evaluated operand. A `perform`
-  in a short-circuit (`&&` / `||` / `??`) operand, a ternary arm, a
+  in a short-circuit (`&&` / `||` / `??` / `??=`) operand, past the second
+  operand of a chained comparison (`a < b < c`), in a ternary arm, a
   method-chain receiver, or a control-flow condition is rejected at parse
   time (symmetrically on every backend). In a **plain fn**, a `perform` is an
   ordinary expression with no positional restrictions.
