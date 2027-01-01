@@ -203,9 +203,11 @@ ratchet sendable "bare RC calls (sendable_rt.h)" "$(count_bare include/conc/send
 # over non-String keys holds the key and both values of a step across `b`'s
 # lookup and the values' compare (either may change both objects), where it
 # kept them in an Array.
+# 13 -> 14 (2027-01-01, reviewed): a fork's own copy of a `for`'s iterator
+# (_iter_fork) holds each value the original goes on holding.
 rbrw=$(grep -rE --include='*.h' "JitOwnedVal::from_borrowed\(" include/ \
        | grep -vcE "^[^:]*:[[:space:]]*//" || true)
-ratchet rt-borrow "runtime borrow->owned seam sites" "$rbrw" 13
+ratchet rt-borrow "runtime borrow->owned seam sites" "$rbrw" 14
 
 # Raw-across-BB ENFORCE. consume() is block-pinned (using the raw
 # outside its pin block aborts codegen), so the only ways a bare +1 can

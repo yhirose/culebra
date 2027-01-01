@@ -316,7 +316,10 @@
 # 399 since test_effects_exit.cul (a `return` or a labelled jump out of an
 # effect body's loops that perform nothing, which was refused; 0.03 s under
 # --vm).
-tests.cul 399
+# 400 since test_effects_resume_for.cul (a `for` whose body performs, resumed
+# twice, goes on in each fork from where it was; 0.06 s under --vm, 1.8 s
+# under --jit).
+tests.cul 400
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
@@ -608,7 +611,8 @@ ctest.entries 58
 # opens a window.
 # 1326 since Sys.on_uncaught's example (skipped: it ends the program) and
 # Sys.os's, in en and ja.
-docs.blocks 1326
+# 1328 since a `for` resumed twice (language.md §16, en and ja).
+docs.blocks 1328
 
 # The samples the language front ends are run over (examples/languages/*).
 languages.samples 130

@@ -1913,8 +1913,9 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitClosure* culebra_runtime_closure_new(
 // cells reaching the fork's boxes, and the copies are stored in the originals'
 // places. A cell that reaches no such box stays shared, as do arrays, objects
 // and the closures they hold: a fork owns the computation's own variables, not
-// the values they hold. A named fn's dispatcher is copied with every body in
-// its table.
+// the values they hold. An iterator this fork alone holds (bindings.h,
+// _iter_fork) is walked as a frame is: a callback in one is the computation's.
+// A named fn's dispatcher is copied with every body in its table.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
     JitArray* frames, JitArray* box_classes) {
   std::unordered_set<const JitObject*> classes;
@@ -1935,8 +1936,18 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
     if (v.tag == TAG_OBJECT)
       for (auto& e : reinterpret_cast<JitObject*>(v.data)->slots) f(e.value);
   };
+  auto each_held = [](JitValue& v, auto&& f, auto&& self) -> void {
+    f(v);
+    if (v.tag != TAG_OBJECT) return;
+    auto* obj = reinterpret_cast<JitObject*>(v.data);
+    auto* h = obj->handle_of();
+    if (h && h->kind == JitHandle::Kind::Iter && obj->refcount == 1)
+      _jit_handle_each_value(obj, [&](JitValue& w) { self(w, f, self); });
+  };
   auto each_frame_slot = [&](auto&& f) {
-    for (size_t i = 0; i < frames->size; i++) each_slot_of(frames->items[i], f);
+    for (size_t i = 0; i < frames->size; i++)
+      each_slot_of(frames->items[i],
+                   [&](JitValue& v) { each_held(v, f, each_held); });
   };
 
   // The closures the fork reaches, those reaching a copied box themselves,

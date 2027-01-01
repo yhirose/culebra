@@ -476,19 +476,47 @@ inline JitObject* _jit_iter_meta(bool closes) {
   });
 }
 
-// The one constructor of a built-in iterator: over `ups` (iterators) and
-// `own`, taking the +1 of each. They go in once the Object holds the handle,
-// since making it may collect and only the Object's edges are followed.
+// The one constructor of a built-in iterator, its `n` values nil. They go in
+// once the Object holds the handle, since making it may collect and only the
+// Object's edges are followed.
+inline JitValue _iter_new_blank(JitIterFastFn step, void (*close)(JitIter*),
+                                _JitPos pos, size_t n_ups, size_t n) {
+  auto* it = new (JitIter::Slots{n}) JitIter(step, close, pos, n_ups, n);
+  return _jit_make_handle(it, _jit_iter_meta(close != nullptr));
+}
+
+// A built-in iterator over `ups` (iterators) and `own`, taking the +1 of each.
 inline JitObject* _iter_new(JitIterFastFn step, void (*close)(JitIter*),
                             std::initializer_list<JitValue> ups,
                             std::initializer_list<JitValue> own, _JitPos pos) {
-  const size_t n = ups.size() * JitIter::kUpSlots + own.size();
-  auto* it = new (JitIter::Slots{n}) JitIter(step, close, pos, ups.size(), n);
-  auto obj = _jit_make_handle(it, _jit_iter_meta(close != nullptr));
+  JitValue obj = _iter_new_blank(step, close, pos, ups.size(),
+                                 ups.size() * JitIter::kUpSlots + own.size());
+  auto* it = _jit_iter_of(obj);
   for (size_t i = 0; i < ups.size(); i++)
     it->up(i).open(ups.begin()[i]);
   for (size_t i = 0; i < own.size(); i++) it->own(i) = own.begin()[i];
   return reinterpret_cast<JitObject*>(obj.data);
+}
+
+// An iterator of its own at the place `v` is at (+1), one whose values are all
+// it is (bindings.h, _iter_forks), as are those it pulls from.
+inline JitValue _iter_fork(JitValue v) {
+  auto* src = _jit_iter_of(v);
+  assert(src->state != JitIterState::Running && !src->close);
+  JitValue fork =
+      _iter_new_blank(src->step, nullptr, src->pos, src->n_ups, src->n);
+  auto* it = _jit_iter_of(fork);
+  auto copy = [](JitValue& to, JitValue held) {
+    to = JitOwnedVal::from_borrowed(held).consume();
+  };
+  for (size_t i = 0; i < src->n; i++) copy(it->v[i], src->v[i]);
+  for (size_t i = 0; i < src->n_ups; i++) {
+    JitValue up = _iter_fork(src->up(i).iter);
+    _jit_replace_value(it->up(i).iter, static_cast<int8_t>(up.tag), up.data);
+  }
+  copy(it->ahead, src->ahead);
+  it->state = src->state;
+  return fork;
 }
 
 }  // extern "C" (close briefly for the factory templates)

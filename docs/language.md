@@ -5525,6 +5525,30 @@ Variables declared outside the computation, such as module variables, are
 shared by every fork, and so are the values the variables refer to: an array
 or object, and a closure held in one, is the same in every fork.
 
+A `for` whose body performs goes on in each fork from the element it was at:
+
+```culebra
+effect fn pick()
+effect fn row() {
+  mut s = ""
+  for x in ["a", "b"] {
+    let n = perform pick()
+    s += "{x}{n} "
+  }
+  s
+}
+inspect(handle { row() } with pick(k) { [k(1), k(2)] })
+# => [['a1 b1 ', 'a1 b2 '], ['a2 b1 ', 'a2 b2 ']]
+```
+
+An iterator that cannot be copied is one iterator in every fork, and each fork
+takes the elements the others have left. These are a generator, an iterator
+with a `next` of its own, one that something else also holds (a variable,
+say), one that reads a file, a connection, a channel or a `SharedBuffer`, the
+lazy `graphemes`, `words`, `sentences`, `windows`, `distinct`, `flat_map` and
+`flatten`, and a chain over any of these. Walk `it.collect()` instead for each
+fork to have them all.
+
 ### Dynamic scope and effectful calls
 
 Handlers are **dynamically** scoped: a `perform` reaches the nearest handler on

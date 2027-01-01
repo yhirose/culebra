@@ -1,0 +1,167 @@
+// Conformance: algebraic effects — a `for` whose body performs, resumed more
+// than once: each fork goes on with the loop from where it was. Split from
+// test_effects_resume.cul (see that file's header for why).
+//
+// Run with:  ./build/culebra tests/test_effects_resume_for.cul
+//            ./build/culebra --jit tests/test_effects_resume_for.cul
+
+effect fn choose()
+
+// what each fork of `for x in <iterable> { seen += x, choice }` has seen: the
+// loop takes two elements, and the walk of the second fork is its own
+effect fn walk(make) {
+  mut seen = ""
+  for x in make() {
+    let c = perform choose()
+    seen += "{x}{c} "
+  }
+  seen
+}
+fn forks(a, b) {
+  ["{a}1 {b}1 ", "{a}1 {b}2 ", "{a}2 {b}1 ", "{a}2 {b}2 "]
+}
+fn leaves(make) {
+  let [[p, q], [r, s]] = handle { walk(make) } with choose(k) { [k(1), k(2)] }
+  [p, q, r, s]
+}
+class Bag {
+  xs: Array
+  new(@xs) {}
+  iter() { self.xs.iter() }
+}
+for name, make in {
+  array: fn () { [7, 8] },
+  tuple: fn () { (7, 8) },
+  range: fn () { 7..9 },
+  range_by: fn () { 7..=8 by 1 },
+  range_call: fn () { range(7, 9) },
+  string: fn () { "78" },
+  bytes: fn () { "\x07\x08".bytes() },
+  code_points: fn () { "\x07\x08".code_points() },
+  set: fn () { Set(7, 8) },
+  values: fn () { {a: 7, b: 8}.values() },
+  values_any_key: fn () { {a: 7, 2: 8}.values() },
+  an_iter: fn () { Bag([7, 8]) },
+  shared: fn () { Shared.new([7, 8]) },
+  map: fn () { [6, 7].iter().map(|x| x + 1) },
+  filter: fn () { [7, 1, 8].iter().filter(|x| x > 1) },
+  take: fn () { [7, 8, 9].iter().take(2) },
+  skip: fn () { [6, 7, 8].iter().skip(1) },
+  take_while: fn () { [7, 8, 9].iter().take_while(|x| x < 9) },
+  skip_while: fn () { [6, 7, 8].iter().skip_while(|x| x < 7) },
+  step_by: fn () { [7, 0, 8].iter().step_by(2) },
+  chain: fn () { [7].iter().chain([8]) },
+  scan: fn () { [7, 1].iter().scan(0, |a, x| a + x) },
+  tap: fn () { [7, 8].iter().tap(|x| x) }
+} {
+  assert_eq(leaves(make), forks(7, 8), name)
+}
+assert_eq(leaves(fn () { {a: 1, 2: 3} }), forks(("a", 1), (2, 3)))
+assert_eq(leaves(fn () { "xy".code_point_indices() }), forks((0, 120), (1, 121)))
+assert_eq(leaves(fn () { grid(0..2, 5..6) }), forks((0, 5), (1, 5)))
+assert_eq(
+  leaves(fn () { [1, 2].iter().zip([3, 4]) }),
+  forks({first: 1, second: 3}, {first: 2, second: 4})
+)
+assert_eq(leaves(fn () { ["x", "y"].enumerate() }), forks((0, "x"), (1, "y")))
+assert_eq(leaves(fn () { [1, 2, 3].iter().chunks(2) }), forks([1, 2], [3]))
+assert_eq(
+  leaves(fn () { [1, 1, 2].iter().chunk_by(|x| x) }), forks([1, 1], [2])
+)
+
+// a loop inside a loop, and one in an effect fn the body called
+effect fn pairs() {
+  mut seen = ""
+  for x in [1, 2] {
+    for y in "ab" {
+      let c = perform choose()
+      seen += "{x}{y}{c} "
+    }
+  }
+  seen
+}
+effect fn calls() {
+  let s = pairs()
+  "[{s}]"
+}
+fn last(tree) { tree is Array ? last(tree[1]) : tree }
+assert_eq(
+  last(handle { calls() } with choose(k) { [k(1), k(2)] }),
+  "[1a2 1b2 2a2 2b2 ]"
+)
+
+// a `break` in one fork leaves the other's loop alone
+effect fn some() {
+  mut seen = []
+  for x in [1, 2, 3] {
+    let c = perform choose()
+    seen = [...seen, x]
+    break if x == 2 && c == 1
+  }
+  seen
+}
+assert_eq(
+  handle { some() } with choose(k) { [k(1), k(2)] },
+  [
+    [[1, 2], [[1, 2, 3], [1, 2, 3]]],
+    [[1, 2], [[1, 2, 3], [1, 2, 3]]]
+  ]
+)
+
+// an array is read where the loop is, so a fork sees what it wrote itself
+effect fn writes() {
+  let xs = [7, 0]
+  mut seen = []
+  for x in xs {
+    seen = [...seen, x]
+    let c = perform choose()
+    xs[1] = c if x == 7
+  }
+  seen
+}
+assert_eq(
+  handle { writes() } with choose(k) { [k(1), k(2)] }, [[[7, 1], [7, 1]], [[7, 2], [7, 2]]]
+)
+
+// a callback the loop's iterator holds reads and writes its fork's variables
+effect fn calls_back() {
+  mut n = 0
+  mut seen = ""
+  let bump = fn (v) { n += 1; v }
+  for x in [7, 8].iter().map(bump).filter(|v| v + n > 0) {
+    let c = perform choose()
+    n += c * 10
+    seen += "{x}:{n} "
+  }
+  seen
+}
+assert_eq(
+  handle { calls_back() } with choose(k) { let r = k(1); r }, "7:11 8:22 "
+)
+assert_eq(
+  handle { calls_back() } with choose(k) { [k(1), k(2)] },
+  [["7:11 8:22 ", "7:11 8:32 "], ["7:21 8:32 ", "7:21 8:42 "]]
+)
+
+// an iterator the body also holds is one iterator, in the loop and after it,
+// and so is one a chain the loop walks pulls from
+effect fn holds(chain) {
+  let it = [1, 2, 3].iter()
+  for x in chain(it) {
+    let c = perform choose()
+    break if x == 2
+  }
+  it.next()
+}
+for chain in [|it| it, |it| it.map(|x| x)] {
+  assert_eq(handle { holds(chain) } with choose(k) { let r = k(1); r }, 3)
+}
+
+// a generator cannot be copied: the forks walk on with the one
+fn gen() { yield 7; yield 8 }
+assert_eq(
+  handle { walk(gen) } with choose(k) { [k(1), k(2)] },
+  [["71 81 ", "71 82 "], "72 "]
+)
+// so what it gives is collected first
+assert_eq(leaves(fn () { gen().collect() }), forks(7, 8))

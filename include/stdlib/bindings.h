@@ -4539,10 +4539,66 @@ inline JitValue _ns_global_hash(JitValue* a, int64_t) {
   return _ns_adapt::v_long(
       culebra_runtime_hash_any(a[0].tag, a[0].data, 0, 0));
 }
+template <JitIterFastFn... Steps>
+inline bool _iter_steps_by(const JitIter* it) {
+  return ((it->step == Steps) || ...);
+}
+// Whether a copy of `it`'s values is an iterator at the same place: its step
+// keeps all it has in them and never writes into one, as `windows` does into
+// its buffer.
+inline bool _iter_is_its_values(const JitIter* it) {
+  return _iter_steps_by<
+             &_iter_from_array_fast_fn, &_math_range_fast_fn, &_grid_fast_fn,
+             &_iter_str_scalars_fast_fn, &_iter_code_points_fast_fn,
+             &_iter_code_point_indices_fast_fn, &_iter_bytes_fast_fn,
+             &_iter_from_object_pairs_fast_fn,
+             &_iter_from_object_values_fast_fn, &_jit_sv_iter_fast_fn>(it) ||
+         _iter_steps_by<
+             &_iter_guarded_step<&_iter_from_object_pairs_fast_fn>,
+             &_iter_guarded_step<&_iter_from_object_values_fast_fn>,
+             &_iter_guarded_step<&_iter_map_fast_fn>,
+             &_iter_guarded_step<&_iter_filter_fast_fn>,
+             &_iter_guarded_step<&_iter_take_fast_fn>,
+             &_iter_guarded_step<&_iter_skip_fast_fn>,
+             &_iter_guarded_step<&_iter_take_while_fast_fn>,
+             &_iter_guarded_step<&_iter_skip_while_fast_fn>,
+             &_iter_guarded_step<&_iter_enumerate_fast_fn>,
+             &_iter_guarded_step<&_iter_chain_fast_fn>,
+             &_iter_guarded_step<&_iter_zip_fast_fn>,
+             &_iter_guarded_step<&_iter_step_by_fast_fn>,
+             &_iter_guarded_step<&_iter_chunks_fast_fn>,
+             &_iter_guarded_step<&_iter_chunk_by_fast_fn>,
+             &_iter_guarded_step<&_iter_scan_fast_fn>,
+             &_iter_guarded_step<&_iter_tap_fast_fn>>(it);
+}
+// Whether the iterator `v` can be forked (_iter_fork) from its `holders`: no
+// one else holds it, who would go on with the one iterator, and the same is
+// true of each it pulls from.
+inline bool _iter_forks(JitValue v, int64_t holders) {
+  auto* it = _jit_iter_of(v);
+  if (!it || reinterpret_cast<JitObject*>(v.data)->refcount != holders ||
+      !_iter_is_its_values(it))
+    return false;
+  for (size_t i = 0; i < it->n_ups; i++)
+    if (!_iter_forks(it->up(i).iter, 1)) return false;
+  return true;
+}
+// A frame of a fork (effects.cul's `_fork`). A `for` whose body performs keeps
+// its iterator in an `_eff_it_*` slot (effects_transform.h), and each fork goes
+// on with the loop by itself where that iterator can be forked.
 inline JitValue _ns_global_eff_copy(JitValue* a, int64_t) {
   if (a[0].tag != TAG_OBJECT) return a[0];   // symmetric with interp's passthrough
-  return _ns_adapt::v_object(
-      culebra_runtime_eff_copy(reinterpret_cast<JitObject*>(a[0].data)));
+  auto* frame =
+      culebra_runtime_eff_copy(reinterpret_cast<JitObject*>(a[0].data));
+  for (size_t i = 0; i < frame->slots.size(); i++) {
+    JitValue& held = frame->slots[i].value;
+    if (!_iter_forks(held, /*holders: this frame and its source*/ 2) ||
+        !frame->prop_name(i).starts_with("_eff_it_"))
+      continue;
+    JitValue fork = _iter_fork(held);
+    _jit_replace_value(held, static_cast<int8_t>(fork.tag), fork.data);
+  }
+  return _ns_adapt::v_object(frame);
 }
 inline JitValue _ns_global_eff_recapture(JitValue* a, int64_t) {
   culebra_runtime_eff_recapture(reinterpret_cast<JitArray*>(a[0].data),

@@ -5272,6 +5272,29 @@ inspect(all)  # => [[11, 21], [12, 22]]
 宣言した変数は全forkで共有され、変数が指す値も共有されます。配列やオブジェクト、
 それらに入れたクロージャは、どのforkでも同じものです。
 
+本体で`perform`する`for`は、どのforkでも、中断した要素の続きから進みます:
+
+```culebra
+effect fn pick()
+effect fn row() {
+  mut s = ""
+  for x in ["a", "b"] {
+    let n = perform pick()
+    s += "{x}{n} "
+  }
+  s
+}
+inspect(handle { row() } with pick(k) { [k(1), k(2)] })
+# => [['a1 b1 ', 'a1 b2 '], ['a2 b1 ', 'a2 b2 ']]
+```
+
+写せないイテレータは全forkで1つのイテレータで、各forkはほかのforkが残した要素を
+取ります。ジェネレータ、自前の`next`を持つイテレータ、ほか（変数など）からも
+持たれているイテレータ、ファイル・接続・チャネル・`SharedBuffer`を読むイテレータ、
+遅延の`graphemes`、`words`、`sentences`、`windows`、`distinct`、`flat_map`、
+`flatten`、そしてこれらの上に組んだチェーンがそうです。どのforkにも全要素が要る
+ときは、`it.collect()`を回してください。
+
 ### 動的スコープとエフェクトフル呼び出し
 
 ハンドラは**動的**スコープです。`perform`は字句的に最も内側ではなく、現在の

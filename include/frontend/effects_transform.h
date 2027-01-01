@@ -1823,9 +1823,11 @@ class EffectsLowerer {
   // The CPS engine works over `while`, so a `for x in e { … }` that spans
   // states is rewritten to `while let _it = __for_iter(e); _it.has_next() {
   // let x = _it.next(); … }`; any other runs as written, one inside a loop that
-  // does too included. Only a single loop variable is supported; a
-  // destructuring `for k, v in …` that spans states is rejected. Stops at fn /
-  // HANDLE boundaries so a nested handle's own for-ins aren't reattributed.
+  // does too included. A fork knows the iterator by the name of its slot
+  // (bindings.h, _ns_global_eff_copy). Only a single loop variable is
+  // supported; a destructuring `for k, v in …` that spans states is rejected.
+  // Stops at fn / HANDLE boundaries so a nested handle's own for-ins aren't
+  // reattributed.
   std::vector<const peg::Ast*> collect_outermost_split_fors(
       const peg::Ast& body) const {
     using namespace peg::udl;
