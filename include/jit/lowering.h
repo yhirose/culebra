@@ -227,14 +227,45 @@ struct Lowering {
     return 0;
   }
 
+  // The functions the optimizer left in object `n` of the program, each by its
+  // address in the binary, in the array TraceTable::addrs names, and by its
+  // name in the object, which are returned. Taken after the pipeline, which an
+  // address taken would hold back from a function.
+  static std::vector<std::string> emit_trace_fns(llvm::Module& mod, size_t n) {
+    using namespace llvm;
+    auto* ptrTy = PointerType::get(mod.getContext(), 0);
+    std::vector<Constant*> fns;
+    std::vector<std::string> names;
+    const char prefix = mod.getDataLayout().getGlobalPrefix();
+    for (Function& f : mod) {
+      if (f.isDeclaration()) continue;
+      fns.push_back(&f);
+      names.push_back((prefix ? std::string(1, prefix) : std::string()) +
+                      f.getName().str());
+    }
+    fns.push_back(ConstantPointerNull::get(ptrTy));
+    auto* arrTy = ArrayType::get(ptrTy, fns.size());
+    auto* g = new GlobalVariable(mod, arrTy, true, GlobalValue::ExternalLinkage,
+                                 ConstantArray::get(arrTy, fns),
+                                 trace_fns_name(n));
+    g->setVisibility(GlobalValue::HiddenVisibility);
+    return names;
+  }
+  static std::string trace_fns_name(size_t n) {
+    return std::format("__culebra_trace_fns.{}", n);
+  }
+
   // Optimizes the parts of a program side by side and writes each to its path.
-  // Free the module they were split from first (JIT::optimize_parts).
-  static int emit_part_objects(const VmProgram& p, const JIT::Parts& parts,
-                               int opt_level, bool pic,
-                               const std::vector<std::string>& out_paths,
-                               const char* who) {
+  // Free the module they were split from first (JIT::optimize_parts). `traced`,
+  // when given, receives each object as the trace's table reads it.
+  static int emit_part_objects(
+      const VmProgram& p, const JIT::Parts& parts, int opt_level, bool pic,
+      const std::vector<std::string>& out_paths, const char* who,
+      std::vector<trace_dwarf::ProgramObject>* traced = nullptr) {
+    if (traced) traced->resize(parts.count);
     auto error = JIT::optimize_parts(
         parts, opt_level, [&](size_t i, llvm::Module& part) -> std::string {
+          if (traced) (*traced)[i] = {out_paths[i], emit_trace_fns(part, i)};
           std::string e;
           auto tm = JIT::apply_target(part, part.getTargetTriple(), &e, pic);
           if (!tm) return e;
@@ -305,7 +336,7 @@ struct Lowering {
   // object has no line table and the binary's errors name no calls.
   // `objects`, when given, lets a large program be written as several objects
   // (JIT::split_into_parts) and receives the path of each: `out_path`, then
-  // `<out_path>.<n>.o`. A trace table and --emit-llvm read one whole module.
+  // `<out_path>.<n>.o`. --emit-llvm prints one whole module.
   static int build_object(const VmProgram& p, const std::string& out_path,
                           int opt_level, bool emit_llvm,
                           const std::string& target_triple,
@@ -399,7 +430,9 @@ struct Lowering {
                  ptrTy, rows);
     }
 
-    if (objects && trace_path.empty() && !emit_llvm) {
+    const bool trace = !trace_path.empty();
+    std::vector<trace_dwarf::ProgramObject> traced;
+    if (objects && !emit_llvm) {
       if (auto parts = JIT::split_into_parts(*mod, JIT::part_count(*mod),
                                              JIT::ObjectLink::linked,
                                              mainFn->getName())) {
@@ -407,56 +440,37 @@ struct Lowering {
           objects->push_back(std::format("{}.{}.o", out_path, i));
         mod.reset();
         ctx.reset();
-        return emit_part_objects(p, *parts, opt_level, /*pic=*/false,
-                                 *objects, "culebra build");
+        if (int rc = emit_part_objects(p, *parts, opt_level, /*pic=*/false,
+                                       *objects, "culebra build",
+                                       trace ? &traced : nullptr))
+          return rc;
+        return trace ? build_trace_object(traced, target_triple, trace_path) : 0;
       }
     }
 
     if (opt_level > 0) JIT::optimize_module(*mod, opt_level);
-    // The functions the optimizer left, each by its address in the binary
-    // and its name in the object, for the trace's table: taken after the
-    // pipeline, which an address taken would hold back from a function.
-    std::vector<std::string> trace_fns;
-    if (!trace_path.empty()) {
-      std::vector<Constant*> fns;
-      const char prefix = mod->getDataLayout().getGlobalPrefix();
-      for (Function& f : *mod) {
-        if (f.isDeclaration()) continue;
-        fns.push_back(&f);
-        trace_fns.push_back((prefix ? std::string(1, prefix) : std::string()) +
-                            f.getName().str());
-      }
-      auto* arrTy = ArrayType::get(ptrTy, fns.size());
-      auto* g = new GlobalVariable(*mod, arrTy, true,
-                                   GlobalValue::ExternalLinkage,
-                                   ConstantArray::get(arrTy, fns),
-                                   "__culebra_trace_fns");
-      g->setVisibility(GlobalValue::HiddenVisibility);
-    }
+    if (trace) traced = {{out_path, emit_trace_fns(*mod, 0)}};
     if (emit_llvm) mod->print(outs(), nullptr);
 
     if (int rc = emit_object_file(p, *tm, *mod, out_path, "culebra build"))
       return rc;
-    if (trace_path.empty()) return 0;
-    return build_trace_object(out_path, trace_fns, target_triple, trace_path);
+    return trace ? build_trace_object(traced, target_triple, trace_path) : 0;
   }
 
   // AOT: the table an error's trace reads the program by (TraceTable), as an
-  // object of its own, read off the program's object once it is written
+  // object of its own, read off the program's objects once they are written
   // (trace_dwarf::trace_table): a binary keeps no line table to read at run
   // time. A constructor hands it to culebra_runtime_register_trace_table
   // before main, as build_assets_object's does its tables.
-  static int build_trace_object(const std::string& program_path,
-                                const std::vector<std::string>& fns,
-                                const std::string& target_triple,
-                                const std::string& out_path) {
+  static int build_trace_object(
+      const std::vector<trace_dwarf::ProgramObject>& program,
+      const std::string& target_triple, const std::string& out_path) {
     using namespace llvm;
     static constexpr const char* kWho = "culebra build";
-    auto buf = MemoryBuffer::getFile(program_path);
     trace_dwarf::TraceTableData data;
-    if (!buf || !trace_dwarf::trace_table((*buf)->getMemBufferRef(), fns, data)) {
+    if (auto bad = trace_dwarf::trace_table(program, data); !bad.empty()) {
       std::fprintf(stderr, "%s: cannot read the line table of %s\n", kWho,
-                   program_path.c_str());
+                   bad.c_str());
       return 1;
     }
     LLVMContext ctx;
@@ -488,17 +502,22 @@ struct Lowering {
                       name);
     };
     auto* i32Ty = Type::getInt32Ty(ctx);
+    std::vector<Constant*> addrs;
+    for (size_t n = 0; n < program.size(); ++n)
+      addrs.push_back(mod.getOrInsertGlobal(trace_fns_name(n), ptrTy));
     // TraceTable's fields, in its order.
     static_assert(sizeof(TraceTable) == 7 * sizeof(void*) + 2 * sizeof(uint32_t));
     auto* table = constant(
         ConstantStruct::getAnon(
             ctx,
-            {mod.getOrInsertGlobal("__culebra_trace_fns", ptrTy),
+            {constant(ConstantArray::get(ArrayType::get(ptrTy, addrs.size()),
+                                         addrs),
+                      ".trace.addrs"),
              words(data.fns, ".trace.fns"), words(data.blocks, ".trace.blocks"),
              bytes(StringRef(data.rows.data(), data.rows.size()), ".trace.rows"),
              words(data.calls, ".trace.calls"), words(data.names, ".trace.names"),
              bytes(data.strings, ".trace.strings"),
-             ConstantInt::get(i32Ty, fns.size()),
+             ConstantInt::get(i32Ty, data.fns.size() - 1),
              ConstantInt::get(i32Ty, data.names.size())}),
         ".trace.table");
     auto* registerFn = Function::Create(

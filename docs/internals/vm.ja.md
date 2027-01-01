@@ -2104,9 +2104,9 @@ object cache（`JIT::FileObjectCache`）はコンパイルしたものを残す�
 1つのobjectを書き、システムのリンカがつなぐ（`JIT::ObjectLink::linked`、
 次の段落）。M1 Proでは、18,000行のプログラムのビルドが109秒から36秒に
 なり、メモリの最大使用量は半分で、できたバイナリの速さは変わらない。
-`--error-trace`では1つのobjectのままにする。その表は1つのobjectの行番号
-表から読むからである。埋め込み側が呼ぶ`JIT::build_object`も、渡された
-1つのファイルに書く。
+`--error-trace`では、各objectが自分の関数の番地の配列を持ち、全部のobjectの
+行テーブルから1つの表を作る（`trace_dwarf::trace_table`）。埋め込み側が呼ぶ
+`JIT::build_object`は、渡された1つのファイルに書くので、分けない。
 
 焼き込み済みのプリアンブルも、CMakeLists.txtがモジュールの分割数を
 宣言したもの（`_baked_parts_<Name>`）は同じように分け、分割ごとに1つの

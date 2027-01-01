@@ -90,6 +90,14 @@ run() {
   "$TMP/$1" > "$TMP/$1.out" 2> "$TMP/$1.err"
   echo "$?" > "$TMP/$1.rc"
 }
+# same <name> <name>: the second ran as the first did.
+same() {
+  local part
+  for part in out err rc; do
+    equal "$TMP/$1.$part" "$TMP/$2.$part" ||
+      bad "$2 differs from $1 in $part: $(head -c 400 "$TMP/$2.$part")"
+  done
+}
 # The program's objects on the link line: its own, then <it>.1.o and on.
 split() { grep 'link: ' "$TMP/$1.build" | grep -q '\.o\.1\.o'; }
 
@@ -115,20 +123,20 @@ for opt in -O2 -O0; do
   holders=$(grep -l "leaving big" "$TMP/$name".*.o | wc -l)
   [ "$holders" -eq 1 ] || bad "$name: $holders objects hold one function's string"
   run "$name"
-  for part in out err rc; do
-    equal "$TMP/whole.$part" "$TMP/$name.$part" ||
-      bad "$name differs in $part: $(head -c 400 "$TMP/$name.$part")"
-  done
+  same whole "$name"
 done
 
-# The trace's table is read off one object, so that build stays whole.
-if build traced 1 --error-trace; then
-  split traced && bad "--error-trace was split"
+# The trace's table is read off every object: an error's calls, which cross
+# parts here, are the whole binary's.
+if build traced 1000000000 --error-trace && build traced-parts 1 --error-trace; then
+  split traced-parts || bad "--error-trace: not split"
   run traced
+  run traced-parts
   grep -q 'in big' "$TMP/traced.err" ||
     bad "--error-trace lists no calls: $(head -c 400 "$TMP/traced.err")"
+  same traced traced-parts
 else
-  bad "--error-trace: $(tail -c 800 "$TMP/traced.build")"
+  bad "--error-trace: $(tail -c 800 "$TMP"/traced*.build)"
 fi
 
 [ "$fail" = 0 ] && echo "aot parts: ok"

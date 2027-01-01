@@ -2250,10 +2250,11 @@ free in another would only add to the peak. `--emit-llvm` and
 `culebra build` splits a program by the same rule at every `-O` level, one
 object per part, and the system linker joins them (`JIT::ObjectLink::linked`,
 below). On an M1 Pro a 18,000-line program builds in 36 s instead of 109 and
-at half the peak memory, and the binary runs at the same speed. It stays one
-object under `--error-trace`, whose table is read off one object's line
-table, and for an embedder's `JIT::build_object`, which writes the one file it
-is given.
+at half the peak memory, and the binary runs at the same speed. Under
+`--error-trace` each object has an array of its own functions' addresses, and
+one table is read off all the objects' line tables (`trace_dwarf::trace_table`).
+It stays one object for an embedder's `JIT::build_object`, which writes the one
+file it is given.
 
 The baked preamble splits the same way where CMakeLists.txt declares a
 module's part count (`_baked_parts_<Name>`), one object per part, since

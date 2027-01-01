@@ -1185,7 +1185,7 @@ inline void TraceCodeMap::add_later(TraceCode* code) {
 // as calls in the program, so a row is two small steps from the row before
 // and what it stands for is written once however many rows name it.
 struct TraceTable {
-  // A function of the program's object. No blocks up to the next one's: a
+  // A function of the program's objects. No blocks up to the next one's: a
   // function with no line table.
   struct Fn {
     uint32_t size, block;  // block: its first
@@ -1210,7 +1210,9 @@ struct TraceTable {
     friend auto operator<=>(const Names&, const Names&) = default;
   };
 
-  const void* const* addrs;  // of each function (`__culebra_trace_fns`)
+  // Of each function: an array per object (`__culebra_trace_fns.<n>`), which a
+  // null ends, in the order of `fns`.
+  const void* const* const* addrs;
   const Fn* fns;             // n_fns, and one more that ends the last's blocks
   const Block* blocks;       // and one more that ends the last's rows
   const uint8_t* rows;
@@ -1225,12 +1227,14 @@ class TraceTableCode final : public TraceCode {
 
   std::vector<std::pair<uintptr_t, uintptr_t>> ranges() override {
     uintptr_t lo = UINTPTR_MAX, hi = 0;
-    for (uint32_t i = 0; i < t_.n_fns; ++i) {
-      auto at = reinterpret_cast<uintptr_t>(t_.addrs[i]);
-      by_addr_.push_back({at, at + t_.fns[i].size, i});
-      lo = std::min(lo, at);
-      hi = std::max(hi, at + t_.fns[i].size);
-    }
+    uint32_t i = 0;
+    for (auto* object = t_.addrs; i < t_.n_fns; ++object)
+      for (auto* fn = *object; *fn; ++fn, ++i) {
+        auto at = reinterpret_cast<uintptr_t>(*fn);
+        by_addr_.push_back({at, at + t_.fns[i].size, i});
+        lo = std::min(lo, at);
+        hi = std::max(hi, at + t_.fns[i].size);
+      }
     // qsort, not std::sort, whose instances for one call cost a binary 6 KB.
     std::qsort(by_addr_.data(), by_addr_.size(), sizeof(Fn),
                [](const void* a, const void* b) {

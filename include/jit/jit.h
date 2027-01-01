@@ -159,10 +159,8 @@ class TraceCodeSink final : public Sink {
 };
 
 // `culebra build --error-trace`'s side: the table TraceTable spells
-// (rt/runtime.inc.h), read off the program's object. `fns` are the object's
-// functions in the order of the program's `__culebra_trace_fns`, by the names
-// the object spells them with. A function with no line table has no blocks.
-// Each array is TraceTable's of the same name.
+// (rt/runtime.inc.h), read off the program's objects. Each array is
+// TraceTable's of the same name.
 struct TraceTableData {
   std::vector<TraceTable::Fn> fns;
   std::vector<TraceTable::Block> blocks;
@@ -171,12 +169,17 @@ struct TraceTableData {
   llvm::SmallVector<char, 0> rows;
   std::string strings;
 };
-inline bool trace_table(llvm::MemoryBufferRef object,
-                        const std::vector<std::string>& fns,
-                        TraceTableData& out) {
+// One of the program's objects, for trace_table: where it is, and its functions
+// in the order of its `__culebra_trace_fns.<n>`, by the names it spells them
+// with.
+struct ProgramObject {
+  std::string path;
+  std::vector<std::string> fns;
+};
+// Returns the path of an object it cannot read, or nothing.
+inline std::string trace_table(const std::vector<ProgramObject>& objects,
+                               TraceTableData& out) {
   using namespace llvm;
-  auto lines = ObjectLines::read(object, /*with_symbols=*/true);
-  if (!lines) return false;
   // Where in `table` the entry `e` is, put there the first time.
   auto intern = [](auto& seen, auto& table, const auto& e) {
     auto [it, fresh] = seen.try_emplace(e, static_cast<uint32_t>(table.size()));
@@ -213,18 +216,18 @@ inline bool trace_table(llvm::MemoryBufferRef object,
   raw_svector_ostream rows(out.rows);
   auto n_blocks = [&] { return static_cast<uint32_t>(out.blocks.size()); };
   std::vector<Call> at;
-  for (const auto& name : fns) {
-    auto it = lines->syms.find(name);
-    const bool found = it != lines->syms.end();
+  auto add = [&](ObjectLines& lines, const std::string& name) {
+    auto it = lines.syms.find(name);
+    const bool found = it != lines.syms.end();
     out.fns.push_back({.size = found ? static_cast<uint32_t>(it->second.size) : 0,
                        .block = n_blocks()});
-    if (!found) continue;
+    if (!found) return;
     const auto& sym = it->second;
     uint32_t n = 0, last = 0, offset = 0;
-    for (const auto& [addr, info] : lines->dw->getLineInfoForAddressRange(
+    for (const auto& [addr, info] : lines.dw->getLineInfoForAddressRange(
              {sym.addr, sym.section}, sym.size)) {
       at.clear();
-      trace_dwarf::calls_at(*lines->dw, {addr, sym.section}, at);
+      trace_dwarf::calls_at(*lines.dw, {addr, sym.section}, at);
       const uint32_t call = number(at);
       if (n && call == last) continue;  // the row before says the same
       const auto here = static_cast<uint32_t>(addr - sym.addr);
@@ -242,11 +245,19 @@ inline bool trace_table(llvm::MemoryBufferRef object,
       offset = here;
       last = call;
     }
+  };
+  for (const auto& object : objects) {
+    auto buf = MemoryBuffer::getFile(object.path);
+    auto lines = buf ? ObjectLines::read((*buf)->getMemBufferRef(),
+                                         /*with_symbols=*/true)
+                     : nullptr;
+    if (!lines) return object.path;
+    for (const auto& name : object.fns) add(*lines, name);
   }
   out.fns.push_back({.size = 0, .block = n_blocks()});
   out.blocks.push_back(
       {.offset = 0, .rows = static_cast<uint32_t>(out.rows.size())});
-  return true;
+  return {};
 }
 
 }  // namespace culebra::trace_dwarf
