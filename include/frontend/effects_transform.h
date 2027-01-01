@@ -1087,9 +1087,11 @@ class EffectsLowerer {
   // --- CPS: flat-dispatch state machine over control flow ----------------
   //
   // The body lowers to a flat list of states: each basic block is a state,
-  // control flow becomes `self._eff_state = K; continue` jumps over one
-  // `while true` dispatch loop, and the variables of every scope a suspension
-  // splits live on the instance (PromotedLocals, so no liveness analysis).
+  // control flow becomes `_eff_next = K` jumps over one `while true` dispatch
+  // loop, and the variables of every scope a suspension splits live on the
+  // instance (PromotedLocals, so no liveness analysis). The dispatch tests the
+  // states in program order, so a jump forward falls through to its target and
+  // only a loop's way back starts the tests over.
   // The transition primitives: a `perform` returns SUSPEND (and
   // on resume binds `_eff_rv` to its target), an effect-fn call returns DELEGATE,
   // and the body's tail expression / a `return` assign `self._eff_val`. A
@@ -1108,6 +1110,9 @@ class EffectsLowerer {
     // The states a suspension resumes at with a value nothing takes, which
     // drop it first.
     std::set<int> dropping;
+    // The states that have their code, in the order it was written: the body
+    // compiles back to front, so the last of them is the first to run.
+    std::vector<int> written;
     std::vector<std::string> defer_bodies;        // reverse source order (LIFO)
     int terminal = -1;                            // state that returns EFF_DONE
     // The statements a braced block collapsed onto: each keeps the block's
@@ -1118,6 +1123,13 @@ class EffectsLowerer {
       states.emplace_back();
       return static_cast<int>(states.size()) - 1;
     }
+    void write(int s, std::string code) {
+      states[s] = std::move(code);
+      written.push_back(s);
+    }
+    // Whether `s` comes later in the dispatch than the code being compiled,
+    // which a loop's header does not from inside the loop.
+    bool is_ahead(int s) const { return !states[s].empty(); }
   };
 
   // `n` rewritten and anchored, placed only where a statement or a
@@ -1262,6 +1274,18 @@ class EffectsLowerer {
     return s;
   }
 
+  // Going on at state `s`, to end a state or an arm of the `if` that does.
+  std::string cps_goto(CpsState& st, int s) const {
+    return std::format("_eff_next = {}{}", cps_name(st, s),
+                       st.is_ahead(s) ? "" : "; continue");
+  }
+  std::string cps_branch(CpsState& st, const peg::Ast& cond, int yes, int no,
+                         PromotedLocals& rw) const {
+    return std::format("      if {} {{ {} }} else {{ {} }}{}\n",
+                       cps_rw(cond, rw), cps_goto(st, yes), cps_goto(st, no),
+                       mk(cond));
+  }
+
   // `code`, then going on at state `cont`. A state that only leaves scopes is
   // written out here, unless `code` names a box: the state binds it until its
   // end (build_dispatch), past the leave that is to let go of it.
@@ -1270,10 +1294,9 @@ class EffectsLowerer {
     if (st.leaves.contains(cont) && rw.box_prologue(code).empty())
       code += st.states[cont];
     else
-      code += std::format("      self._eff_state = {}\n      continue\n",
-                          cps_name(st, cont));
+      code += "      " + cps_goto(st, cont) + "\n";
     int s = st.fresh();
-    st.states[s] = std::move(code);
+    st.write(s, std::move(code));
     return s;
   }
 
@@ -1324,16 +1347,16 @@ class EffectsLowerer {
     cps_name(st, after);
     int susp = st.fresh();
     if (su.kind == EffSuspension::Perform) {
-      st.states[susp] = std::format(
+      st.write(susp, std::format(
           "      self._eff_op = \"{}\"\n      self._eff_args = {}{}\n"
           "      self._eff_at = {}\n"
           "      self._eff_state = {}\n      return {}\n",
-          su.op, su.args_array, su.prov, su.at, after, EFF_SUSPEND);
+          su.op, su.args_array, su.prov, su.at, after, EFF_SUSPEND));
     } else {
-      st.states[susp] = std::format(
+      st.write(susp, std::format(
           "      self._eff_delegate = ({}){}\n      self._eff_state = {}\n"
           "      return {}\n",
-          su.call_src, su.prov, after, EFF_DELEGATE);
+          su.call_src, su.prov, after, EFF_DELEGATE));
     }
     return susp;
   }
@@ -1357,7 +1380,7 @@ class EffectsLowerer {
     const peg::Ast& e = *u->nodes[0];
     if (has_suspension(e)) reject_hidden(*u);  // ANF hoists; defensive
     int s = st.fresh();
-    st.states[s] = std::format("      throw ({}){}\n", cps_rw(e, rw), mk(e));
+    st.write(s, std::format("      throw ({}){}\n", cps_rw(e, rw), mk(e)));
     return s;
   }
 
@@ -1500,11 +1523,7 @@ class EffectsLowerer {
     int body_entry = cps_block_seq(st, *wv.body, h, /*tail=*/false, rw);
     st.loop_stack.pop_back();
     if (st.failed) return -1;
-    st.states[h] = std::format(
-        "      if {} {{ self._eff_state = {} }} else {{ self._eff_state = {} }}{}\n"
-        "      continue\n",
-        cps_rw(*wv.cond, rw), cps_name(st, body_entry),
-        cps_name(st, normal_exit), mk(*wv.cond));
+    st.write(h, cps_branch(st, *wv.cond, body_entry, normal_exit, rw));
     return h;
   }
 
@@ -1546,11 +1565,7 @@ class EffectsLowerer {
           cps_block_seq(st, *nodes[off + 2 * p + 1], cont, tail, rw);
       if (st.failed) return -1;
       int s = st.fresh();
-      st.states[s] = std::format(
-          "      if {} {{ self._eff_state = {} }} else {{ self._eff_state = {} }}{}\n"
-          "      continue\n",
-          cps_rw(*condn, rw), cps_name(st, block_entry), cps_name(st, chain),
-          mk(*condn));
+      st.write(s, cps_branch(st, *condn, block_entry, chain, rw));
       chain = s;
     }
     return chain;
@@ -1668,6 +1683,7 @@ class EffectsLowerer {
     reject_nested_defers(body);
     CpsState st;
     st.terminal = st.fresh();
+    st.write(st.terminal, std::format("      return {}\n", EFF_DONE));
     int entry = cps_seq(st, body_stmts(body), st.terminal, /*tail=*/true,
                         rewrite);
     if (st.failed || entry < 0) {
@@ -1699,19 +1715,21 @@ class EffectsLowerer {
             "        if self._eff_defer_{} {{\n{}\n        }}\n", k,
             st.defer_bodies[k]);
       finalize_body += "      }\n";
-      st.states[st.terminal] = "      self._eff_finalize()\n";
     }
-    if (of_handle) st.states[st.terminal] += rewrite.leave(rewrite.body_scope());
-    st.states[st.terminal] += std::format("      return {}\n", EFF_DONE);
+    std::string& done = st.states[st.terminal];
+    if (of_handle) done.insert(0, rewrite.leave(rewrite.body_scope()));
+    if (n_defers > 0) done.insert(0, "      self._eff_finalize()\n");
 
     // Each state binds the boxes it names on entry, not `_step` once: a scope
     // left swaps its boxes (PromotedLocals::leave), and a closure made in
     // a state keeps the box of the pass that made it.
-    std::string dispatch = "      while true {\n";
-    for (int i = 0; i < static_cast<int>(st.states.size()); i++) {
+    std::string dispatch = "      mut _eff_next = self._eff_state\n"
+                           "      while true {\n";
+    for (auto it = st.written.rbegin(); it != st.written.rend(); ++it) {
+      int i = *it;
       if (st.leaves.contains(i) && !st.named.contains(i)) continue;
       dispatch += std::format(
-          "        if self._eff_state == {} {{\n{}{}{}        }}\n", i,
+          "        if _eff_next == {} {{\n{}{}{}        }}\n", i,
           st.dropping.contains(i) ? "      self._eff_rv = nil\n" : "",
           rewrite.box_prologue(st.states[i]), st.states[i]);
     }
