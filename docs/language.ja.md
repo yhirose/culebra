@@ -5208,6 +5208,10 @@ clauseは、操作が渡す引数ごとに1つ（宣言が束縛する名前ご�
 取り、その後に継続を取ります。数の違うclauseは、`handle`から操作の宣言が見える
 ときは`SyntaxError`、見えないときは`perform`が届いた時点で`ArityError`になります。
 
+パラメータには、`with tick((a, b), mut n: Long, resume)`のように、`mut`、型、
+パターンを書けます。`return`節のパラメータも同じです。型の合わない値は、節の中で
+`TypeError`になります。
+
 ハンドラは再開してもしなくてもよく、`resume`を呼ばなければperform側の残りの
 計算は破棄されます:
 

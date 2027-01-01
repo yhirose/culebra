@@ -74,15 +74,9 @@ inline bool ends_effect_body(const peg::Ast& n) {
   return opens_own_body(n) || n.tag == "HANDLE"_;
 }
 
-// The declared name — CLASS_HEAD's token, trimmed of any generic head
-// (`<...>`) the thin slice never emits but the grammar admits.
+// The declared name, its Generic parameters aside.
 inline std::string effect_fn_name(const peg::Ast& decl) {
-  auto tok = std::string(decl.nodes[0]->token);
-  auto lt = tok.find('<');
-  if (lt != std::string::npos) tok = tok.substr(0, lt);
-  // trim trailing whitespace a generic head may have left
-  while (!tok.empty() && (tok.back() == ' ' || tok.back() == '\t')) tok.pop_back();
-  return tok;
+  return std::string(type_decl_name(decl));
 }
 
 // CULEBRA_TRANSFORM_STATS: 0 unset, 1 the sizes the lowering synthesized,
@@ -124,6 +118,8 @@ struct EffSuspension {
   enum Kind { Perform, Delegate } kind;
   const peg::Ast* target = nullptr;  // the name bound to the result, if any
   bool binds = false;      // true when the statement was `let target = …`
+  std::string type;        // the `T` of a `let target: T = …`, or empty
+  const peg::Ast* stmt = nullptr;  // that `let`, where a wrong type is refused
   std::string op;          // Perform: operation name
   std::string args_array;  // Perform: `[a, b, …]` source (rewritten, anchored)
   std::string call_src;    // Delegate: the effect-fn call source (rewritten, anchored)
@@ -527,6 +523,11 @@ class EffectsLowerer {
         if (lval.tag == "IDENTIFIER"_) target = &lval;
         else bind = false;
       }
+      auto binding = [&](EffSuspension su) {
+        su.type = av.type_annotation;
+        su.stmt = s;
+        return EffStmtClass{EffStmtClass::Suspend, std::move(su)};
+      };
       if (rhs->tag == "PERFORM"_) {
         if (!bind) {
           throw CulebraError(
@@ -535,8 +536,7 @@ class EffectsLowerer {
               "slice (no compound / destructuring / re-assignment targets).",
               err_pos(*s).line, err_pos(*s).col);
         }
-        return EffStmtClass{EffStmtClass::Suspend,
-                            make_perform(*rhs, target, /*binds=*/true, rewrite)};
+        return binding(make_perform(*rhs, target, /*binds=*/true, rewrite));
       }
       if (is_effect_call(*rhs)) {
         if (!bind) {
@@ -546,8 +546,7 @@ class EffectsLowerer {
               "this slice.",
               err_pos(*s).line, err_pos(*s).col);
         }
-        return EffStmtClass{EffStmtClass::Suspend,
-                            make_delegate(*rhs, target, /*binds=*/true, rewrite)};
+        return binding(make_delegate(*rhs, target, /*binds=*/true, rewrite));
       }
       // Plain assignment: verbatim, but must not hide a suspension.
       if (has_suspension(*s)) reject_hidden(*s);
@@ -1299,16 +1298,25 @@ class EffectsLowerer {
   // instance does not keep it.
   int cps_emit_suspension(CpsState& st, const EffSuspension& su, int cont,
                           bool tail, PromotedLocals& rw) const {
-    // `let _ = …` binds nothing: the resumed value is dropped.
+    // `let _ = …` binds nothing: the resumed value is dropped, once it has
+    // passed as the `T` of a `let _: T = …`.
     const auto* slot = su.binds ? rw.slot(*su.target) : nullptr;
+    const bool typed = !su.type.empty();
     int after = cont;
-    if (slot || tail || !su.check.empty()) {
-      auto into = slot   ? rw.reference(*su.target) + " = "
-                  : tail ? "self._eff_val = "
-                         : "";
+    if (slot || tail || typed || !su.check.empty()) {
+      std::string into;
+      if (slot || typed) {
+        into = slot ? rw.reference(*su.target) : "let _";
+        if (typed) into += ": " + su.type;
+        into += " = ";
+        if (typed) into = anchored(standing_at(std::move(into), *su.stmt, src_));
+      } else if (tail) {
+        into = "self._eff_val = ";
+      }
       auto b = std::format("      {}{}(self._eff_rv)\n", into, su.check);
-      if (slot && tail)
-        b += std::format("      self._eff_val = {}\n", slot->place());
+      if (tail && (slot || typed))
+        b += std::format("      self._eff_val = {}\n",
+                         slot ? slot->place() : "self._eff_rv");
       after = cps_then(st, b + "      self._eff_rv = nil\n", cont, rw);
     } else {
       st.dropping.insert(cont);
@@ -2053,13 +2061,15 @@ class EffectsLowerer {
   }
 
   // Each entry binds by the parameter list as written, as a plain fn does,
-  // and hands on the names it bound as plain positionals.
+  // and hands on the names it bound as plain positionals. Every function here
+  // that a type of the declaration's stands in has its Generic parameters.
   std::shared_ptr<peg::Ast> lower_effect_fn_decl(std::shared_ptr<peg::Ast> ast) {
     using namespace peg::udl;
     std::string name = effect_fn_name(*ast);
     lowered_ops_->insert(name);
+    std::string generics(ast->nodes[0]->token.substr(name.size()));
     const auto& params_ast = *ast->nodes[1];
-    auto params = anchored(source_of(params_ast));
+    auto params = generics + anchored(source_of(params_ast));
     auto param_names = collect_bound_param_names(params_ast);
     std::string names;
     for (size_t j = 0; j < param_names.size(); j++)
@@ -2069,7 +2079,7 @@ class EffectsLowerer {
     // resume_check's target; an identity for a declaration without `-> T`.
     std::string ret_check =
         decls_.typed.contains(name)
-            ? std::format("fn __eff_ret_{}(v){} {{ v }}\n", name, ret)
+            ? std::format("fn __eff_ret_{}{}(v){} {{ v }}\n", name, generics, ret)
             : "";
 
     if (!effect_fn_has_body(*ast)) {
@@ -2121,12 +2131,12 @@ class EffectsLowerer {
     // returns through `T`'s check, as a plain fn does.
     auto synth = std::make_shared<std::string>(std::format(
         "fn __eff_decls__() {{\n"
-        "fn __eff_make_{0}({4}) {{\n__lowered_frame('{0}')\n{2}  {3}.new({4})\n}}\n"
+        "fn __eff_make_{0}{8}({4}) {{\n__lowered_frame('{0}')\n{2}  {3}.new({4})\n}}\n"
         "fn __eff_comp_{0}{1} {{\n__lowered_frame('{0}')\n__eff_make_{0}({4})\n}}\n"
         "fn {0}{1}{5} {{ {7}(__eff_make_{0}({4})) }}\n"
         "{6}}}\n",
         name, params, cls, class_name, names, ret, ret_check,
-        driver_call("run_comp", *ast)));
+        driver_call("run_comp", *ast), generics));
     return reparse_stmts(synth, err_line(*ast), around);
   }
 
@@ -2178,6 +2188,21 @@ class EffectsLowerer {
     auto out = inner_source(block, std::move(edits));
     reattach_marker(out, block);
     return anchored(out);
+  }
+
+  // The statement that binds `value` to the clause parameter `param`, by what
+  // the parameter says: its `mut`, its type, or the pattern it is.
+  std::string clause_binding(const peg::Ast& param,
+                             const std::string& value) const {
+    auto pv = view_parameter(param);
+    auto target = standing_at(pv.is_mut ? "mut " : "let ", param, src_);
+    if (pv.pattern)
+      target += source_of(param);
+    else
+      target += std::string(pv.name);
+    if (!pv.type_annotation.empty())
+      target += std::format(": {}", pv.type_annotation);
+    return std::format("      {} = {}\n", anchored(target), value);
   }
 
   // `handle { BODY } with op1(params) { H1 } … with return(v) { R }` ->
@@ -2251,12 +2276,11 @@ class EffectsLowerer {
               err_pos(clause).line, err_pos(clause).col);
         }
         reject_yield_in_clause(*clause.nodes[1]);
-        auto vn = view_parameter(*params.nodes[0]).name;
         std::string ret_src = clause_source(*clause.nodes[1], captures, self_name);
         return_fn = std::format(
-            "fn({0}) {{\n      __lowered_frame()\n      let {1} = {0}\n"
+            "fn({0}) {{\n      __lowered_frame()\n{1}"
             "      {2}\n    }}",
-                                val_name, std::string(vn), ret_src);
+            val_name, clause_binding(*params.nodes[0], val_name), ret_src);
         continue;
       }
 
@@ -2303,14 +2327,11 @@ class EffectsLowerer {
           args_name, takes,
           arity_words(std::format("{{{}.size()}}", args_name)),
           err_at(clause));
-      for (size_t i = 0; i + 1 < nparams; i++) {
-        auto pn = view_parameter(*params.nodes[i]).name;
-        binds += std::format("      let {} = {}[{}]\n", std::string(pn),
-                             args_name, i);
-      }
+      for (size_t i = 0; i + 1 < nparams; i++)
+        binds += clause_binding(*params.nodes[i],
+                                std::format("{}[{}]", args_name, i));
+      binds += clause_binding(*params.nodes[nparams - 1], resume_param);
       auto resume_name = view_parameter(*params.nodes[nparams - 1]).name;
-      binds += std::format("      let {} = {}\n", std::string(resume_name),
-                           resume_param);
       reject_yield_in_clause(handler_body);
       std::string handler_src = clause_source(handler_body, captures, self_name);
       if (!first_op) frame += ",";

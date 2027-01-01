@@ -113,3 +113,153 @@ fn perform_ahead() {
 }
 effect fn ahead_op(v)
 assert_eq(perform_ahead(), 8)
+
+// --- a type where a handled value is bound is checked -------------------------
+effect fn op_any(v)
+effect fn op_through(v) {
+  perform op_any(v)
+}
+fn op_typed_fn(v) {
+  let s: String = v
+  s
+}
+effect fn op_typed_let(v) {
+  let s: String = perform op_any(v)
+  s
+}
+effect fn op_typed_call(v) {
+  let s: String = op_through(v)
+  s
+}
+effect fn op_typed_read(v) {
+  if true {
+    let s: String? = perform op_any(v)
+    let f = || s
+    f()
+  }
+}
+effect fn op_typed_unbound(v) {
+  let _: String = perform op_any(v)
+}
+fn op_run(f, v) {
+  op_outcome(fn () {
+    handle {
+      f(v)
+    } with op_any(given, k) {
+      k(given)
+    }
+  })
+}
+for f in [op_typed_fn, op_typed_let, op_typed_call, op_typed_unbound] {
+  assert_eq(op_run(f, 'a'), ['a'])
+  assert_eq(op_run(f, 1), ['TypeError', 'assignment expects String'])
+}
+assert_eq(op_run(op_typed_read, nil), [nil])
+assert_eq(op_run(op_typed_read, 1), ['TypeError', 'assignment expects String?'])
+// at the `let`, as in a plain fn
+fn op_column(f) {
+  try {
+    handle {
+      f(1)
+    } with op_any(given, k) {
+      k(given)
+    }
+  } catch e {
+    e.col
+  }
+}
+for f in [op_typed_fn, op_typed_let, op_typed_call, op_typed_unbound] {
+  assert_eq(op_column(f), 3)
+}
+
+// --- a clause's parameter keeps its type, its `mut` and its pattern -----------
+fn op_clause_typed(v) {
+  handle {
+    perform op_any(v)
+  } with op_any(s: String, k) {
+    k(s)
+  }
+}
+assert_eq(op_clause_typed('a'), 'a')
+assert_eq(
+  op_outcome(|| op_clause_typed(1)),
+  ['TypeError', 'assignment expects String'],
+)
+fn op_return_typed(v) {
+  handle {
+    v
+  } with op_any(s, k) {
+    k(s)
+  } with return(s: String) {
+    s
+  }
+}
+assert_eq(op_return_typed('a'), 'a')
+assert_eq(
+  op_outcome(|| op_return_typed(1)),
+  ['TypeError', 'assignment expects String'],
+)
+assert_eq(
+  handle {
+    perform op_any((1, 2))
+  } with op_any((a, b), k) {
+    k([a, b])
+  } with return([x, y]) {
+    x * 10 + y
+  },
+  12,
+)
+assert_eq(
+  handle {
+    perform op_any({x: 1, y: [2, 3]})
+  } with op_any({x, y: [p, q]}, k) {
+    k(x + p + q)
+  },
+  6,
+)
+assert_eq(
+  handle {
+    perform op_any(1)
+  } with op_any(mut n, k) {
+    n += 1
+    k(n)
+  } with return(mut r) {
+    r *= 10
+    r
+  },
+  20,
+)
+
+// --- a Generic parameter names a type of the whole declaration ------------------
+effect fn op_gen<T>(v: T) -> T
+effect fn op_gen_let<T>(v: T) -> T {
+  let a: T = perform op_any(v)
+  let b: T = op_through(a)
+  perform op_gen(b)
+}
+effect fn op_gen_bound<T: Long>(v: T) {
+  let a: T = perform op_any(v)
+  a
+}
+effect fn op_gen_clause<T>(v) {
+  handle {
+    perform op_any(v)
+  } with op_any(s: T, k) {
+    k(s)
+  }
+}
+fn op_gen_run(f, v) {
+  op_outcome(fn () {
+    handle {
+      f(v)
+    } with op_any(given, k) {
+      k(given)
+    } with op_gen(given, k) {
+      k(given)
+    }
+  })
+}
+for f in [op_gen_let, op_gen_bound, op_gen_clause] {
+  assert_eq(op_gen_run(f, 1), [1])
+}
+assert_eq(op_gen_run(op_gen_let, 'a'), ['a'])

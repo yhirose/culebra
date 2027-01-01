@@ -5460,6 +5460,10 @@ name the declaration binds), and then the continuation. A clause that takes
 another count is a `SyntaxError` where the `handle` sees the operation's
 declaration, and otherwise an `ArityError` when a `perform` reaches it.
 
+A parameter may say `mut`, have a type, or be a pattern, as in
+`with tick((a, b), mut n: Long, resume)`, and so may a `return` clause's. A
+value of another type is a `TypeError`, raised in the clause.
+
 A handler may resume, or not — declining to call `resume` discards the rest of
 the performing computation:
 
