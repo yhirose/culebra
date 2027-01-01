@@ -494,10 +494,10 @@ class EffectsLowerer {
       // `...`; bound, they stay a call's.
       if (!bound && item.tag == "ARG_SPLAT"_) {
         out += "...";
-        out += rewrite_locals_to_self(*item.nodes[0], src_, rewrite);
+        out += as_written(*item.nodes[0], rewrite);
         continue;
       }
-      out += rewrite_locals_to_self(item, src_, rewrite);
+      out += as_written(item, rewrite);
     }
     out += bound ? ")" : "]";
     return {anchored(out), bound ? resume_check(op.token, perform) : ""};
@@ -605,10 +605,8 @@ class EffectsLowerer {
     su.binds = binds;
     // A delegate site needs the un-driven computation, not a driven result:
     // route to the maker half of the decl pair (`f(…)` -> `__eff_comp_f(…)`).
-    // The slice can carry leading trivia, so trim it before prefixing the
-    // callee (`is_effect_call` guarantees the trimmed slice starts with the
-    // bare fn name). The maker is declared right next to `f`, so it is
-    // visible wherever `f` is. A local binding shadowing the effect-fn name
+    // The maker is declared right next to `f`, so it is visible wherever `f`
+    // is. A local binding shadowing the effect-fn name
     // must not be silently redirected to the global maker (`is_effect_call`
     // is name-set based), so reject the shadow at lower time.
     std::string callee = effect_callee(*call.nodes[0]);
@@ -620,14 +618,16 @@ class EffectsLowerer {
                       callee),
           err_pos(call).line, err_pos(call).col);
     }
-    // From the callee on, which is renamed in place.
+    // From the callee on, which is renamed in place, to where the call itself
+    // ends: one a block collapsed onto has the block's range.
+    reject_exit_from(call);
     std::vector<SourceEdit> edits;
     collect_promoted_edits(call, src_, rewrite, edits, EditSite::Expr);
     auto name_at = source_offset(*call.nodes[0], src_);
     edits.push_back(
         {name_at, call.nodes[0]->token.size(), "__eff_comp_" + callee});
-    su.call_src = anchored(splice_source(
-        src_, name_at, call.position + call.length, std::move(edits)));
+    su.call_src = anchored(
+        splice_source(src_, name_at, written_end(call), std::move(edits)));
     su.check = resume_check(callee, call);
     su.prov = mk(call);
     return su;
@@ -1121,7 +1121,29 @@ class EffectsLowerer {
   // parenthesized expression starts.
   std::string cps_rw(const peg::Ast& n,
                      PromotedLocals& rw) const {
-    return anchored(rewrite_locals_to_self(n, src_, rw));
+    return anchored(as_written(n, rw));
+  }
+
+  // `n` as it was written, its promoted locals moved to their slots: how a
+  // body's code enters a state whole. A state is a stretch of `_step`'s loop,
+  // where a `return` or a `break` out of `n` would end the step instead of
+  // what it was written to leave, so none may be in it.
+  MappedSource as_written(const peg::Ast& n, const PromotedLocals& rw,
+                          EditSite site = EditSite::Expr,
+                          std::vector<SourceEdit> edits = {}) const {
+    reject_exit_from(n);
+    return rewrite_locals_to_self(n, src_, rw, site, std::move(edits));
+  }
+  void reject_exit_from(const peg::Ast& n) const {
+    const auto* e = first_escaping_loop_ctrl(n);
+    if (!e) return;
+    throw CulebraError(
+        "SyntaxError",
+        std::format("a `{}` out of a `try`, a `match` or an expression is not "
+                    "supported in an `effect fn` / `handle` body — only an "
+                    "`if` or a loop may stand between it and what it leaves.",
+                    loop_ctrl_keyword(*e)),
+        err_pos(*e).line, err_pos(*e).col);
   }
 
   // A named fn declared at statement level in an effect body stays a real
@@ -1214,17 +1236,21 @@ class EffectsLowerer {
   MappedSource stmt_rewritten(const CpsState& st, const peg::Ast& s,
                               PromotedLocals& rw,
                               std::vector<SourceEdit> edits = {}) const {
-    if (st.braced.contains(&s))
+    if (st.braced.contains(&s)) {
+      reject_exit_from(s);
       return rewrite_block_inner(s, src_, rw, std::move(edits));
-    return rewrite_locals_to_self(s, src_, rw, EditSite::Stmt,
-                                  std::move(edits));
+    }
+    return as_written(s, rw, EditSite::Stmt, std::move(edits));
+  }
+  // Whether `n` spans states: it suspends, or control leaves it by a jump.
+  bool spans_states(const peg::Ast& n) const {
+    return has_suspension(n) || has_escaping_loop_ctrl(n);
   }
   bool cps_needs_split(const peg::Ast& s) const {
     using namespace peg::udl;
     // A top-level `defer` must register into the defer list (not run verbatim
     // as a state-scope defer, which would fire at the next suspension).
-    return has_suspension(s) || has_escaping_loop_ctrl(s) ||
-           unwrap_stmt(&s)->tag == "DEFER"_;
+    return spans_states(s) || unwrap_stmt(&s)->tag == "DEFER"_;
   }
 
   int cps_jump(CpsState& st, int target) const {
@@ -1511,6 +1537,7 @@ class EffectsLowerer {
     EffStmtClass c = classify(u, rw);
     if (c.kind == EffStmtClass::Suspend)
       return cps_emit_suspension(st, c.susp, cont, tail, rw);
+    reject_exit_from(*u);
     st.failed = true;  // FOR (must be desugared) / anything unexpected
     return -1;
   }
@@ -1528,8 +1555,8 @@ class EffectsLowerer {
         u->tag == "LEXICAL_SCOPE"_)
       return cps_stmt(st, s, cont, /*tail=*/false, rw);
     if (u->tag == "FOR"_) {
-      // A suspending `for` is desugared to `while` upstream; a non-suspending
-      // one just runs verbatim. Either way a loop yields no value (nil, as in
+      // A `for` that spans states is desugared to `while` upstream; any other
+      // just runs verbatim. Either way a loop yields no value (nil, as in
       // culebra), so tail position adds nothing.
       if (cps_needs_split(*u)) return cps_stmt(st, s, cont, /*tail=*/false, rw);
       int e = st.fresh();
@@ -1701,7 +1728,7 @@ class EffectsLowerer {
               "body's last expression."
             : std::format("`{}` cannot leave a `handle` body: it would end "
                           "only the handle, not the loop around it.",
-                          e->tag == "BREAK"_ ? "break" : "continue");
+                          loop_ctrl_keyword(*e));
     throw CulebraError("SyntaxError", msg, err_pos(*e).line, err_pos(*e).col);
   }
 
@@ -1719,28 +1746,28 @@ class EffectsLowerer {
   }
 
   // --- for-in desugar (to `while` + iterator) ----------------------------
-  // The CPS engine works over `while`, so a `for x in e { … }` that carries a
-  // suspension is rewritten to `let _it = __for_iter(e); while _it.has_next() {
-  // let x = _it.next(); … }`, keyed on `has_suspension`. Only a single loop
-  // variable is supported; a destructuring `for k, v in …` with a suspension is
-  // rejected. Stops at fn / HANDLE boundaries so a nested handle's own for-ins
-  // aren't reattributed.
-  std::vector<const peg::Ast*> collect_outermost_suspending_fors(
+  // The CPS engine works over `while`, so a `for x in e { … }` that spans
+  // states is rewritten to `let _it = __for_iter(e); while _it.has_next() {
+  // let x = _it.next(); … }`; any other runs as written, one inside a loop that
+  // does too included. Only a single loop variable is supported; a
+  // destructuring `for k, v in …` that spans states is rejected. Stops at fn /
+  // HANDLE boundaries so a nested handle's own for-ins aren't reattributed.
+  std::vector<const peg::Ast*> collect_outermost_split_fors(
       const peg::Ast& body) const {
     using namespace peg::udl;
     std::vector<const peg::Ast*> out;
     std::function<void(const peg::Ast&)> walk = [&](const peg::Ast& n) {
-      if (ends_effect_body(n)) return;
-      if (n.tag == "FOR"_ && has_suspension(n)) { out.push_back(&n); return; }
+      if (ends_effect_body(n) || !spans_states(n)) return;
+      if (n.tag == "FOR"_) { out.push_back(&n); return; }
       for (auto& c : n.nodes) walk(*c);
     };
     walk(body);
     return out;
   }
-  std::optional<MappedSource> rewrite_suspending_fors(
+  std::optional<MappedSource> rewrite_split_fors(
       const peg::Ast& body) const {
     using namespace peg::udl;
-    auto fors = collect_outermost_suspending_fors(body);
+    auto fors = collect_outermost_split_fors(body);
     if (fors.empty()) return std::nullopt;
     std::vector<SourceEdit> edits;
     for (auto it = fors.rbegin(); it != fors.rend(); ++it) {
@@ -1753,8 +1780,9 @@ class EffectsLowerer {
       if (var_node.tag != "IDENTIFIER"_) {
         throw CulebraError(
             "SyntaxError",
-            "a destructuring `for k, v in …` with a `perform` inside is not "
-            "supported yet — iterate a single value.",
+            "a destructuring `for k, v in …` that holds a `perform`, or a "
+            "`return`, `break` or `continue` out of it, is not supported in an "
+            "`effect fn` / `handle` body yet — iterate a single value.",
             err_pos(*f).line, err_pos(*f).col);
       }
       if (has_suspension(expr_node)) reject_control_expr(expr_node);
@@ -1876,7 +1904,7 @@ class EffectsLowerer {
     // the next pass).
     while (true) {
       EffectsLowerer fl = lowerer_over(*src);
-      auto desugared = fl.rewrite_suspending_fors(*prog);
+      auto desugared = fl.rewrite_split_fors(*prog);
       if (!desugared) break;
       src = std::make_shared<std::string>(anchored(*desugared));
       prog = parse_registered_source("<eff-for>", src);

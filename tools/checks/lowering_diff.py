@@ -14,6 +14,9 @@ The sweeps:
   tail     the statement last, so the fn's value is compared too (plain, effect)
   iter     `for x in v` over iterable and non-iterable kinds of `v`
   sole     the statement as the whole body, which declares nothing ahead of it
+  exit     control leaving a loop, by `return` or to a loop further out, where
+           the loop emits and where it does not (plain, effect: a generator's
+           `return` takes no value)
   binding  what a name means where it is written: declared or reassigned, in
            reach or not, mutable or not, captured by which closure
   binding-defer
@@ -365,6 +368,33 @@ TAIL_FORMS = [
     'C && true',
     'true && C',
 ]
+# `log` is the order a generator's close and what follows the loop come in.
+EXIT_PRELUDE = """mut log = []
+fn walked() { defer { log.push("closed") }; yield 1; yield 2 }
+"""
+EXIT_FORMS = [
+    'for x in [1, 2] { if C { return x } }; EMIT(0); 7',
+    'for x in [1, 2] { return x if C; EMIT(x) }; 7',
+    'for x in [1, 2] { return x if C }',
+    'for x in [1, 2] { for y in [3, 4] { if C { return [x, y] } } }; EMIT(0)',
+    'for x in [1, 2] { EMIT(x); for y in [3, 4] { if C { return [x, y] } } }',
+    'for x in z { return x }; EMIT(0)',
+    'mut i = 0; while i < 2 { i += 1; for y in [3] { if C { return i } } }; EMIT(0)',
+    'for x in [1, 2] { if C { break } } nobreak { return 5 }; EMIT(0); 7',
+    'for x in [1, 2] { EMIT(x); if C { break } } nobreak { return 5 }; 7',
+    'if C { for x in [1, 2] { return x } }; EMIT(0); 7',
+    'for x in [1, 2] { { let q = x * 2; if C { return q } } }; EMIT(0); 7',
+    'outer: for x in [1, 2] { for y in [3, 4] { if C { break outer }; EMIT(y) } }; EMIT(0); 7',
+    'outer: for x in [1, 2] { for y in [3, 4] { if C { break outer } }; EMIT(x) }; EMIT(0); 7',
+    'outer: for x in [1, 2] { for y in [3, 4] { if C { continue outer } }; EMIT(x) }; EMIT(0); 7',
+    'outer: for x in [1, 2] { for y in [3] { if C { break outer } } } nobreak { EMIT(5) }; 7',
+    'mut fs = []; for i in [1, 2, 3] { fs.push(|| i); if C && i == 2 { return fs.map(|f| f()) } }; EMIT(0); 7',
+    'for x in [1, 2] { x = 5; return x if C }; EMIT(0); 7',
+    'for x in [1, 2] { return x + "s" if C }; EMIT(0); 7',
+    'for x in walked() { if C { return x } }; EMIT(0); log',
+    'for x in walked() { EMIT(x); if C { break } }; log.push("after"); log',
+    'outer: for w in [1] { for x in walked() { if C { break outer } }; EMIT(w) }; log.push("after"); log',
+]
 CONDS = ['z', '(z)', '((z))', '!z', 'z == 1']
 VALUES = ['true', 'false', 'nil', '1', '"s"']
 
@@ -408,6 +438,7 @@ SWEEPS = [  # name, templates, statement forms, conditions, values of z, prelude
     ('tail', TAIL, TAIL_FORMS, CONDS, VALUES, ''),
     ('iter', BODY, ['for x in z { EMIT(x) }'], CONDS, ITER_VALUES, ITER_PRELUDE),
     ('sole', SOLE, BODY_FORMS, CONDS, VALUES, ''),
+    ('exit', without(SOLE, 'gen'), EXIT_FORMS, ['z'], VALUES, EXIT_PRELUDE),
     ('binding', SOLE, BINDING_FORMS, ['z'], VALUES, BINDING_PRELUDE),
     ('binding-defer', without(SOLE, 'eff'), BINDING_DEFER_FORMS, ['z'], VALUES,
      BINDING_PRELUDE),

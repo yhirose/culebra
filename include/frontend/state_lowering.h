@@ -1521,6 +1521,13 @@ inline const peg::Ast* first_escaping_loop_ctrl(const peg::Ast& node) {
   std::vector<std::string_view> open;
   return escaping_loop_ctrl(node, open);
 }
+// The keyword of a statement first_escaping_loop_ctrl found.
+inline std::string_view loop_ctrl_keyword(const peg::Ast& ctrl) {
+  using namespace peg::udl;
+  return ctrl.tag == "RETURN"_  ? "return"
+         : ctrl.tag == "BREAK"_ ? "break"
+                                : "continue";
+}
 inline bool has_escaping_loop_ctrl(const peg::Ast& node) {
   return first_escaping_loop_ctrl(node) != nullptr;
 }

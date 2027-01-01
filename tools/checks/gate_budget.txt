@@ -313,7 +313,10 @@
 # 0.05 s under --vm, 0.61 s under --jit).
 # 398 since test_sys_os.cul (Sys.os, its own file as test_sys.cul is among
 # Windows's known failures; under 0.2 s on each lane).
-tests.cul 398
+# 399 since test_effects_exit.cul (a `return` or a labelled jump out of an
+# effect body's loops that perform nothing, which was refused; 0.03 s under
+# --vm).
+tests.cul 399
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an

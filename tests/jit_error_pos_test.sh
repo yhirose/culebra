@@ -113,6 +113,29 @@ perform ask()
 __unbound }
 handle { e() } with ask(resume) { resume(1) }' "SyntaxError: '__unbound' is a reserved name and cannot be declared
   at t.cul:2:21"
+# Control may leave an effect body's loops, not a `try`, a `match` or an
+# expression around the jump: the refusal stands at the jump, also where the
+# statement holding it is the body's last and where nothing in it performs.
+EXIT_REFUSED="out of a \`try\`, a \`match\` or an expression is not supported in an \`effect fn\` / \`handle\` body — only an \`if\` or a loop may stand between it and what it leaves."
+check_eq "effect fn return in try" 'effect fn ask()
+effect fn e() { perform ask()
+try { return 9 } catch x { 3 } }
+handle { e() } with ask(resume) { resume(1) }' "SyntaxError: a \`return\` $EXIT_REFUSED
+  at t.cul:3:7"
+check_eq "effect fn return in match" 'effect fn ask()
+effect fn e() { let n = match 1 { _ => { return 9 } }
+perform ask() }
+handle { e() } with ask(resume) { resume(1) }' "SyntaxError: a \`return\` $EXIT_REFUSED
+  at t.cul:2:42"
+check_eq "effect fn return in an argument" 'effect fn ask()
+effect fn g(a) { perform ask() }
+effect fn e() { g(match 1 { _ => { return 4 } }) }
+handle { e() } with ask(resume) { resume(1) }' "SyntaxError: a \`return\` $EXIT_REFUSED
+  at t.cul:3:36"
+check_eq "effect body break in try" 'effect fn ask()
+handle { for i in 0..2 { try { break } catch x { 3 }
+perform ask() } } with ask(resume) { resume(1) }' "SyntaxError: a \`break\` $EXIT_REFUSED
+  at t.cul:2:32"
 # A call in an effect fn's body that no overload takes names the effect fn,
 # through `fn` as by its name, not the lowering's maker of its computation.
 check_eq "effect fn arity by fn" 'effect fn ask()

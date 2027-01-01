@@ -5,4 +5,10 @@
 # scope a suspension splits onto its state object, where a slot holds a value
 # or, until a declaration of it has run, the sentinel that says none has. A
 # generator body keeps its frame and agrees with the plain fn on every form
-# (lowering_diff.py fails a case where it does not). None is listed today.
+# (lowering_diff.py fails a case where it does not).
+#
+# - a variable of a scope that spans states is let go of when the body ends,
+#   not its scope, and the iterator a `for` walks is one: a `break` closes a
+#   generator late.
+exit 2 for x in walked() { EMIT(x); if C { break } }; log.push("after"); log
+exit 2 outer: for w in [1] { for x in walked() { if C { break outer } }; EMIT(w) }; log.push("after"); log

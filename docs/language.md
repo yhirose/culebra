@@ -5648,6 +5648,12 @@ inspect(doubled().collect())  # => [20, 7]
   only the `handle`, not the function or loop around it, so give the value as
   the body's last expression instead. In an `effect fn` body, `return`
   returns from the effect fn, as in any fn.
+* In an effect fn or `handle` body, a `return`, `break` or `continue` may
+  leave an `if` or a loop. One that would leave a `try`, a `match` or an
+  expression is rejected at parse time: take the value out of it first, and
+  leave after it. So is one that would leave a `for` that destructures
+  (`for k, v in …`), which takes no `perform` inside either: iterate a single
+  value there.
 * A **named fn** declared in an effect body must sit at the body's statement
   level (one buried in nested control flow is rejected at parse time); it may
   be a generator and may reference the body's locals.
