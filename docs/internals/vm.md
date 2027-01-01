@@ -2939,16 +2939,19 @@ latest published release.
 
 **Random programs.** The corpus sweeps one construct at a time;
 `tools/difftest/fuzz.py` composes them at random and holds
-`--jit-faststart`, `--jit`, and the executor collecting on every
-allocation to a plain `--vm` run. It also runs a program beside itself
-with some of its numbers passed through an identity function: a wrong
-answer of the compiler's is the same on both engines, and this is a way
-to see one with no second implementation. `value_twin.py` does the like
-for `@value`, against the same class without the decorator. What differs
-is shrunk before it is reported (`fuzz_core.py`): a program is the list
-of choices its grammar drew, so a shorter list is a smaller program that
-still parses. Both are run by hand, and a run in which more than a few
-programs did not start fails instead of reporting no difference.
+`--jit-faststart`, `--jit`, the executable `culebra build` makes, and
+the executor collecting on every allocation to a plain `--vm` run. Many
+of the programs run one loop, or call one function, hundreds of times.
+It also runs a program beside itself with some of its numbers passed
+through an identity function: a wrong answer of the compiler's is the
+same on both engines, and this is a way to see one with no second
+implementation.
+`value_twin.py` does the like for `@value`, against the same class
+without the decorator. What differs is shrunk before it is reported
+(`fuzz_core.py`): a program is the list of choices its grammar drew, so
+a shorter list is a smaller program that still parses. Both are run by
+hand, and a run in which more than a few programs did not start fails
+instead of reporting no difference.
 
 ### 10.4 Coverage of the shared surface
 

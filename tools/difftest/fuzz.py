@@ -4,11 +4,15 @@
 gen.cul sweeps one construct at a time; this composes them: a variable whose
 type changes inside a loop, a `defer` under a `break`, a generator abandoned
 half way, a resumed effect, an instance whose last reference goes in a `catch`.
+Some run one loop, or call one function, hundreds of times over.
 Every program runs on the executor (`--vm`), which the others are held to:
 
   faststart  --jit-faststart, every program
   jit        --jit, the seeds --jit-every divides (an optimized compile costs
              several of the fast ones)
+  aot        the executable `culebra build` makes, the seeds --aot-every
+             divides. Needs the runtime archive in the binary, which
+             build-dev/ leaves out: pass --aot-every 0 there
   stress     --vm collecting on every allocation, the seeds --stress-every
              divides
   wrapped    --vm on the same program with a call of the identity function
@@ -29,14 +33,17 @@ p<seed>.diff beside it. `--seed <seed> --programs 1` runs one
 again, and `--print` writes it out. Exits 1 when something differs, and 2 when
 the programs did not run.
 """
+import os
 import re
 import sys
+import tempfile
 
 import fuzz_core
 from fuzz_core import Arm
 
 # What the programs are written against. `log` keeps the order of everything
-# observable, `__drop__` included, and is printed at the end.
+# observable, `__drop__` included, and is printed at the end; a long loop prints
+# what each round of it logged, which would make the next ones slow.
 HEAD = """let log = []
 class P {
   new(@x, @y) {}
@@ -63,6 +70,10 @@ enum E { One(Any), Two(Any, Any), None }
 class D {
   new(@tag) {}
   __drop__() { log.push("drop {self.tag}") }
+}
+fn flush(from) {
+  for line in log[from..] { println(line) }
+  while log.size() > from { log.pop() }
 }
 @value
 class V {
@@ -139,6 +150,8 @@ class Scope:
         # not under a `try`, and nothing leaves a `try`: `performs` and
         # `exits` are whether one may stand here, and a `return`.
         self.effect, self.performs, self.exits = False, False, True
+        # Put before what may end a long loop, so that it mostly runs on.
+        self.late = ""
         self.__dict__.update(kw)
 
     def inner(self, **kw):
@@ -156,6 +169,7 @@ class Writer:
     def __init__(self, c):
         self.c, self.n = c, 0
         self.left = 16  # statements that may still nest
+        self.long = False  # whether the program has its one long loop
         self.functions = []
 
     def fresh(self, p):
@@ -335,7 +349,7 @@ class Writer:
         flat = ["say", "let_num", "let_any", "set_num", "set_any", "say_any", "defer", "leave", "let_val",
                 "let_list", "use_list", "swap", "return_", "throw", "let_drop", "field", "unpack",
                 "keep_val", "suspend", "suspend"]
-        nested = ["for_", "for_", "while_", "if_", "if_", "try_", "try_", "closure", "scope", "for_values"]
+        nested = ["for_", "for_", "while_", "if_", "if_", "try_", "try_", "closure", "scope", "for_values", "long_loop"]
         if depth >= self.DEEP or self.left < 0:
             nested = []
         lines = getattr(self, c.choice(flat + nested))(s, ind, depth)
@@ -443,17 +457,17 @@ class Writer:
     def leave(self, s, ind, depth):
         if s.in_loop:
             to = self.c.choice(["", *s.loops])
-            return self.one(ind, f"if {self.cond(s)} {{ {self.c.choice(['break', 'continue'])} {to}".rstrip() + " }")
+            return self.one(ind, f"if {s.late}{self.cond(s)} {{ {self.c.choice(['break', 'continue'])} {to}".rstrip() + " }")
 
     def return_(self, s, ind, depth):
         if not s.exits:
             return None
         value = "" if s.yields else " " + self.any(s)
-        return self.one(ind, f"if {self.cond(s)} {{ return{value} }}")
+        return self.one(ind, f"if {s.late}{self.cond(s)} {{ return{value} }}")
 
     def throw(self, s, ind, depth):
         what = self.c.choice(["'thrown'", "P(1, 2)", "D('thrown')", self.num(s)])
-        return self.one(ind, f"if {self.cond(s)} {{ throw {what} }}")
+        return self.one(ind, f"if {s.late}{self.cond(s)} {{ throw {what} }}")
 
     def suspend(self, s, ind, depth):
         if s.yields:
@@ -467,10 +481,10 @@ class Writer:
             s.anys.append(v)
             return line
 
-    def loop(self, head, s, ind, depth, nums, before=(), anys=()):
+    def loop(self, head, s, ind, depth, nums, before=(), anys=(), **kw):
         c, pad = self.c, "  " * ind
         label = self.fresh("at") if c.below(3) == 2 else ""
-        inner = s.inner(in_loop=True)
+        inner = s.inner(in_loop=True, **kw)
         inner.nums += nums
         inner.anys += anys
         if label:
@@ -497,6 +511,25 @@ class Writer:
         i, pad = self.fresh("w"), "  " * ind
         return [f"{pad}mut {i} = 0"] + self.loop(
             f"while {i} < {self.c.randint(1, 4)}", s, ind, depth, [i], [f"{pad}  {i} += 1"])
+
+    def long_loop(self, s, ind, depth):
+        """Only numbers and a `V` go from one round to the next, so a round
+        costs what the one before it did."""
+        if self.long:
+            return None
+        self.long = True
+        i, mark, pad = self.fresh("i"), self.fresh("m"), "  " * ind
+        # A handler may resume in the middle of its clause, which nests a round
+        # in the one before it.
+        rounds = self.c.choice([2, 50, 50] if s.effect else [2, 200, 1000, 200, 1000])
+        s = s.inner(set_anys=[], lists=[])
+        before, late = [f"{pad}  flush({mark})"], f"{i} >= {rounds // 2} && "
+        if self.c.below(2):
+            lines = self.loop(f"for {i} in 0..{rounds}", s, ind, depth, [i], before, late=late)
+        else:
+            lines = [f"{pad}mut {i} = 0"] + self.loop(
+                f"while {i} < {rounds}", s, ind, depth, [i], [*before, f"{pad}  {i} += 1"], late=late)
+        return [f"{pad}let {mark} = log.size()", *lines, f"{pad}flush({mark})"]
 
     def if_(self, s, ind, depth):
         lines = self.braced(f"if {self.cond(s)}", s, ind, depth)
@@ -545,9 +578,16 @@ class Writer:
         for _ in range(self.c.randint(1, 3)):
             text += self.function()
             for _ in range(self.c.randint(1, 2)):
-                e = self.fresh("e")
-                calls.append(f"log.push(try {{ show({self.call(self.functions[-1], Scope(), 1)}) }} "
-                             f"catch {e} {{ why({e}) }})")
+                e, i, mark = self.fresh("e"), self.fresh("i"), self.fresh("m")
+                often = not self.long and self.c.below(4) == 3
+                s = Scope(nums=[i], anys=[i, f"[{i}, 1.5, 'z', nil][{i} % 4]"]) if often else Scope()
+                line = (f"log.push(try {{ show({self.call(self.functions[-1], s, 1)}) }} "
+                        f"catch {e} {{ why({e}) }})")
+                if often:
+                    self.long = True
+                    line = (f"let {mark} = log.size()\nfor {i} in 0..{self.c.choice([2, 300, 300])} {{\n  flush({mark})\n  {line}\n}}\n"
+                            f"flush({mark})")
+                calls.append(line)
         return text + "\n".join(calls) + "\nfor line in log { println(line) }\nprintln('end')\n"
 
 
@@ -566,6 +606,8 @@ class Mixed:
         yield Arm("faststart", plain, ["--jit-faststart"])
         if due(self.a.jit_every):
             yield Arm("jit", plain, ["--jit"])
+        if due(self.a.aot_every):
+            yield Arm("aot", plain, built=True)
         if due(self.a.stress_every):
             yield Arm("stress", plain, ["--vm"], env={"CULEBRA_GC_STRESS": "1"})
         if due(self.a.wrap_every):
@@ -576,7 +618,16 @@ class Mixed:
 if __name__ == "__main__":
     ap = fuzz_core.arguments(__doc__, programs=500)
     ap.add_argument("--jit-every", type=int, default=5)
+    ap.add_argument("--aot-every", type=int, default=10)
     ap.add_argument("--stress-every", type=int, default=5)
     ap.add_argument("--wrap-every", type=int, default=1)
     args = ap.parse_args()
+    if args.aot_every and not args.print:
+        os.makedirs(args.outdir, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=args.outdir) as work:
+            out, code = fuzz_core.run(args.binary, Arm("aot", "println('end')\n", built=True),
+                                      os.path.join(work, "probe.cul"), fuzz_core.ARM_LIMIT)
+        if code != 0:
+            print(f"FAIL: cannot build ahead of time (--aot-every 0 goes without):\n{out}", file=sys.stderr)
+            sys.exit(2)
     sys.exit(fuzz_core.main(Mixed(args), args))

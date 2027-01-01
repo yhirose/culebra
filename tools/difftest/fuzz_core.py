@@ -72,10 +72,11 @@ class Choices:
 
 
 class Arm:
-    """One way to run a program. `seen` maps its output to what is compared."""
+    """One way to run a program: by the binary, or `built`, as the executable
+    it makes of it. `seen` maps the output to what is compared."""
 
-    def __init__(self, name, text, flags=(), env=None, seen=None, reference_seen=None):
-        self.name, self.text, self.flags = name, text, list(flags)
+    def __init__(self, name, text, flags=(), env=None, seen=None, reference_seen=None, built=False):
+        self.name, self.text, self.flags, self.built = name, text, list(flags), built
         self.env = env or {}
         same = lambda out: out
         self.seen = seen or same
@@ -86,12 +87,23 @@ class Arm:
 def run(binary, arm, path, limit):
     with open(path, "w") as f:
         f.write(arm.text)
-    # The compiled-code cache would only fill up: no program comes twice.
-    env = dict(os.environ, CULEBRA_JIT_CACHE="off", **arm.env)
+    # The compiled-code cache would only fill up: no program comes twice. A build
+    # cut off leaves its object file, which goes with the folder `path` is in.
+    env = dict(os.environ, CULEBRA_JIT_CACHE="off", TMPDIR=os.path.dirname(path), **arm.env)
+    command = [binary, *arm.flags, path]
+    exe = path + ".out"
     try:
-        p = subprocess.run([binary, *arm.flags, path], capture_output=True, timeout=limit, env=env)
+        if arm.built:
+            p = subprocess.run([binary, "build", *arm.flags, path, "-o", exe],
+                               capture_output=True, timeout=limit, env=env)
+            command = [exe]
+        if not arm.built or p.returncode == 0:
+            p = subprocess.run(command, capture_output=True, timeout=limit, env=env)
     except subprocess.TimeoutExpired:
         return "", None
+    finally:
+        if os.path.exists(exe):
+            os.unlink(exe)
     out = (p.stdout + p.stderr).decode("utf-8", "replace").replace(path, "FILE")
     return out, p.returncode
 
@@ -196,8 +208,8 @@ def shrink(check, grammar, seed, log, finding, budget):
 
 def arguments(doc, programs):
     ap = argparse.ArgumentParser(description=doc.split("\n")[0])
-    ap.add_argument("binary")
-    ap.add_argument("outdir")
+    ap.add_argument("binary", type=os.path.realpath)
+    ap.add_argument("outdir", type=os.path.realpath)
     ap.add_argument("--programs", type=int, default=programs)
     ap.add_argument("--seconds", type=float, help="stop starting programs after this long")
     ap.add_argument("--seed", type=int, default=1)
@@ -213,7 +225,7 @@ def main(grammar, a):
         _, arm, *_ = grammar.arms(grammar.generate(Choices(rng=random.Random(a.seed))), a.seed)
         print(arm.text, end="")
         return 0
-    binary = os.path.realpath(a.binary)
+    binary = a.binary
     os.makedirs(a.outdir, exist_ok=True)
     stop = time.time() + a.seconds if a.seconds else None
     count, groups, refused = Counter(), {}, None
@@ -230,7 +242,7 @@ def main(grammar, a):
     # The real path, which is how a SyntaxError names a file. Each program has
     # a file of its own and map() hands the results back in order, so what is
     # reported does not depend on --jobs.
-    with tempfile.TemporaryDirectory(dir=os.path.realpath(a.outdir)) as work:
+    with tempfile.TemporaryDirectory(dir=a.outdir) as work:
         check = Check(binary, grammar, work)
         pool = ThreadPoolExecutor(a.jobs)
         try:
