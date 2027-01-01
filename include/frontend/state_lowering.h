@@ -420,6 +420,9 @@ inline EditSite child_site(const peg::Ast& n, size_t i, EditSite site) {
 // for itself, so each lives in a box that is a local of the scope
 // (find_scope_boxes).
 //
+// A name declared again in its scope is a variable of its own there, as the
+// compiler gives it a binding of its own (split_redeclared).
+//
 // A slotted variable some closure written in the body reads lives in a
 // one-field box: the instance holds the box and the closure captures the box,
 // so neither reaches the other. Unboxed, the closure would read the local
@@ -482,16 +485,18 @@ class PromotedLocals {
                  std::string box_class)
       : box_class_(std::move(box_class)),
         res_(resolve::resolve_body(body, params, lint::resolve_options(around))),
-        body_(res_.body_scope.at(&body)),
-        slots_(res_.symbols.size()),
-        captured_(res_.symbols.size()),
-        closure_writes_(res_.symbols.size()),
-        first_outliving_(res_.symbols.size()),
-        declared_(res_.symbols.size()),
-        mut_param_(res_.symbols.size()),
-        in_expression_(res_.symbols.size()),
-        lazy_(res_.symbols.size()) {
+        body_(res_.body_scope.at(&body)) {
     find_handle_bodies(body);
+    std::vector<const peg::Ast*> destructures;
+    find_expression_declarations(body, EditSite::Stmt, destructures);
+    split_redeclared(body);
+    size_t n = res_.symbols.size();
+    slots_.resize(n);
+    for (auto* flags : {&captured_, &closure_writes_, &mut_param_,
+                        &in_expression_, &lazy_})
+      flags->resize(n);
+    first_outliving_.resize(n);
+    declared_.resize(n);
     for (const auto& [node, use] : res_.uses)
       if (use.symbol != resolve::kNone && res_.frame_of(use.symbol) == body_ &&
           outlives_scope(use) && !own_name(use)) {
@@ -505,7 +510,7 @@ class PromotedLocals {
       if (m.symbol != resolve::kNone)
         method_calls_[m.node] = {m.symbol, m.scope, resolve::Role::Read};
     for (const auto& d : res_.declarations) {
-      declaring_.insert(d.node);
+      if (in_expressions_.contains(d.node)) in_expression_[d.symbol] = true;
       declared_[d.symbol].push_back(
           {d.node->token.data(),
            d.form == Form::Mut || d.form == Form::Pattern ||
@@ -515,11 +520,12 @@ class PromotedLocals {
     for (auto& ds : declared_)
       std::sort(ds.begin(), ds.end(),
                 [](const auto& a, const auto& b) { return a.at < b.at; });
+    order_variables();
+    for (const auto* d : destructures) box_leaves_together(*d);
     for (auto name : mut_params)
       if (auto it = res_.scopes[body_].names.find(name);
           it != res_.scopes[body_].names.end())
         mut_param_[it->second] = true;
-    find_expression_declarations(body, EditSite::Stmt);
     for (size_t sym = 0; sym < lazy_.size(); sym++) {
       const auto& s = res_.symbols[sym];
       lazy_[sym] = (captured_[sym] || in_expression_[sym]) &&
@@ -869,59 +875,59 @@ class PromotedLocals {
                  const std::vector<const peg::Ast*>& heads) {
     using namespace peg::udl;
     struct Home {
-      const peg::Ast* node = nullptr;        // where the box is made
-      std::vector<const peg::Ast*> ahead;    // the names before it is
+      const peg::Ast* node = nullptr;      // where the box is made
+      size_t from = 0;                     // the first part that has it
+      std::vector<const peg::Ast*> ahead;  // the names before that
     };
     std::map<size_t, Home> homes;
     if (!block.nodes.empty())
       for (size_t sym : variables(scope))
         if (boxable(sym)) homes[sym];
     if (homes.empty()) return;
+    bool in_init = block.tag == "INIT_CLAUSE"_;
+    std::vector<const peg::Ast*> parts;  // the statements, or the bindings
+    if (in_init || block.tag == "STATEMENTS"_)
+      for (const auto& c : block.nodes) parts.push_back(c.get());
+    else
+      parts.push_back(&block);
+    auto place = in_init ? BoxPlace::AfterBinding
+                 : parts[0] == &block && !holds_statements(block.original_tag)
+                     ? BoxPlace::AroundExpression
+                     : BoxPlace::AheadOfStatement;
     auto each_name = [&](const peg::Ast& n, auto&& f) {
       for_each_name(n, [&](const peg::Ast& id, size_t sym) {
-        if (auto it = homes.find(sym); it != homes.end()) f(it->second, id);
+        if (auto it = homes.find(sym); it != homes.end()) f(it->second, sym, id);
       });
     };
-    auto place = BoxPlace::AheadOfStatement;
-    if (block.tag == "INIT_CLAUSE"_) {
-      place = BoxPlace::AfterBinding;
-      for (const auto& b : block.nodes)  // the last to declare it
-        each_name(*b, [&](Home& h, const peg::Ast& id) {
-          if (declaring_.contains(&id)) h.node = b.get();
-        });
-      std::set<size_t> made;
-      for (const auto& b : block.nodes) {
-        for (auto& [sym, h] : homes)
-          if (h.node == b.get()) made.insert(sym);
-        for_each_name(*b, [&](const peg::Ast& id, size_t sym) {
-          if (auto it = homes.find(sym);
-              it != homes.end() &&
-              (!made.contains(sym) || it->second.node == b.get()))
-            it->second.ahead.push_back(&id);
-        });
-      }
-    } else {
-      for (const auto* h : heads)
-        each_name(*h, [](Home& home, const peg::Ast& id) {
-          home.ahead.push_back(&id);
-        });
-      bool several = block.tag == "STATEMENTS"_;
-      if (!several && !holds_statements(block.original_tag))
-        place = BoxPlace::AroundExpression;
-      const auto& first = several ? *block.nodes.front() : block;
-      for (auto& [sym, h] : homes)
-        if (!h.ahead.empty()) h.node = &first;
-      auto at_statement = [&](const peg::Ast& s) {
-        each_name(s, [&](Home& h, const peg::Ast&) {
-          if (!h.node) h.node = &s;
-        });
-      };
-      if (several)
-        for (const auto& s : block.nodes) at_statement(*s);
-      else
-        at_statement(block);
-    }
-    for (auto& [sym, h] : homes) {
+    for (const auto* h : heads)
+      each_name(*h, [&](Home& home, size_t, const peg::Ast& id) {
+        home.node = parts[0];
+        home.ahead.push_back(&id);
+      });
+    // A variable bound by now is boxed at its last declaration, where the
+    // box lets go in the variable's turn, unless a closure comes first.
+    for (size_t i = 0; i < parts.size() && (in_init || !heads.empty()); i++)
+      each_name(*parts[i], [&](Home& h, size_t sym, const peg::Ast& id) {
+        if (declaring_.contains(&id) &&
+            (in_init ||
+             (h.node && declared_[sym].back().at < first_outliving_[sym]))) {
+          h.node = parts[i];
+          h.from = in_init ? i + 1 : i;
+        }
+      });
+    for (size_t i = 0; i < parts.size(); i++)
+      each_name(*parts[i], [&](Home& h, size_t, const peg::Ast& id) {
+        if (!h.node) {
+          h.node = parts[i];
+          h.from = i;
+        } else if (i < h.from) {
+          h.ahead.push_back(&id);
+        }
+      });
+    for (size_t sym : variables(scope)) {  // boxes let go in this order too
+      auto home = homes.find(sym);
+      if (home == homes.end()) continue;
+      const Home& h = home->second;
       // A closure made ahead of the box has the variable itself for good, and
       // one an expression declares there may have no value to take.
       if (!h.node ||
@@ -1007,11 +1013,24 @@ class PromotedLocals {
   }
 
   // The variables of `scope`, in the order they are declared.
-  std::vector<size_t> variables(size_t scope) const {
-    std::vector<size_t> out;
-    for (const auto& [name, sym] : res_.scopes[scope].names) out.push_back(sym);
-    std::sort(out.begin(), out.end());
-    return out;
+  const std::vector<size_t>& variables(size_t scope) const {
+    return variables_[scope];
+  }
+
+  // Fill variables_. One declared again and still the same variable
+  // (split_redeclared) moves to where that is, as the compiler's slot_rank_
+  // has it.
+  void order_variables() {
+    variables_.resize(res_.scopes.size());
+    for (size_t sym = 0; sym < res_.symbols.size(); sym++)
+      variables_[res_.symbols[sym].scope].push_back(sym);
+    std::vector<size_t> at(res_.symbols.size());  // none: a parameter
+    for (size_t i = 0; i < res_.declarations.size(); i++)
+      at[res_.declarations[i].symbol] = i + 1;
+    for (auto& syms : variables_)
+      std::sort(syms.begin(), syms.end(), [&](size_t a, size_t b) {
+        return std::pair(at[a], a) < std::pair(at[b], b);
+      });
   }
 
   // The machinery's own names, which a lowering declares before any use.
@@ -1102,59 +1121,130 @@ class PromotedLocals {
   // occurrence at `at`: a slotted variable of the body declared ahead of it
   // (`__let(p, "x")` where it refuses a write there), or the name itself,
   // which the compiler resolves around the body to a variable there, a
-  // stdlib global, or nothing. A variable of the body declared further down
-  // is not yet visible there (resolve.h), and the name goes on outward past
-  // it.
+  // stdlib global, or nothing.
   std::string shadowed_source(const resolve::Use& use, const char* at) const {
-    const auto& sym = res_.symbols[use.symbol];
-    const char* here = first_declared(use.symbol);
-    for (size_t s = res_.scopes[sym.scope].parent; s != resolve::kNone;
-         s = res_.scopes[s].parent) {
-      auto it = res_.scopes[s].names.find(sym.name);
-      if (it == res_.scopes[s].names.end()) continue;
-      size_t outer = it->second;
-      if (res_.frame_of(outer) != body_) break;
-      const char* decl = first_declared(outer);
-      if (decl && here && decl > here) continue;
-      if (!slots_[outer].exists()) break;
-      resolve::Use above{outer, use.scope, resolve::Role::Read};
-      if (read_check(above) == Check::Shadowed) return variable(above, at);
-      std::string place = slots_[outer].place();
-      if (immutable_at(outer, at))
-        return std::format("__let({}, \"{}\")", place, sym.name);
-      return place;
-    }
-    return sym.name;
+    const auto& name = res_.symbols[use.symbol].name;
+    size_t outer = before_[use.symbol];
+    if (outer == resolve::kNone || !slots_[outer].exists()) return name;
+    resolve::Use above{outer, use.scope, resolve::Role::Read};
+    if (read_check(above) == Check::Shadowed) return variable(above, at);
+    std::string place = slots_[outer].place();
+    if (immutable_at(outer, at))
+      return std::format("__let({}, \"{}\")", place, name);
+    return place;
   }
 
-  // Where `sym` is first declared, or null for a parameter (declared by its
-  // list, ahead of the body).
-  const char* first_declared(size_t sym) const {
-    return declared_[sym].empty() ? nullptr : declared_[sym].front().at;
+  // The value an assignment gives its target, or nullptr for anything else.
+  static const peg::Ast* assigned_value(const peg::Ast& n) {
+    using namespace peg::udl;
+    if (n.tag == "ASSIGNMENT"_) return view_assignment(n).rhs;
+    if (n.tag == "DESTRUCTURE_ASSIGN"_) return view_destructure(n).rhs;
+    return n.tag == "PLACE_ASSIGN"_ ? n.nodes.back().get() : nullptr;
   }
 
-  // Every variable declared inside an expression rather than by a statement
+  // Every name declared inside an expression rather than by a statement
   // of its own (`c && (let h = 1)`, `if (let m = f())`): such a declaration
   // may be skipped. One that always runs is caught too, which costs its reads
-  // a check that always passes.
-  void find_expression_declarations(const peg::Ast& n, EditSite site) {
+  // a check that always passes. `destructures` gets every destructuring.
+  void find_expression_declarations(
+      const peg::Ast& n, EditSite site,
+      std::vector<const peg::Ast*>& destructures) {
     using namespace peg::udl;
     if (is_fn_boundary(n.tag)) return;
-    const peg::Ast* rhs = nullptr;
-    if (n.tag == "ASSIGNMENT"_)
-      rhs = view_assignment(n).rhs;
-    else if (n.tag == "DESTRUCTURE_ASSIGN"_)
-      rhs = view_destructure(n).rhs;
-    else if (n.tag == "PLACE_ASSIGN"_)
-      rhs = n.nodes.back().get();
-    if (n.tag == "DESTRUCTURE_ASSIGN"_) box_leaves_together(n);
+    if (n.tag == "DESTRUCTURE_ASSIGN"_) destructures.push_back(&n);
+    const peg::Ast* rhs = assigned_value(n);
     for (size_t i = 0; i < n.nodes.size(); i++) {
       const auto& c = *n.nodes[i];
       if (rhs && site == EditSite::Expr && &c != rhs)
-        mark_declared(c);
-      find_expression_declarations(c, child_site(n, i, site));
+        for_each_name(c, [&](const peg::Ast& id, size_t) {
+          in_expressions_.insert(&id);
+        });
+      find_expression_declarations(c, child_site(n, i, site), destructures);
     }
   }
+
+  // Give a name its scope declares again a variable of its own from there on:
+  // the value it shadows stays until the scope ends, behind the variables
+  // declared since. What a plain fn has only one variable for stays one: a
+  // `fn`'s; a class's or an enum's, from its declaration on; one of a name
+  // that code outliving its scope holds anywhere in the body, which the
+  // compiler keeps in a cell (FuncInfo::captured_locals,
+  // Compiler::redeclare_held); and one an expression declares, since whether
+  // it has is known only when it runs (Compiler::conditional_here).
+  void split_redeclared(const peg::Ast& body) {
+    using namespace peg::udl;
+    using resolve::Form;
+    before_.resize(res_.symbols.size(), resolve::kNone);
+    for (const auto& d : res_.declarations) {
+      declaring_.insert(d.node);
+      if (d.shadows != d.symbol) before_[d.symbol] = d.shadows;
+    }
+    if (std::none_of(res_.symbols.begin(), res_.symbols.end(),
+                     [](const auto& s) { return s.declarations > 1; }))
+      return;
+    std::unordered_map<const peg::Ast*, resolve::Declaration*> declarations;
+    for (auto& d : res_.declarations) declarations[d.node] = &d;
+    std::unordered_map<const peg::Ast*, resolve::MethodCall*> method_calls;
+    for (auto& m : res_.method_calls) method_calls[m.node] = &m;
+    // By symbol: the variable its name means at this point of the walk, and
+    // whether that is the last it gets.
+    struct Now {
+      size_t variable;
+      bool declared, last;
+    };
+    std::set<std::string_view> held;
+    auto hold = [&](const resolve::Use& use) {
+      if (use.symbol != resolve::kNone && res_.frame_of(use.symbol) == body_ &&
+          outlives_scope(use))
+        held.insert(res_.symbols[use.symbol].name);
+    };
+    for (const auto& [node, use] : res_.uses) hold(use);
+    for (const auto& m : res_.method_calls)
+      hold({m.symbol, m.scope, resolve::Role::Read});
+    std::vector<Now> now;
+    for (size_t sym = 0; sym < res_.symbols.size(); sym++) {
+      const auto& s = res_.symbols[sym];
+      now.push_back({sym, s.declared_as(Form::Parameter),
+                     res_.frame_of(sym) != body_ || held.contains(s.name) ||
+                         s.declared_as(Form::Function)});
+    }
+    auto declare = [&](const peg::Ast& n, resolve::Declaration& d) {
+      const size_t sym = d.symbol;
+      Now& v = now[sym];
+      if (size_t& outer = before_[sym]; !v.declared && outer != resolve::kNone)
+        outer = now[outer].variable;
+      if (v.declared && !v.last &&
+          (d.form == Form::Let || d.form == Form::Mut ||
+           d.form == Form::Class || d.form == Form::Enum)) {
+        auto again = res_.symbols[sym];
+        again.forms = static_cast<uint16_t>(1u << static_cast<int>(d.form));
+        before_.push_back(v.variable);
+        v.variable = res_.symbols.size();
+        res_.symbols.push_back(std::move(again));
+      }
+      v.declared = true;
+      v.last = v.last || d.form == Form::Class || d.form == Form::Enum ||
+               in_expressions_.contains(&n);
+      d.symbol = v.variable;
+    };
+    std::function<void(const peg::Ast&)> walk = [&](const peg::Ast& n) {
+      // What a declaration is given still reads the variable before it.
+      const peg::Ast* rhs = assigned_value(n);
+      if (rhs) walk(*rhs);
+      for (const auto& c : n.nodes)
+        if (c.get() != rhs) walk(*c);
+      if (auto d = declarations.find(&n); d != declarations.end())
+        declare(n, *d->second);
+      if (auto it = res_.uses.find(&n);
+          it != res_.uses.end() && it->second.symbol != resolve::kNone)
+        it->second.symbol = now[it->second.symbol].variable;
+      if (auto m = method_calls.find(&n);
+          m != method_calls.end() && m->second->symbol != resolve::kNone)
+        m->second->symbol = now[m->second->symbol].variable;
+    };
+    walk(body);
+  }
+
   // The variables one destructuring declares go last first, so a box for one
   // (boxable) is a box for each: made ahead of it, the boxes keep that order.
   void box_leaves_together(const peg::Ast& destructure) {
@@ -1167,10 +1257,6 @@ class PromotedLocals {
     if (std::any_of(leaves.begin(), leaves.end(),
                     [&](size_t sym) { return closure_writes_[sym]; }))
       for (size_t sym : leaves) closure_writes_[sym] = true;
-  }
-  void mark_declared(const peg::Ast& n) {
-    if (declaring_.contains(&n)) in_expression_[res_.uses.at(&n).symbol] = true;
-    for (const auto& c : n.nodes) mark_declared(*c);
   }
 
   // A name its own declaration reads binds to the declaration itself, not to
@@ -1225,6 +1311,10 @@ class PromotedLocals {
   std::vector<std::vector<Declared>> declared_;
   std::vector<char> mut_param_;
   std::vector<char> in_expression_;  // by symbol: an expression declares it
+  std::set<const peg::Ast*> in_expressions_;  // ... and the nodes that do
+  // By symbol: the variable its name meant until it was declared, or none.
+  std::vector<size_t> before_;
+  std::vector<std::vector<size_t>> variables_;  // by scope (order_variables)
   std::vector<char> lazy_;  // by symbol: may be read before it is declared
   std::set<const peg::Ast*> declaring_;  // the name nodes that declare
   // A method call's name node, and what its name resolves to there
