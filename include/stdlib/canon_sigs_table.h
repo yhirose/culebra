@@ -2658,8 +2658,7 @@ inline constexpr CanonParam kCanonParams_Bare___eff_copy[] = {
 
 inline constexpr CanonParam kCanonParams_Bare___eff_recapture[] = {
   {"frames", false, false, false, false, false, "Array", CanonDefault::None, 0, {}},
-  {"old_boxes", false, false, false, false, false, "Array", CanonDefault::None, 0, {}},
-  {"new_boxes", false, false, false, false, false, "Array", CanonDefault::None, 0, {}},
+  {"box_classes", false, false, false, false, false, "Array", CanonDefault::None, 0, {}},
 };
 
 inline constexpr CanonParam kCanonParams_Bare___eff_abort[] = {

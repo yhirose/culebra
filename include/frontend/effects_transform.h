@@ -2032,12 +2032,6 @@ class EffectsLowerer {
     auto finalize_body =
         rewrite.box_prologue(disp.finalize_body) + disp.finalize_body;
 
-    // Forking a suspended continuation shallow-copies the frame, which aliases
-    // the boxes instead of copying them; `_eff_refork` gives each fork its own,
-    // so a boxed local stays as fork-private as the scalar it replaced, and
-    // lists the boxes it replaced (see the driver's `_fork`).
-    std::string refork_body = rewrite.refork();
-
     // The two methods user code runs in are the frames of the function it was
     // written in (parser.h's lowered-frame marker): `fn` there is that
     // function's. An empty finalizer holds none.
@@ -2046,18 +2040,18 @@ class EffectsLowerer {
       finalize_body = "      __lowered_frame()\n" + finalize_body;
 
     // Every computation exposes `_eff_finalize()` so the driver can call it
-    // uniformly on the abort path; it is empty when the body has no defers,
-    // and `_eff_refork` likewise when the body has no boxes.
+    // uniformly on the abort path; it is empty when the body has no defers.
+    // `_eff_box_class()` is the class of its boxes, for the driver's `_fork`.
     return rewrite.box_class_decl() + std::format(
         "  @__lowered_storage\n"
         "  class {0} {{\n"
         "    new({1}) {{\n{2}    }}\n"
         "    _step() {{\n{3}    }}\n"
         "    _eff_finalize() {{\n{4}    }}\n"
-        "    _eff_refork(old_boxes, new_boxes) {{\n{5}    }}\n"
+        "    _eff_box_class() {{ {5} }}\n"
         "  }}\n",
         class_name, ctor_params, ctor_inits, step_body,
-        finalize_body, refork_body);
+        finalize_body, rewrite.box_class());
   }
 
   // Each entry binds by the parameter list as written, as a plain fn does,

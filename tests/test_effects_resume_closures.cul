@@ -86,7 +86,7 @@ assert_eq(
 
 // ... and the same when the closure ESCAPES the fork. A fork is a shallow copy
 // of the frame, so the box a closure reads a local through has to be re-made
-// per fork (`_eff_refork`) or every fork would share the one the snapshot
+// per fork (`__eff_recapture`) or every fork would share the one the snapshot
 // holds — the scalar it replaced was copied per fork.
 effect fn nf_escape() {
   let x = perform nf_pick(1, 2)
@@ -126,6 +126,77 @@ assert_eq(
   handle { nf_before() } with nf_choose(k) { [k(true), k(false)] },
   [[true, 1], [false, 1]],
 )
+
+// ... and one made in a scope that runs without a `perform`, whatever binds
+// the variable it writes: each fork counts on from the value at the fork
+effect fn nf_unsplit(how) {
+  mut f = nil
+  if how == "block" {
+    mut n = 0
+    f = fn () { n += 1 }
+  } else if how == "loop" {
+    for i in [1, 2] {
+      mut n = i * 10
+      f = fn () { n += 1 }
+    }
+  } else if how == "init" {
+    if mut n = 0; true {
+      f = fn () { n += 1 }
+    }
+  } else if how == "tuple" {
+    mut (n, step) = (0, 5)
+    f = fn () { n += step }
+  } else if how == "expression" {
+    true && (mut n = 0)
+    f = fn () { n += 1 }
+  } else if how == "pattern" {
+    true && (mut (n, step) = (0, 5))
+    f = fn () { n += step }
+  } else if how == "ahead" {
+    f = fn () { n += 1 }
+    mut n = 0
+  } else if how == "catch" {
+    try { throw 7 } catch e {
+      f = fn () { e = e + 1 }
+    }
+  } else if how == "lone" {
+    f = try { throw 7 } catch e {
+      fn () { e = e + 1 }
+    }
+  } else {
+    f = match 3 {
+      n => fn () { n += 1 }
+    }
+  }
+  perform nf_choose()
+  [f(), f()]
+}
+for how, want in {
+  "block": [1, 2],
+  "loop": [21, 22],
+  "init": [1, 2],
+  "tuple": [5, 10],
+  "expression": [1, 2],
+  "pattern": [5, 10],
+  "ahead": [1, 2],
+  "catch": [8, 9],
+  "lone": [8, 9],
+  "match": [4, 5],
+} {
+  let got = handle { nf_unsplit(how) } with nf_choose(k) { [k(nil), k(nil)] }
+  assert_eq([how, got], [how, [want, want]])
+}
+
+// an empty block holds nothing for a closure of its clause's guard to share
+effect fn nf_empty() {
+  let add = fn (f) {
+    f()
+    true
+  }
+  try { throw 3 } catch n if add(fn () { n += 1 }) { }
+  perform nf_choose()
+}
+assert_eq(handle { nf_empty() } with nf_choose(k) { [k(1), k(2)] }, [1, 2])
 
 // ... through a named fn, whose self-reference follows its copy
 effect fn nf_named_before() {

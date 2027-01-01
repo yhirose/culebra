@@ -435,6 +435,17 @@ LEAVE_FORMS = [
     'if true { let ab = D("ab"); let f = || ab.n; if true { let a = D("a"); let g = || a.n; EMIT(0); log.push(g()) }; log.push(f()) }',
     'mut f = nil; if true { let a = D("a"); f = || a.n; EMIT(0) }; log.push("after {f()}")',
     'let fs = []; for i in [1, 2] { let a = D("a{i}"); fs.push(|| a.n); EMIT(i) }; log.push("after {fs.map(|f| f())}")',
+    'if true { let p = D("p"); mut a = D("a"); let f = fn () { a = nil }; if C { f() }; log.push("end") }; EMIT(0)',
+    'try { throw D("a") } catch e { let f = fn () { e = nil }; if C { f() }; log.push("end") }; EMIT(0)',
+    'if mut a = D("a"); true { let f = fn () { a = nil }; if C { f() }; log.push("end") }; EMIT(0)',
+    'if mut a = D("a"), let p = D("p"); true { let f = fn () { a = nil }; log.push("end") }; EMIT(0)',
+    'if true { mut (a, b) = (D("a"), D("b")); let f = fn () { b = nil }; if C { f() }; log.push("end") }; EMIT(0)',
+    'if mut n = 1, let m = n; true { let f = fn () { n += 1 }; EMIT(0); f(); log.push([n, m]) }',
+    'while mut n = 0, let m = n; n < 3 { let f = fn () { n += 1 }; EMIT(0); f(); log.push([n, m]) }',
+    'if mut (n, m) = (1, 2); true { let f = fn () { n += m }; EMIT(0); f(); log.push(n) }',
+    'if true { mut a = 0; mut b = 5; let f = fn () { a += 1 }; C && ((a, b) = (b, a)); f(); log.push([a, b]) }; EMIT(0)',
+    'if true { mut a = 0; mut b = 5; let f = fn () { a += 1 }; EMIT(0); C && ({a, b} = {a: 1, b: 2}); f(); log.push([a, b]) }',
+    'if true { mut n = 1; let f = fn () { n += 1; n }; let n = 10; log.push([f(), n]) }; EMIT(0)',
 ]
 CONDS = ['z', '(z)', '((z))', '!z', 'z == 1']
 VALUES = ['true', 'false', 'nil', '1', '"s"']

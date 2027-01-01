@@ -1903,32 +1903,29 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitClosure* culebra_runtime_closure_new(
   return c;
 }
 
-// A fork's frames gave themselves boxes of their own (the effects driver's
-// `_fork`): each of `old_boxes` is now the same place in `new_boxes`. A box of
-// a scope a frame has left is in no slot of it, but is the frame's as much
-// (its class is one each computation declares for itself): one that a closure
-// still reaches is copied here. A closure the fork holds still captures the box
-// it was made with, so each one the frames and the new boxes hold that reaches
-// a replaced box, through its cells or a closure in one, is copied onto cells
-// reaching the fork's boxes, and the copy stored in its place. A cell that reaches no replaced
-// box stays shared, as do arrays, objects and the closures they hold: a fork
-// owns the computation's own variables, not the values they hold. A named
-// fn's dispatcher is copied with every body in its table.
+// `frames` are a fork's: shallow copies, which share with the frames they were
+// copied from the boxes their variables live in and the closures reaching
+// those. A box is an instance of one of `box_classes`, a class each computation
+// declares for itself (nil for one without boxes). Each box the frames reach is
+// copied, whether a frame holds it or only a closure does (one of a scope the
+// frame has left, or of a scope that ran within one state). A closure that
+// reaches a copied box, through its cells or a closure in one, is copied onto
+// cells reaching the fork's boxes, and the copies are stored in the originals'
+// places. A cell that reaches no such box stays shared, as do arrays, objects
+// and the closures they hold: a fork owns the computation's own variables, not
+// the values they hold. A named fn's dispatcher is copied with every body in
+// its table.
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
-    JitArray* frames, JitArray* old_boxes, JitArray* new_boxes) {
-  assert(old_boxes->size == new_boxes->size);
-  if (!old_boxes->size) return;
+    JitArray* frames, JitArray* box_classes) {
+  std::unordered_set<const JitObject*> classes;
+  for (size_t i = 0; i < box_classes->size; i++)
+    if (const auto& c = box_classes->items[i]; c.tag == TAG_OBJECT)
+      classes.insert(reinterpret_cast<JitObject*>(c.data));
+  if (classes.empty()) return;
   // No collect from here on, as the tables below are out of the collector's
   // sight.
   culebra::gc::Heap::CollectPause pause(_gc_heap());
-  std::unordered_map<int64_t, JitValue> box_copy;
-  std::unordered_set<const JitObject*> box_classes;
-  for (size_t i = 0; i < old_boxes->size; i++) {
-    box_copy.emplace(old_boxes->items[i].data, new_boxes->items[i]);
-    box_classes.insert(
-        reinterpret_cast<JitObject*>(old_boxes->items[i].data)->proto());
-  }
-  std::vector<JitOwnedVal> left_boxes;  // the copies made here
+  std::unordered_map<int64_t, JitOwnedVal> box_copy;
   auto closure_of = [](const JitValue& v) -> JitClosure* {
     if (v.tag != TAG_FUNC) return nullptr;
     auto* c = reinterpret_cast<JitClosure*>(v.data);
@@ -1938,13 +1935,11 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
     if (v.tag == TAG_OBJECT)
       for (auto& e : reinterpret_cast<JitObject*>(v.data)->slots) f(e.value);
   };
-  auto each_root_slot = [&](auto&& f) {
-    for (JitArray* roots : {frames, new_boxes})
-      for (size_t i = 0; i < roots->size; i++) each_slot_of(roots->items[i], f);
-    for (const auto& box : left_boxes) each_slot_of(box.v, f);
+  auto each_frame_slot = [&](auto&& f) {
+    for (size_t i = 0; i < frames->size; i++) each_slot_of(frames->items[i], f);
   };
 
-  // The closures the roots reach, those reaching a replaced box themselves,
+  // The closures the fork reaches, those reaching a copied box themselves,
   // and the edges a move spreads along: a closure moves with one it
   // captures, and a dispatcher with its bodies, both ways.
   std::unordered_map<JitClosure*, std::vector<JitClosure*>> moves_with;
@@ -1956,21 +1951,21 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
   auto move = [&](JitClosure* c) {
     if (moving.insert(c).second) moved.push_back(c);
   };
-  auto reach_from = [&](JitValue& v) { reach(closure_of(v)); };
   // Whether `v` is a box of these frames, copied by now.
-  auto is_replaced = [&](const JitValue& v) {
+  auto is_copied_box = [&](const JitValue& v) {
     if (v.tag != TAG_OBJECT) return false;
     if (box_copy.contains(v.data)) return true;
     auto* box = reinterpret_cast<JitObject*>(v.data);
-    if (!box->proto() || !box_classes.contains(box->proto())) return false;
+    if (!box->proto() || !classes.contains(box->built_by())) return false;
     JitValue copy{TAG_OBJECT,
                   reinterpret_cast<int64_t>(culebra_runtime_eff_copy(box))};
-    left_boxes.emplace_back(copy);
     box_copy.emplace(v.data, copy);
-    each_slot_of(copy, reach_from);
+    each_slot_of(copy, [&](JitValue& held) { reach(closure_of(held)); });
     return true;
   };
-  each_root_slot(reach_from);
+  each_frame_slot([&](JitValue& v) {
+    if (!is_copied_box(v)) reach(closure_of(v));
+  });
   while (!todo.empty()) {
     JitClosure* c = todo.back();
     todo.pop_back();
@@ -1988,7 +1983,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
     for (size_t i = 0; i < c->n_captures; i++) {
       if (!c->captures[i]) continue;
       const JitValue& v = c->captures[i]->value;
-      if (is_replaced(v)) {
+      if (is_copied_box(v)) {
         move(c);
       } else if (JitClosure* d = closure_of(v)) {
         moves_with[d].push_back(c);
@@ -1999,7 +1994,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
   for (size_t i = 0; i < moved.size(); i++)
     if (auto it = moves_with.find(moved[i]); it != moves_with.end())
       for (JitClosure* u : it->second) move(u);
-  if (moved.empty()) return;
+  if (box_copy.empty()) return;
 
   // The copies, each held here (+1) until the fork holds it: the plain ones
   // first, which a dispatcher's copy takes as its bodies, then their cells,
@@ -2027,7 +2022,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
   auto in_fork = [&](const JitValue& v) -> std::optional<JitValue> {
     if (v.tag == TAG_OBJECT) {
       if (auto it = box_copy.find(v.data); it != box_copy.end())
-        return it->second;
+        return it->second.v;
     } else if (v.tag == TAG_FUNC) {
       if (auto it = copies.closures.find(reinterpret_cast<JitClosure*>(v.data));
           it != copies.closures.end())
@@ -2052,12 +2047,14 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
       n->captures[i] = cell;
     }
   }
-  each_root_slot([&](JitValue& slot) {
+  auto to_fork = [&](JitValue& slot) {
     if (auto v = in_fork(slot)) {
       culebra_runtime_value_retain(v->tag, v->data);
       _jit_replace_value(slot, v->tag, v->data);
     }
-  });
+  };
+  each_frame_slot(to_fork);
+  for (const auto& [_, box] : box_copy) each_slot_of(box.v, to_fork);
 }
 
 // Trampoline for a bound method value (the JIT twin of interp's

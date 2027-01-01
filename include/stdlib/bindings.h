@@ -4545,11 +4545,8 @@ inline JitValue _ns_global_eff_copy(JitValue* a, int64_t) {
       culebra_runtime_eff_copy(reinterpret_cast<JitObject*>(a[0].data)));
 }
 inline JitValue _ns_global_eff_recapture(JitValue* a, int64_t) {
-  auto* old_boxes = reinterpret_cast<JitArray*>(a[1].data);
-  auto* new_boxes = reinterpret_cast<JitArray*>(a[2].data);
-  if (old_boxes->size == new_boxes->size)  // the driver pairs them
-    culebra_runtime_eff_recapture(reinterpret_cast<JitArray*>(a[0].data),
-                                  old_boxes, new_boxes);
+  culebra_runtime_eff_recapture(reinterpret_cast<JitArray*>(a[0].data),
+                                reinterpret_cast<JitArray*>(a[1].data));
   return {TAG_NIL, 0};
 }
 inline JitValue _ns_global_eff_abort(JitValue* a, int64_t) {
@@ -13350,7 +13347,7 @@ CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_eff_copy_internal{
     "", "__eff_copy", 1, &_ns_global_eff_copy};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod
     culebra_builtin_fn_eff_recapture_internal{
-        "", "__eff_recapture", 3, &_ns_global_eff_recapture};
+        "", "__eff_recapture", 2, &_ns_global_eff_recapture};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_eff_abort_internal{
     "", "__eff_abort", 1, &_ns_global_eff_abort};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod

@@ -390,20 +390,24 @@ inline bool is_statement_site(EditSite site) {
   return site == EditSite::Stmt || site == EditSite::Tail;
 }
 
+inline bool holds_statements(unsigned int tag) {
+  using namespace peg::udl;
+  return tag == "STATEMENTS"_ || tag == "BLOCK"_ || tag == "LEXICAL_SCOPE"_;
+}
+
 // Where the `i`th child of `n`, which sits at `site`, sits. A block collapsed
 // into its lone statement keeps the block's tag in original_tag, and a
 // statement's wrapper hands its place to the statement.
 inline EditSite child_site(const peg::Ast& n, size_t i, EditSite site) {
   using namespace peg::udl;
-  auto contains = [](unsigned int tag) {
-    return tag == "STATEMENTS"_ || tag == "BLOCK"_ || tag == "LEXICAL_SCOPE"_;
-  };
   const auto& c = *n.nodes[i];
-  if (contains(c.original_tag) || (contains(n.tag) && i + 1 == n.nodes.size()))
+  if (holds_statements(c.original_tag) ||
+      (holds_statements(n.tag) && i + 1 == n.nodes.size()))
     return EditSite::Tail;
   if (n.tag == "STATEMENT"_ && i == 0)
     return site == EditSite::Tail ? EditSite::Tail : EditSite::Stmt;
-  if (contains(n.tag) || c.original_tag == "STATEMENT"_) return EditSite::Stmt;
+  if (holds_statements(n.tag) || c.original_tag == "STATEMENT"_)
+    return EditSite::Stmt;
   return n.tag == "INIT_CLAUSE"_ ? EditSite::InitBinding : EditSite::Expr;
 }
 
@@ -412,7 +416,9 @@ inline EditSite child_site(const peg::Ast& n, size_t i, EditSite site) {
 // variable gets a slot when the machine enters the scope that holds it
 // (promote): a scope whose statements end up in different states. A scope no
 // suspension splits is emitted as it was written, and its variables stay the
-// locals they were.
+// locals they were, but for the ones a closure writes: a fork is to have those
+// for itself, so each lives in a box that is a local of the scope
+// (find_scope_boxes).
 //
 // A slotted variable some closure written in the body reads lives in a
 // one-field box: the instance holds the box and the closure captures the box,
@@ -440,10 +446,16 @@ class PromotedLocals {
  public:
   struct Slot {
     std::string field;  // on the instance; empty while the variable has none
+    bool local = false;  // the box is a local of the scope, which has no field
+    bool exists() const { return local || !field.empty(); }
     std::string box;    // the plain local its box is reached through, if boxed
-    // On the instance, for a variable an expression declares: whether the
-    // declaration that ran was a `mut` (Compiler::Binding::mut_slot).
+    // On the instance (in a box of its own beside a `local` one), for a
+    // variable an expression declares: whether the declaration that ran was a
+    // `mut` (Compiler::Binding::mut_slot).
     std::string mut_field;
+    std::string mut_place() const {
+      return local ? mut_field + ".v" : "self." + mut_field;
+    }
     // Where the variable lives, as source: `holder.member`. Each piece of
     // emitted code binds the box locals it names on entry (box_prologue), so
     // one spelling serves both inside a closure (which captures the local)
@@ -466,6 +478,8 @@ class PromotedLocals {
         body_(res_.body_scope.at(&body)),
         slots_(res_.symbols.size()),
         captured_(res_.symbols.size()),
+        closure_writes_(res_.symbols.size()),
+        first_outliving_(res_.symbols.size()),
         declared_(res_.symbols.size()),
         mut_param_(res_.symbols.size()),
         in_expression_(res_.symbols.size()),
@@ -473,8 +487,12 @@ class PromotedLocals {
     find_handle_bodies(body);
     for (const auto& [node, use] : res_.uses)
       if (use.symbol != resolve::kNone && res_.frame_of(use.symbol) == body_ &&
-          outlives_scope(use) && !own_name(use))
+          outlives_scope(use) && !own_name(use)) {
         captured_[use.symbol] = true;
+        if (use.role == resolve::Role::Write) closure_writes_[use.symbol] = true;
+        const char*& first = first_outliving_[use.symbol];
+        if (!first || node->token.data() < first) first = node->token.data();
+      }
     using resolve::Form;
     for (const auto& m : res_.method_calls)
       if (m.symbol != resolve::kNone)
@@ -500,6 +518,7 @@ class PromotedLocals {
       lazy_[sym] = (captured_[sym] || in_expression_[sym]) &&
                    !s.declared_as(Form::Parameter) && !is_machinery(s.name);
     }
+    find_scope_boxes(body, {});
     promote(body_);
   }
 
@@ -536,6 +555,7 @@ class PromotedLocals {
       } else {
         s.field = spelled("_l");
       }
+      s.local = false;
       if (captured_[sym]) s.box = spelled("_bx");
       if (conditional(sym)) s.mut_field = spelled("_m");
       order_.push_back(sym);
@@ -544,13 +564,16 @@ class PromotedLocals {
 
   // The slot of the variable `name` names, or nullptr when it has none: a
   // name the body does not declare, a variable of a scope emitted as
-  // written, a named fn's own name inside it.
+  // written that no closure writes, a named fn's own name inside it.
   const Slot* slot(const peg::Ast& name) const {
     auto it = res_.uses.find(&name);
     if (it == res_.uses.end() || it->second.symbol == resolve::kNone)
       return nullptr;
     const Slot& s = slots_[it->second.symbol];
-    return s.field.empty() || own_name(it->second) ? nullptr : &s;
+    return !s.exists() || own_name(it->second) ||
+                   (s.local && ahead_of_box_.contains(&name))
+               ? nullptr
+               : &s;
   }
 
   // The slot of what `member`, the name of a call `v.name(…)`, resolves to
@@ -559,7 +582,7 @@ class PromotedLocals {
     auto it = method_calls_.find(&member);
     if (it == method_calls_.end()) return nullptr;
     const Slot& s = slots_[it->second.symbol];
-    return s.field.empty() || own_name(it->second) ? nullptr : &s;
+    return !s.exists() || own_name(it->second) ? nullptr : &s;
   }
 
   // `name`, a slotted variable, as source. A read asks the place first
@@ -577,8 +600,8 @@ class PromotedLocals {
     if (read_check(use) == Check::Shadowed) {
       for (const auto& d : declared_[use.symbol])
         if (d.at == at && d.keyword)
-          return std::format("__declare({}, self.{}, {})", s.place(),
-                             s.mut_field, d.mut);
+          return std::format("__declare({}, {}, {})", s.place(), s.mut_place(),
+                             d.mut);
       return variable(use, at);
     }
     if (immutable_write(name))
@@ -699,12 +722,51 @@ class PromotedLocals {
   // The declaration of the class the boxes are instances of, to go beside
   // the state class; empty when no variable got a box.
   std::string box_class_decl() const {
-    for (size_t sym : order_)
-      if (!slots_[sym].box.empty())
-        return std::format(
-            "  @__lowered_storage\n  class {} {{\n    new(@v) {{}}\n  }}\n",
-            box_class_);
-    return {};
+    if (!has_boxes()) return {};
+    return std::format(
+        "  @__lowered_storage\n  class {} {{\n    new(@v) {{}}\n  }}\n",
+        box_class_);
+  }
+
+  // The class the boxes are instances of, as source: what a fork tells the
+  // computation's own by (the driver's `_fork`). `nil` when there are none.
+  std::string box_class() const { return has_boxes() ? box_class_ : "nil"; }
+
+  // Source making the boxes that are locals of a scope run as written, where
+  // `n` is the node they are made at (BoxesAt): `open` goes ahead of it and
+  // `close` after it. Both empty anywhere else.
+  struct ScopeBoxes {
+    std::string open, close;
+  };
+  ScopeBoxes scope_boxes(const peg::Ast& n) const {
+    auto it = boxes_at_.find(&n);
+    if (it == boxes_at_.end()) return {};
+    const auto& at = it->second;
+    std::string made;
+    auto add = [&](std::string binding) {
+      made += at.place == BoxPlace::AfterBinding ? ", " + binding
+                                                 : binding + "; ";
+    };
+    for (const auto& b : at.boxes) {
+      const Slot& s = slots_[b.sym];
+      if (!s.local) continue;
+      const auto& name = res_.symbols[b.sym].name;
+      add(std::format("let {} = {}", s.box,
+                      new_box(b.from == From::Nothing ? initial(b.sym) : name)));
+      if (b.from == From::Mutable) add("let _ = (" + name + " = nil)");
+      if (!s.mut_field.empty())
+        add(std::format("let {} = {}", s.mut_field, new_box("false")));
+    }
+    if (made.empty()) return {};
+    switch (at.place) {
+      case BoxPlace::AheadOfStatement:
+        return {made, ""};
+      case BoxPlace::AfterBinding:
+        return {"", made};
+      case BoxPlace::AroundExpression:
+        break;
+    }
+    return {"(if true { " + made, " })"};
   }
 
   // The state class's `new`: its slot list `_p0, _p1, ...` for `params`, the
@@ -735,22 +797,6 @@ class PromotedLocals {
       ctor_inits += set_slot(sym, value[sym]) + set_immutable(sym);
   }
 
-  // Source giving every box a copy of its own: a forked frame shares the
-  // boxes of the one it was copied from otherwise. Each box it replaces goes
-  // on `old_boxes` and its copy on `new_boxes`, for the closures the fork
-  // holds (the driver's `_fork`).
-  std::string refork() const {
-    std::string out;
-    for (size_t sym : order_) {
-      const Slot& s = slots_[sym];
-      if (s.box.empty()) continue;
-      out += std::format("      old_boxes.push(self.{})\n", s.field);
-      out += set_slot(sym, "self." + s.field + ".v");
-      out += std::format("      new_boxes.push(self.{})\n", s.field);
-    }
-    return out;
-  }
-
   // Whether `n`, on the level of `scope`, holds a `defer` of that scope: one
   // reached through no scope of its own. A defer anywhere deeper sits in a
   // scope the machine enters by itself, or in one that runs start to finish
@@ -774,6 +820,152 @@ class PromotedLocals {
   }
 
  private:
+  bool has_boxes() const {
+    return std::any_of(slots_.begin(), slots_.end(), [](const Slot& s) {
+      return s.exists() && !s.box.empty();
+    });
+  }
+
+  // Give a box to each variable of the scopes under `n`, in its own frame,
+  // that a closure writes: a local of the scope, made where the variable is,
+  // so that it goes when the variable would. A scope the machine enters later
+  // gives its own slots instead (promote). `heads` are the nodes ahead of `n`
+  // that are on its scope: what binds a loop's, an arm's or a `catch`'s
+  // variables, and a guard. The scopes of a nested `handle` are that
+  // computation's to box.
+  void find_scope_boxes(const peg::Ast& n,
+                        const std::vector<const peg::Ast*>& heads) {
+    using namespace peg::udl;
+    // A block of one statement is that statement, whatever it is.
+    if (n.tag != "MATCH_ARM"_)
+      if (auto scope = scope_of(n)) box_scope(*scope, n, heads);
+    if (is_fn_boundary(n.tag) || n.tag == "HANDLE"_) return;
+    for (const auto& c : n.nodes) {
+      std::vector<const peg::Ast*> ahead;
+      if (n.tag == "FOR"_ && c.get() == view_for(n).body) {
+        ahead = {view_for(n).binding};
+      } else if ((n.tag == "CATCH_CLAUSE"_ || n.tag == "MATCH_ARM"_) &&
+                 c.get() == view_arm(n).body) {
+        auto av = view_arm(n);
+        ahead = {av.pattern};
+        if (av.guard) ahead.push_back(av.guard);
+        if (n.tag == "MATCH_ARM"_) box_scope(*scope_of(n), *c, ahead);
+      }
+      find_scope_boxes(*c, ahead);
+    }
+  }
+
+  // Box the variables of `scope`, the one `block` is the statements of, or
+  // the init clause. What binds a variable ahead of its box (`heads`, or its
+  // init binding) is left as written, and the box takes its value.
+  void box_scope(size_t scope, const peg::Ast& block,
+                 const std::vector<const peg::Ast*>& heads) {
+    using namespace peg::udl;
+    struct Home {
+      const peg::Ast* node = nullptr;        // where the box is made
+      std::vector<const peg::Ast*> ahead;    // the names before it is
+    };
+    std::map<size_t, Home> homes;
+    if (!block.nodes.empty())
+      for (size_t sym : variables(scope))
+        if (boxable(sym)) homes[sym];
+    if (homes.empty()) return;
+    auto each_name = [&](const peg::Ast& n, auto&& f) {
+      for_each_name(n, [&](const peg::Ast& id, size_t sym) {
+        if (auto it = homes.find(sym); it != homes.end()) f(it->second, id);
+      });
+    };
+    auto place = BoxPlace::AheadOfStatement;
+    if (block.tag == "INIT_CLAUSE"_) {
+      place = BoxPlace::AfterBinding;
+      for (const auto& b : block.nodes)  // the last to declare it
+        each_name(*b, [&](Home& h, const peg::Ast& id) {
+          if (declaring_.contains(&id)) h.node = b.get();
+        });
+      std::set<size_t> made;
+      for (const auto& b : block.nodes) {
+        for (auto& [sym, h] : homes)
+          if (h.node == b.get()) made.insert(sym);
+        for_each_name(*b, [&](const peg::Ast& id, size_t sym) {
+          if (auto it = homes.find(sym);
+              it != homes.end() &&
+              (!made.contains(sym) || it->second.node == b.get()))
+            it->second.ahead.push_back(&id);
+        });
+      }
+    } else {
+      for (const auto* h : heads)
+        each_name(*h, [](Home& home, const peg::Ast& id) {
+          home.ahead.push_back(&id);
+        });
+      bool several = block.tag == "STATEMENTS"_;
+      if (!several && !holds_statements(block.original_tag))
+        place = BoxPlace::AroundExpression;
+      const auto& first = several ? *block.nodes.front() : block;
+      for (auto& [sym, h] : homes)
+        if (!h.ahead.empty()) h.node = &first;
+      auto at_statement = [&](const peg::Ast& s) {
+        each_name(s, [&](Home& h, const peg::Ast&) {
+          if (!h.node) h.node = &s;
+        });
+      };
+      if (several)
+        for (const auto& s : block.nodes) at_statement(*s);
+      else
+        at_statement(block);
+    }
+    for (auto& [sym, h] : homes) {
+      // A closure made ahead of the box has the variable itself for good, and
+      // one an expression declares there may have no value to take.
+      if (!h.node ||
+          std::any_of(h.ahead.begin(), h.ahead.end(), [&](const auto* id) {
+            auto it = res_.uses.find(id);
+            return conditional(sym) || it == res_.uses.end() ||
+                   outlives_scope(it->second);
+          }))
+        continue;
+      From from = From::Nothing;
+      for (const auto& d : declared_[sym])
+        if (std::any_of(h.ahead.begin(), h.ahead.end(), [&](const auto* id) {
+              return id->token.data() == d.at;
+            }))
+          from = d.mut ? From::Mutable : From::Immutable;
+      Slot& s = slots_[sym];
+      const auto& name = res_.symbols[sym].name;
+      s.local = true;
+      s.box = std::format("_bs{}_{}", sym, name);
+      if (conditional(sym)) s.mut_field = std::format("_ms{}_{}", sym, name);
+      ahead_of_box_.insert(h.ahead.begin(), h.ahead.end());
+      auto& at = boxes_at_[h.node];
+      at.place = place;
+      at.boxes.push_back({sym, from});
+    }
+  }
+
+  // Whether `sym` is to live in a box: a closure writes it, and takes the
+  // store. One whose declarations differ in `mut` is, past the last of them,
+  // what that one made it.
+  bool boxable(size_t sym) const {
+    const auto& ds = declared_[sym];
+    if (!closure_writes_[sym] || ds.empty() ||
+        is_machinery(res_.symbols[sym].name))
+      return false;
+    return std::all_of(ds.begin(), ds.end(),
+                       [](const Declared& d) { return d.mut; }) ||
+           (ds.back().mut && ds.back().at < first_outliving_[sym]);
+  }
+
+  // `f(id, sym)` for each name under `n`, a method call's among them, and the
+  // variable it names.
+  template <typename F>
+  void for_each_name(const peg::Ast& n, F&& f) const {
+    if (auto it = res_.uses.find(&n); it != res_.uses.end())
+      f(n, it->second.symbol);
+    else if (auto m = method_calls_.find(&n); m != method_calls_.end())
+      f(n, m->second.symbol);
+    for (const auto& c : n.nodes) for_each_name(*c, f);
+  }
+
   // Fill handle_bodies_ with those under `n`, in its own frame.
   void find_handle_bodies(const peg::Ast& n) {
     using namespace peg::udl;
@@ -825,12 +1017,16 @@ class PromotedLocals {
     return lazy_[sym] ? "__unbound()" : "nil";
   }
 
-  // Source setting `sym`'s slot to `value`, in a fresh box when it is boxed
-  // (the one place a box is made).
+  // A box holding `value`.
+  std::string new_box(std::string_view value) const {
+    return std::format("{}({})", box_class_, value);
+  }
+
+  // Source setting `sym`'s slot to `value`, in a fresh box when it is boxed.
   std::string set_slot(size_t sym, const std::string& value) const {
     const Slot& s = slots_[sym];
     if (s.box.empty()) return std::format("      self.{} = {}\n", s.field, value);
-    return std::format("      self.{} = {}({})\n", s.field, box_class_, value);
+    return std::format("      self.{} = {}\n", s.field, new_box(value));
   }
 
   // Source resetting the `mut` of a conditional variable to what it is
@@ -889,8 +1085,8 @@ class PromotedLocals {
   // a write takes the `mut` that declaration wrote into `m`.
   std::string variable(const resolve::Use& use, const char* at) const {
     const Slot& s = slots_[use.symbol];
-    return std::format("__var({}, \"{}\", self.{}, {})", s.place(),
-                       res_.symbols[use.symbol].name, s.mut_field,
+    return std::format("__var({}, \"{}\", {}, {})", s.place(),
+                       res_.symbols[use.symbol].name, s.mut_place(),
                        shadowed_source(use, at));
   }
 
@@ -912,7 +1108,7 @@ class PromotedLocals {
       if (res_.frame_of(outer) != body_) break;
       const char* decl = first_declared(outer);
       if (decl && here && decl > here) continue;
-      if (slots_[outer].field.empty()) break;
+      if (!slots_[outer].exists()) break;
       resolve::Use above{outer, use.scope, resolve::Role::Read};
       if (read_check(above) == Check::Shadowed) return variable(above, at);
       std::string place = slots_[outer].place();
@@ -943,11 +1139,26 @@ class PromotedLocals {
       rhs = view_destructure(n).rhs;
     else if (n.tag == "PLACE_ASSIGN"_)
       rhs = n.nodes.back().get();
+    if (n.tag == "DESTRUCTURE_ASSIGN"_) box_leaves_together(n);
     for (size_t i = 0; i < n.nodes.size(); i++) {
       const auto& c = *n.nodes[i];
-      if (rhs && site == EditSite::Expr && &c != rhs) mark_declared(c);
+      if (rhs && site == EditSite::Expr && &c != rhs)
+        mark_declared(c);
       find_expression_declarations(c, child_site(n, i, site));
     }
+  }
+  // The variables one destructuring declares go last first, so a box for one
+  // (boxable) is a box for each: made ahead of it, the boxes keep that order.
+  void box_leaves_together(const peg::Ast& destructure) {
+    std::vector<size_t> leaves;
+    for_each_pattern_leaf(*view_destructure(destructure).pattern,
+                          [&](const peg::Ast& id, bool) {
+                            if (declaring_.contains(&id))
+                              leaves.push_back(res_.uses.at(&id).symbol);
+                          });
+    if (std::any_of(leaves.begin(), leaves.end(),
+                    [&](size_t sym) { return closure_writes_[sym]; }))
+      for (size_t sym : leaves) closure_writes_[sym] = true;
   }
   void mark_declared(const peg::Ast& n) {
     if (declaring_.contains(&n)) in_expression_[res_.uses.at(&n).symbol] = true;
@@ -975,6 +1186,26 @@ class PromotedLocals {
   std::vector<Slot> slots_;     // by symbol
   std::set<size_t> handle_bodies_;  // the scopes of the body's `handle`s' own
   std::vector<char> captured_;  // by symbol: outlives_scope of some use
+  // By symbol: some such use writes it, or a variable declared beside it
+  // (box_leaves_together).
+  std::vector<char> closure_writes_;
+  std::vector<const char*> first_outliving_;  // by symbol: the first such use
+  // The boxes that are locals of a scope, by the node they are made at, and
+  // the names ahead of a variable's box, which are still the variable's own.
+  // What opens the scope may bind the variable: the box starts from its value,
+  // which the name then lets go of where it can be written.
+  enum class From { Nothing, Immutable, Mutable };
+  enum class BoxPlace { AheadOfStatement, AfterBinding, AroundExpression };
+  struct BoxesAt {
+    struct Box {
+      size_t sym;
+      From from;
+    };
+    std::vector<Box> boxes;
+    BoxPlace place = BoxPlace::AheadOfStatement;
+  };
+  std::map<const peg::Ast*, BoxesAt> boxes_at_;
+  std::set<const peg::Ast*> ahead_of_box_;
   // By symbol, its declarations in the order they are written: where,
   // whether one leaves the variable reassignable, and whether it is a `let`
   // or a `mut` (rather than a bare write). A parameter's is its list.
@@ -1115,10 +1346,27 @@ inline MappedSource rewrite_locals_to_self(const peg::Ast& n,
 // pattern keeps its own matching and errors. That needs somewhere to put the
 // copies: a statement (one with a trailing `if` / `unless` is wrapped in the
 // `if` it means) or an init-clause binding.
+inline void collect_node_edits(const peg::Ast& n, const std::string& src,
+                               const PromotedLocals& promoted,
+                               std::vector<SourceEdit>& out, EditSite site);
+
 inline void collect_promoted_edits(const peg::Ast& n, const std::string& src,
                                    const PromotedLocals& promoted,
                                    std::vector<SourceEdit>& out,
                                    EditSite site) {
+  auto boxes = promoted.scope_boxes(n);
+  if (!boxes.open.empty())
+    out.push_back({boxes.close.empty() ? written_at(n, src) : n.position, 0,
+                   standing_at(std::move(boxes.open), n, src)});
+  collect_node_edits(n, src, promoted, out, site);
+  if (!boxes.close.empty())
+    out.push_back({n.position + n.length, 0, std::move(boxes.close)});
+}
+
+// The edits under `n` itself.
+inline void collect_node_edits(const peg::Ast& n, const std::string& src,
+                               const PromotedLocals& promoted,
+                               std::vector<SourceEdit>& out, EditSite site) {
   using namespace peg::udl;
   auto at = [&](const peg::Ast& t) {
     return source_offset(t, src);
@@ -1228,52 +1476,44 @@ inline void collect_promoted_edits(const peg::Ast& n, const std::string& src,
   } else if (n.tag == "DESTRUCTURE_ASSIGN"_) {
     auto dv = view_destructure(n);
     const auto& pat = *dv.pattern;
-    bool any = false;
+    bool any = false, all = true;
     std::vector<const peg::Ast*> leaves;
     for_each_pattern_leaf(pat, [&](const peg::Ast& id, bool) {
-      any = any || is_promoted(id);
+      bool moved = is_promoted(id);
+      any = any || moved;
+      all = all && moved;
       leaves.push_back(&id);
     });
     // Each leaf is written through its target (PromotedLocals::reference),
     // which refuses a store the variable does: a flat tuple's directly, any
-    // other pattern's by a copy after it. Only an expression has nowhere to
-    // put the copies, and there a leaf that refuses makes the leaves locals.
-    bool flat = is_flat_tuple_pattern(pat);
-    if (site == EditSite::Expr && !flat && refuses(leaves)) {
-      collect_promoted_edits(*dv.rhs, src, promoted, out, EditSite::Expr);
-      as_locals(n, leaves, *dv.rhs);
-      return;
-    }
+    // other pattern's by a copy after it.
+    bool flat = all && is_flat_tuple_pattern(pat);
     if (any && flat) {
       // Dropping the keyword leaves the PLACE_ASSIGN `(<slot>, <slot>) = …`.
       if (dv.declares) drop_keywords(n, pat.position, 1, "(");
     } else if (any) {
-      if (site == EditSite::Expr) {
-        auto p = source_pos(pat, src);
-        throw CulebraError(
-            "SyntaxError",
-            "a destructuring assignment that binds a local of an effect body "
-            "must be a statement of its own.",
-            p.line, p.col);
-      }
       // A destructuring is worth its right-hand side, which the copies after
       // it would replace as the block's value where it is the block's last
       // statement: there the side is held in a temporary that is named last.
       // Anywhere else nothing reads the value, and the side goes when the
-      // statement ends, as a plain fn's does. The right-hand side's own edits
-      // go in first, so a store in it closes before the copies open.
+      // statement ends, as a plain fn's does. One inside an expression is the
+      // last of a block written for it, an `if`'s arm. The right-hand side's
+      // own edits go in first, so a store in it closes before the copies open.
       MappedSource tail;
       std::string held;
-      if (site == EditSite::Tail) {
+      if (site == EditSite::Expr)
+        out.push_back({written_at(n, src), 0, "(if true { "});
+      if (site == EditSite::Expr || site == EditSite::Tail) {
         held = std::format("_g_dv{}", pat.position);
         out.push_back({dv.rhs->position, 0, std::format("({} = ", held)});
         tail += ")";
       }
       collect_promoted_edits(*dv.rhs, src, promoted, out, EditSite::Expr);
       tail += rename_pattern_leaves(pat, src, promoted, out,
-                                    is_statement_site(site) ? ";" : ",",
+                                    site == EditSite::InitBinding ? "," : ";",
                                     written_at(n, src));
       if (!held.empty()) tail += "; " + held;
+      if (site == EditSite::Expr) tail += " })";
       out.push_back({dv.rhs->position + dv.rhs->length, 0, std::move(tail)});
       return;
     }
