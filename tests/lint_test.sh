@@ -1351,8 +1351,8 @@ fn f() { let base = 100; handle { perform ask() } with ask(resume) { resume(base
 inspect(f())'
 
 # --- A generator's and an effect's body are held to the scope checks ---
-# The lowerings replace such a body with a state machine. The checks read the
-# module as written, so they see it as they see a plain body.
+# The checks read the module as written, so they see such a body as they see a
+# plain one.
 expect_reject "generator let reassign" 'fn g() { let a = 1; yield a; a = 2 }'
 expect_reject "effect fn let reassign" 'effect fn op()
 effect fn e() { let a = 1; perform op(); a = 2 }'

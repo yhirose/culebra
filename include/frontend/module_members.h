@@ -27,23 +27,12 @@
 #include <functional>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace culebra {
-
-// A synthesized name's storage: an AST token views its bytes, and an AST
-// can outlive the module's source buffer. A few names a program.
-inline std::string_view intern_module_member_name(std::string name) {
-  static std::mutex mu;
-  static std::unordered_set<std::string> names;  // nodes stay put
-  std::lock_guard lock(mu);
-  return *names.insert(std::move(name)).first;
-}
 
 // The member the binding `m.f` reads: `f`.
 inline std::string_view module_member_of(std::string_view bound) {
@@ -102,7 +91,7 @@ inline void bind_module_members(
     if (found == members.end())
       found = members
                   .emplace(std::string(member.token),
-                           intern_module_member_name(std::format(
+                           hold_text(std::format(
                                "{}.{}", head.token, member.token)))
                   .first;
     return found->second;

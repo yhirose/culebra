@@ -9,7 +9,6 @@
 
 #pragma once
 
-#include "frontend/fragments.h"
 #include "frontend/parser.h"
 
 #include <format>
@@ -125,43 +124,35 @@ inline const peg::Ast* find_yield_inside_defer(const peg::Ast& body) {
   return found;
 }
 
-// The rules one generator is held to. `fn` is a function of any kind parsed
-// from `src`, its body last, whose body yields. (A self-contained
-// `handle { … }` or an `effect fn` declared in the body is the effects pass's,
-// which lowers it where it stands; a bare `perform` outside any handle is
-// rejected there.)
-inline void check_generator_fn(const peg::Ast& fn, const std::string& src) {
+// The rules one generator is held to. `fn` is a function of any kind, its body
+// last, whose body yields.
+inline void check_generator_fn(const peg::Ast& fn) {
   const auto& body = *fn.nodes.back();
 
   // A yield statement may not appear inside a defer block (the C# rule,
   // CS1626, without its try-catch half). Cleanup belongs in a defer, and a
   // value that needs one yields before the scope ends.
   if (auto* bad = find_yield_inside_defer(body)) {
-    throw CulebraError(
-        "SyntaxError",
+    refuse_syntax(
+        *bad,
         "yield cannot appear inside a defer block: a defer runs as its scope "
         "is left, including when the generator is closed there, so it cannot "
-        "suspend. Yield before the scope ends.",
-        source_pos(*bad, src).line, source_pos(*bad, src).col);
+        "suspend. Yield before the scope ends.");
   }
 }
 
-// Hold every generator in the tree to those rules. `handle` and `effect fn`
-// are left to the effects pass, which runs this over what it emits for them.
-// A generator's own body is walked too: a function value in it may declare
-// another generator.
-inline void check_generators_in(const peg::Ast& ast, const std::string& src) {
+// Hold every generator in the tree to those rules. A generator's own body is
+// walked too: a function value in it may declare another generator.
+inline void check_generators_in(const peg::Ast& ast) {
   using namespace peg::udl;
-  if (ast.tag == "HANDLE"_ || ast.tag == "EFFECT_FN_DECL"_) return;
   if (can_be_generator(ast.tag) && !ast.nodes.empty() &&
       fn_body_has_yield(*ast.nodes.back()))
-    check_generator_fn(ast, src);
-  for (const auto& c : ast.nodes) check_generators_in(*c, src);
+    check_generator_fn(ast);
+  for (const auto& c : ast.nodes) check_generators_in(*c);
 }
 
 // Reject the yields no generator owns. Runs from `apply_transforms` once the
-// effects pass is done, so that pass gets to diagnose its own bodies first,
-// and the yields it re-parses into fragments are covered too.
+// effects pass is done, so that pass gets to diagnose its own bodies first.
 inline void reject_orphan_yield(const peg::Ast& ast) {
   if (auto* y = find_orphan_yield(ast)) {
     const std::string hook = kDropHook;

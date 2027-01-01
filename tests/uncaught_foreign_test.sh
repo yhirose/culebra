@@ -2,8 +2,8 @@
 # An exception that is not culebra's, reaching a root (include/base/root_guard.h):
 # the defers it unwinds through run, innermost first, then one line on stderr
 # names it and the process aborts, on every engine and from every root — main,
-# an isolate's thread, a Parallel worker. `__eff_abort` raises one (the effects'
-# abort signal, a C++ type of its own), from paths the compiled lanes build
+# an isolate's thread, a Parallel worker. `__eff_abort` raises one (an effect's
+# abort signal with no `handle` to end, a C++ type of its own), from paths the compiled lanes build
 # differently: nested trys in one frame, a try whose own defer raises it, a
 # library frame, a generator. A .cul sweep cannot see how a process ends.
 # Usage: uncaught_foreign_test.sh <path-to-culebra> [--aot]

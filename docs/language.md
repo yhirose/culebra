@@ -5353,8 +5353,9 @@ the operation does — and whether, and how many times, to **resume** the code
 that performed it. One mechanism expresses generators, exceptions, cooperative
 scheduling, and backtracking search without each needing dedicated syntax.
 
-Effects lower, at parse time, to ordinary Culebra classes plus a small runtime,
-so all three backends run identical code and behave identically.
+An effectful body is an ordinary function's: what its statements mean, when its
+`defer`s run and its variables are released, and what its errors report are a
+plain fn's. All three backends run it from the same bytecode.
 
 ### Declaring an effect
 
@@ -5372,17 +5373,11 @@ it directly is an error — it must be reached through `perform`. An effectful
 function binds its arguments and checks a `-> T` annotation as a plain fn
 does, whether ordinary code calls it or another effect body does.
 
-An effectful function's body is lowered into a synthesized computation class,
-so a bare `self` there could only name that internal object, and it may not be
-referenced (`self is not available inside an effect fn body`) — pass what you
-mean as a parameter, or bind it outside as `let me = self`. A `handle { ... }`
-body is not restricted: it stays where it was written, so inside a method
-`self` is still that method's receiver. Both promote their locals onto the
-synthesized object, where a local keeps plain-variable semantics: one holding
-a function is a value, not a method of that object, so `f == f` stays true,
-calling it (`f()`) passes no receiver exactly as it would in a plain fn, and
-passing it on leaves the receiver to whatever call follows (`holder.f = f`,
-then `holder.f()` sees `holder`).
+A bare `self` may not be written in an effectful function's body (`self is not
+available inside an effect fn body`): an `effect fn` is never a method, so
+there is none. Pass what you mean as a parameter, or bind it outside as
+`let me = self`. In a `handle { ... }` body written inside a method, `self` is
+that method's receiver.
 
 `fn` is the function the code was written in, as anywhere else. In a
 `handle` body and its `with` clauses (the `return` clause too) it is the
@@ -5523,7 +5518,8 @@ block's, and those of each effect fn it suspended inside), and a closure the
 computation holds, made before the fork, reads and writes that fork's copy.
 Variables declared outside the computation, such as module variables, are
 shared by every fork, and so are the values the variables refer to: an array
-or object, and a closure held in one, is the same in every fork.
+or object, a closure held in one, and the continuation of another `handle`, is
+the same in every fork.
 
 A `for` whose body performs goes on in each fork from the element it was at:
 
@@ -5642,13 +5638,17 @@ inspect(doubled().collect())  # => [20, 7]
   from a `perform` or effect-fn call in ordinary code raises `EffectError`:
   the native frames in between cannot be captured as a continuation. Route
   such performs through an `effect fn` run under the `handle`.
-* Inside an **effect fn or `handle` body**, a `perform` is supported only in
-  **statement position** or an unconditionally-evaluated operand. A `perform`
-  in a short-circuit (`&&` / `||` / `??` / `??=`) operand, past the second
-  operand of a chained comparison (`a < b < c`), in a ternary arm, a
-  method-chain receiver, or a control-flow condition is rejected at parse
-  time (symmetrically on every backend). In a **plain fn**, a `perform` is an
-  ordinary expression with no positional restrictions.
+* A `perform`, and a call of an effect fn, is an expression like any other: it
+  may stand in a condition, a `match`, a `try`, an argument, an interpolation
+  or a short-circuited operand, which performs only if it is evaluated. The one
+  exception is a `defer` of an effect fn or `handle` body, where neither may
+  appear (a `SyntaxError`): a defer runs as its scope is left, so it cannot
+  suspend.
+* What a `perform` raises is raised where it stands, so a `try` around it
+  catches it: an operation with no handler, a value a `-> T` refuses, and what
+  a tail or abort clause throws. A **full-control** clause is not run at the
+  `perform` but in place of the `handle`, so what it throws is the `handle`'s
+  and no `try` in the body sees it.
 * Errors inside an effect body report the line and column where the failing
   code was written, as in a plain fn. An unhandled `perform`'s
   `EffectError` carries the perform's position as `e.line` and `e.col`.
@@ -5661,39 +5661,24 @@ inspect(doubled().collect())  # => [20, 7]
   generator body too. The remaining boundary, rejected at parse time
   (symmetrically): a **bare `yield`** in an effect body (the body itself is
   not a generator — wrap the yield in a nested generator fn).
-* A `defer` at an effect fn or `handle` body's statement level runs when the
-  body is left by **any** path: normal completion, a `throw` unwinding through
-  it, or an abort — whether a handler clause returns without resuming or an
-  abort *signal* unwinds the driver from a plain-fn `perform` or a
-  cross-handle abort. A tail or abort clause that exits by `throw` without
-  resuming also runs the suspended body's defers; only a **full-control**
-  clause's throw leaves them pending — it may have kept `resume`, and a kept
-  continuation runs its defers when a resumed fork completes. A `defer`
-  nested in control flow, or a `perform` inside a `defer`, is rejected at
-  parse time.
+* A `defer` runs as its scope is left, by **any** path: normal completion, a
+  `throw`, or an abort. Only a **full-control** clause leaves the suspended
+  body's defers pending: it has `resume`, and a continuation that is resumed
+  runs them when it completes. One that leaves by an abort, without having kept
+  `resume`, runs them then.
 * A `return` in a **handler clause** ends the clause, and its value is the
   `handle`'s (an abort). A `return` in a **`handle` body**, or a `break` /
   `continue` to a loop around it, is rejected at parse time: it would end
   only the `handle`, not the function or loop around it, so give the value as
   the body's last expression instead. In an `effect fn` body, `return`
   returns from the effect fn, as in any fn.
-* In an effect fn or `handle` body, a `return`, `break` or `continue` may
-  leave an `if` or a loop. One that would leave a `try`, a `match` or an
-  expression is rejected at parse time: take the value out of it first, and
-  leave after it. So is one that would leave a `for` that destructures
-  (`for k, v in …`), which takes no `perform` inside either: iterate a single
-  value there.
 * The variables of an effect body are released where a plain fn's are, as
-  their scope is left and the last declared first (§17). An error or an abort
-  that leaves several effect fns at once runs the defers of them all first,
-  and releases their variables then. A full-control clause
+  their scope is left and the last declared first (§17). A full-control clause
   holds the suspended body's variables as they were when it suspended, for
-  another `resume`, so what they hold is released only after the clause ends. A
-  `for` left early releases the generator it walks and does not close it, since
-  another resumption may be walking the same one.
-* A **named fn** declared in an effect body must sit at the body's statement
-  level (one buried in nested control flow is rejected at parse time); it may
-  be a generator and may reference the body's locals.
+  another `resume`, so what they hold is released only after the clause ends.
+  A `for` left early closes the generator it walks, as in a plain fn, unless a
+  continuation was resumed while it was walking: the forks share the generator,
+  so none of them closes it.
 * Handlers are **isolate-local**. A `handle` installed on one thread is not
   visible to a spawned isolate; a `perform` inside the child reaches only
   handlers installed within that same isolate (an unhandled operation there

@@ -2982,7 +2982,7 @@ closure returns or throws:
 | `Array` / `Object` / `Set` / `Tuple` of Sendable values | a `Tensor` (share via a buffer instead — planned) |
 | `enum` / class instances, `@value` and `@derive` ones included | a closure that captures a `mut` variable |
 | a closure capturing only Sendable values | a value that refers to itself (a cycle), other than through a class or an enum, which a message carries once |
-| a free function (`fn name(...)`), captured by reference | a generator (send what it yields, or call the generator function on the other side) |
+| a free function (`fn name(...)`), captured by reference | a generator (send what it yields, or call the generator function on the other side), and a continuation (`k` of an effect handler) |
 | a class, as a copy (its statics included) | a `@packable` class |
 | an `enum`, as a copy, and its constructors (`Shape.Circle`) | a standard library function as a value (`Math.abs`, `Time.now`, `println`) |
 | a method read as a value (`p.area`, `C.new`), with a copy of its receiver (a plain function that never mentions `self` crosses without it) | |

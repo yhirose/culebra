@@ -9,10 +9,7 @@
 
 // --- named fns and generators inside effect / handle bodies ---------------
 // A named fn declared at the body's statement level persists across
-// suspensions: it stays a real `fn` declaration, emitted where it was
-// written, and is then stored in the name's promoted slot (each state block
-// is a fresh scope). Effect locals it reads come from the instance, or — when
-// a closure reads them too — from the box that closure captures.
+// suspensions, and it reads the body's locals as a plain fn's closure does.
 effect fn nf_ask()
 effect fn nf_body() {
   fn h(n) { n * 2 }
@@ -86,7 +83,7 @@ assert_eq(
 
 // ... and the same when the closure ESCAPES the fork. A fork is a shallow copy
 // of the frame, so the box a closure reads a local through has to be re-made
-// per fork (`__eff_recapture`) or every fork would share the one the snapshot
+// per fork or every fork would share the one the snapshot
 // holds — the scalar it replaced was copied per fork.
 effect fn nf_escape() {
   let x = perform nf_pick(1, 2)

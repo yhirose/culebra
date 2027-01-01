@@ -40,7 +40,7 @@ try {
 assert_true(probed)
 
 // --- The culebra-source namespaces are closed too ---
-// Time/Term/Canvas/Args/Regex/Log/Desktop/__Eff come from src/preambles/*.cul,
+// Time/Term/Canvas/Args/Regex/Log/Desktop come from src/preambles/*.cul,
 // so they are plain object literals rather than C++-built namespace objects.
 // They are tagged where they are built (interp: resolve_from_lazy, JIT:
 // _jit_namespace_get_or_build) so a typo raises here just like IO's does —

@@ -250,10 +250,7 @@ let stolen = {tag: "other"}
 stolen.m = obj.m
 assert_eq(stolen.m(), "obj")
 
-// A user class spelled with the effect lowering's prefix keeps ordinary
-// binding: a state class is recognized by name AND by the `<stem#N>` parse
-// label only a re-parsed synthesized source carries, so a user file cannot
-// reach it.
+// A class of any name keeps ordinary binding.
 class _EffBody_decoy {
   new() {
     self.m = fn () {

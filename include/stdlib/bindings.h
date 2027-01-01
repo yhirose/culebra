@@ -4539,76 +4539,6 @@ inline JitValue _ns_global_hash(JitValue* a, int64_t) {
   return _ns_adapt::v_long(
       culebra_runtime_hash_any(a[0].tag, a[0].data, 0, 0));
 }
-template <JitIterFastFn... Steps>
-inline bool _iter_steps_by(const JitIter* it) {
-  return ((it->step == Steps) || ...);
-}
-// Whether a copy of `it`'s values is an iterator at the same place: its step
-// keeps all it has in them and never writes into one, as `windows` does into
-// its buffer.
-inline bool _iter_is_its_values(const JitIter* it) {
-  return _iter_steps_by<
-             &_iter_from_array_fast_fn, &_math_range_fast_fn, &_grid_fast_fn,
-             &_iter_str_scalars_fast_fn, &_iter_code_points_fast_fn,
-             &_iter_code_point_indices_fast_fn, &_iter_bytes_fast_fn,
-             &_iter_from_object_pairs_fast_fn,
-             &_iter_from_object_values_fast_fn, &_jit_sv_iter_fast_fn>(it) ||
-         _iter_steps_by<
-             &_iter_guarded_step<&_iter_from_object_pairs_fast_fn>,
-             &_iter_guarded_step<&_iter_from_object_values_fast_fn>,
-             &_iter_guarded_step<&_iter_map_fast_fn>,
-             &_iter_guarded_step<&_iter_filter_fast_fn>,
-             &_iter_guarded_step<&_iter_take_fast_fn>,
-             &_iter_guarded_step<&_iter_skip_fast_fn>,
-             &_iter_guarded_step<&_iter_take_while_fast_fn>,
-             &_iter_guarded_step<&_iter_skip_while_fast_fn>,
-             &_iter_guarded_step<&_iter_enumerate_fast_fn>,
-             &_iter_guarded_step<&_iter_chain_fast_fn>,
-             &_iter_guarded_step<&_iter_zip_fast_fn>,
-             &_iter_guarded_step<&_iter_step_by_fast_fn>,
-             &_iter_guarded_step<&_iter_chunks_fast_fn>,
-             &_iter_guarded_step<&_iter_chunk_by_fast_fn>,
-             &_iter_guarded_step<&_iter_scan_fast_fn>,
-             &_iter_guarded_step<&_iter_tap_fast_fn>>(it);
-}
-// Whether the iterator `v` can be forked (_iter_fork) from its `holders`: no
-// one else holds it, who would go on with the one iterator, and the same is
-// true of each it pulls from.
-inline bool _iter_forks(JitValue v, int64_t holders) {
-  auto* it = _jit_iter_of(v);
-  if (!it || reinterpret_cast<JitObject*>(v.data)->refcount != holders ||
-      !_iter_is_its_values(it))
-    return false;
-  for (size_t i = 0; i < it->n_ups; i++)
-    if (!_iter_forks(it->up(i).iter, 1)) return false;
-  return true;
-}
-// A frame of a fork (effects.cul's `_fork`). A `for` whose body performs keeps
-// its iterator in an `_eff_it_*` slot (effects_transform.h), and each fork goes
-// on with the loop by itself where that iterator can be forked.
-inline JitValue _ns_global_eff_copy(JitValue* a, int64_t) {
-  if (a[0].tag != TAG_OBJECT) return a[0];   // symmetric with interp's passthrough
-  auto* frame =
-      culebra_runtime_eff_copy(reinterpret_cast<JitObject*>(a[0].data));
-  for (size_t i = 0; i < frame->slots.size(); i++) {
-    JitValue& held = frame->slots[i].value;
-    if (!_iter_forks(held, /*holders: this frame and its source*/ 2) ||
-        !frame->prop_name(i).starts_with("_eff_it_"))
-      continue;
-    JitValue fork = _iter_fork(held);
-    _jit_replace_value(held, static_cast<int8_t>(fork.tag), fork.data);
-  }
-  return _ns_adapt::v_object(frame);
-}
-inline JitValue _ns_global_eff_recapture(JitValue* a, int64_t) {
-  culebra_runtime_eff_recapture(reinterpret_cast<JitArray*>(a[0].data),
-                                reinterpret_cast<JitArray*>(a[1].data));
-  return {TAG_NIL, 0};
-}
-inline JitValue _ns_global_eff_abort(JitValue* a, int64_t) {
-  culebra_runtime_eff_abort(static_cast<int8_t>(a[0].tag), a[0].data);
-  return {TAG_NIL, 0};  // unreachable: eff_abort always throws
-}
 // What the library's culebra-source modules raise an error with: the engine
 // error of that kind, as a native raises one, where `throw {kind, message}`
 // is a program's throw of an Object — reported as `uncaught: {...}`, with no
@@ -4628,25 +4558,29 @@ inline JitValue _ns_global_raise(JitValue* a, int64_t) {
 inline JitValue _ns_global_raise_at(JitValue* a, int64_t) {
   _ns_raise(a, _jit_unpack_pos(_ns_adapt::take_long(a[2])));
 }
-// The iterator a `for` head opens on `a[0]`, with its coercion and its checks
-// (a value that cannot be walked, an `iter()` whose result is no iterator):
-// what the generator and effect lowerings call where their loop holds an
-// iterator across suspensions.
-inline JitValue _ns_global_for_iter(JitValue* a, int64_t) {
-  auto it = _iter_coerce_iterable(static_cast<int8_t>(a[0].tag), a[0].data, 0, 0);
-  JitUnwindRelease guard{it};  // a broken iterator is released, as for_open does
-  JitClosure* has_next = nullptr;
-  JitClosure* next = nullptr;
-  culebra_runtime_iter_protocol_open(static_cast<int8_t>(it.tag), it.data, 0, 0,
-                                     &has_next, &next);
-  JitHeldMethod::adopt(has_next);  // only the checks were wanted
-  JitHeldMethod::adopt(next);
-  return it;
+// What `handle`, a `perform` in ordinary code and a call of an operation
+// become (frontend/effects_transform.h); the driver is rt/eff.inc.h.
+inline JitValue _ns_global_eff_handle(JitValue* a, int64_t n) {
+  return _jit_eff_handle(a, n);
 }
-inline JitValue _ns_global_eff_catch_abort(JitValue* a, int64_t) {
-  auto* fn = reinterpret_cast<JitClosure*>(a[0].data);
-  return {TAG_ARRAY,
-          reinterpret_cast<int64_t>(culebra_runtime_eff_catch_abort(fn))};
+inline JitValue _ns_global_eff_perform(JitValue* a, int64_t) {
+  return _jit_eff_perform({_culebra_str_view(a[0].tag, a[0].data),
+                           reinterpret_cast<JitArray*>(a[1].data),
+                           _jit_call_site()});
+}
+inline JitValue _ns_global_eff_refuse(JitValue* a, int64_t) {
+  const auto at = _jit_call_site();
+  throw culebra::CulebraError(
+      "EffectError",
+      culebra::format("effect operation '{}' must be invoked via `perform`",
+                      _culebra_str_view(a[0].tag, a[0].data)),
+      at.line, at.col);
+}
+// An abort's signal with no `handle` to end at: an exception that is none of
+// culebra's own, for tests/uncaught_foreign_test.sh to see leave a root.
+inline JitValue _ns_global_eff_abort(JitValue* a, int64_t) {
+  throw CulebraEffAbort{0, std::make_shared<JitCarried>(
+                               _jit_eff_share(a[0]).consume())};
 }
 
 // range/iota as first-class values, via the args-rest NsParamMeta (kRangeMeta
@@ -13363,7 +13297,7 @@ struct _JitNamespaceTable {
 // Each is a symbol of its own, the unit of AOT linkage that a namespace's
 // group is (ns_group_symbol): `culebra build` emits a reference to each one
 // the program names, so a binary carries those adapters and not the rest
-// (`__eff_recapture`'s effects machinery, `grid`, the matchers...). The rule:
+// (`__eff_handle`'s effects machinery, `grid`, the matchers...). The rule:
 // `culebra_builtin_fn_<name>`, an internal `__x` spelled `x_internal`; the
 // definitions follow it by hand, and one that doesn't is an undefined symbol
 // at the AOT link.
@@ -13399,18 +13333,14 @@ CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_to_string{
     "", "to_string", 1, &_ns_global_to_string};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_hash{
     "", "hash", 1, &_ns_global_hash};
-CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_eff_copy_internal{
-    "", "__eff_copy", 1, &_ns_global_eff_copy};
-CULEBRA_NS_GROUP_LINKAGE const NsMethod
-    culebra_builtin_fn_eff_recapture_internal{
-        "", "__eff_recapture", 2, &_ns_global_eff_recapture};
+CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_eff_handle_internal{
+    "", "__eff_handle", -1, &_ns_global_eff_handle};
+CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_eff_perform_internal{
+    "", "__eff_perform", 2, &_ns_global_eff_perform};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_eff_abort_internal{
     "", "__eff_abort", 1, &_ns_global_eff_abort};
-CULEBRA_NS_GROUP_LINKAGE const NsMethod
-    culebra_builtin_fn_eff_catch_abort_internal{
-        "", "__eff_catch_abort", 1, &_ns_global_eff_catch_abort};
-CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_for_iter_internal{
-    "", "__for_iter", 1, &_ns_global_for_iter};
+CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_eff_refuse_internal{
+    "", "__eff_refuse", 1, &_ns_global_eff_refuse};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_raise_internal{
     "", "__raise", 2, &_ns_global_raise};
 CULEBRA_NS_GROUP_LINKAGE const NsMethod culebra_builtin_fn_raise_at_internal{
@@ -13463,11 +13393,10 @@ inline const NsMethod* const kBuiltinFns[] = {
     &culebra_builtin_fn_to_float,
     &culebra_builtin_fn_to_string,
     &culebra_builtin_fn_hash,
-    &culebra_builtin_fn_eff_copy_internal,
-    &culebra_builtin_fn_eff_recapture_internal,
+    &culebra_builtin_fn_eff_handle_internal,
+    &culebra_builtin_fn_eff_perform_internal,
     &culebra_builtin_fn_eff_abort_internal,
-    &culebra_builtin_fn_eff_catch_abort_internal,
-    &culebra_builtin_fn_for_iter_internal,
+    &culebra_builtin_fn_eff_refuse_internal,
     &culebra_builtin_fn_raise_internal,
     &culebra_builtin_fn_raise_at_internal,
     &culebra_builtin_fn_range,
@@ -14379,10 +14308,9 @@ inline void JitExtension::declare_runtime(JIT& jit) {
 inline const std::unordered_set<std::string_view>& builtin_var_names() {
   static const std::unordered_set<std::string_view> names = {
       "inspect", "print",   "println",   "repeat",
-      "to_long", "to_float",  "to_string", "type_of", "hash", "__eff_copy",
-      "__eff_recapture",
+      "to_long", "to_float",  "to_string", "type_of", "hash",
       "Range",   "class_of",  "same",      "desc",
-      "__eff_abort", "__eff_catch_abort", "__for_iter",
+      "__eff_handle", "__eff_perform", "__eff_refuse", "__eff_abort",
       "__raise", "__raise_at",
       "Math",    "IO",        "FS",        "File",     "_Time",
       "Random",  "Sys",       "JSON",      "Tensor",   "GC",
@@ -14406,7 +14334,7 @@ inline const std::unordered_set<std::string_view>& builtin_var_names() {
       // interp's builtin_names skip. See _jit_namespace_get_or_build.
       "Time",    "Args",      "Regex",     "PEG",       "FST",      "Term",
       "Log",
-      "Path",    "Canvas",    "Audio",     "Kauai",     "Synth",     "MIDI",      "__Eff",     "Vector2",   "Vector3",
+      "Path",    "Canvas",    "Audio",     "Kauai",     "Synth",     "MIDI",       "Vector2",   "Vector3",
       "Deque",
       "PriorityQueue", "StateMachine", "Dir",
       // The bare function globals from those same source modules (assert_*,

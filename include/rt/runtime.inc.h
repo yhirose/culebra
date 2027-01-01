@@ -4597,103 +4597,56 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_object_new_shaped(
   return o;
 }
 
-// Shallow-copy a class instance / object: a fresh object with the same shape,
-// its own copy of the data slots (each field ref retained), and the shared
-// per-class meta (`proto`, method table — not refcounted per instance). Scalars
-// are copied independently; referenced heap values are aliased. This is the
-// clone the effects runtime forks a suspended continuation from (`__eff_copy`),
-// kept native so no method names its own class — a self-referential method
-// would form a def_env cycle only the tracing backstop could reclaim.
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_eff_copy(
-    JitObject* src) {
-  auto* o = new JitObject();
-  o->refcount = 1;
-  o->link_class(src->proto(), src->built_by());  // the shared meta, its class
-  o->shape = src->shape;   // interned, immortal
-  o->slots = src->slots;   // per-field value copy
-  if (src->is_dict) {
-    // A dictionary's names live on the object, not in the shape, so the
-    // copy needs its own index. (`shape` above is the shared sentinel,
-    // which carries no names at all.) A String key is traced rather than
-    // counted, so the order record copies flat and both objects hold the
-    // name Strings the copy's index views.
-    o->key_order = new std::vector<JitHashedKey>(*src->key_order);
-    o->become_dict();
-  }
-  for (auto& e : o->slots) {
-    culebra_runtime_value_retain(e.value.tag, e.value.data);
-  }
-  o->is_class = src->is_class;
-  if (auto* meta = src->class_meta_of()) {  // a class object: its +1 on the meta
-    o->instance_meta = meta;
-    meta->refcount++;
-  }
-  _gc_register(o, GC_TAG_OBJECT);
-  return o;
-}
+// --- Effects ---
+// A handler clause that never resumes unwinds from the `perform` back to its
+// `handle` as a distinct C++ type. User try/catch must not observe it:
+// compiled catches classify the in-flight exception via the pending carrier
+// and rethrow anything unrecognised, so scope cleanups and defers still run on
+// the way out while the signal keeps unwinding.
 
-// --- Effects abort signal (spike) ---
-// An aborting handler clause (one that never resumes) unwinds from the
-// perform point back to its `handle` as a distinct C++ type. User try/catch
-// must not observe it: compiled catches classify the in-flight exception via
-// the pending carrier and rethrow anything unrecognised, so scope cleanups
-// and defers still run on the way out while the signal keeps unwinding.
-// The carried value is +1; the catcher takes ownership.
+// A value a C++ exception carries, +1. The exception object sits off the
+// scanned machine stack, so the collector reads the value from here.
+class JitCarried {
+ public:
+  explicit JitCarried(JitValue v);
+  ~JitCarried();
+  JitCarried(const JitCarried&) = delete;
+  JitCarried& operator=(const JitCarried&) = delete;
+  JitValue v;
+};
 struct CulebraEffAbort {
-  JitValue val;
+  int64_t handle = 0;  // the `handle` whose clause gave the value
+  std::shared_ptr<JitCarried> value;
 };
 
-// In-flight abort payloads, kept as GC roots for their entire unwind. A user
-// throw's value lives in the Runtime's thrown carrier and is enumerated as a
-// root (see _jit_gc_enumerate_roots); an abort's value lives ONLY inside the
-// in-flight CulebraEffAbort C++ exception object, which sits off the scanned
-// machine stack. A collect during the unwind (every allocation under
-// GC_STRESS) would then find no root for it and sweep a traced-only payload
-// (a String) or an unmarked container out from under the handle driver that is
-// about to consume it — a rooting gap the conservative stack scan only masks
-// by luck (it crashes on x86-64 Linux, survives on AArch64 macOS). Rooting the
-// value here closes it. A stack, not a scalar: _guard_stack catches an abort,
-// runs the abandoned frames' finalizers, then re-aborts, so a payload can be
-// live while the next is pushed. Pushed in eff_abort, popped in eff_catch_abort
-// — the single consumer that stops an abort (cleanup/user-catch landingpads
-// only rethrow it, never consume) — so the two stay 1:1.
-// A Runtime substate rather than a thread_local, as _jit_str_visiting
-// (string.inc.h) is.
-inline std::vector<JitValue>& _eff_abort_inflight() {
-  return culebra::runtime_substate<std::vector<JitValue>>(
-      culebra::kSlotEffAbortInflight);
+// The clauses in reach, by operation, innermost last: each belongs to a
+// running `handle` (rt/eff.inc.h).
+struct JitEffClause {
+  char how = 0;  // 't': resumes once, last of all; 'a': never; 'f': may do
+                 // either, any number of times
+  JitClosure* fn = nullptr;
+  int64_t at = 0;      // where it is written, packed
+  int64_t handle = 0;  // whose
+};
+struct JitEffects {
+  std::unordered_map<std::string, std::vector<JitEffClause>, culebra::sv_hash,
+                     culebra::sv_equal>
+      clauses;
+  int64_t handles = 0;  // counts the `handle`s entered; each one's own number
+  int64_t computations = 0;  // and the computations, a fork being a new one
+  std::vector<const JitCarried*> carried;
+  JitOwnedVal identity{TAG_NIL, 0};  // the `resume` of a 't' or 'a' clause
+};
+inline JitEffects& _jit_effects() {
+  return culebra::runtime_substate<JitEffects>(culebra::kSlotEffects);
 }
-
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_abort(int8_t tag,
-                                                                 int64_t data) {
-  culebra_runtime_value_retain(tag, data);
-  _eff_abort_inflight().push_back(JitValue{tag, data});
-  throw CulebraEffAbort{JitValue{tag, data}};
+inline JitCarried::JitCarried(JitValue v) : v(v) {
+  _jit_effects().carried.push_back(this);
 }
-
-// Run `fn`, catching only the abort signal. Returns a fresh [aborted, value]
-// pair; the value slot takes over the +1 (from the invoke result or the
-// signal). Any other exception keeps unwinding untouched.
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitArray* culebra_runtime_eff_catch_abort(
-    JitClosure* fn) {
-  int64_t aborted = 0;
-  JitValue v;
-  bool from_abort = false;
-  try {
-    v = _culebra_invoke0(fn);
-  } catch (const CulebraEffAbort& a) {
-    aborted = 1;
-    v = a.val;
-    from_abort = true;  // payload still on _eff_abort_inflight — keep it rooted
-  }
-  auto* pair = culebra_runtime_array_new();
-  culebra_runtime_array_push(pair, TAG_BOOL, aborted);
-  culebra_runtime_array_push(pair, v.tag, v.data);
-  // Pop only now: array_new/array_push may collect, and until the payload is
-  // stored in `pair` (itself stack-rooted here) the inflight entry is its sole
-  // root. LIFO with eff_abort's push; this frame caught the abort it pops.
-  if (from_abort) _eff_abort_inflight().pop_back();
-  return pair;
+inline JitCarried::~JitCarried() {
+  auto& all = _jit_effects().carried;
+  all.erase(std::ranges::find(all, this));
+  _culebra_value_release_impl(static_cast<int8_t>(v.tag), v.data);
 }
 
 // Build an Array from args[start..n) for binding to `__ARGS__`. Caller

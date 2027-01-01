@@ -1,10 +1,9 @@
 # Conformance: algebraic effects work inside an isolate, and handlers stay
-# isolate-local. The effects runtime `__Eff` is a lazy stdlib namespace (like
-# Time/Regex), so it is rebuilt per Runtime; its dynamically-scoped handler
-# stack (`_handlers`) therefore belongs to the isolate that installed it and
-# never crosses the thread boundary — matching the invariant that a script
+# isolate-local. The dynamically-scoped handler stack is the Runtime's, so it
+# belongs to the isolate that installed it and never crosses the thread
+# boundary — matching the invariant that a script
 # value (a handler / continuation is one) does not cross an isolate boundary.
-# Symmetric on interp + JIT (+ AOT).
+# Symmetric on every lane.
 #
 # Run: ./build/culebra tests/isolate/test_effects_isolate.cul
 #      ./build/culebra --jit tests/isolate/test_effects_isolate.cul
@@ -62,8 +61,17 @@ let boundary = handle {
 } with other(k) { k(999) }
 assert_eq(boundary, "EffectError")
 
-# --- a closure sent from an effect body still reads its locals' functions as
-#     themselves: the box it holds them in arrives as the lowering's class ---
+# --- a continuation is a suspended computation, which stays where it is ---
+assert_throws(
+  "SendError",
+  fn () {
+    handle { perform get() } with get(k) { Isolate.spawn(|| k(1)).join() }
+  },
+  message: "Isolate.spawn: a continuation is not Sendable",
+)
+
+# --- a closure sent from an effect body reads its locals' functions as
+#     themselves ---
 effect fn sent_ask()
 effect fn sent_fn() {
   let g = || 5

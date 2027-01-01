@@ -879,9 +879,10 @@ the generator's iterator object (`JitObject::gen_frame`, the object
 flagged `is_gen_frame`). The object is what the collector knows; the
 frame is its payload, enumerated, released and freed with it. What a
 suspended frame references is exact: the slots the chunk's stack map
-lists for the suspension point it is at — a value slot's payload, a cell slot's
-`JitCell` — its pending defers, the value `has_next()` pulled ahead,
-and its closure. Exactness is not an optimization here. A
+lists for the suspension point it is at — a value slot's payload, a cell
+slot's `JitCell` — its pending defers, the value `has_next()` pulled
+ahead, and its closure. An effect body's frame is the same object, held
+by the stack a continuation or a driver has (`vm.md` §5.8). Exactness is not an optimization here. A
 refcount-seeded collection (§6.2) subtracts every enumerated edge from
 its target's count, so an edge reported for a register the frame does
 not own — a borrowed copy, a temporary that already died — would take

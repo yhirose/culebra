@@ -312,11 +312,6 @@ enum class Op : uint8_t {
                // whether the check covers regs[b+1] (the receiver) at all:
                // `'ab'.contains(x)` wants StringLike, `[1].contains(x)` takes
                // anything.
-  CallRecv,    // the receiver a method call hands over, filtered through
-               // culebra_runtime_call_receiver: a promoted body local named
-               // by an own slot of a lowering's state object is storage, so
-               // calling it passes no receiver. regs[a] is the run head,
-               // consts[c] the property name; the drop releases in place.
   CbType,      // a callback parameter's declared `Function` type, checked on
                // its own so a keyword-only sibling's check cannot answer
                // first (`sorted_by(5, reverse: 5)` names `f`, the parameter
@@ -772,7 +767,7 @@ enum class Op : uint8_t {
   LazyNsReg,     // record regs[b] as the builder of the lazy stdlib module
                  // named consts[c] — the `_lazy_ns_register` intrinsic the
                  // preamble splice emits, which is how a compiled lane
-                 // reaches `Time` / `assert_eq` / `__Eff` at all
+                 // reaches `Time` / `assert_eq` at all
   FnHandle,      // regs[a] = the value-read of `fn` in a receiver frame: the
                  // wrapper binding regs[b] to the frame's own closure
                  // (regs[c] holds it), cached in regs[d]
@@ -826,17 +821,20 @@ enum class Op : uint8_t {
                  // already made as a unit (docs §5.2.1). Emitted by the shape
                  // pass, never by the compiler, which keeps each Release
                  // readable in the source it comes from.
-  // Generators, which keep their frame between resumes. `c` numbers the chunk's
-  // suspension points from 1: the frame's state while it is suspended there,
-  // and its run in the chunk's stack map (Chunk::gen_owned).
-  GenStart,      // a generator fn's prologue ends here: the frame, parameters
+  // Generators and effect bodies, which keep their frame between resumes. `c`
+  // numbers the chunk's suspension points from 1: the frame's state while it is
+  // suspended there, and its record in the chunk's stack map (Chunk::gen_owned).
+  GenStart,      // the prologue of a fn with such a body ends here: the frame, parameters
                  // bound, moves to the heap and the call returns the object
                  // that resumes it (rt/gen.inc.h). On resume regs[b] says
                  // whether the generator is being closed, as Yield's does.
   Yield,         // suspend the frame: regs[a]'s +1 goes to whoever resumed it.
-                 // On resume regs[b] = Bool, true when the generator is being
+                 // On resume regs[b] = Bool, true when the frame is being
                  // closed: the compiler follows it with the frame's exit
-                 // (Compiler::emit_gen_suspend)
+                 // (Compiler::emit_gen_suspend). An effect body's regs[a] is
+                 // then what the resume sent, or that is thrown here
+                 // (rt::gen_answer). `d`: it waits for an effect fn it called
+                 // (JitGenPoint::kAtCall).
 
   // Arithmetic whose operands the slot analysis proved both Float (…F) or
   // both Long (…L): the generic op's own numeric arm, with no tag test or
@@ -1026,7 +1024,6 @@ inline constexpr OpEffect kOpEffects[] = {
     {Op::BareMethChk,      OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::MethGate,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode | kPropSite},
     {Op::ChkParam,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
-    {Op::CallRecv,         OpFlow::Fall,    OpOut::Any,       kReadsA, kWritesA | kRunsCode},
     {Op::CbType,           OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::ArityChk,         OpFlow::Fall,    OpOut::Clobber,   kReadsAll, 0},
     {Op::BMeth,            OpFlow::Fall,    OpOut::Clobber,   kReadsAll, kRunsCode},
@@ -1187,6 +1184,8 @@ enum ForSlot : int32_t {
   kForNext = 11,     // the hoisted next closure
   kForSlots = 12,
 };
+static_assert(kForDisposed == kJitForDisposed && kForIter == kJitForIter &&
+              kForHasNext == kJitForHasNext && kForNext == kJitForNext);
 
 // --- Value-type built-in methods -------------------------------------------
 //
@@ -1818,7 +1817,7 @@ inline std::span<const BMethSpec> bmeth_specs() {
 }
 
 // The namespace functions a direct `Ns.f(args)` call compiles to Op::NsCall
-// instead of NsGet + PropRaw + CallRecv + CallM (compile_ns_call): the call
+// instead of NsGet + PropRaw + CallM (compile_ns_call): the call
 // reaches the helper the namespace closure's adapter would, minus the
 // resolver, the closure and the argument slab — and the lowering inlines
 // the Float family where the tag is known. A row carries only the name and
@@ -3238,8 +3237,7 @@ struct Chunk {
   // Source name of an overload body (`fn name`, a class member, `new`), read
   // by MultifnReg: it is the user-facing half of the registry key, so a
   // DispatchError names the declaration rather than the internal id. It is
-  // also what `f.name` reports, so a plain `fn f` carries it too. An effect
-  // fn's maker carries the effect fn's name (FuncInfo::fn_from).
+  // also what `f.name` reports, so a plain `fn f` carries it too.
   std::string multifn_name;
   // What `f.params[i].mut` and `f.return_type` report, parallel to
   // param_names for the first (a declared type is param_types').
@@ -3265,9 +3263,8 @@ struct Chunk {
   // Method-name tables for ClassMeta, indexed by its `d` operand. Stable
   // storage: the executor hands build_class_meta an array of these c_str()s.
   std::vector<std::vector<std::string>> name_tables;
-  // Parallel to name_tables: whether that class is a lowering's state class,
-  // whose own slots are promoted body locals rather than methods (the flag
-  // build_class_meta stores on the meta, and the receiver rule reads back).
+  // Parallel to name_tables: the class's kClassMeta* flags, which
+  // build_class_meta stores on the meta.
   std::vector<uint8_t> name_table_flags;
   // Parallel to name_tables: the class's own name, which build_class_meta
   // interns onto the meta. ClassMeta's four operands are already spoken for
@@ -3302,8 +3299,15 @@ struct Chunk {
   std::string trace_file, trace_function;
   bool trace_continues = false;
   const culebra::TraceNames* trace_names = nullptr;
-  // A generator fn compiled as written (Op::GenStart / Op::Yield).
+  // Its frame can suspend (Op::GenStart / Op::Yield): a generator fn's, or an
+  // effect body's.
   bool is_generator = false;
+  // One the effect lowering made (parser.h EffectRole): Fn or Body, a
+  // computation; None for any other chunk.
+  culebra::EffectRole effect = culebra::EffectRole::None;
+  // The cursors open at each suspension point, and the slots of the containers
+  // being filled there, for chunk_gen_owned_table.
+  std::vector<std::vector<int32_t>> gen_cursors, gen_filling;
   // Its stack map, by suspension point (chunk_gen_owned_table): what a
   // suspended frame owns, for the collector.
   std::vector<int32_t> gen_owned;
@@ -3507,6 +3511,13 @@ inline uint64_t chunk_closure_flags(const Chunk& c) {
          (c.selfless ? JIT_CLOSURE_SELFLESS : 0u);
 }
 
+// What the entry of a body that suspends is told of it (rt/gen.inc.h).
+inline int64_t chunk_gen_kind(const Chunk& c) {
+  return (c.counts_frame ? kJitGenCounts : 0) |
+         (c.effect != culebra::EffectRole::None ? kJitGenEffect : 0) |
+         (c.effect == culebra::EffectRole::Fn ? kJitGenEffectFn : 0);
+}
+
 // The argument positions the call at `ix` published, or null when it has
 // none (the call site stands in — the interp binder's own fallback).
 inline const std::vector<int64_t>* chunk_argpos_search(const Chunk& c,
@@ -3688,28 +3699,57 @@ inline std::vector<int32_t> chunk_gen_owned_slots(const Chunk& c, size_t pc) {
 }
 
 // A generator chunk's stack map (JitGenFrame::owned): the number of
-// suspension points, where each point's run starts (and where the last ends),
-// the runs. Point k is the GenStart / Yield whose `c` operand is k.
+// suspension points, where each record starts, one record a point
+// (JitGenPoint), the slots its captures are bound to (_jit_gen_captures).
+// Point k is the GenStart / Yield whose `c` operand is k.
 inline std::vector<int32_t> chunk_gen_owned_table(const Chunk& c) {
-  std::vector<std::vector<int32_t>> runs;
+  auto in_try = [&](size_t pc) {
+    for (int32_t k = chunk_innermost_cleanup(c, pc); k >= 0;) {
+      const auto& cu = c.cleanups[static_cast<size_t>(k)];
+      if (cu.handler != Chunk::kNoHandler) return true;
+      k = cu.parent;
+    }
+    return false;
+  };
+  std::vector<std::vector<int32_t>> points;
   for (size_t pc = 0; pc < c.code.size(); ++pc) {
-    if (c.code[pc].op != Op::GenStart && c.code[pc].op != Op::Yield) continue;
-    // The run is the unwind table's at pc + 1, which covers the frame as it
-    // is suspended (the state at pc, its `a` nilled) only because the
+    const Insn& in = c.code[pc];
+    if (in.op != Op::GenStart && in.op != Op::Yield) continue;
+    // The slots are the unwind table's at pc + 1, which covers the frame as
+    // it is suspended (the state at pc, its `a` nilled) only because the
     // suspension makes every slot anything there (plan_unwind).
-    assert(op_effect(c.code[pc].op).out == OpOut::Clobber);
-    runs.push_back(chunk_gen_owned_slots(c, pc + 1));
-    assert(c.code[pc].c == static_cast<int32_t>(runs.size()));
+    assert(op_effect(in.op).out == OpOut::Clobber);
+    auto owned = chunk_gen_owned_slots(c, pc + 1);
+    const auto& cursors = c.gen_cursors[points.size()];
+    const auto& filling = c.gen_filling[points.size()];
+    auto& r = points.emplace_back();
+    r.push_back((in_try(pc + 1) ? JitGenPoint::kInTry : 0) |
+                (in.op == Op::Yield && in.d ? JitGenPoint::kAtCall : 0));
+    r.push_back(static_cast<int32_t>(owned.size()));
+    r.push_back(static_cast<int32_t>(cursors.size()));
+    r.push_back(static_cast<int32_t>(filling.size()));
+    r.insert(r.end(), owned.begin(), owned.end());
+    r.insert(r.end(), cursors.begin(), cursors.end());
+    for (int32_t s : filling) {
+      assert(std::ranges::contains(owned, s * 2));
+      r.push_back(s);
+    }
+    assert(in.c == static_cast<int32_t>(points.size()));
   }
-  auto n = static_cast<int32_t>(runs.size());
-  std::vector<int32_t> t{n};
-  int32_t at = n + 2;
-  for (const auto& r : runs) {
+  std::vector<int32_t> t{static_cast<int32_t>(points.size())};
+  auto& captures = points.emplace_back(1, 0);
+  for (const Insn& in : c.code)
+    if (in.op == Op::BindCapture) {
+      assert(in.b == captures[0]);
+      captures[0]++;
+      captures.push_back(in.a);
+    }
+  auto at = static_cast<int32_t>(points.size()) + 1;
+  for (const auto& r : points) {
     t.push_back(at);
     at += static_cast<int32_t>(r.size());
   }
-  t.push_back(at);
-  for (const auto& r : runs) t.insert(t.end(), r.begin(), r.end());
+  for (const auto& r : points) t.insert(t.end(), r.begin(), r.end());
   return t;
 }
 
@@ -6183,6 +6223,17 @@ class Compiler {
   // Cursor bases of the generic for-ins whose scope is still open, so every
   // release ladder emitted inside them closes their iterators in place.
   std::vector<int32_t> for_bases_;
+  // The containers whose elements are being compiled, by slot: one a fork
+  // meets half built is each fork's own.
+  std::vector<int32_t> filling_;
+  struct Filling {
+    std::vector<int32_t>& slots;
+    Filling(Compiler& c, int32_t slot) : slots(c.filling_) {
+      slots.push_back(slot);
+    }
+    ~Filling() { slots.pop_back(); }
+    Filling(const Filling&) = delete;
+  };
   int32_t next_slot_ = 0;
   int32_t named_top_ = 0;  // one past the highest live named slot; the temp
                            // sweep rolls next_slot_ back to at most this, so
@@ -6218,7 +6269,6 @@ class Compiler {
   // has_any_defer): `return` and the Halt epilogue run to it, as does the
   // executor / frame pad when a throw escapes every region.
   int32_t frame_defer_mark_ = -1;
-  int32_t gen_points_ = 0;  // GenStart / Yield emitted so far (their `c`)
   // Declared return type of this frame (its type_sites row) and the slot
   // holding the position its violation reports; -1 when it declares none.
   int32_t ret_type_ = -1;
@@ -6274,8 +6324,7 @@ class Compiler {
   uint32_t pend_line_ = 0, pend_col_ = 0;
   // Compiling library source: every position it stamps carries
   // kLibraryLineBit. Decided per unit and inherited by the functions nested in
-  // it, not read off each node — a transform re-parses a body under a path of
-  // its own (a generator's `<gen#N>`).
+  // it.
   bool library_ = false;
   // The module being compiled, inherited the same way and for the same
   // reason: what a `@value` field may name is read off the whole module, as
@@ -7763,35 +7812,17 @@ class Compiler {
   // environment chain answers.
   ExprResult read_shadowing(const peg::Ast& at, const Binding& b) {
     count_dynamic();
-    return read_until_declared(
-        at,
-        [&](int32_t out) {
-          if (b.is_cell) {
-            emit(Op::CellGet, out, b.slot);
-          } else {
-            emit(Op::MoveRetain, out, b.slot);
-          }
-        },
-        [&](int32_t out) {
-          if (b.shadowed) {
-            store_into(out, read_binding(at, *b.shadowed));
-          } else {
-            emit(Op::Release, out);
-            emit(Op::NsGet, out, kconst_str(b.name));
-          }
-        });
-  }
-
-  // A value that holds the unbound sentinel until a declaration has run,
-  // read into a fresh temp: `load` fills it, and `outer` replaces the
-  // sentinel with what the name means above the declaration.
-  ExprResult read_until_declared(const peg::Ast& at, auto load, auto outer) {
     int32_t out = alloc_temp(at);
-    load(out);
+    emit(b.is_cell ? Op::CellGet : Op::MoveRetain, out, b.slot);
     size_t to_outer = emit(Op::JumpIfTag, out, 0, TAG_NO_SELF);
     size_t to_join = emit(Op::Jump, 0);
     patch_to_here(to_outer);
-    outer(out);
+    if (b.shadowed) {
+      store_into(out, read_binding(at, *b.shadowed));
+    } else {
+      emit(Op::Release, out);
+      emit(Op::NsGet, out, kconst_str(b.name));
+    }
     patch_to_here(to_join);
     return {out, true};
   }
@@ -8192,20 +8223,12 @@ class Compiler {
   }
 
   void compile_statement(const peg::Ast& ast) {
-    if (culebra::is_lowered_frame_marker(ast))
-      return compile_lowered_frame_marker(ast);
     stamp(ast);
     emit_dbg_stmt(ast);
     predeclare_conditional_decls(ast);
     TempScope ts(*this);
     StatementWrites sw(*this, ast);
     compile_statement_inner(ast);
-  }
-
-  // A lowered frame's marker (parser.h): what it says the prologue already
-  // did, so it compiles to nothing.
-  void compile_lowered_frame_marker(const peg::Ast& ast) {
-    check_use(*ast.nodes[0], nullptr);  // the marker's name binds nothing
   }
 
   void compile_statement_inner(const peg::Ast& ast) {
@@ -8342,16 +8365,20 @@ class Compiler {
     }
   }
 
-  // A generator's suspension point. Closing a suspended generator is a
+  // A generator's or an effect body's suspension point. Closing one is a
   // `return` at the point it is suspended at: the instruction's `b` register
   // is true on a closing resume, and what follows is the exit a `return`
   // written there compiles to — the temporaries in flight, every scope's
   // defers and bindings, the frame's last. One ladder for the three lanes,
   // and no unwinder in it.
-  void emit_gen_suspend(const peg::Ast& at, Op op, int32_t src) {
+  void emit_gen_suspend(const peg::Ast& at, Op op, int32_t src,
+                        bool at_call = false) {
     int32_t closing = alloc_temp(at);
+    chunk_.gen_cursors.push_back(for_bases_);
+    chunk_.gen_filling.push_back(filling_);
     // Its place in the chunk's stack map (Chunk::gen_owned), counted from 1.
-    emit(op, src, closing, ++gen_points_);
+    emit(op, src, closing, static_cast<int32_t>(chunk_.gen_cursors.size()),
+         at_call);
     size_t go_on = emit(Op::JumpIfFalse, closing);
     for (int32_t t : stmt_temps_)
       if (t != closing) emit(Op::Release, t);
@@ -8770,9 +8797,7 @@ class Compiler {
       compile_decorated_fn(ast, dec_end, name, mo);
       return;
     }
-    // An effect fn's maker is named as the effect fn (Chunk::multifn_name).
-    const auto& fn_from = analysis_.func_info.at(&ast).fn_from;
-    mo.trace_name = fn_from.empty() ? name : fn_from;
+    mo.trace_name = culebra::effect_operation_of(name);
     int32_t idx = compile_fn_chunk(ast, ast.nodes[1].get(),
                                    *ast.nodes.back(), mo);
     prog_.chunks[idx].multifn_name = *mo.trace_name;
@@ -9274,17 +9299,8 @@ class Compiler {
         static_field_vals.push_back(dst);
       }
     }
-    // What a trace names the members' frames: `C.m`, or for a class the
-    // effect lowering declares around the user's code, the user's function.
-    std::optional<std::string> lowered_as;
-    if (culebra::is_lowered_state_class(ast)) {
-      auto effect_fn = culebra::effect_fn_of_computation_class(class_name);
-      lowered_as = effect_fn.empty() ? trace_name_for_code()
-                                     : std::string(effect_fn);
-    }
     auto member_trace_name = [&](std::string_view member) {
-      return lowered_as ? *lowered_as
-                        : culebra::format("{}.{}", class_name, member);
+      return culebra::format("{}.{}", class_name, member);
     };
     std::vector<int32_t> method_chunks;
     for (auto* m : method_asts) {
@@ -9413,9 +9429,6 @@ class Compiler {
       chunk_.name_table_class.push_back(class_name);
       chunk_.name_table_decl.push_back(class_decl_index(ast));
       chunk_.name_table_flags.push_back(static_cast<uint8_t>(
-          (culebra::is_lowered_state_class(ast)
-               ? kClassMetaLoweredState
-               : 0) |
           (names_class ? kClassMetaNamesClass : 0) |
           (is_value ? kClassMetaValue : 0)));
       // A member that breaks a well-known name's contract is refused here, at
@@ -9940,6 +9953,10 @@ class Compiler {
                                  : info.lowered_frame ? trace_name_for_code()
                                                       : "<lambda>";
     }
+    const auto role = culebra::effect_role(params);
+    const bool effect_fn = role == culebra::EffectRole::Fn;
+    if (effect_fn || role == culebra::EffectRole::Body)
+      fc.chunk_.effect = role;
     // The frame scope: params + captures + the `fn` handle. Its owned mark
     // waits until the ABI slots are laid out (establish_frame_owned_mark).
     fc.push_scope(ast, /*owned_mark=*/false);
@@ -10119,10 +10136,13 @@ class Compiler {
     bool captures_self =
         !mo.receiver && std::find(info.free_vars.begin(), info.free_vars.end(),
                                   "self") != info.free_vars.end();
-    if (mo.receiver || captures_self) {
-      fc.chunk_.self_slot = fc.alloc_slot(ast, captures_self ? "(self.arg)"
-                                                             : "self");
-      fc.chunk_.self_raw = captures_self;
+    // An effect fn's says whether its caller takes the computation
+    // (kJitEffStart); no code in its body reads it.
+    assert(!(effect_fn && captures_self));
+    if (mo.receiver || captures_self || effect_fn) {
+      fc.chunk_.self_slot = fc.alloc_slot(ast, mo.receiver ? "self"
+                                                           : "(self.arg)");
+      fc.chunk_.self_raw = !mo.receiver;
     }
     if (mo.receiver) {
       if (info.captured_locals.contains("self")) {
@@ -10146,7 +10166,7 @@ class Compiler {
       // call binds), so recursion and any escapee keep the original
       // receiver. The cache makes repeated reads compare equal and leaves
       // exactly one +1 for the frame to release.
-      if (fc.chunk_.self_slot >= 0)
+      if (fc.chunk_.self_slot >= 0 && !effect_fn)
         fc.chunk_.fn_bound_slot = fc.alloc_slot(ast, "(fn.bound)");
       // The recursion handle is this frame's own closure, so its code is
       // this chunk. Where the wrapper stands in, a read yields that
@@ -10315,20 +10335,8 @@ class Compiler {
       cap.declaration_compiled = true;
       cap.shadowed_builtin = caps.shadowed_builtins[i];
       cap.known = caps.knowns[i];
-      // An effect fn's maker: its `fn` is this capture (FuncInfo::fn_from),
-      // looked up by name where the maker is made — the statement list the
-      // lowering wrote the maker and `f` into side by side, where the name is
-      // that `f`, whatever the maker's own parameters are called.
-      if (info.free_vars[i] == info.fn_from) {
-        Binding as_fn = cap;
-        as_fn.name = "fn";
-        fc.push_unnamed_binding(std::move(as_fn));
-      }
       fc.push_unnamed_binding(std::move(cap));
     }
-    assert(!info.fn_from_read ||
-           std::find(info.free_vars.begin(), info.free_vars.end(),
-                     info.fn_from) != info.free_vars.end());
     if (self_cap >= 0) {
       int32_t s = fc.alloc_slot(ast, "self");
       // A function written as an object-literal property's value is that
@@ -10592,8 +10600,9 @@ class Compiler {
       // the frame, so they are released after the frame's defers run, not
       // before — and the unwind ladder covers them.
       // A generator's body runs when it is first resumed.
-      if (culebra::can_be_generator(ast.tag) &&
-          culebra::fn_body_has_yield(body)) {
+      if (fc.chunk_.effect != culebra::EffectRole::None ||
+          (culebra::can_be_generator(ast.tag) &&
+           culebra::fn_body_has_yield(body))) {
         fc.chunk_.is_generator = true;
         fc.emit_gen_suspend(ast, Op::GenStart, 0);
       }
@@ -10813,10 +10822,6 @@ class Compiler {
     auto av = culebra::view_assignment(ast);
     auto* tgt = culebra::assign_name_target(ast, av);
     if (!tgt) {
-      if (av.lvalcnt == 2)
-        if (auto v = lowered_target(*ast.nodes[av.lvaloff],
-                                    *ast.nodes[av.lvaloff + 1]))
-          return compile_lowered_assign(ast, av, *v);
       if (av.lvalcnt > 1) return compile_assign_index(ast, av);
       reject(ast, "non-identifier assignment target");
     }
@@ -11026,26 +11031,16 @@ class Compiler {
       emit(Op::ImmutErr, kconst_str(tgt.token));
       return {t, false};  // unreachable
     }
-    return compile_compound_steps(
-        ast, av, [&] { return read_binding(tgt, *b); },
-        [&](ExprResult r) { emit_rebind(tgt, *b, r); });
-  }
-
-  // The steps of `x op= e` / `x ??= e` on a target that holds a value: `read`
-  // loads it, and `rebind` writes a value back under the target's own rules.
-  ExprResult compile_compound_steps(const peg::Ast& ast,
-                                    const culebra::AssignmentView& av,
-                                    auto read, auto rebind) {
-    if (av.op_base == "??") {
-      auto cur = read();
+    if (base == "??") {
+      auto cur = read_binding(tgt, *b);
       size_t skip = emit(Op::JumpIfNotNil, cur.slot);
-      rebind(compile_assign_rhs(ast, av));
+      emit_rebind(tgt, *b, compile_assign_rhs(ast, av));
       patch_to_here(skip);
-      return read();
+      return read_binding(tgt, *b);
     }
-    Op op = compound_op(ast, av.op_base);
+    Op op = compound_op(ast, base);
     auto rhs = compile_assign_rhs(ast, av);
-    auto cur = read();
+    auto cur = read_binding(tgt, *b);
     int32_t t = alloc_temp(ast);
     emit(op, t, cur.slot, rhs.slot, /*inplace=*/1);
     // A Tensor step mutates its receiver and hands back that same handle, so
@@ -11054,9 +11049,9 @@ class Compiler {
     // Only the rebinding arm consumes the step's temp; the other leaves it to
     // the statement sweep (emit_rebind's arms are the same shape).
     size_t in_place = emit(Op::JumpIfSame, cur.slot, 0, t);
-    rebind(ExprResult{t, true});
+    emit_rebind(tgt, *b, ExprResult{t, true});
     patch_to_here(in_place);
-    return read();
+    return read_binding(tgt, *b);
   }
 
   // The binary-operator token table the fold and compound assignment share,
@@ -11422,9 +11417,6 @@ class Compiler {
   // retain-feed); the statement sweep frees it.
   void compile_place_target(const peg::Ast& place, int32_t val) {
     using namespace peg::udl;
-    if (place.nodes.size() == 2)
-      if (auto v = lowered_target(*place.nodes[0], *place.nodes[1]))
-        return store_lowered(place, *v, val);
     size_t end = place.nodes.size() - 1;
     const auto& fin = *place.nodes[end];
     if (fin.original_tag == "ARGUMENTS"_) {
@@ -15091,7 +15083,6 @@ class Compiler {
                      chunk_.fn_bound_slot >= 0 && ast.nodes.size() > 1 &&
                      ast.nodes[1]->original_tag == "ARGUMENTS"_;
     if (auto r = compile_lazy_ns_register(ast)) return *r;
-    if (auto r = compile_lowering_intrinsic(ast)) return *r;
     // A `@value` construction whose whole chain stays unboxed compiles as
     // slots instead of an object — head included, which is why the attempt
     // comes before the head is compiled at all. Any part failing to qualify
@@ -15669,10 +15660,6 @@ class Compiler {
     alloc_temp(at);             // [0] = the receiver
     for (int32_t i = 0; i < argc; i++) alloc_temp(*args.nodes[i]);
     store_into(base, recv, /*dst_is_fresh=*/true);
-    // A promoted body local of a lowering's state object is storage, not a
-    // method: calling one passes no receiver, which is a run-time fact about
-    // the receiver's proto, asked at this same point.
-    emit(Op::CallRecv, base, 0, name_const(post.token));
     for (int32_t i = 0; i < argc; i++)
       store_into(base + 1 + i, compile_expr(*args.nodes[i]),
                  /*dst_is_fresh=*/true);
@@ -15887,8 +15874,10 @@ class Compiler {
     if (recv) alloc_temp(at);
     for (int32_t i = 0; i < n_pos + n_kw + n_splat; i++) alloc_temp(at);
     if (recv) store_into(base, *recv, /*dst_is_fresh=*/true);
+    std::optional<Filling> gathering;
     if (spread) {
       emit(Op::ArrayNew, base + off);
+      gathering.emplace(*this, base + off);
       if (pos0) {
         int32_t t0 = alloc_temp(at);
         store_into(t0, *pos0, /*dst_is_fresh=*/true);
@@ -16011,193 +16000,64 @@ class Compiler {
     return std::string(n->token);
   }
 
-  // What the effect lowering writes for a variable it moved onto its state
-  // instance (PromotedLocals, state_lowering.h) that may be read before a
-  // declaration of it has run. The slot holds the unbound sentinel until one
-  // has, as a lazy binding's cell does here, and a read asks it what
-  // read_binding and read_shadowing ask:
-  //   __unbound()           the sentinel
-  //   __bound(p, "x")       p, or the NameError for `x` while p is the sentinel
-  //   __bound_in(r, p, "x") r, once __bound(p, "x") has passed
-  //   __take(p)             p, which is left nil
-  //   __var(…), __let(…)    the variable they name (LoweredTarget)
-  // Only a lowering's fragment compiles them, and no program can declare
-  // their names (culebra::kLoweringIntrinsics), so none holds the sentinel.
-  std::optional<ExprResult> compile_lowering_intrinsic(const peg::Ast& ast) {
-    using namespace peg::udl;
-    const auto& head = *ast.nodes[0];
-    auto op = head.token;
-    if (head.tag != "IDENTIFIER"_ || !culebra::is_lowering_intrinsic(op) ||
-        ast.nodes.size() != 2 || ast.nodes[1]->original_tag != "ARGUMENTS"_ ||
-        !culebra::is_lowering_fragment(ast.path))
-      return std::nullopt;
-    const auto& args = ast.nodes[1]->nodes;
-    auto name = [&](size_t i) { return kconst_str(literal_text(*args[i])); };
-    check_use(head, nullptr);  // the intrinsic's name binds nothing
-    if (op == "__lowered_frame")  // a statement (compile_lowered_frame_marker)
-      reject(ast, "a lowered frame's marker read as a value");
-    StampGuard pos(*this, ast);
-    if (op == "__unbound" && args.empty()) {
-      int32_t t = alloc_temp(ast);
-      emit(Op::LoadConst, t, kconst({TAG_NO_SELF, 0}));
-      return ExprResult{t, true};
-    }
-    if (op == "__bound" && args.size() == 2) {
-      auto v = compile_expr(*args[0]);
-      emit(Op::UnboundErr, v.slot, name(1));
-      return v;
-    }
-    if (op == "__bound_in" && args.size() == 3) {
-      auto holder = compile_expr(*args[0]);
-      emit(Op::UnboundErr, compile_expr(*args[1]).slot, name(2));
-      return holder;
-    }
-    if (op == "__take" && args.size() == 1) {
-      auto v = compile_expr(*args[0]);
-      int32_t none = alloc_temp(ast);
-      emit(Op::LoadConst, none, kconst({TAG_NIL, 0}));
-      compile_place_target(*args[0], none);
-      return v;
-    }
-    if (auto v = lowered_target(head, *ast.nodes[1]);
-        v && v->kind != LoweredTarget::Declare)
-      return read_lowered(ast, *v);
-    return std::nullopt;
-  }
-
-  // A variable the effect lowering names by what it is rather than by its
-  // name (PromotedLocals::reference), which reads and writes as the binding
-  // it would be in a plain fn:
-  //   __var(p, "x", m, o)   a conditional one (Binding::conditional): its
-  //                         slot p holds the sentinel until a declaration of
-  //                         it has run, and the name means o until then;
-  //                         once one has, the Bool in m is its `mut`
-  //   __let(p, "x")         one that refuses a write
-  //   __declare(p, m, mut)  the target of a `let` / `mut` of a conditional one
-  // p is the variable's place (a field of the state instance, or its box's
-  // `v`) and m a field of the instance; o is another of these, a place, or
-  // the name itself, resolved here as a name is.
-  struct LoweredTarget {
-    enum Kind { Var, Let, Declare } kind;
-    const peg::Ast* place;
-    const peg::Ast* mut = nullptr;
-    const peg::Ast* outer = nullptr;
-    int32_t name = -1;      // kconst_str of "x", for the ImmutableError
-    bool decl_mut = false;  // __declare's own `mut`
-  };
-  std::optional<LoweredTarget> lowered_target(const peg::Ast& head,
-                                              const peg::Ast& args) {
-    using namespace peg::udl;
-    if (!culebra::names_lowered_variable(head) ||
-        args.original_tag != "ARGUMENTS"_)
-      return std::nullopt;
-    check_use(head, nullptr);  // the intrinsic's name binds nothing
-    const auto& a = args.nodes;
-    if (head.token == "__var" && a.size() == 4)
-      return LoweredTarget{LoweredTarget::Var, a[0].get(), a[2].get(),
-                           a[3].get(), kconst_str(literal_text(*a[1]))};
-    if (head.token == "__let" && a.size() == 2)
-      return LoweredTarget{LoweredTarget::Let, a[0].get(), nullptr, nullptr,
-                           kconst_str(literal_text(*a[1]))};
-    if (head.token == "__declare" && a.size() == 3)
-      return LoweredTarget{LoweredTarget::Declare, a[0].get(), a[1].get(),
-                           nullptr, -1, literal_text(*a[2]) == "true"};
-    return std::nullopt;
-  }
-
-  // A lowered variable's value, as read_binding gives a name's: until a
-  // declaration of it has run, what the name means above it.
-  ExprResult read_lowered(const peg::Ast& at, const LoweredTarget& v) {
-    if (v.kind != LoweredTarget::Var) return compile_expr(*v.place);
-    return read_until_declared(
-        at,
-        [&](int32_t out) {
-          store_into(out, compile_expr(*v.place), /*dst_is_fresh=*/true);
-        },
-        [&](int32_t out) { store_into(out, compile_expr(*v.outer)); });
-  }
-
-  // A write of `val` to a lowered variable: emit_rebind's arms, over places.
-  // `val` keeps its +1 through every arm, and the statement sweep frees it,
-  // as compile_place_target's does.
-  void store_lowered(const peg::Ast& at, const LoweredTarget& v, int32_t val) {
-    if (v.kind == LoweredTarget::Let) {
-      emit(Op::ImmutErr, v.name);
-      return;
-    }
-    if (v.kind == LoweredTarget::Declare) {
-      declare_lowered(at, v, val, v.decl_mut);
-      return;
-    }
-    size_t to_unbound =
-        emit(Op::JumpIfTag, compile_expr(*v.place).slot, 0, TAG_NO_SELF);
-    size_t to_store = emit(Op::JumpIfTrue, compile_expr(*v.mut).slot);
-    emit(Op::ImmutErr, v.name);
-    patch_to_here(to_store);
-    compile_place_target(*v.place, val);
-    size_t to_join = emit(Op::Jump, 0);
-    patch_to_here(to_unbound);
-    store_outer(at, v, val);
-    patch_to_here(to_join);
-  }
-
-  // The unbound arm: the write goes to what the name means until a
-  // declaration has run, under that one's own rules (a stdlib global's is
-  // that it refuses), and where it means nothing the write declares the
-  // variable, immutably.
-  void store_outer(const peg::Ast& at, const LoweredTarget& v, int32_t val) {
-    using namespace peg::udl;
-    const peg::Ast& o = *v.outer;
-    if (o.nodes.size() == 2)
-      if (auto ov = lowered_target(*o.nodes[0], *o.nodes[1]))
-        return store_lowered(at, *ov, val);
-    if (o.tag != "IDENTIFIER"_) return compile_place_target(o, val);
-    const Binding* b = lookup_name(std::string(o.token));
-    check_use(o, b);
-    if (b) {
-      emit_rebind(at, *b, {val, /*owned=*/false});
-    } else if (is_stdlib_global(o.token)) {
-      emit(Op::ImmutErr, kconst_str(o.token));
+  // What the effect lowering writes in a computation (effects_transform.h):
+  // the frame suspends, and goes on with the value it is resumed with.
+  //   SUSPEND [CALL]          a call of an effect fn, by its name or `fn`: it
+  //                           hands over its computation, unstarted
+  //   SUSPEND [STRING, ARRAY] a `perform`'s operation and its arguments
+  ExprResult compile_effect_suspend(const peg::Ast& ast) {
+    assert(chunk_.effect != culebra::EffectRole::None);
+    const bool at_call = ast.nodes.size() == 1;
+    int32_t src;
+    if (at_call) {
+      const auto& call = *ast.nodes[0];
+      const auto& head = *call.nodes[0];
+      auto callee = compile_expr(head);
+      StampGuard pos(*this, call);
+      int32_t start = alloc_temp(call);
+      emit(Op::LoadConst, start, kconst({TAG_NO_SELF, kJitEffStart}));
+      src = owned_src(call, compile_recv_call_step(
+                                call, *call.nodes[1], callee, {start, true},
+                                head_callee(head, callee)));
     } else {
-      declare_lowered(at, v, val, /*is_mut=*/false);
+      auto args = compile_expr(*ast.nodes[1]);
+      src = alloc_temp(ast);
+      emit(Op::ArrayNew, src);
+      auto push = [&](ExprResult v) {
+        emit(Op::ArrayPush, src, owned_src(ast, v));
+      };
+      auto constant = [&](int32_t k) {
+        int32_t t = alloc_temp(ast);
+        emit(Op::LoadConst, t, k);
+        return ExprResult{t, true};
+      };
+      push(constant(kconst_str(ast.nodes[0]->token)));
+      push(args);
+      push(constant(kconst_long(packed_pos(ast))));
     }
-  }
-
-  // Fill a conditional variable's slot and record its declaration's `mut`.
-  void declare_lowered(const peg::Ast& at, const LoweredTarget& v, int32_t val,
-                       bool is_mut) {
-    compile_place_target(*v.place, val);
-    int32_t m = alloc_temp(at);
-    emit(Op::LoadConst, m, kconst({TAG_BOOL, is_mut}));
-    compile_place_target(*v.mut, m);
-  }
-
-  // `__var(…) = v`, `__var(…) op= v`, `__declare(…) = v`: a lowered target,
-  // in compile_assignment's and compile_compound_assign's order.
-  ExprResult compile_lowered_assign(const peg::Ast& ast,
-                                    const culebra::AssignmentView& av,
-                                    const LoweredTarget& v) {
-    const auto& tgt = *ast.nodes[av.lvaloff];
-    if (av.compound) {
-      StampGuard pos(*this, ast);
-      return compile_compound_steps(
-          ast, av, [&] { return read_lowered(tgt, v); },
-          [&](ExprResult r) { store_lowered(tgt, v, r.slot); });
-    }
-    auto rhs = compile_assign_rhs(ast, av);
-    StampGuard pos(*this, ast);
-    store_lowered(tgt, v, rhs.slot);
-    return rhs;
+    emit_gen_suspend(ast, Op::Yield, src, at_call);
+    // The resume left the answer where the suspension took its value from.
+    int32_t got = alloc_temp(ast);
+    emit(Op::Take, got, src);
+    return {got, true};
   }
 
   // A direct `fn(...)` in a receiver frame: the frame's own closure called
-  // with the frame's own receiver. CallM's run already has that shape — the
-  // receiver at its head — so this is compile_property_call's tail with the
-  // callee taken from the `fn` slot instead of a property read.
+  // with the frame's own receiver.
   ExprResult compile_self_call_step(const peg::Ast& at, const peg::Ast& args,
                                     ExprResult callee,
                                     StaticCallee target = {}) {
-    ExprResult recv{chunk_.self_slot, false};
+    return compile_recv_call_step(at, args, callee, {chunk_.self_slot, false},
+                                  target);
+  }
+
+  // A call whose receiver is no value the program wrote. CallM's run already
+  // has that shape — the receiver at its head — so this is
+  // compile_property_call's tail with the callee given instead of read off
+  // the receiver.
+  ExprResult compile_recv_call_step(const peg::Ast& at, const peg::Ast& args,
+                                    ExprResult callee, ExprResult recv,
+                                    StaticCallee target) {
     if (has_kwargs(args))
       return compile_kwargs_call(at, args, callee.slot, &recv);
     int32_t argc = static_cast<int32_t>(args.nodes.size());
@@ -17262,6 +17122,7 @@ class Compiler {
       case "ARRAY"_: {
         int32_t t = alloc_temp(ast);
         emit(Op::ArrayNew, t);
+        Filling filling(*this, t);
         if (ast.nodes.size() > 1) {  // sized: [v](n) / [v](n, d)
           auto count = compile_expr(*ast.nodes[1]);
           ExprResult def{-1, false};
@@ -17293,6 +17154,7 @@ class Compiler {
         return compile_range(ast);
       case "TUPLE"_: {
         int32_t t = alloc_temp(ast);
+        Filling filling(*this, t);
         if (holds_spread(ast)) {
           emit(Op::ArrayNew, t);
           for (const auto& n : ast.nodes) emit_array_element(t, *n);
@@ -17308,6 +17170,7 @@ class Compiler {
       }
       case "OBJECT"_: {
         int32_t t = alloc_temp(ast);
+        Filling filling(*this, t);
         // A literal whose properties are all plain IDENTIFIER keys — a
         // subset of the ones the loop below routes through Op::ObjectSet
         // (never ObjectSetAny or ObjectMerge (spread)) — has an entirely
@@ -17589,6 +17452,8 @@ class Compiler {
         emit(Op::LoadConst, t, kconst({TAG_NIL, 0}));
         return {t, true};
       }
+      case "SUSPEND"_:
+        return compile_effect_suspend(ast);
       case "THROW"_: {
         int32_t src = owned_src(ast, compile_expr(*ast.nodes[0]));
         emit(Op::Throw, src);
@@ -17676,7 +17541,7 @@ inline const char* op_name(Op op) {
       "RangeNew",  "ChkLong",   "ChkNum",     "NilChk",
       "Index",     "IndexWr",   "IndexCo",    "IndexSet",
       "PropSet",   "PropWr",    "PropCo",     "NsWrChk",
-      "PropVal",   "BareMethChk", "MethGate", "ChkParam", "CallRecv",
+      "PropVal",   "BareMethChk", "MethGate", "ChkParam",
       "CbType",
       "ArityChk",  "BMeth",
       "PropRaw",
@@ -17963,6 +17828,7 @@ struct Exec {
     };
     size_t mark_used;
     bool yielded = false;  // dispatch left through Op::Yield
+    int64_t computation = 0;  // JitGenRegs::computation
 #ifndef NDEBUG
     BorrowWitness borrow{nullptr};
 #endif
@@ -18017,7 +17883,8 @@ struct Exec {
                    .ip = c.code.data() + g.pc,
                    .frame_depth = depth,
                    .parent = nullptr,
-                   .stack = tracking ? nullptr : &vm_stack()};
+                   .stack = tracking ? nullptr : &vm_stack(),
+                   .computation = g.jit.computation};
   }
 
   // JitGenFrame::resume for a frame this executor made: the registers go to
@@ -18031,6 +17898,7 @@ struct Exec {
     // The depth first: a RecursionError here leaves the frame suspended
     // and whole, nothing of it having moved.
     int64_t depth = c.counts_frame ? culebra_runtime_recursion_enter() : -1;
+    g.jit.closing = closing;
     JitGenActive active(g);  // a throw out of the body leaves the frame Done
     const bool tracking = dbg_state().tracking;
     VmFrame base = gen_restore(g, c, regs, marks, closing, depth, tracking);
@@ -18038,8 +17906,15 @@ struct Exec {
     DbgFrameGuard dbg_frame{tracking, p, c, regs};
     VmLoopEntry loop{base};
     JitValue rv;
+    // A computation's first resume stands at GenStart, which has no value.
+    const Insn& at = c.code[g.pc - 1];
+    JitValue* answer =
+        g.is_effect && at.op == Op::Yield ? &regs[at.a] : nullptr;
     for (;;) {
       try {
+        // Thrown where the instructions after the suspension would throw.
+        if (answer)
+          culebra_runtime_gen_answer(std::exchange(answer, nullptr), &g.jit);
         rv = dispatch(p, loop.vs.top);
         break;
       } catch (...) {
@@ -18047,7 +17922,7 @@ struct Exec {
       }
     }
     if (!base.yielded) {
-      _culebra_value_release_impl(static_cast<int8_t>(rv.tag), rv.data);
+      out = rv;
       return false;
     }
     std::memcpy(g.regs.data(), regs, g.regs.size() * sizeof(JitValue));
@@ -18345,6 +18220,14 @@ struct Exec {
     const Chunk& c = p.chunks[chunk_idx];
     if (c.num_slots > max_slots(chunk_idx == 0))
       throw CulebraError("VmError", "--vm: frame too large");
+    if (c.effect == culebra::EffectRole::Fn &&
+        !_jit_eff_starts({self_tag, self_data})) {
+      // Ordinary code calls an effect fn: the computation runs here.
+      _culebra_value_release_impl(self_tag, self_data);
+      JitValue g = run_frame(p, chunk_idx, cls, n_args, args, TAG_NO_SELF,
+                             kJitEffStart);
+      return culebra_runtime_eff_enter(static_cast<int8_t>(g.tag), g.data);
+    }
     // Only the frame's live window, and only as much machine stack as it
     // needs. A fixed kMaxSlots array cost 4 KB of C stack per culebra
     // frame whatever the chunk's size, which put the recursion limit out
@@ -19006,7 +18889,7 @@ struct Exec {
         &&L_IndexWr,
         &&L_IndexCo, &&L_IndexSet, &&L_PropSet, &&L_PropWr, &&L_PropCo,
         &&L_NsWrChk, &&L_PropVal, &&L_BareMethChk, &&L_MethGate, &&L_ChkParam,
-        &&L_CallRecv, &&L_CbType, &&L_ArityChk, &&L_BMeth, &&L_PropRaw,
+        &&L_CbType, &&L_ArityChk, &&L_BMeth, &&L_PropRaw,
         &&L_HasProp, &&L_UfcsTakes, &&L_Drop, &&L_DropChk, &&L_ClsParamsChk,
         &&L_ClsParamsWalk,
         &&L_SeqChk, &&L_SeqGet, &&L_SeqRest, &&L_ObjGet, &&L_ObjPlain, &&L_ObjRest, &&L_DestrErr,
@@ -19947,16 +19830,6 @@ struct Exec {
           break;
         } while (0);
         VM_NEXT();
-      L_CallRecv:
-        do {
-          [[maybe_unused]] const Insn& in = *ip;
-          regs[in.a] = culebra_runtime_call_receiver(
-              static_cast<int8_t>(regs[in.a].tag), regs[in.a].data,
-              reinterpret_cast<const char*>(c.consts[in.c].data));
-          ++ip;
-          break;
-        } while (0);
-        VM_NEXT();
       L_CbType:
         do {
           [[maybe_unused]] const Insn& in = *ip;
@@ -20511,10 +20384,6 @@ struct Exec {
           // the "'m' is not a method of T" TypeError: the receiver and
           // args stay register-owned — nothing has been handed over yet, so
           // the enclosing ladder is still their releaser.
-          // culebra_runtime_call_receiver is not mirrored: it only rewrites a
-          // lowered state object's promoted body local into "no receiver",
-          // and those protos come from the effects transform the slice
-          // rejects outright.
           if (!nf)
             nf = call_dynamic(p, f, callee, in.a, in.c, /*has_recv=*/true, in.d,
                               line, col,
@@ -20604,6 +20473,8 @@ struct Exec {
               reinterpret_cast<JitCell*>(regs[in.a].data));
           auto* cell = culebra_runtime_cell_new(
               static_cast<int8_t>(regs[in.b].tag), regs[in.b].data);
+          if (c.effect != culebra::EffectRole::None)
+            cell->computation = f->computation;
           regs[in.b] = JitValue{TAG_NIL, 0};
           regs[in.a] = JitValue{TAG_LONG, reinterpret_cast<int64_t>(cell)};
           ++ip;
@@ -21539,6 +21410,8 @@ struct Exec {
           [[maybe_unused]] const Insn& in = *ip;
           JitGenFrame* g =
               _jit_gen_frame_new(f->cls, c.gen_owned.data(), &gen_resume);
+          const bool effect_fn = c.effect == culebra::EffectRole::Fn;
+          const JitValue self = effect_fn ? regs[c.self_slot] : JitValue{};
           g->regs.assign(regs, regs + c.num_slots);
           g->marks.assign(f->marks, f->marks + c.owned_depths);
           g->defer_base = culebra_runtime_defer_mark();
@@ -21546,6 +21419,7 @@ struct Exec {
           g->prog = &p;
           g->chunk = f->chunk_idx;
           g->pc = VM_PC + 1;
+          g->is_effect = c.effect != culebra::EffectRole::None;
           // The values moved: nothing of them is this window's any more,
           // and the frame object is what the collector reads them through.
           std::memset(regs, 0,
@@ -21553,6 +21427,15 @@ struct Exec {
           JitValue rv = _jit_gen_iterator(g);
           if (c.counts_frame) culebra_runtime_recursion_leave();
           if (!f->parent) return rv;
+          if (effect_fn && !_jit_eff_starts(self)) {
+            // Ordinary code called the effect fn: the computation runs at
+            // the call, as the callee this frame was.
+            const int32_t ret_reg = f->ret_reg;
+            top = f = pop_inline(f);
+            f->regs[ret_reg] = culebra_runtime_eff_enter(rv.tag, rv.data);
+            ++f->ip;
+            goto reenter;
+          }
           top = f = leave_inline(f, rv);
           goto reenter;
         } while (0);

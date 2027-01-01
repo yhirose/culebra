@@ -176,10 +176,6 @@ inline std::span<const LazyNsModule> lazy_ns_modules() {
        "_priority_queue_module"},
       {"StateMachine", STATE_MACHINE_MODULE_SOURCE, "_state_machine_module"},
       {"Dir", DIR_MODULE_SOURCE, "_dir_module"},
-      // Algebraic-effects runtime. The transform has already lowered every
-      // effect construct into `__Eff.*` calls by the time we see the AST, so
-      // that one token is the exact marker (see effects_transform.h).
-      {"__Eff", EFFECTS_MODULE_SOURCE, "_eff_module"},
 #if defined(CULEBRA_HTTP_ENABLED)
       // Written over Http, so only where Http is built in.
       {"LLM", LLM_MODULE_SOURCE, "_llm_module"},

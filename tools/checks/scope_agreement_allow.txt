@@ -7,6 +7,7 @@
 # D6: a body's `let` of the function's own name fills the own-name binding
 MISMATCH declaration 'shadowed' tests/test_multidispatch.cul:349:7 resolve=shadowed@349:7 compiler=shadowed@347:4  # D6
 MISMATCH declaration 'shadowed' tools/bench/vm_cases/multifn_self.cul:34:7 resolve=shadowed@34:7 compiler=shadowed@32:4  # D6
+MISMATCH declaration 'fh_shadowed' tests/test_effects_fn.cul:133:7 resolve=fh_shadowed@133:7 compiler=fh_shadowed@132:11  # D6
 
 # N1: a pattern with two `...rest` never matches, so its names are never bound
 UNSEEN 'u' tools/bench/vm_cases/match_structural.cul:58:40  # N1

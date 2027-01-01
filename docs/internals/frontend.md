@@ -41,7 +41,7 @@ source text
   │    reads the AST as written, before any lowering
   │
   │  apply_transforms               effects_transform.h
-  │    check_generators_in -> transform_effects_in -> reject_*
+  │    check_generators_in -> EffectsLowerer::lower -> reject_*
   ▼
 the AST the compiler reads
   │  FnAnalysis                     fn_analysis.h, over resolve.h
@@ -58,7 +58,7 @@ vm::Compiler                        include/vm/vm.h
 | `parser.h` | the parser, the `view_*` accessors over the AST, the parse entry points, the desugarings and several structural rejections |
 | `syntax_error.h` | turns peglib's error report into a message (§4) |
 | `module_loader.h`, `embed_paths.h` | loading a program as a list of modules (§5) |
-| `effects_transform.h`, `state_lowering.h`, `fragments.h`, `generator_rules.h` | the lowerings that run before the compiler (§6) |
+| `effects_transform.h`, `generator_rules.h` | the lowering and the check that run before the compiler (§6) |
 | `resolve.h`, `scope_check.h`, `fn_analysis.h` | names, scopes, captures (§7) |
 | `lint.h` | static checks, sharing `resolve.h` and the lowerings (§8) |
 
@@ -151,7 +151,7 @@ change that moves a child updates the view, not every walker.
 
 The walkers are no longer an interpreter and a JIT. They are
 `vm::Compiler`, `resolve.h`, `lint.h`, `fn_analysis.h`,
-`state_lowering.h`, `effects_transform.h`, `generator_rules.h`, the
+`effects_transform.h`, `generator_rules.h`, the
 formatter and the type inferrer. A grammar edit that adds or reshapes a
 node is not finished until each of those has been read for it (§9).
 
@@ -272,19 +272,16 @@ path relative to the entry directory, and a computed one into a call to
 
 ## 6. Lowerings that run before the compiler
 
-Two features are not compiled as they are written. They are rewritten
-into plain Culebra source, which is parsed again and then compiled like
-any other code, so every lane runs the lowered program and has no
-special support for them.
+Effects are lowered on the tree, before the compiler sees it. A
+generator is only checked here: it is compiled as written (`vm.md` §5.7).
 
 `apply_transforms` runs, in this order, on a module parsed as written:
 
 1. `check_generators_in`: refuses a `yield` in a `defer` block. The
    message explains that a `defer` runs as its scope is left, including
    when the generator is closed there, so it cannot suspend. `try` and
-   `catch` bodies may yield. Handle and effect bodies are left to the
-   next step.
-2. `transform_effects_in`: the effects lowering, below.
+   `catch` bodies may yield.
+2. `EffectsLowerer::lower`: the effects lowering, below.
 3. `reject_orphan_yield`: a `yield` outside the body of a function or
    method (the top level, a `|...|` lambda, `new`, `__drop__`) is refused.
 4. `reject_sized_spread_mix`, `reject_brace_set`,
@@ -301,49 +298,35 @@ generator.
 ### The effects lowering
 
 `effect fn`, `perform` and `handle ... with` are lowered by
-`EffectsLowerer`. A body-bearing `effect fn` becomes an ordinary
-function that returns a computation object: a class whose `_step()`
-runs until the next suspension, dispatching on a state number. A
-signature-only `effect fn` becomes a stub that throws. `handle` becomes
-a call to `__Eff.handle` with the computation, the operation name and an
-adapter, and the driver `__Eff.drive` is Culebra code in
-`src/preambles/effects.cul`. A resume is one-shot. The result of a step
-is tagged `DONE` or `SUSPEND`. A `perform` nested inside an expression
-is first hoisted to statement level by an A-normalization pass
-(`anf_program`). vm.md §11 gives the design and the intrinsics the
-compiler provides for it.
+`EffectsLowerer`, tree to tree: no source is written and parsed again, so
+every node keeps the position the user wrote. What a body does is left as
+written. Three things are rewritten:
 
-Three pieces of machinery serve that rewriting, and they are the part of
-the front end with no other documentation:
+- **What suspends.** A `perform`, and a call of an effect fn by its name or
+  by `fn`, in a body becomes a `SUSPEND` node, which the compiler emits a
+  `Yield` for (vm.md §5.8). In ordinary code a `perform` is a call of the
+  builtin `__eff_perform`.
+- **What a function is for.** An effect fn, the body of a `handle` and a
+  clause become functions whose parameter list carries the role
+  (`EffectRole`, parser.h), which the compiler, the capture analysis and
+  the lint read.
+- **`handle`** becomes a call of the builtin `__eff_handle` with the body,
+  the `return` clause and each clause's operation, class and function. The
+  class (tail, abort or full-control) is decided here, from where the
+  clause uses its continuation.
 
-- **`PromotedLocals`** (`state_lowering.h`). A local that a suspension
-  splits across steps cannot stay a local of one call. It becomes a
-  field of the computation object, or a box if a closure captured it,
-  and every read and write of it is rewritten. It is built on
-  `resolve::resolve_body`, so the decision of which names are locals is
-  `resolve.h`'s. Reading a promoted local before its binding ran is
-  guarded by the compiler's `__bound` / `__unbound` intrinsics.
-- **The fragment ledger** (`fragments.h`). Every piece of source that a
-  lowering synthesizes is registered with `parse_registered_source`
-  before it is parsed, so that an error in the lowered code can be
-  reported at the line the user wrote. The ledger holds the buffers, and
-  the synthesized text carries anchors (`/*@culebra:`) that a
-  `SourceResolver` follows back, through intermediate buffers, to a byte
-  of the user's file. Lines that were copied carry a trailing
-  `#@culebra:` marker with the original line. A synthesized line with no
-  origin falls back to the declaration's line.
-- **A process-wide default ledger, and a scoped one.** The built-in
-  traits preamble is parsed once and shared across threads, so the
-  default ledger is guarded by a mutex. An editor or lint run selects a
-  thread-local ledger through the `FragmentLedger&` overload of
-  `parse_with_transforms`.
+An `effect fn` with no body declares three names: the operation, which
+refuses a direct call; `__eff_args_op`, which binds what a `perform` passes
+as the declaration's parameter list does; and `__eff_ret_op`, which checks
+the value it is resumed with when the declaration has a `-> T`. Errors name
+the operation for all three (`effect_operation_of`).
 
-The lowering raises `SyntaxError` for what it cannot express (a `perform`
-under a short-circuit operand, behind a method chain or in a loop
-condition, a `defer` nested in control flow, a handler clause with no
-`resume` parameter, among others), and `InternalError` if source it
-synthesized does not parse. Lint reaches the same rejections by calling
-`parse_with_transforms` inside a `try`, so a rule is written once.
+The lowering raises `SyntaxError` for what an effect body may not hold: a
+`perform` or an effect fn's call in a `defer`, a `return`, `break` or
+`continue` out of a `handle` body, `self` in an effect fn, a handler clause
+with no continuation parameter or with another count than its operation
+passes. Lint reaches the same rejections by calling `parse_with_transforms`
+inside a `try`, so a rule is written once.
 
 ---
 
@@ -355,7 +338,6 @@ binds to. It does not assign storage or cells; the compiler does that.
 
 ```text
 resolve_module(root, source, Options)   a whole module
-resolve_body(body, params, Options)     one function body (the effects lowering)
 ```
 
 A `Resolution` holds the `scopes`, the `symbols` (with how often and in
@@ -501,12 +483,12 @@ No recipe or CI step runs `peglint`.
   with whitespace, and no test noticed. The decision was to keep the
   library's structured report and write the wording in `syntax_error.h`,
   with the crowds derived from the grammar so that they cannot go stale.
-- **Lowerings produce source, not a second tree.** The effects lowering
-  rewrites into plain Culebra source and parses it again, so that every
-  lane runs the lowered program and none has anything effect-specific to
-  implement (the header of `effects_transform.h` says so). The provenance
-  machinery of §6, the ledger and the anchors, is the price: the
-  re-parsed text has to be mapped back to the lines the user wrote.
+- **The effects lowering edits the tree, and leaves the body alone.** It
+  once rewrote a body into a state machine's source and parsed that, which
+  needed a ledger to map each line back to the user's and left every
+  statement's meaning to be stated a second time. A body now runs in a
+  frame that can be suspended (vm.md §5.8), so what is left to lower is
+  what suspends.
 - **The grammar snapshot is an optimization the tests cannot see.** A
   stale blob falls back to the slow path and stays correct. That is why
   it has a check of its own rather than relying on the parser tests.

@@ -25,8 +25,7 @@ let a = replace
 let b = replace
 println(a == b)
 
-# Effects ride the same mechanism: the transform lowers them to `__Eff` calls,
-# and `__Eff` is one of those modules.
+# An operation no handler takes, called directly and by `perform`.
 effect fn ask()
 println(try {
   ask()

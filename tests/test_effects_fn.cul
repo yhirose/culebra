@@ -98,7 +98,7 @@ effect fn fh_walk(k) {
     resume(fn)
   }
 }
-assert_true(handle { fh_walk(0) } with fh_ask(resume) { resume(nil) } == fh_walk)
+assert_eq(handle { fh_walk(0).name } with fh_ask(resume) { resume(nil) }, 'fh_walk')
 effect fn fh_walk2(k) {
   handle {
     perform fh_ask()
@@ -106,7 +106,7 @@ effect fn fh_walk2(k) {
     fh_walk2(fn)
   }
 }
-assert_true(handle { fh_walk2(0) } with fh_ask(resume) { resume(nil) } == fh_walk2)
+assert_eq(handle { fh_walk2(0).name } with fh_ask(resume) { resume(nil) }, 'fh_walk2')
 effect fn fh_inner(k) {
   if k > 0 {
     let fh_inner = 1

@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #include "base/shared.h"
 #include <vector>
@@ -581,23 +582,14 @@ inline AssignmentView view_place_as_assignment(const peg::Ast& place) {
   };
 }
 
-// A loop's optional trailing NOBREAK_CLAUSE node, or nullptr when absent.
-// NOBREAK_CLAUSE is kept by the AstOptimizer, so a loop's last child is a
-// NOBREAK_CLAUSE tag exactly when a `nobreak { … }` is present. Callers that
-// need the clause node itself (e.g. to slice its source text) use this; those
-// that want the inner block use nobreak_block_of below.
-inline const peg::Ast* nobreak_clause_of(const peg::Ast& loop) {
+// The BLOCK inside a loop's nobreak clause, or nullptr when the loop has none.
+// NOBREAK_CLAUSE is kept by the AstOptimizer, always as the loop's last child.
+// Shared by view_while / view_for.
+inline const peg::Ast* nobreak_block_of(const peg::Ast& loop) {
   using namespace peg::udl;
   if (loop.nodes.empty()) return nullptr;
   const auto& last = *loop.nodes.back();
-  return last.tag == "NOBREAK_CLAUSE"_ ? &last : nullptr;
-}
-
-// The BLOCK inside a loop's nobreak clause, or nullptr when the loop has none.
-// Shared by view_while / view_for.
-inline const peg::Ast* nobreak_block_of(const peg::Ast& loop) {
-  const peg::Ast* clause = nobreak_clause_of(loop);
-  return clause ? clause->nodes[0].get() : nullptr;
+  return last.tag == "NOBREAK_CLAUSE"_ ? last.nodes[0].get() : nullptr;
 }
 
 // The LOOP_LABEL node a loop or a break/continue carries, or nullptr when it
@@ -615,18 +607,6 @@ inline const peg::Ast* loop_label_of(const peg::Ast& a) {
 inline std::string_view break_label_of(const peg::Ast& a) {
   const peg::Ast* label = loop_label_of(a);
   return label ? label->token : std::string_view{};
-}
-
-// A loop's label as an owned name, empty when unlabelled.
-inline std::string loop_label_name(const peg::Ast* label) {
-  return label ? std::string(label->token) : std::string();
-}
-
-// The `label: ` prefix a desugared loop carries over from the `for` it
-// replaces, or nothing. The effects FOR→WHILE rewrite emits it ahead of the
-// `while` it synthesizes, so a `break outer` in the body still names the loop.
-inline std::string loop_label_prefix(const peg::Ast* label) {
-  return label ? loop_label_name(label) + ": " : std::string();
 }
 
 // The two loop-label rejections, worded once. `culebra lint` hoists the check
@@ -1311,18 +1291,12 @@ inline bool is_packable_decorator(const peg::Ast& decorator) {
 inline bool is_value_decorator(const peg::Ast& decorator) {
   return is_directive_decorator(decorator, "value");
 }
-// `@__lowered_storage`: a class the effect lowering declares for its own
-// storage (is_lowered_state_class).
-inline bool is_lowered_storage_decorator(const peg::Ast& decorator) {
-  return is_directive_decorator(decorator, "__lowered_storage");
-}
 // The three the compiler reads itself rather than calls. apply_decorators
 // skips them, so a declaration carrying only these is one whose value no
 // decorator can replace — which is what lets a construction site name the
 // constructor it reaches.
 inline bool is_compile_time_decorator(const peg::Ast& decorator) {
   return is_packable_decorator(decorator) || is_value_decorator(decorator) ||
-         is_lowered_storage_decorator(decorator) ||
          !view_derive(decorator).empty();
 }
 // Every decorator of `decl` is one the compiler reads itself: none can
@@ -1800,68 +1774,37 @@ inline bool is_assignable_name(const peg::Ast& node) {
   return node.tag == "IDENTIFIER"_ && !is_keyword(node.token);
 }
 
-// The head of the call the effect lowering writes for a variable it names by
-// what it is (state_lowering.h, PromotedLocals::reference). Such a call is
-// assignable, as the name it stands for is, in a lowering's fragment only
-// (Compiler::lowered_target).
-inline bool names_lowered_variable(const peg::Ast& head) {
+// The statements of a fn body (STATEMENTS, or the one statement a BLOCK
+// collapsed to).
+inline std::vector<const peg::Ast*> body_stmts(const peg::Ast& body) {
   using namespace peg::udl;
-  return head.tag == "IDENTIFIER"_ &&
-         (head.token == "__var" || head.token == "__let" ||
-          head.token == "__declare") &&
-         is_lowering_fragment(head.path);
+  std::vector<const peg::Ast*> out;
+  if (body.tag == "STATEMENTS"_)
+    for (auto& c : body.nodes) out.push_back(c.get());
+  else
+    out.push_back(&body);
+  return out;
 }
 
-// The statement the effect lowering writes first in the body of a function
-// it synthesized around user code (effects_transform.h). `__lowered_frame()`:
-// the frame has no `fn` of its own, a read of `fn` in it is the enclosing
-// function's. `__lowered_frame('f')`: the frame's `fn` is the `f` its
-// declaration sees, which no parameter of the frame hides (an effect fn's
-// maker) — a name, not a read, so the frame captures `f` only when something
-// reads its `fn` (FnAnalysis). It compiles to nothing.
-inline bool is_lowered_frame_marker(const peg::Ast& stmt) {
+// What the effect lowering (effects_transform.h) made a function for, kept as
+// the original name of its PARAMETERS, which no grammar rule has.
+enum class EffectRole {
+  None,
+  Fn,      // an `effect fn`: a computation, started or run where it is called
+  Body,    // a `handle`'s body: a computation of the function around it
+  Clause,  // a handler clause: code of the function around the `handle`
+};
+inline constexpr const char* kEffectRoleNames[] = {
+    "PARAMETERS", "EFFECT_FN", "EFFECT_BODY", "EFFECT_CLAUSE"};
+inline EffectRole effect_role(const peg::Ast* params) {
   using namespace peg::udl;
-  return stmt.tag == "CALL"_ && stmt.nodes.size() == 2 &&
-         stmt.nodes[0]->tag == "IDENTIFIER"_ &&
-         stmt.nodes[0]->token == "__lowered_frame" &&
-         stmt.nodes[1]->original_tag == "ARGUMENTS"_ &&
-         stmt.nodes[1]->nodes.size() <= 1 &&
-         is_lowering_fragment(stmt.path);
-}
-// A function body's marker, or nullptr.
-inline const peg::Ast* lowered_frame_marker(const peg::Ast& body) {
-  using namespace peg::udl;
-  const peg::Ast& first =
-      body.tag == "STATEMENTS"_ && !body.nodes.empty() ? *body.nodes[0] : body;
-  return is_lowered_frame_marker(first) ? &first : nullptr;
-}
-// A class the effect lowering declares for its own storage: a body's state
-// (PromotedLocals, state_lowering.h) or a box for a captured local. The
-// lowering writes `@__lowered_storage` on it, a directive no program may write
-// (lint::reserved_decorators), so a class the user wrote is never one,
-// whatever it is called.
-//
-// Such an instance's own slots are compiler storage, not user object slots,
-// so a value read of one must NOT bind `self` the way `o.f` does. Binding
-// would leave a promoted local holding a function permanently bound to the
-// state object: `f == f` false, and a later `holder.f()` unable to take its
-// own receiver. The class's own methods live on the proto, are not own slots,
-// and keep binding normally. Both backends test this once per class
-// declaration and flag the class meta.
-inline bool is_lowered_state_class(const peg::Ast& class_decl) {
-  if (!is_lowering_fragment(class_decl.path)) return false;
-  size_t head = first_non_decorator_index(class_decl);
-  return std::any_of(
-      class_decl.nodes.begin(), class_decl.nodes.begin() + head,
-      [](const auto& d) { return is_lowered_storage_decorator(*d); });
-}
-
-// The name `__lowered_frame('f')` gives, empty for `()`.
-inline std::string_view lowered_frame_fn_from(const peg::Ast& marker) {
-  using namespace peg::udl;
-  const auto& args = marker.nodes[1]->nodes;
-  return args.size() == 1 && args[0]->tag == "STRING"_ ? args[0]->token
-                                                        : std::string_view{};
+  if (!params) return EffectRole::None;
+  switch (params->original_tag) {
+    case "EFFECT_FN"_: return EffectRole::Fn;
+    case "EFFECT_BODY"_: return EffectRole::Body;
+    case "EFFECT_CLAUSE"_: return EffectRole::Clause;
+    default: return EffectRole::None;
+  }
 }
 
 // A malformed call argument list, detected purely from the AST: a positional
@@ -2659,12 +2602,8 @@ struct SynthNode {
         peg::Ast(path, l, c, name, t, position, length), orig, position,
         length);
   }
-  // `position`/`length` default to 0 (cpp-peglib's own default) for callers
-  // that never need a source-text slice of the synthesized node. Passing the
-  // real span matters for consumers that read raw source by offset instead
-  // of walking the tree — e.g. effects_transform.h's CPS builder takes a
-  // verbatim `ast_source_slice` of any statement it doesn't need to split,
-  // which silently slices empty text from a position-less node.
+  // `position`/`length` default to 0, cpp-peglib's own default: the real span
+  // is for a node something orders or looks up by where it is written.
   std::shared_ptr<peg::Ast> grp(
       const char* name, const char* orig,
       std::vector<std::shared_ptr<peg::Ast>> kids, size_t position = 0,
@@ -2902,11 +2841,8 @@ inline std::shared_ptr<peg::Ast> make_postfix_if(const peg::Ast& stmt) {
   std::shared_ptr<Node> cond =
       desugar_postfix_modifiers(stmt.nodes[1]->nodes[0]);
   std::shared_ptr<Node> base = desugar_postfix_modifiers(stmt.nodes[0]);
-  // Real position/length (not the SynthNode default of 0), so a consumer
-  // that reads raw source by offset instead of walking the tree — e.g.
-  // effects_transform.h's CPS builder, which takes a verbatim
-  // `ast_source_slice` of any statement it doesn't need to split — slices
-  // `then`'s own source text instead of an empty string.
+  // Real position/length (not the SynthNode default of 0), as the statement
+  // itself has.
   std::shared_ptr<Node> then_body = std::make_shared<Node>(
       Node(*base, "STATEMENT", base->position, base->length));
 
@@ -2924,21 +2860,6 @@ inline std::shared_ptr<peg::Ast> make_postfix_if(const peg::Ast& stmt) {
   // synthesized tree shape, but the slice is still the original, valid
   // `stmt if cond` / `stmt unless cond` text, byte for byte.
   return grp("IF", "IF", {cond, then_body}, stmt.position, stmt.length);
-}
-
-// An IF make_postfix_if built, seen as it was written — `stmt if cond` /
-// `stmt unless cond` — or nullopt for any other node. A consumer that
-// re-emits source needs this: the IF's source still reads that way.
-struct PostfixIfView {
-  const peg::Ast* stmt;
-};
-
-inline std::optional<PostfixIfView> view_postfix_if(const peg::Ast& n) {
-  using namespace peg::udl;
-  if (n.tag != "IF"_ || n.nodes.size() != 2 ||
-      n.nodes[1]->original_tag != "STATEMENT"_)
-    return std::nullopt;
-  return PostfixIfView{n.nodes[1].get()};
 }
 
 // Walk the optimized AST, replacing every postfix-modifier STATEMENT with
@@ -3008,8 +2929,17 @@ inline std::shared_ptr<peg::Ast> desugar_pipes(std::shared_ptr<peg::Ast> node) {
   return acc;
 }
 
-[[noreturn]] inline void refuse_wildcard(const peg::Ast& at,
-                                         std::string message) {
+// A name or a number a transform writes, for an AST's tokens to view: one copy
+// for the process, as an AST may be cached or shared across threads (the
+// builtin traits' is).
+inline std::string_view hold_text(std::string text) {
+  static std::mutex m;
+  static auto* held = new std::unordered_set<std::string>();
+  std::lock_guard<std::mutex> lk(m);
+  return *held->insert(std::move(text)).first;
+}
+
+[[noreturn]] inline void refuse_syntax(const peg::Ast& at, std::string message) {
   throw CulebraError("SyntaxError", std::move(message),
                      static_cast<long>(at.line), static_cast<long>(at.column));
 }
@@ -3038,13 +2968,13 @@ inline std::shared_ptr<peg::Ast> desugar_wildcard_imports(
       const auto& rhs = *node->nodes[3];
       if (node->nodes[0]->token != "let" || !node->nodes[1]->token.empty() ||
           rhs.tag != "IDENTIFIER"_)
-        refuse_wildcard(*star,
+        refuse_syntax(*star,
                         "`{*}` takes the members of the namespace a plain "
                         "`let` names on its right: `let {*} = Synth`");
       std::optional<std::span<const std::string_view>> members;
       if (namespace_members_hook) members = namespace_members_hook(rhs.token);
       if (!members)
-        refuse_wildcard(
+        refuse_syntax(
             rhs, std::format("`let {{*}}` takes the members of a namespace "
                              "written in Culebra, and `{0}` is not one: take "
                              "its names one by one, `let {{a, b}} = {0}`",
@@ -3066,7 +2996,7 @@ inline std::shared_ptr<peg::Ast> desugar_wildcard_imports(
     }
   }
   if (node->tag == "WILDCARD_PATTERN"_)
-    refuse_wildcard(*node,
+    refuse_syntax(*node,
                     "`{*}` takes a namespace's members only in `let {*} = NS`");
   for (auto& child : node->nodes) child = desugar_wildcard_imports(child);
   if (node->tag == "STATEMENTS"_) {
@@ -3075,7 +3005,7 @@ inline std::shared_ptr<peg::Ast> desugar_wildcard_imports(
       bool wildcard = s->tag == "DESTRUCTURE_ASSIGN"_ &&
                       is_wildcard_pattern(*s->nodes[2]);
       if (wildcard && other)
-        refuse_wildcard(*s,
+        refuse_syntax(*s,
                         "`let {*} = NS` comes before the other statements of "
                         "its block, so what the block's names mean is settled "
                         "where it opens");

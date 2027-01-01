@@ -864,8 +864,7 @@ inline void RuleWalker::walk(const peg::Ast& node) {
         syntax("left-hand side is invalid variable name.");
       } else if (av.lvalcnt > 1 &&
                  node.nodes[av.lvaloff + av.lvalcnt - 1]->original_tag ==
-                     "ARGUMENTS"_ &&
-                 !culebra::names_lowered_variable(*node.nodes[av.lvaloff])) {
+                     "ARGUMENTS"_) {
         // `f() = v`: the final postfix is a call, which has no storage. Both
         // backends fell through their lvalue switch's default and aborted
         // with a non-CulebraError (interp `logic_error`, JIT `runtime_error`).
@@ -891,8 +890,7 @@ inline void RuleWalker::walk(const peg::Ast& node) {
           [&](const peg::Ast& chain) {
             // Same certain-to-fail shape the ASSIGNMENT case rejects: a call
             // has no storage to write.
-            if (chain.nodes.back()->original_tag == "ARGUMENTS"_ &&
-                !culebra::names_lowered_variable(*chain.nodes[0])) {
+            if (chain.nodes.back()->original_tag == "ARGUMENTS"_) {
               diags_.push_back(Diagnostic{
                   "SyntaxError", "cannot assign to a function call result.",
                   static_cast<long>(node.line),
@@ -959,11 +957,9 @@ inline void shadows(const resolve::Resolution& res,
     const auto& sym = res.symbols[d.symbol];
     const auto& fn = res.scopes[res.function_of(sym.scope)];
     if (fn.lowered) continue;  // a lowered body's: checked as it was written
-    // Nor is a name looked for past a lowered body: what stands around the
-    // state class is not what stood around the body.
     size_t outer = resolve::kNone;
     for (size_t s = fn.parent; s != resolve::kNone && outer == resolve::kNone;
-         s = res.scopes[s].lowered ? resolve::kNone : res.scopes[s].parent)
+         s = res.scopes[s].parent)
       if (auto it = res.scopes[s].names.find(sym.name);
           it != res.scopes[s].names.end())
         outer = it->second;
@@ -1021,41 +1017,10 @@ inline void reserved_binds(const resolve::Resolution& res,
   for (const auto* n : res.reserved_binds) reserved_name(*n, n->token, diags);
 }
 
-// A decorator the effect lowering writes for itself (`@__lowered_storage`,
-// is_lowered_state_class), written in a program's own source: it would make
-// the class the lowering's storage. The compiler reads it rather than
-// resolving it, so no NameError catches it as one catches a lowering
-// intrinsic's call.
-inline void reserved_decorators(const peg::Ast& authored,
-                                std::vector<Diagnostic>& diags) {
-  using namespace peg::udl;
-  size_t first = diags.size();
-  std::vector<const peg::Ast*> stack{&authored};
-  while (!stack.empty()) {
-    const peg::Ast* n = stack.back();
-    stack.pop_back();
-    if (n->tag == "DECORATOR"_ && culebra::is_lowered_storage_decorator(*n))
-      diags.push_back(Diagnostic{
-          "SyntaxError",
-          "'__lowered_storage' is a reserved name and cannot be used as a "
-          "decorator",
-          static_cast<long>(n->line), static_cast<long>(n->column),
-          Severity::Error});
-    for (const auto& c : n->nodes) stack.push_back(c.get());
-  }
-  sort_by_position(diags, first);
-}
-
-// A declaration of a reserved name: one the effect lowering writes for
-// itself (culebra::kLoweringIntrinsics), which inside an effect body would be
-// taken for the intrinsic and around one for the lowering's own calls, and
-// one reserved_binds refuses.
+// A declaration of a name reserved_binds refuses.
 inline void reserved_declarations(const resolve::Resolution& res,
                                   std::vector<Diagnostic>& diags) {
   size_t first = diags.size();
-  for (const auto& d : res.declarations)
-    if (culebra::is_lowering_intrinsic(res.symbols[d.symbol].name))
-      reserved_name(*d.node, res.symbols[d.symbol].name, diags);
   reserved_binds(res, diags);
   sort_by_position(diags, first);
 }
@@ -2174,14 +2139,13 @@ inline resolve::Options resolve_options(
 // two forms of a module.
 //
 // What a name means is read off the module as written, before the effect
-// lowering replaces a body with a state machine: a `let`
+// lowering: a `let`
 // reassigned, a read nothing visible declares, a function's declaration over
 // an enclosing function's variable. A lowered body is held to them as a
 // plain one is.
 inline std::vector<Diagnostic> scope_diagnostics(const peg::Ast& authored) {
   auto res = resolve::resolve_module(authored, {}, resolve_options());
   std::vector<Diagnostic> diags;
-  _detail::reserved_decorators(authored, diags);
   // A reserved name declares nothing, so its reads read nothing: the refused
   // declaration is the error to report, ahead of the NameError it leads to.
   _detail::reserved_declarations(res, diags);

@@ -94,74 +94,25 @@ yield 1 }
 g().collect()'
 check_same "self in nested fn"        'fn g() { yield (fn () { self })() }
 g().collect()'
-# An effect fn body is a different shape: its lowering to a state class leaves
-# no receiver, so `self` is refused where it is written. A handle body is NOT:
+# An effect fn body has no receiver, so `self` is refused where it is written. A handle body is NOT:
 # there the enclosing method's receiver survives (test_effects.cul asserts it).
 check_same "self in effect fn"        'effect fn ask()
 effect fn e() { let s = self
 let x = perform ask()
 s }
 handle { e() } with ask(resume) { resume(1) }'
-# The names the effect lowering writes for itself are reserved: in an effect
-# body a program's own would be taken for the intrinsic.
-check_eq "reserved fn name"   'fn __bound(a, b) { a }
-println(1)' "SyntaxError: '__bound' is a reserved name and cannot be declared
-  at t.cul:1:4"
-check_eq "reserved local name" 'effect fn ask()
-effect fn e() { let __unbound = 1
-perform ask()
-__unbound }
-handle { e() } with ask(resume) { resume(1) }' "SyntaxError: '__unbound' is a reserved name and cannot be declared
-  at t.cul:2:21"
-# Control may leave an effect body's loops, not a `try`, a `match` or an
-# expression around the jump: the refusal stands at the jump, also where the
-# statement holding it is the body's last and where nothing in it performs.
-EXIT_REFUSED="out of a \`try\`, a \`match\` or an expression is not supported in an \`effect fn\` / \`handle\` body — only an \`if\` or a loop may stand between it and what it leaves."
-check_eq "effect fn return in try" 'effect fn ask()
-effect fn e() { perform ask()
-try { return 9 } catch x { 3 } }
-handle { e() } with ask(resume) { resume(1) }' "SyntaxError: a \`return\` $EXIT_REFUSED
-  at t.cul:3:7"
-check_eq "effect fn return in match" 'effect fn ask()
-effect fn e() { let n = match 1 { _ => { return 9 } }
-perform ask() }
-handle { e() } with ask(resume) { resume(1) }' "SyntaxError: a \`return\` $EXIT_REFUSED
-  at t.cul:2:42"
-check_eq "effect fn return in an argument" 'effect fn ask()
-effect fn g(a) { perform ask() }
-effect fn e() { g(match 1 { _ => { return 4 } }) }
-handle { e() } with ask(resume) { resume(1) }' "SyntaxError: a \`return\` $EXIT_REFUSED
-  at t.cul:3:36"
-check_eq "effect body break in try" 'effect fn ask()
-handle { for i in 0..2 { try { break } catch x { 3 }
-perform ask() } } with ask(resume) { resume(1) }' "SyntaxError: a \`break\` $EXIT_REFUSED
-  at t.cul:2:32"
-# What a failed link or a value already there skips is not run ahead of it.
-PAST_LINK_REFUSED="SyntaxError: a \`perform\` past the second operand of a chained comparison (\`a < b < c\`) is not supported yet — bind it first (\`let x = perform …\`)."
-check_eq "perform past a chain's second operand" 'effect fn ask()
-effect fn e() { let b = 2 < 1 < perform ask()
-b }
-handle { e() } with ask(resume) { resume(3) }' "$PAST_LINK_REFUSED
-  at t.cul:2:25"
-check_eq "effect fn past a chain's second operand" 'effect fn ask()
+# A defer runs as its scope is left, so it cannot suspend: the refusal stands at
+# what would.
+DEFER_REFUSED="cannot appear inside a \`defer\` of an \`effect fn\` or \`handle\` body: a defer runs as its scope is left, so it cannot suspend. Do it before the scope ends."
+check_eq "perform in a defer" 'effect fn ask()
+effect fn e() { defer { 1 + perform ask() }
+2 }
+handle { e() } with ask(resume) { resume(1) }' "SyntaxError: \`perform ask\` $DEFER_REFUSED
+  at t.cul:2:29"
+check_eq "effect fn call in a defer" 'effect fn ask()
 effect fn g() { perform ask() }
-effect fn e() { [0 < 1 < 2 < -g()] }
-handle { e() } with ask(resume) { resume(3) }' "$PAST_LINK_REFUSED
-  at t.cul:3:18"
-check_eq "perform under ??=" 'effect fn ask()
-handle { mut o = {n: 1}
-o.n ??= 1 + perform ask() } with ask(resume) { resume(3) }' "SyntaxError: a \`perform\` in a short-circuit (\`&&\` / \`||\` / \`??\` / \`??=\`) or ternary (\`? :\`) operand is not supported yet — bind it first (\`let x = perform …\`).
-  at t.cul:3:1"
-# A call in an effect fn's body that no overload takes names the effect fn,
-# through `fn` as by its name, not the lowering's maker of its computation.
-check_eq "effect fn arity by fn" 'effect fn ask()
-effect fn e(k) {
-  perform ask()
-  fn(1, 2)
-}
-handle { e(0) } with ask(resume) { resume(nil) }' "DispatchError: no matching method for \`e\`
-  at t.cul:4:3 in e
-  at t.cul:6:1"
+handle { if true { defer { g() } } } with ask(resume) { resume(1) }' "SyntaxError: a call of effect fn 'g' $DEFER_REFUSED
+  at t.cul:3:28"
 # A handler clause takes what its operation's declaration passes; one that
 # cannot see a declaration takes positional arguments only.
 check_eq "handler clause arity" 'effect fn ask(a)
@@ -213,12 +164,6 @@ while true {
   } with ask(resume) { resume(nil) }
 }' "SyntaxError: \`break\` cannot leave a \`handle\` body: it would end only the handle, not the loop around it.
   at t.cul:5:5"
-# The lowering marks the classes it declares for its own storage; a program's
-# class may not take the mark.
-check_eq "reserved storage mark" '@__lowered_storage
-class Fake {
-}' "SyntaxError: '__lowered_storage' is a reserved name and cannot be used as a decorator
-  at t.cul:1:1"
 # `fn` is every function's, so nothing declares it: not a pattern, a loop's
 # or a catch's variable, a match arm, nor a parameter, a pattern one included.
 check_eq "fn for var"      'for fn in [1] { 1 }' "SyntaxError: 'fn' is a reserved name and cannot be declared

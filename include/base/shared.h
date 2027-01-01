@@ -137,8 +137,7 @@ inline bool is_object_builtin_method_name(std::string_view name) {
 inline const char* lazy_namespace_static_name(std::string_view name) {
   static constexpr const char* kNames[] = {"Time",  "Term", "Canvas",  "Audio", "Kauai", "Synth", "MIDI",
                                            "Args",  "Regex", "PEG",    "FST",
-                                           "Log",   "LLM",   "Desktop", "Dir",
-                                           "__Eff"};
+                                           "Log",   "LLM",   "Desktop", "Dir"};
   for (const char* n : kNames)
     if (name == n) return n;
   return nullptr;
@@ -2800,13 +2799,14 @@ enum RuntimeSlot : size_t {
   // The function Sys.on_uncaught set (runtime.inc.h's _OnUncaught). Holds and
   // pins it, so it is placed above the GC heap.
   kSlotOnUncaught,
-  // string.inc.h's _jit_str_visiting() and runtime.inc.h's
-  // _eff_abort_inflight(): thread_locals until a feature archive's borrow of
-  // them broke on Windows (tools/checks/check_rt_archive_tls.sh). Neither
-  // releases anything in its destructor, so their place among the GC slots
-  // is moot.
+  // string.inc.h's _jit_str_visiting(): a thread_local until a feature
+  // archive's borrow of it broke on Windows
+  // (tools/checks/check_rt_archive_tls.sh). It releases nothing in its
+  // destructor, so its place among the GC slots is moot.
   kSlotJitStrVisiting,
-  kSlotEffAbortInflight,
+  // runtime.inc.h's JitEffects. Holds a +1 on a closure, so it is placed
+  // above the GC heap.
+  kSlotEffects,
   kSlotJitHooks,
   kSlotJitModuleTable,
   kSlotJitNamespaceTable,
@@ -3562,52 +3562,25 @@ inline int8_t prop_key_kind(std::string_view name) {
                              (name == kDropHook ? 2 : 0));
 }
 
-// The effects transform (effects_transform.h) rewrites a body into a
-// synthesized class and moves the variables of every scope a suspension
-// splits to fields on the instance (PromotedLocals, state_lowering.h). These
-// are the class names it emits; what tells such a class apart is not its
-// name but its mark (is_lowered_state_class, parser.h).
-inline constexpr std::string_view kEffectComputationClassPrefix = "_EffComp_";
-inline constexpr std::string_view kEffectBodyClassPrefix = "_EffBody_";
-
-// An effect fn's computation class is named for the fn and the place it is
-// declared at; an error's trace names the class's frames by the fn again.
-inline std::string effect_computation_class_name(std::string_view fn,
-                                                 int64_t line, int64_t col) {
-  return std::format("{}{}_{}_{}", kEffectComputationClassPrefix, fn, line,
-                     col);
-}
-inline std::string_view effect_fn_of_computation_class(std::string_view cls) {
-  if (!cls.starts_with(kEffectComputationClassPrefix)) return {};
-  cls.remove_prefix(kEffectComputationClassPrefix.size());
-  for (int i = 0; i < 2; i++) {  // the `_<line>_<col>` the name ends in
-    auto at = cls.rfind('_');
-    if (at == std::string_view::npos) return {};
-    cls = cls.substr(0, at);
-  }
-  return cls;
+// What a `perform` goes through beside the operation it names, declared with it
+// (EffectsLowerer::lower_operation).
+inline constexpr std::string_view kEffectArgsPrefix = "__eff_args_";
+inline constexpr std::string_view kEffectRetPrefix = "__eff_ret_";
+// Each speaks for the operation: an error names that one.
+inline std::string_view effect_operation_of(std::string_view fn) {
+  for (auto prefix : {kEffectArgsPrefix, kEffectRetPrefix})
+    if (fn.starts_with(prefix)) return fn.substr(prefix.size());
+  return fn;
 }
 
-// Whether `parse_path`, an AST node's parse label, is a lowering's: one
-// re-parses its synthesized source under a `<stem#N>` label
-// (next_fragment_label), which no user file path can be.
-inline bool is_lowering_fragment(std::string_view parse_path) {
-  return parse_path.starts_with('<') &&
-         parse_path.find('#') != std::string_view::npos;
-}
-
-// The intrinsics the effect lowering writes and the compiler compiles in a
-// lowering's fragment (Compiler::compile_lowering_intrinsic). A lowering
-// re-parses the user's own text under the same label, so the names are
-// reserved: no program declares one (lint::scope_diagnostics).
-inline constexpr std::string_view kLoweringIntrinsics[] = {
-    "__unbound", "__bound",   "__bound_in",     "__var",
-    "__let",     "__declare", "__take",         "__lowered_frame",
-    "__lowered_storage"};
-inline bool is_lowering_intrinsic(std::string_view name) {
-  for (auto n : kLoweringIntrinsics)
-    if (n == name) return true;
-  return false;
+// A handler clause that `takes` another number of arguments than a `perform` of
+// its operation passes.
+inline std::string effect_clause_arity_words(std::string_view op, size_t takes,
+                                             std::string_view passed) {
+  return culebra::format(
+      "handler clause for '{}' takes {} argument{} before `resume`, but "
+      "`perform {}` passes {}",
+      op, takes, takes == 1 ? "" : "s", op, passed);
 }
 
 // The packable scalars: each one's spellings and the fixed-width scalar its

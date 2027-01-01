@@ -849,7 +849,7 @@ struct Lowering {
           std::format("__vm_gen_owned_{}", i));
       args.insert(args.end(),
                   {body, b.getInt64(ch.num_slots), b.getInt64(ch.owned_depths),
-                   b.getInt64(n_scratch), b.getInt64(ch.counts_frame),
+                   b.getInt64(n_scratch), b.getInt64(chunk_gen_kind(ch)),
                    tableGV});
       auto rampParams = jitFnTy->params().vec();
       rampParams.insert(rampParams.end(),
@@ -1222,8 +1222,11 @@ struct Lowering {
       if (gen) {
         // The walk's native fields outlive a suspension: the frame's scratch.
         IRBuilder<> eb(fn->getEntryBlock().getTerminator());
-        for (llvm::Value** f : {&cur.kind, &cur.src, &cur.pos, &cur.count,
-                                &cur.has_next, &cur.next})
+        llvm::Value** const fields[] = {&cur.kind,  &cur.src,      &cur.pos,
+                                        &cur.count, &cur.has_next, &cur.next};
+        static_assert(std::size(fields) == kJitForScratch);
+        assert(fields[kJitForScratchSrc] == &cur.src);
+        for (llvm::Value** f : fields)
           *f = eb.CreateConstInBoundsGEP1_64(i64Ty, genScratch, n_scratch++,
                                              "gen.for");
       }
@@ -1896,6 +1899,13 @@ struct Lowering {
               b.CreateLoad(i64Ty, gen_field(offsetof(JitGenRegs, closing))),
               b.getInt64(0))),
           slots[c.code[pc].b]);
+      // An effect body's suspension has a value, or is where one is thrown.
+      if (c.effect != culebra::EffectRole::None && c.code[pc].op == Op::Yield) {
+        j.current_lpad_ = lpad_for(pc + 1);
+        j.emit_call(j.module_->getOrInsertFunction(rt::gen_answer, b.getVoidTy(),
+                                                   ptrTy, ptrTy),
+                    {slots[c.code[pc].a], genArg});
+      }
       b.CreateBr(blocks.at(static_cast<int32_t>(pc) + 1));
     };
 
@@ -1974,7 +1984,9 @@ struct Lowering {
             case TAG_LONG: v = j.make_long(b.getInt64(k.data)); break;
             case TAG_BOOL: v = j.make_bool(b.getInt1(k.data != 0)); break;
             case TAG_NIL: v = j.make_nil(); break;
-            case TAG_NO_SELF: v = j.make_no_self(); break;  // unbound sentinel
+            case TAG_NO_SELF:  // the unbound sentinel, or how a call is made
+              v = j.make_value(b.getInt8(TAG_NO_SELF), b.getInt64(k.data));
+              break;
             // "Not supplied", handed to a field-init thunk for a field this
             // constructor takes no argument for (the prologue's own sentinel).
             case TAG_UNFILLED:
@@ -2821,22 +2833,6 @@ struct Lowering {
           }
 
           b.SetInsertPoint(contBB);
-          break;
-        }
-        case Op::CallRecv: {
-          // Always the call, though it answers differently only for an
-          // Object whose proto is a lowering's state class: asking inline
-          // would make the slot a three-way merge at every method call.
-          auto recv = load_slot(in.a);
-          auto key = vm_str_const(in.c, ".vm.callrecv.key");
-          b.CreateStore(
-              j.emit_value_call(
-                  j.module_->getOrInsertFunction(rt::call_receiver,
-                                                 j.valueType_, b.getInt8Ty(),
-                                                 i64Ty, ptrTy),
-                  {j.extract_tag(recv), j.extract_data(recv), key},
-                  "vm.callrecv"),
-              slots[in.a]);
           break;
         }
         case Op::CbType: {
@@ -4789,7 +4785,7 @@ struct Lowering {
           if (key_kind == 0) {
             // One nounwind call settles the warm update; false (a transition
             // or a refusal) falls to object_set_fast, which words the error.
-            // A call, not IR: a state class has thousands of these sites.
+            // A call, not IR, as such sites are many.
             auto callBB = BasicBlock::Create(j.ctx_, "pset.call", fn);
             auto updated = j.emit_call(
                 j.module_->getFunction(rt::object_set_update),
@@ -4953,8 +4949,7 @@ struct Lowering {
         case Op::CallM: {
           // One arm for both: a method call differs only in where the arg run
           // starts (its head slot is the receiver) and in what rides the ABI's
-          // receiver pair. culebra_runtime_call_receiver is not mirrored — see
-          // the executor's CallM.
+          // receiver pair.
           bool meth = in.op == Op::CallM;
           auto [line, col] = chunk_pos_at(c, i);
           auto tgt = chunk_call_target_at(c, i);
@@ -5151,6 +5146,11 @@ struct Lowering {
               j.module_->getOrInsertFunction(rt::cell_new, ptrTy,
                                              b.getInt8Ty(), i64Ty),
               {j.extract_tag(v), j.extract_data(v)}, "cell");
+          if (c.effect != culebra::EffectRole::None)
+            b.CreateStore(
+                b.CreateLoad(i64Ty, gen_field(offsetof(JitGenRegs, computation))),
+                b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), cellPtr,
+                                             offsetof(JitCell, computation)));
           b.CreateStore(j.make_long(b.CreatePtrToInt(cellPtr, i64Ty)),
                         slots[in.a]);
           b.CreateStore(j.make_nil(), slots[in.b]);

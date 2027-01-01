@@ -6,17 +6,31 @@
 
 #include <base/unicode_str.h>
 
-#include "frontend/fragments.h"
 
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace culebra {
+
+// The byte of `buf` at a node's line and column (1-based, the column in bytes
+// as a node counts it), or nullopt past its last line.
+inline std::optional<size_t> offset_at(const std::string& buf, size_t line,
+                                       size_t column) {
+  if (line == 0) return std::nullopt;
+  size_t off = 0;
+  for (size_t l = 1; l < line; l++) {
+    off = buf.find('\n', off);
+    if (off == std::string::npos) return std::nullopt;
+    off++;
+  }
+  return std::min(off + std::max<size_t>(column, 1) - 1, buf.size());
+}
 
 namespace excerpt_detail {
 

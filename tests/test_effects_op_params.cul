@@ -183,7 +183,7 @@ fn op_clause_typed(v) {
 assert_eq(op_clause_typed('a'), 'a')
 assert_eq(
   op_outcome(|| op_clause_typed(1)),
-  ['TypeError', 'assignment expects String'],
+  ['TypeError', "parameter 's' expects String"],
 )
 fn op_return_typed(v) {
   handle {
@@ -197,7 +197,7 @@ fn op_return_typed(v) {
 assert_eq(op_return_typed('a'), 'a')
 assert_eq(
   op_outcome(|| op_return_typed(1)),
-  ['TypeError', 'assignment expects String'],
+  ['TypeError', "parameter 's' expects String"],
 )
 assert_eq(
   handle {

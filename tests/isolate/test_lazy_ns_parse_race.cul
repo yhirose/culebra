@@ -1,14 +1,10 @@
 # Conformance: several isolates may lower generators at the same time.
 #
-# The generator transform parks its synthesized source fragments in a
-# process-global ledger (peg::Ast holds string_views into them, and the
-# builtin-traits AST is shared by every thread, so the buffers cannot be
-# thread_local). Every child resolves the lazy stdlib modules on its own
-# thread, and Time/Regex both contain generators — so N children push into
-# that ledger at once. Unsynchronised, two reallocating push_backs free the
-# same buffer twice; observed as `double free or corruption`, `free(): invalid
-# pointer`, `corrupted double-linked list` and plain SIGSEGV, at a few percent
-# per run under load.
+# Every child parses and lowers the lazy stdlib modules on its own thread, and
+# what an AST's tokens view is process-wide (the builtin-traits AST is shared
+# by every thread, so it cannot be thread_local), so N children push into one
+# store at once. Unsynchronised, that frees a buffer twice; observed as `double
+# free or corruption` and plain SIGSEGV, at a few percent per run under load.
 #
 # This maximises the overlap the CI runners hit by accident: one Parallel.map
 # wide enough to start many children together, each touching generator-bearing

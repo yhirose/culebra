@@ -75,6 +75,7 @@
 #include <rt/iter.inc.h>
 #include <rt/mem.inc.h>
 #include <rt/gen.inc.h>
+#include <rt/eff.inc.h>
 
 namespace culebra {
 

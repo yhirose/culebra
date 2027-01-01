@@ -469,14 +469,6 @@ check-built-from:
 check-llama-versions:
     tools/checks/check_llama_versions.sh
 
-# The generator and effects transforms re-parse text they built out of a
-# body's source, so only the record of each copy leads an error back to where
-# it was written. A copy made as a plain string reports the lowering's column.
-[group("test")]
-[doc("Verify the lowerings copy user source only through anchored MappedSource (ratchet)")]
-check-source-anchor-door:
-    tools/checks/check_source_anchor_door.sh
-
 # The embedding chapter names headers a host includes, and `doctest` reads
 # ```culebra fences only — so a rename broke those examples with nothing to
 # say so. This half only resolves the names, which is the half that a rename
@@ -500,7 +492,7 @@ check-docs-cpp:
 # well under a second once the grammar-blob tool and the Audio.Graph bench are
 # ccache-warm.
 [private]
-check-generated: check-grammar-sync check-preambles check-blob check-site-version check-site-playground-sync check-difftest-coverage check-gate-budget check-release-coverage check-spec-examples check-api-coverage check-canon-return-types check-registrar-rooted check-pe-exports-gen check-interrupt-discipline check-thrown-value-discipline check-docs-cpp-includes check-header-naming check-pipefail-readers check-change-scopes check-error-kinds check-search-splitter check-bench-audio-graph check-layering check-codegen-enums check-vm-dispatch-table check-protocol-member-door check-borrowed-closure-door check-gc-pin-door check-exit-hook-door check-root-guard check-read-rest-door check-io-record-door check-value-equal-door check-value-order-door check-key-name-door check-source-anchor-door check-object-facts check-portable-closure-door check-native-entry-door check-runner-pins check-workflow-caches check-llama-versions check-prebuilt-llvm-env check-land-rebase check-built-from
+check-generated: check-grammar-sync check-preambles check-blob check-site-version check-site-playground-sync check-difftest-coverage check-gate-budget check-release-coverage check-spec-examples check-api-coverage check-canon-return-types check-registrar-rooted check-pe-exports-gen check-interrupt-discipline check-thrown-value-discipline check-docs-cpp-includes check-header-naming check-pipefail-readers check-change-scopes check-error-kinds check-search-splitter check-bench-audio-graph check-layering check-codegen-enums check-vm-dispatch-table check-protocol-member-door check-borrowed-closure-door check-gc-pin-door check-exit-hook-door check-root-guard check-read-rest-door check-io-record-door check-value-equal-door check-value-order-door check-key-name-door check-object-facts check-portable-closure-door check-native-entry-door check-runner-pins check-workflow-caches check-llama-versions check-prebuilt-llvm-env check-land-rebase check-built-from
 
 # The slim download (CULEBRA_SLIM: the VM alone, no LLVM, window, 3D, audio,
 # Webview or Llama), built as a release is (-O3, LTO). Its own dir: the JIT
@@ -2015,12 +2007,11 @@ _run-tests BACKEND:
     # (tools/checks/check_param_names.sh).
     run_param_names() { bash tools/checks/check_param_names.sh "$BIN"; }
 
-    # Lowering-diff gate: generator and effect bodies are lowered source to
-    # source, so the same statement is run in a fn, a generator body and an
-    # effect body, and what each prints or raises (with its position) must
-    # agree, but for the forms listed as known to differ
-    # (tools/checks/lowering_diff.py, lowering_diff_allow.txt). Source-to-
-    # source lowering on the executor, the same on every OS: heavy.
+    # Lowering-diff gate: a generator body and an effect body run in a frame
+    # that leaves the stack, so the same statement is run in a fn, a generator
+    # body and an effect body, and what each prints or raises (with its
+    # position) must agree (tools/checks/lowering_diff.py). On the executor,
+    # the same on every OS: heavy.
     run_lowering_diff() {
         JOBS="$JOBS" {{nice_cmd}} python3 tools/checks/lowering_diff.py "$BIN"
     }

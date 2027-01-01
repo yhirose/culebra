@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """A statement means the same in a fn, a generator body and an effect body.
 
-An effect body is lowered to a state machine, source to source. A generator
-body is compiled as written and runs in a frame that leaves the stack at each
-yield. A plain fn body is neither. This places one statement on the same line
-and column of the three, and fails when what they print or raise (kind, line,
-column, message) differs. EMIT(x) in a statement is spelled
+A generator body and an effect body are compiled as written and run in a frame
+that leaves the stack at each yield or perform; a plain fn's never does. This
+places one statement on the same line and column of the three, and fails when
+what they print or raise (kind, line, column, message) differs. EMIT(x) in a
+statement is spelled
 `plain_emit__(x)`, `yield       (x)` and `perform emit(x)`, the same width,
 so the columns after it line up.
 
@@ -21,27 +21,20 @@ The sweeps:
            close and a `defer`, in the order they come (plain, effect)
   binding  what a name means where it is written: declared or reassigned, in
            reach or not, mutable or not, captured by which closure
-  binding-defer
-           the same over a form an effect body refuses by design, in the two
-           contexts that take it
-  try      statements in a `try` / `catch`, in the two contexts that take one
-           around a suspension (an effect body takes none)
+  place    the emit where an expression or a header takes one, and a jump out of
+           a `try` or a `match` around it (plain, effect)
+  try      statements in a `try` / `catch` around the emits
+  fork     each `perform` resumed twice: what every fork performs and returns,
+           against a plain fn run from the start once for each way through
 
 A context that hangs or dies without a word fails the case even when the
 others do the same, and each sweep must run at least one case to a value in
 every context, so that a check that measures nothing cannot pass.
 
-The forms known to disagree are listed in lowering_diff_allow.txt, each with
-how many of its cases do. A form that disagrees and is not listed fails, and
-so does a listed one whose count moved or that agrees now: a fix removes its
-line. The list is the effect lowering's: a generator body that differs from
-the plain fn fails whether or not its form is listed.
-
 Usage: lowering_diff.py <culebra-binary> [--jit] [--sweep name,...]
 JOBS (default: the CPU count) bounds the processes run at once, and
 CULEBRA_TEST_TIMEOUT (default 60) each one's seconds.
 """
-import collections
 import concurrent.futures
 import itertools
 import os
@@ -299,15 +292,12 @@ BINDING_FORMS = [
     'fn h() { 1 }; EMIT(1); EMIT(h())',
     'if C { fn h() { 1 }; EMIT(h()) }; EMIT(h())',
     'a = 1; if C { fn h() { a }; EMIT(h()) }; EMIT(a)',
-]
-# An effect body takes no nested defer.
-BINDING_DEFER_FORMS = [
+    # A defer of an inner scope.
     '{ defer { log.push("d") }; log.push("body") }; log.push("after"); EMIT(log)',
     'if C { defer { log.push("d") }; log.push("body") }; log.push("after"); EMIT(log)',
 ]
 
-# Statements in a try / catch around the emits. An effect body refuses a
-# perform inside one, so only the plain fn and the generator take these.
+# Statements in a try / catch around the emits.
 TRY_FORMS = [
     'try { EMIT(1) } catch e { EMIT(2) }',
     'try { EMIT(1) } catch e { EMIT(2) }; EMIT(3)',
@@ -471,6 +461,41 @@ LEAVE_FORMS = [
     'if true { mut a = 0; mut b = 5; let f = fn () { a += 1 }; EMIT(0); C && ({a, b} = {a: 1, b: 2}); f(); log.push([a, b]) }',
     'if true { mut n = 1; let f = fn () { n += 1; n }; let n = 10; log.push([f(), n]) }; EMIT(0)',
 ]
+# The emit inside an expression or a header; its own value is nil.
+PLACE_FORMS = [
+    'match EMIT(1) { nil => EMIT(2), _ => EMIT(3) }; 7',
+    'let v = match 1 { _ => { if C { return 9 }; EMIT(2) } }; v',
+    'if EMIT(1) == z { EMIT(2) } else { EMIT(3) }; 7',
+    'while EMIT(1) == z { EMIT(2); break }; 7',
+    'if let q = EMIT(1); C { EMIT(q) }; 7',
+    'for x in EMIT(1) ?? [1, 2] { EMIT(x) }; 7',
+    '[EMIT(1), z, EMIT(2) ?? z]',
+    '"{EMIT(1)} {z} {EMIT(2)}"',
+    '{a: EMIT(1), b: [EMIT(2)]}',
+    '1 / 0 / EMIT(3)',
+    '2 < 1 < EMIT(3)',
+    '1 < 2 < (EMIT(3) ?? 9) < EMIT(4)',
+    '(C && EMIT(1)) ?? 7',
+    '(C || EMIT(1)) ?? 7',
+    '(C ? EMIT(1) : EMIT(2)) ?? 7',
+    'mut n = z; n ??= EMIT(1) ?? 3; n',
+    'mut n = 1; n += EMIT(1) ?? 3; n',
+    'let {a: q} = {a: EMIT(1) ?? z}; q',
+    'mut o = {f: 1}; o[EMIT(1) ?? "f"] = EMIT(2); o',
+    '[3, 4][EMIT(1) ?? 1]',
+    '[3, 4].map(|x| x + 1).push(EMIT(1)).size()',
+    'pair(EMIT(1), *[EMIT(2)])',
+    'pair(b: EMIT(1), a: EMIT(2) ?? 5)',
+    'pair(EMIT(1), pair(EMIT(2), EMIT(3)))',
+    'EMIT(1).nope',
+    'z.nope(EMIT(1))',
+    'throw EMIT(1) ?? "x"',
+    'return EMIT(1) ?? 5',
+    'try { return EMIT(1) ?? 5 } catch e { 3 }; 7',
+    'try { if C { return 9 }; EMIT(1) } catch e { 3 }; 7',
+    'for x in [1, 2] { try { if C { break }; EMIT(x) } catch e { 1 } }; 7',
+    'outer: for x in [1, 2] { for y in [3, 4] { match x { _ => { if C { continue outer }; EMIT(y) } } } }; 7',
+]
 CONDS = ['z', '(z)', '((z))', '!z', 'z == 1']
 VALUES = ['true', 'false', 'nil', '1', '"s"']
 
@@ -509,6 +534,81 @@ ITER_VALUES = [
     'fn () { 1 }',
 ]
 
+# Each EMIT has two answers (past the fifth, one), and a run is one way through
+# them: the values it emitted and what it returned.
+FORK = {
+    'plain': """mut path__ = []; mut picks__ = []; fn plain_emit__(x) { let n = path__.size(); picks__.push(0) if n == picks__.size(); path__ = path__ + [x]; [2, false][picks__[n]] }
+fn run(z) {
+  {S}
+}
+mut ways__ = []
+while true {
+  path__ = []
+  let v = try { run({Z}) } """ + CATCH + """
+  ways__.push([path__, v])
+  while picks__.size() > 0 && (picks__.size() > 5 || picks__[-1] == 1) { picks__.pop() }
+  break if picks__.size() == 0
+  picks__[-1] = 1
+}
+print(ways__)
+""",
+    'eff': """mut path__ = []; effect fn emit(x)
+effect fn run(z) {
+  {S}
+}
+print(handle { try { run({Z}) } """ + CATCH + """ } with emit(x, k) {
+  let here = path__ + [x]
+  mut ways = []
+  for v in here.size() > 5 ? [2] : [2, false] {
+    path__ = here
+    ways += k(v)
+  }
+  ways
+} with return(v) { [[path__, v]] })
+""",
+}
+FORK_PRELUDE = """fn pair(a, b) { [a, b] }
+fn all(*xs) { xs }
+fn wrap(f) { || f() }
+fn tapped(xs, f) { xs.iter().tap(|v| f(v)) }
+"""
+# What a fork has of its own: the variables, whatever reaches them, the
+# literals half built and the place of each walk.
+FORK_FORMS = [
+    '[EMIT(1), EMIT(2)]',
+    '(EMIT(1), [EMIT(2), 3], EMIT(4))',
+    '{a: EMIT(1), b: {c: EMIT(2)}, 3: EMIT(3)}',
+    '{...{a: EMIT(1)}, b: EMIT(2), ...{a: EMIT(3)}}',
+    '[0, ...[EMIT(1)], ...[EMIT(2), 5], EMIT(3)]',
+    '(0, ...[EMIT(1)], EMIT(2))',
+    'all(EMIT(1), *[EMIT(2)], *[EMIT(3)])',
+    'mut n = 0; let fs = [|| { n += 1; n }, EMIT(1)]; fs[0](); EMIT(n); [n, fs[1]]',
+    'mut n = 0; let o = {f: || { n += 1; n }, v: EMIT(1)}; o.f(); EMIT(n); n',
+    'mut n = 0; let f = || { n += 1; n }; EMIT(f()); EMIT(f()); [f(), n]',
+    'mut n = 0; let f = wrap(|| { n += 1; n }); EMIT(f()); EMIT(f()); [f(), n]',
+    'mut n = 0; let f = wrap(wrap(|| { n += 1; n })); EMIT(1); f(); EMIT(n); f(); n',
+    'mut n = 0; fn mk() { fn b() { n += 1; n }; || b() }; let f = mk(); EMIT(1); f(); EMIT(n); f(); n',
+    'mut n = 0; fn mk() { mut g = nil; let f = fn () { g() }; g = fn () { n += 1; n }; f }; let f = mk(); EMIT(1); f(); EMIT(n); f(); n',
+    'mut n = 0; fn up(x: Long) { n += x }; fn up(x: String) { 0 }; EMIT(1); up(2); EMIT(n); up("s"); up(3); n',
+    'mut n = 0; fn ev(x) { n += 1; od(x - 1) if x > 0 }; fn od(x) { n += 10; ev(x - 1) if x > 0 }; EMIT(1); ev(3); EMIT(n); od(2); n',
+    'mut n = 0; let f = || || { n += 1; n }; let g = f(); EMIT(1); g(); EMIT(n); f()(); g(); n',
+    'mut f = || 1; let g = || f(); EMIT(g()); f = || 2; EMIT(g()); let h = f; f = || h() + 1; [g(), f()]',
+    'mut n = 0; for x in [1, 2] { let m = x; let f = || { n += m; m }; EMIT(x); f() }; n',
+    'mut n = 0; for x in tapped([1, 2], |v| { n += v }) { EMIT(x + n) }; n',
+    'mut n = 1; for x in [1, 2].iter().map(|v| v * n).filter(|v| v > 0) { n += 1; EMIT(x) }; n',
+    'for x in "ab" { for (k, v) in {a: 1, b: 2} { EMIT("{x}{k}{v}"); break if z } }; 7',
+    'for (i, x) in [5, 6].enumerate() { continue if EMIT(i); EMIT(x) }; 7',
+    'mut i = 0; while i < 3 { i += 1; let j = i; let f = || j + i; break if !EMIT(f()); f() }; i',
+    'mut s = "a"; s += "{EMIT(1)}-{EMIT(2)}"; s',
+    'let (a, b) = (EMIT(1), EMIT(2)); mut c = a; let f = || { c = b; c }; EMIT(f()); [a, b, c]',
+    'mut n = 0; try { n += 1; EMIT(n); n += 1; throw "x" if !EMIT(n) } catch e { n += 10; EMIT(n) }; n',
+    'mut n = 0; { defer { n += 1 }; EMIT(n); n += 5 }; EMIT(n); n',
+    'match EMIT(1) { 2 => { mut m = 1; let f = || { m += 1; m }; EMIT(2); f() }, _ => EMIT(3) }',
+    'mut n = 0; effect fn up() { let v = EMIT(n); n += 1; [v, n] }; [up(), up(), n]',
+    'mut n = 0; effect fn up(x) { EMIT(x); n += 1; fn(x - 1) if x > 0; n }; [up(1), n]',
+    'mut n = 0; effect fn mk() { EMIT(1); mut m = 0; || { m += 1; n += m; m } }; let f = mk(); f(); EMIT(n); f(); EMIT(n); [f(), n]',
+]
+
 SWEEPS = [  # name, templates, statement forms, conditions, values of z, prelude
     ('body', BODY, BODY_FORMS, CONDS, VALUES, ''),
     ('tail', TAIL, TAIL_FORMS, CONDS, VALUES, ''),
@@ -517,17 +617,18 @@ SWEEPS = [  # name, templates, statement forms, conditions, values of z, prelude
     ('exit', without(SOLE, 'gen'), EXIT_FORMS, ['z'], VALUES, EXIT_PRELUDE),
     ('leave', LEAVE, LEAVE_FORMS, ['z'], ['true', 'false'], LEAVE_PRELUDE),
     ('binding', SOLE, BINDING_FORMS, ['z'], VALUES, BINDING_PRELUDE),
-    ('binding-defer', without(SOLE, 'eff'), BINDING_DEFER_FORMS, ['z'], VALUES,
-     BINDING_PRELUDE),
-    ('try', without(BODY, 'eff'), TRY_FORMS, CONDS, VALUES, ''),
+    ('place', without(SOLE, 'gen'), PLACE_FORMS, ['z'], VALUES,
+     'fn pair(a, b) { [a, b] }\n'),
+    ('try', BODY, TRY_FORMS, CONDS, VALUES, ''),
+    # Not what an Array the forks share, or a module's variable, is left at.
+    ('fork', FORK,
+     FORK_FORMS + [f for f in PLACE_FORMS + BINDING_FORMS
+                   if not re.search(r'\.push\(|mtop|log|o\[|^throw', f)],
+     ['z'], ['true', 'false'], FORK_PRELUDE + BINDING_PRELUDE),
 ]
 if '--sweep' in sys.argv:
     only = sys.argv[sys.argv.index('--sweep') + 1].split(',')
     SWEEPS = [s for s in SWEEPS if s[0] in only]
-
-ALLOW = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                     'lowering_diff_allow.txt')
-
 
 def spell(stmt, ctx):
     """EMIT(x) -> the context's emitter applied to x."""
@@ -546,29 +647,17 @@ def spell(stmt, ctx):
 
 
 def cases():
-    """(sweep, form, label, {context: program}) for every distinct case."""
+    """(sweep, label, {context: program}) for every distinct case."""
     for sweep, templates, forms, conds, values, prelude in SWEEPS:
         # A form no condition is written in is one statement, not one per
         # condition; one two conditions spell alike is the first's.
-        stmts = {}
-        for f, c in itertools.product(forms, conds):
-            stmts.setdefault(f.replace('C', c), f)
-        for (stmt, form), val in itertools.product(stmts.items(), values):
-            yield (sweep, form, f'{sweep} {stmt!r} z={val}',
+        stmts = dict.fromkeys(f.replace('C', c)
+                              for f, c in itertools.product(forms, conds))
+        for stmt, val in itertools.product(stmts, values):
+            yield (sweep, f'{sweep} {stmt!r} z={val}',
                    {ctx: prelude + t.replace('{S}', spell(stmt, ctx))
                                     .replace('{Z}', val)
                     for ctx, t in templates.items()})
-
-
-def allowed():
-    """{(sweep, form): cases known to disagree}, from lowering_diff_allow.txt."""
-    out = {}
-    with open(ALLOW) as f:
-        for line in f:
-            if line.strip() and not line.startswith('#'):
-                sweep, count, form = line.rstrip('\n').split(None, 2)
-                out[sweep, form] = int(count)
-    return out
 
 
 def run(src):
@@ -597,54 +686,29 @@ def run(src):
 def main():
     jobs = list(cases())
     live = set()
-    diffs = collections.defaultdict(list)  # (sweep, form) -> its cases that disagree
-    gen_diffs = []  # the cases a generator body differs from the plain fn in
+    diffs = []
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         futures = [{ctx: pool.submit(run, src) for ctx, src in progs.items()}
                    for *_, progs in jobs]
-        for (sweep, form, label, _), futs in zip(jobs, futures):
+        for (sweep, label, _), futs in zip(jobs, futures):
             got = {ctx: f.result() for ctx, f in futs.items()}
             if all(o.startswith('[') for o in got.values()):
                 live.add(sweep)
             if len(set(got.values())) > 1 or any(o.startswith('<')
                                                  for o in got.values()):
-                diffs[sweep, form].append(f'  {label}\n' + ''.join(
+                diffs.append(f'  {label}\n' + ''.join(
                     f'    {ctx:5}: {out}\n' for ctx, out in got.items()))
-                if got.get('gen', got['plain']) != got['plain']:
-                    gen_diffs.append(diffs[sweep, form][-1])
-    if '--list' in sys.argv:
-        for (sweep, form), cases_ in diffs.items():
-            print(f'{sweep} {len(cases_)} {form}')
-        return 0
-    ran = {sweep for sweep, *_ in SWEEPS}
-    allow = {k: n for k, n in allowed().items() if k[0] in ran}
-    bad = 0
-    for key in dict.fromkeys([*diffs, *allow]):
-        n, known = len(diffs.get(key, [])), allow.get(key)
-        if n == known:
-            continue
-        bad += 1
-        why = (f'{n} cases disagree' if known is None else
-               f'{n} cases disagree, {os.path.basename(ALLOW)} says {known}' if n else
-               f'agrees now: remove its line from {os.path.basename(ALLOW)}')
-        print(f'lowering-diff FAIL: {key[0]} {key[1]!r}: {why}', file=sys.stderr)
-        sys.stderr.write(''.join(diffs.get(key, [])))
-    if gen_diffs:
-        print(f'lowering-diff FAIL: {len(gen_diffs)} cases differ between a '
-              f'generator body and a plain fn ({ENGINE})', file=sys.stderr)
-        sys.stderr.write(''.join(gen_diffs))
+    if diffs:
+        print(f'lowering-diff FAIL: {len(diffs)} of {len(jobs)} cases differ '
+              f'({ENGINE})', file=sys.stderr)
+        sys.stderr.write(''.join(diffs))
         return 1
-    dead = [sweep for sweep in ran if sweep not in live]
+    dead = [sweep for sweep, *_ in SWEEPS if sweep not in live]
     if dead:
         print(f'lowering-diff FAIL: no case of {", ".join(dead)} ran to a value '
               f'in every context ({ENGINE})', file=sys.stderr)
         return 1
-    if bad:
-        print(f'lowering-diff FAIL: {bad} forms differ from what is known '
-              f'({ENGINE})', file=sys.stderr)
-        return 1
-    print(f'lowering-diff OK ({len(jobs)} cases, {sum(allow.values())} of them '
-          f'in {len(allow)} forms known to disagree, {ENGINE})')
+    print(f'lowering-diff OK ({len(jobs)} cases, {ENGINE})')
     return 0
 
 

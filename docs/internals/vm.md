@@ -94,7 +94,7 @@ includes them in a fixed order and nothing else includes them at all.
    module it imports, returning a `LoadedModule` list in topological order
    (dependencies first, entry last). Each module is parsed, its scope
    checks are read off it as written (§10.6), and then the transforms
-   run on the AST (`apply_transforms`): the effects lowering (§11), and
+   run on the AST (`apply_transforms`): the effects lowering (§5.8), and
    the generator check, which holds a `yield` to where one may be written
    (§5.7). The checks are reported once every module is read. A module
    other than the entry has the names it passes `Dir.embedded` rewritten
@@ -360,7 +360,7 @@ being lowered (`declare_runtime`, the one member that needs LLVM) and
 answer `is_builtin_var`.
 
 The stdlib modules written in Culebra (`Time`, `Regex`, `Path`,
-`Vector`, the assertion helpers, the effects runtime `__Eff`, …) are
+`Vector`, the assertion helpers, …) are
 compiled from source by the same compiler as user code, through the
 preamble splice of §2.
 
@@ -727,7 +727,7 @@ of almost every scope.
 | typed arithmetic | `AddF` `SubF` `MulF` `DivF` `ModF` `NegF` `AddL` `SubL` `MulL` `DivL` `ModL` `NegL` | never emitted: §5.2.1's analysis retags `Add` … `Neg` over two Floats or two Longs; the generic op's numeric arm alone |
 | containers | `ArrayNew/Append/Push/Extend/Resize` `TupleNew/Push/FromArray` `ObjectNew/NewShaped/Set/SetAny/Merge` `SlotInit` `RangeNew` `ChkLong` `ChkNum` | the container absorbs the element's `+1`; `SlotInit` is `ObjectSet` by slot index for a literal whose Shape was pre-built (§5.3.5) |
 | access | `Index` `IndexWr` `IndexCo` `IndexSet` `PropSet` `PropWr` `PropCo` `PropVal` `PropRaw` `HasProp` `UfcsTakes` `NsWrChk` `NilChk` | read / write / coalescing-write forms of subscript and property access; `PropVal` is a plain property read that may invoke a getter |
-| calls | `Call` `CallM` `CallKw` `CallRecv` `Ret` `RecEnter` `RecLeave` `ModuleEnter` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | the JitFn ABI; `ArgTag` records the tag a parameter's entry check just settled (§5.4); `CallM` resolves a method (user or built-in) on its receiver; `RecEnter` counts the frame against the recursion limit after the parameters are bound, and starts the frame an error's trace shows (§6.2); `ModuleEnter` names the module whose top level chunk 0 runs next, for the trace, and runs no code |
+| calls | `Call` `CallM` `CallKw` `Ret` `RecEnter` `RecLeave` `ModuleEnter` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | the JitFn ABI; `ArgTag` records the tag a parameter's entry check just settled (§5.4); `CallM` resolves a method (user or built-in) on its receiver; `RecEnter` counts the frame against the recursion limit after the parameters are bound, and starts the frame an error's trace shows (§6.2); `ModuleEnter` names the module whose top level chunk 0 runs next, for the trace, and runs no code |
 | built-in methods | `MethGate` `ChkParam` `BMeth` `BArity` `CbType` `ArityChk` `BareMethChk` | §5.4 |
 | closures and names | `MakeClosure` `CellNew` `CellGet` `CellSet` `CellRelease` `BindCapture` `ImmutErr` `UnboundErr` `NsGet` `LazyNsReg` `FnHandle` `ModReg` `ModGet` | §4.1, §4.2; `ModReg`/`ModGet` publish and read a module's export object |
 | functions and classes | `MultifnReg` `MfSelf` `ClsSelf` `ClassMeta` `ClassObj` `MakeInst` `FieldsInit` `FieldInit` `BindStatic` `SelfMerge` `DeriveFn` `RegPack` `EnumVariant` `TraitReg` `TraitDefault` `TraitReset` `ClsParamsChk` `ClsParamsWalk` `WkErr` | `MultifnReg` registers a body into the runtime's arity-dispatch registry; class declarations build a meta and register members |
@@ -738,7 +738,7 @@ of almost every scope.
 | strings and output | `Fmt` `StrCat` `Disp` `Println` `SetOpPos` | interpolation, and the `println(<one arg>)` peephole |
 | namespace functions | `NsCall` `ToFloat` | a direct `Math.f(args)` / `to_float(x)` reaches its helper without the resolver or a closure (§5.4) |
 | sessions and debug | `ReplCell` `ReplBind` `DbgStmt` | §8.1, §8.3 |
-| generator frames | `GenStart` `Yield` | §5.7 |
+| frames of generators and effect bodies | `GenStart` `Yield` | §5.7, §5.8 |
 
 **A callee the compiler can name.** A `let name = fn …` its statement
 list declares once is bound to that literal for good: it takes no `mut`,
@@ -1603,10 +1603,9 @@ The namespace functions have the same shape one level up. A direct
 `Math.f(args)` — the namespace identifier unshadowed, no keyword, a
 positional count the canonical signature admits — compiles to `NsCall`
 over an id from `nsfn_specs()` instead of `NsGet` + `PropRaw` +
-`CallRecv` + `CallM`, and both engines reach the helper the namespace
-closure's adapter would have through one dispatch
-(`culebra_runtime_ns_call`), with the call's own position for the
-helper's errors. The row carries only the name and the id: arity and the
+`CallM`, and both engines reach the helper the namespace closure's
+adapter would have through one dispatch (`culebra_runtime_ns_call`), with
+the call's own position for the helper's errors. The row carries only the name and the id: arity and the
 declared parameter types are read from `canon_sigs_table.h`, and a typed
 parameter is checked at its argument with `ChkTypeAt` after the whole
 list ran, which is the closure trampoline's order. The lowering inlines
@@ -1825,8 +1824,8 @@ reaches the construct fails. The compiler's own rejections are a handful of
 structural shapes — a frame past the slot limit, scopes nested too
 deeply, `break` or `continue` outside a loop, a forward-reference
 capture. Two more shapes never reach it: the parser rejects a binding
-alternative inside an or-pattern and the effects transform rejects a
-`perform` in a control-flow condition, so every lane rejects them alike.
+alternative inside an or-pattern and the effects lowering rejects a
+`perform` in an effect body's `defer`, so every lane rejects them alike.
 
 ### 5.7 A generator keeps its frame
 
@@ -1835,8 +1834,6 @@ method, a trait's default method) reaches the compiler as it is written,
 and its chunk is a generator (`Chunk::is_generator`): calling it runs
 the prologue and returns an iterator, and the body runs in a frame that
 leaves the stack at every `yield` and comes back at the next resume.
-An effect body is lowered ahead of the compiler instead (§11).
-
 
 Two opcodes carry it. `GenStart` follows the prologue — parameters
 bound, defaults evaluated, types checked, `RecEnter` run — so what the
@@ -1865,10 +1862,12 @@ instruction after the suspension would release: the temporaries in
 flight there, then what each enclosing scope's step releases up the
 `Cleanup` chain (§5.5's table), each slot a cell or a value
 (`chunk_gen_owned_slots`). `Chunk::gen_owned` holds that for every
-suspension point — the number of points, where each point's run
-starts, the runs, an entry being `slot * 2 + is_cell` — and is built
-in `compile_unit` after the elision passes (§5.2.1), which move pcs
-and decide what owns a register. The collector reads a suspended
+suspension point — the number of points, where each record starts, then
+the records (`JitGenPoint`): its flags, the three counts, the owned slots,
+each `slot * 2 + is_cell`, the `for` cursors open there, and the slots
+whose literal is being built, and last the slots the captures are bound to
+(`_jit_gen_captures`). It is built in `compile_unit` after the elision
+passes (§5.2.1), which move pcs and decide what owns a register. The collector reads a suspended
 frame through it (`memory.md` §6.3).
 
 `yield from e` has no instruction of its own: the compiler emits the walk
@@ -1891,6 +1890,53 @@ rather than spliced into its caller (`is_straightline_body`).
 
 A body compiled as written binds names and runs statements as a plain
 `fn` does, which §10.7 holds it to.
+
+### 5.8 An effect body is such a frame
+
+The body of an `effect fn` or a `handle` keeps its frame as a
+generator's does: the same two instructions, the same stack map, the same
+close. Calling it, where an effect body does, returns its *computation*,
+the unstarted frame. The call carries a mark in its receiver
+(`kJitEffStart`); without one, as from ordinary code, `GenStart` hands
+the frame to `culebra_runtime_eff_enter`, which runs it to its end at
+the call. So an effect fn is one chunk and one value however it is
+called.
+
+**What a suspension asks for** is the value it yields: a request, `[op,
+args, at]`, for a `perform`, and the computation of the effect fn for a
+call. The driver (`rt/eff.inc.h`, `_jit_eff_drive`) keeps the
+computations suspended in one another in an Array, bottom first, and
+steps the top one: a computation yielded is pushed, a frame that returns
+is popped and its value sent to the one below, and a request goes to the
+clause in reach.
+
+**What answers it arrives where it stands.** A resume sends a value or a
+throw (`JitGenSent`). The instruction's second half
+(`culebra_runtime_gen_answer`) puts the value into `regs[a]`, or throws
+there, so the body's `try`s, `defer`s and releases serve an effect fn's
+throw, a clause's and an unhandled operation as they do a plain call's.
+An abort is the same throw carrying a signal no `catch` takes
+(`CulebraEffAbort`).
+
+**Resuming twice copies the frames.** A continuation holds the stack as it
+was suspended, and each call of it goes on with a copy (`JitEffFork`), a
+computation of its own: the registers the stack map names, and a new cell
+for each variable of the computation, shared by the copies of the closures
+that reach it. A cell carries the number of the computation it is a
+variable of (`JitCell::computation`), so a `handle` inside an effect body
+leaves the variables around it to every fork. An Array, a Tuple or an
+Object whose literal is still being built is copied as far as it is; the
+stack map lists those (`Chunk::gen_filling`). A register that borrows a
+capture's cell is no count of the frame's: the map lists them once for the
+chunk, and the copy takes them from its own closure. An overloaded fn that
+reaches no variable of the computation stays one value, so a clause one
+fork declares after the suspension is added for all of them. A `for`'s
+iterator is copied when the frame alone holds it and its values are all
+its state (`_iter_is_its_values`); any other is shared, and its cursor's
+`kForDisposed` is set in the copies, so no fork closes it.
+
+A tail or an abort clause captures no continuation: it runs on the native
+stack, above the suspended frames.
 
 ## 6. The executor
 
@@ -2027,10 +2073,9 @@ module would, so that what the library raises is one thing whichever
 language the module is written in. `check_error_kinds.sh` refuses library
 source that throws one as an Object (the modules, the built-in traits'
 defaults, the code the transforms write) or as a String (the modules).
-`__raise_at` takes the position too, for an error the frame's exit cannot
-place: the unhandled `perform`, whose library frame the code at fault did
-not enter, and an operation called without `perform`, whose stub is
-written into the program's own source and reports at the declaration.
+`__raise_at` takes the position too, for an error that already has one:
+Kauai raises what a song's own sound raised as it was built again, at the
+same place, with the sound's name put before the message.
 
 An error from inside the library reports at the user's call into it. The
 compiler sets `kLibraryLineBit` on the line of every position it takes
@@ -3013,40 +3058,17 @@ result: a read nothing visible declares is the undefined-name
 `NameError`, a declaration of a name that is an enclosing function's
 variable where the function is written is the `ShadowError`, and a bare
 write to a variable after its `let` is the `ImmutableError`. It resolves
-the module as written, before the effect lowering replaces a body
-with a state machine (`lint::scope_diagnostics`, called by the loader
-between the parse and the transforms), so a lowered body is held to
-the three checks as a plain one is; the checks of what a node's place
-allows (`RuleWalker`) read the lowered module. The effect lowering
-rewrites a body it has parsed again, so it resolves the tree it
-rewrites (`resolve::resolve_body`: the body under its parameters, with
-the names visible around the function passed in) and reads off the
-result which variable a name is. A
-variable gets a slot of its own on the state instance when the machine
-enters the scope that holds it, a scope whose statements end up in
-different states (`PromotedLocals`); a scope no suspension splits is
-emitted as written, its variables the locals they were. A slot whose
-variable may be read before a declaration of it has run (one a closure
-reads, one an expression declares) holds the unbound sentinel until one
-has, as a lazy binding's cell does in a plain function, and is given it
-again each time the machine enters a loop's scope. Such a read asks the
-slot first, through intrinsics the compiler compiles only in a
-lowering's fragment and no program may declare
-(`Compiler::compile_lowering_intrinsic`): a closure's read raises the
-`NameError`, and one in the body's own frame means what the name meant
-above the declaration. A store its variable refuses is handed back to
-the compiler: the store is emitted in a block where the name is a local
-again (a `let` initialized from the slot), and raises the
-`ImmutableError` any local's does. Each block
+the module as written, before the effect lowering (`lint::scope_diagnostics`, called by the
+loader between the parse and the transforms); the checks of what a node's place
+allows (`RuleWalker`) read the lowered module. Each block
 that is a scope is recorded under its node (`Resolution::block_scope`),
 which `resolve_test` holds every non-function scope to.
 
 ### 10.7 A generator and an effect body against a plain function
 
-An effect body is lowered source to source (§11), so no engine holds
-it to what the same statements mean in a plain `fn`. A generator body
-is compiled as written, but what it holds across a `yield` lives in a
-frame that left the stack (§5.7).
+A generator body and an effect body are compiled as written, but what
+they hold across a `yield` or a `perform` lives in a frame that left the
+stack (§5.7, §5.8).
 `tools/checks/lowering_diff.py` writes one statement on the same line
 and column of a plain function, a generator body and an effect body,
 and compares what each prints or raises: the kind, the message, the
@@ -3054,12 +3076,7 @@ position, and whether at load or at run time. Its sweeps are statement
 forms × conditions × values, written mid-body, as the body's tail and
 as its only statement; what a `for` walks; and what a name means where
 it is written (declared or reassigned, in reach or not, mutable or not,
-captured by which closure). The forms known to differ are listed, each
-with its number of cases, in `tools/checks/lowering_diff_allow.txt`: a
-difference it does not list fails, and so does a listed form whose
-count moved or that agrees now. Every listed form is the effect
-lowering's: a case in which the generator body differs from the plain
-function fails whether or not its form is listed. Its row, `lowering
+captured by which closure). Any difference fails. Its row, `lowering
 diff`, runs in `just test` and CI.
 
 ### 10.8 Generator probes
@@ -3091,18 +3108,13 @@ row in `just test` runs them under `CULEBRA_GC_STRESS`,
 - **Bytecode is internal.** No serialization, no version, never written
   to disk. That is what lets the format change whenever a construct
   needs it to.
-- **Effects are an AST→AST transform; generators keep a frame.**
-  `effects_transform.h` rewrites `effect fn` / `perform` / `handle`
-  into plain source over the `__Eff` runtime, lowering control flow
-  through a flat-dispatch CPS state machine with the variables of
-  every scope a suspension splits on the state instance. The compiler
-  marks the state class (`@__lowered_storage`) and compiles a few
-  intrinsics of the lowering (`__lowered_frame`, `__bound`, `__unbound`),
-  and the runtime reads the mark in method dispatch; both are code the
-  lanes share, so they agree by construction. A generator keeps its frame
-  (§5.7), which moves between the heap and the stack. An effect's
-  continuation can be resumed more than once, which such a frame does
-  not serve, so effects stay transforms.
+- **Generators and effect bodies keep a frame.** Both were once rewritten
+  into state machines ahead of the compiler, which had to state again what
+  a scope, a `defer` or a loop means, and every difference was a bug of its
+  own. A frame that moves between the heap and the stack (§5.7) runs the
+  body as written. An effect's continuation can be resumed more than once,
+  which costs a copy of the frames per resume (§5.8) rather than a second
+  compilation model.
 - **Built-in methods are data.** A table row per `(name, argc)` keeps the
   reject decision, the executor and the lowering on one definition
   (§5.4).

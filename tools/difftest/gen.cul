@@ -1687,10 +1687,8 @@ for c in mmd {
 }
 
 # --- Dimension 36: algebraic effects (thin slice) -------------------------
-# `effect fn` / `perform` / `handle … with` lower, at parse time, onto
-# synthesized computation classes + the `__Eff` runtime; both backends run
-# the same lowered source, so a divergence would signal a transform/runtime
-# asymmetry. Covers dynamic scope (perform inside a called effect fn),
+# `effect fn` / `perform` / `handle … with`: a body runs in a frame of its own
+# and the runtime drives it, which each engine suspends its own way. Covers dynamic scope (perform inside a called effect fn),
 # lexical perform, handler abort (no resume), an op argument, sequential
 # performs, and resume-value flow-back. Bodies are single-line (statements
 # `;`-separated) so `case` can wrap them in one thunk.
@@ -1822,8 +1820,7 @@ let eff = [
   'effect fn a(); effect fn l(s); mut lg = []; let r = handle { handle { (fn() { perform a() })() } with a(k) { perform l("x"); k(1) } } with l(s, k) { lg.push(s); k(nil) }; to_string(r) + to_string(lg)',
   # a bare perform in a generator body dispatches at .next() time
   'effect fn a(); fn g() { let v = perform a(); yield v; yield v * 2 }; to_string(handle { g().collect() } with a(k) { k(5) })',
-  # a user global fn named like a __Eff builder method (_step / f / _drive)
-  # must not be captured by the spliced captureless builder (scope barrier)
+  # a user global fn called what an effect runtime might call its own
   'fn _step(x) { x + 100 }; effect fn cg(); effect fn cb() { let v = perform cg(); v * 2 }; to_string(handle { cb() } with cg(r) { r(21) }) + "," + to_string(_step(5))',
   'fn f(x) { x - 1 }; effect fn g2(); fn u() { perform g2() }; to_string(handle { u() } with g2(r) { r(7) }) + "," + to_string(f(10))',
   # `throw` as a terminal statement in an effect / handle body: it lowers to a

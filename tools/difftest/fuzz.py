@@ -20,6 +20,10 @@ Every program runs on the executor (`--vm`), which the others are held to:
              engines run one compiler's bytecode, so a wrong answer of the
              compiler's is the same on both; this is what can see it. The
              positions in the errors move and are left out.
+  unmarked   --vm on the same program with its effect fns made plain ones, where
+             every clause is one that needs no continuation: the two then mean
+             the same, and only one of them keeps its frame apart from the
+             stack. The seeds --unmark-every divides
 
 Not a gate: nothing runs this on its own. What it finds becomes a test in
 tests/, in the shrunk form.
@@ -45,6 +49,7 @@ from fuzz_core import Arm
 # observable, `__drop__` included, and is printed at the end; a long loop prints
 # what each round of it logged, which would make the next ones slow.
 HEAD = """let log = []
+mut forks = 0
 class P {
   new(@x, @y) {}
   sum() { @x + @y }
@@ -134,6 +139,8 @@ CMP = ["<", "<=", ">", ">=", "==", "!="]
 
 # Around a number the `wrapped` arm passes through id(); never in a program.
 OPEN, CLOSE = "\u27e6", "\u27e7"
+# Ends a program with a clause that needs its continuation captured.
+CAPTURES = "# captures\n"
 
 
 class Scope:
@@ -146,10 +153,7 @@ class Scope:
         self.nums, self.set_nums, self.anys, self.set_anys, self.vals = [], [], [], [], []
         self.lists = []
         self.loops, self.in_loop, self.yields = [], False, False
-        # In an `effect fn` body a `defer` stands at the top only, a `perform`
-        # not under a `try`, and nothing leaves a `try`: `performs` and
-        # `exits` are whether one may stand here, and a `return`.
-        self.effect, self.performs, self.exits = False, False, True
+        self.effect = False  # in an `effect fn` body, where a `perform` may stand
         # Put before what may end a long loop, so that it mostly runs on.
         self.late = ""
         self.__dict__.update(kw)
@@ -160,7 +164,7 @@ class Scope:
 
     def closure(self):
         """Inside another function: the names stay, the loops around it do not."""
-        return self.inner(loops=[], in_loop=False, yields=False, performs=False, effect=False, exits=True)
+        return self.inner(loops=[], in_loop=False, yields=False, effect=False)
 
 
 class Writer:
@@ -171,6 +175,7 @@ class Writer:
         self.left = 16  # statements that may still nest
         self.long = False  # whether the program has its one long loop
         self.functions = []
+        self.captures = False  # whether a clause keeps its continuation
 
     def fresh(self, p):
         self.n += 1
@@ -283,7 +288,7 @@ class Writer:
             return f"({self.num(s, d1)} {c.choice(['/', '%'] + BITS)} {self.num(s, d1)})"
         if k == 16 and s.lists:
             return f"{c.choice(s.lists)}{c.choice(['.size()', '.pop()', '[0]', '.reversed()', '.sum()', '.last()'])}"
-        if k == 17 and self.functions and not s.performs:
+        if k == 17 and self.functions:
             return self.call(self.c.choice(self.functions), s, d1)
         if k == 18:
             return f"\"{{{self.num(s, d1)}}}-{{{c.choice(names)}}}\""
@@ -318,12 +323,15 @@ class Writer:
             return f"{e}{self.c.choice(['.collect()', '.take(1).collect()', '.count()'])}"
         if kind == "effect":
             v = self.fresh("v")
-            clause = self.c.choice([
+            clauses = [
                 f"k({v})",  # the tail call: no continuation is captured
                 f"{v}",  # never resumed
                 f"log.push('asked')\n    k({v} + 1)",
                 f"let {v}r = k({v})\n    [{v}r]",  # resumed, then more to do
-            ])
+                f"forks += 1\n    forks < 7 ? [k({v}), k(2)] : [k({v})]",
+            ]
+            clause = self.c.choice(clauses)
+            self.captures |= clause in clauses[3:]
             return f"(handle {{ {e} }} with ask({v}, k) {{\n    {clause}\n  }})"
         return e
 
@@ -450,8 +458,6 @@ class Writer:
             self.one(ind, f"log.push(show({v}))")
 
     def defer(self, s, ind, depth):
-        if s.effect and depth:
-            return None
         return self.one(ind, f"defer {{ log.push(\"deferred {{{self.num(s)}}}\") }}")
 
     def leave(self, s, ind, depth):
@@ -460,8 +466,6 @@ class Writer:
             return self.one(ind, f"if {s.late}{self.cond(s)} {{ {self.c.choice(['break', 'continue'])} {to}".rstrip() + " }")
 
     def return_(self, s, ind, depth):
-        if not s.exits:
-            return None
         value = "" if s.yields else " " + self.any(s)
         return self.one(ind, f"if {s.late}{self.cond(s)} {{ return{value} }}")
 
@@ -472,7 +476,7 @@ class Writer:
     def suspend(self, s, ind, depth):
         if s.yields:
             return self.one(ind, f"yield {self.any(s)}")
-        if s.performs:
+        if s.effect:
             v = self.fresh("n")
             effects = [f for f, kind in self.functions if kind == "effect"]
             if effects and self.c.below(3) == 2:
@@ -541,9 +545,7 @@ class Writer:
         return self.braced("if true", s, ind, depth)
 
     def try_(self, s, ind, depth):
-        e, pad, s = self.fresh("e"), "  " * ind, s.inner(performs=False)
-        if s.effect:
-            s = s.inner(in_loop=False, loops=[], exits=False)
+        e, pad = self.fresh("e"), "  " * ind
         lines = self.braced("try", s, ind, depth)
         if self.c.below(3) == 2:
             self.then(lines, f"catch {e}: {self.c.choice(['TypeError', 'P', 'String', 'D'])}", ind,
@@ -564,7 +566,7 @@ class Writer:
     def function(self):
         kind = self.c.choice(["plain", "plain", "generator", "effect"])
         f, s = self.fresh("f"), Scope(anys=["a", "b"], yields=kind == "generator",
-                                          performs=kind == "effect", effect=kind == "effect")
+                                          effect=kind == "effect")
         body = self.block(s, 1, 0, 1, 7)
         if kind == "generator":
             body.append(f"  yield {self.any(s)}")
@@ -596,7 +598,9 @@ class Mixed:
         self.a = a
 
     def generate(self, choices):
-        return Writer(choices).program()
+        w = Writer(choices)
+        text = w.program()
+        return text + CAPTURES if w.captures else text
 
     def arms(self, text, seed):
         plain = text.replace(OPEN, "").replace(CLOSE, "")
@@ -613,6 +617,8 @@ class Mixed:
         if due(self.a.wrap_every):
             yield Arm("wrapped", text.replace(OPEN, "id(").replace(CLOSE, ")"), ["--vm"],
                       seen=unplaced, reference_seen=unplaced)
+        if due(self.a.unmark_every) and CAPTURES not in text:
+            yield Arm("unmarked", re.sub(r"effect (fn f\d)", r"       \1", plain), ["--vm"])
 
 
 if __name__ == "__main__":
@@ -621,6 +627,7 @@ if __name__ == "__main__":
     ap.add_argument("--aot-every", type=int, default=10)
     ap.add_argument("--stress-every", type=int, default=5)
     ap.add_argument("--wrap-every", type=int, default=1)
+    ap.add_argument("--unmark-every", type=int, default=1)
     args = ap.parse_args()
     if args.aot_every and not args.print:
         os.makedirs(args.outdir, exist_ok=True)

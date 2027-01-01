@@ -205,9 +205,13 @@ ratchet sendable "bare RC calls (sendable_rt.h)" "$(count_bare include/conc/send
 # kept them in an Array.
 # 13 -> 14 (2027-01-01, reviewed): a fork's own copy of a `for`'s iterator
 # (_iter_fork) holds each value the original goes on holding.
+# 14 -> 15 (2027-01-01, reviewed): the effect driver (rt/eff.inc.h) took over
+# from a module written in Culebra, whose references the engine counted. What it
+# passes a clause, captures in a continuation or copies into a fork is held
+# elsewhere too; `_jit_eff_share` is the one site for all of it.
 rbrw=$(grep -rE --include='*.h' "JitOwnedVal::from_borrowed\(" include/ \
        | grep -vcE "^[^:]*:[[:space:]]*//" || true)
-ratchet rt-borrow "runtime borrow->owned seam sites" "$rbrw" 14
+ratchet rt-borrow "runtime borrow->owned seam sites" "$rbrw" 15
 
 # Raw-across-BB ENFORCE. consume() is block-pinned (using the raw
 # outside its pin block aborts codegen), so the only ways a bare +1 can

@@ -382,8 +382,7 @@ inline std::string _jit_class_meta_names(const JitObject* o) {
 //   is_class_meta     restored: a meta is sealed as declared
 //   specials          restored: by the seal (a desc meta's order_reversed
 //                     with the meta's flags)
-//   is_lowered_state  restored: with the meta's flags (meta_flags)
-//   names_class       restored: with the meta's flags
+//   names_class       restored: with the meta's flags (meta_flags)
 //   is_value          restored: with the meta's flags
 //   methods_drop      restored: the seal recounts it from the methods
 //   refcount          the receiver's own
@@ -700,6 +699,8 @@ inline sendable::SendNode jit_serialize(JitValue v, JitSerCtx& ctx,
         }
         return n;
       }
+      if (_jit_is_continuation(c))
+        sendable::send_error("a continuation is not Sendable");
       // A native (C++-bodied) closure crosses only when PORTABLE (see the
       // flag): its captures are then copied below as any closure's are.
       if ((c->flags & JIT_CLOSURE_NATIVE) && !(c->flags & JIT_CLOSURE_PORTABLE))
@@ -2806,6 +2807,8 @@ inline void _jit_sv_iter(JitValue* __ret, JitClosure*, int8_t self_tag, int64_t 
         // The iterator takes over `walk`'s +1.
         auto* it = _iter_wrap_source<&_jit_sv_iter_fast_fn>(
             {{TAG_OBJECT, reinterpret_cast<int64_t>(walk)}, {TAG_LONG, 0}});
+        _jit_iter_of({TAG_OBJECT, reinterpret_cast<int64_t>(it)})
+            ->is_its_values = true;
         return JitValue{TAG_OBJECT, reinterpret_cast<int64_t>(it)};
       });
 }

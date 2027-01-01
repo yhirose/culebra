@@ -93,7 +93,7 @@ includeし、他のどこからもincludeしない。
    リストをトポロジカル順（依存先が先、エントリが最後）で返す。
    各モジュールはパースされ、書かれたままの形からスコープの検査を
    読み取り（§10.6）、そのあと変換がASTに対して走る
-   （`apply_transforms`）: effectsの変換（§11）と、generatorの検査
+   （`apply_transforms`）: effectsの変換（§5.8）と、generatorの検査
    （`yield`を書ける場所の検査、§5.7）である。
    検査の結果は全モジュールを読み終えてから報告する。エントリ以外の
    モジュールでは、`Dir.embedded`に渡す名前をエントリスクリプトの
@@ -334,7 +334,7 @@ executorとランタイム自身からユーザーコードへの呼び戻しは
 メンバ）、`is_builtin_var`に答えるだけである。
 
 Culebraで書かれたstdlibモジュール（`Time`、`Regex`、`Path`、
-`Vector`、assertionヘルパー群、effectsランタイム`__Eff`、…）は、
+`Vector`、assertionヘルパー群、…）は、
 §2のpreamble差し込みを通じて、ユーザーコードと同じコンパイラで
 ソースからコンパイルされる。
 
@@ -678,7 +678,7 @@ testsと言語front endを合わせたコーパス全体では、4つのpassが
 | 型付きの算術 | `AddF` `SubF` `MulF` `DivF` `ModF` `NegF` `AddL` `SubL` `MulL` `DivL` `ModL` `NegL` | コンパイラは出さない。§5.2.1の解析が、Float同士かLong同士の`Add` … `Neg`を付け替える。汎用のopの数値の腕だけ |
 | コンテナ | `ArrayNew/Append/Push/Extend/Resize` `TupleNew/Push/FromArray` `ObjectNew/NewShaped/Set/SetAny/Merge` `SlotInit` `RangeNew` `ChkLong` `ChkNum` | コンテナは要素の`+1`を吸収する。`SlotInit`はShapeを事前構築したリテラル向けの、スロット番号による`ObjectSet`（§5.3.5） |
 | アクセス | `Index` `IndexWr` `IndexCo` `IndexSet` `PropSet` `PropWr` `PropCo` `PropVal` `PropRaw` `HasProp` `UfcsTakes` `NsWrChk` `NilChk` | 添字とプロパティアクセスの読み/書き/coalescing-write形。`PropVal`はgetterを呼ぶこともある素のプロパティ読み取り |
-| 呼び出し | `Call` `CallM` `CallKw` `CallRecv` `Ret` `RecEnter` `RecLeave` `ModuleEnter` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | JitFn ABI。`ArgTag`はパラメータのentry checkが確定させたtagを記録する（§5.4）。`CallM`はreceiver上のメソッド（ユーザー定義または組み込み）を解決する。`RecEnter`はパラメータが束縛された後、フレームを再帰上限に対してカウントし、エラーのtraceが見せるフレームを始める（§6.2）。`ModuleEnter`はchunk 0がこの後トップレベルを走らせるモジュールをtraceのために示し、コードを走らせない |
+| 呼び出し | `Call` `CallM` `CallKw` `Ret` `RecEnter` `RecLeave` `ModuleEnter` `ArgsRest` `KwRest` `JumpIfFilled` `ChkArg` `ChkTypeAt` `PosSnap` `BoundPos` `ArgTag` | JitFn ABI。`ArgTag`はパラメータのentry checkが確定させたtagを記録する（§5.4）。`CallM`はreceiver上のメソッド（ユーザー定義または組み込み）を解決する。`RecEnter`はパラメータが束縛された後、フレームを再帰上限に対してカウントし、エラーのtraceが見せるフレームを始める（§6.2）。`ModuleEnter`はchunk 0がこの後トップレベルを走らせるモジュールをtraceのために示し、コードを走らせない |
 | 組み込みメソッド | `MethGate` `ChkParam` `BMeth` `BArity` `CbType` `ArityChk` `BareMethChk` | §5.4 |
 | クロージャと名前 | `MakeClosure` `CellNew` `CellGet` `CellSet` `CellRelease` `BindCapture` `ImmutErr` `UnboundErr` `NsGet` `LazyNsReg` `FnHandle` `ModReg` `ModGet` | §4.1、§4.2。`ModReg`/`ModGet`はモジュールのexportオブジェクトを公開/読み取る |
 | 関数とクラス | `MultifnReg` `MfSelf` `ClsSelf` `ClassMeta` `ClassObj` `MakeInst` `FieldsInit` `FieldInit` `BindStatic` `SelfMerge` `DeriveFn` `RegPack` `EnumVariant` `TraitReg` `TraitDefault` `TraitReset` `ClsParamsChk` `ClsParamsWalk` `WkErr` | `MultifnReg`はランタイムのarity-dispatchレジストリに本体を登録する。クラス宣言はmetaを構築しメンバを登録する |
@@ -689,7 +689,7 @@ testsと言語front endを合わせたコーパス全体では、4つのpassが
 | 文字列と出力 | `Fmt` `StrCat` `Disp` `Println` `SetOpPos` | 補間、および`println(<引数1個>)`のpeephole |
 | namespace関数 | `NsCall` `ToFloat` | 直接の`Math.f(args)` / `to_float(x)`はresolverもclosureも経ずにhelperへ届く（§5.4） |
 | セッションとデバッグ | `ReplCell` `ReplBind` `DbgStmt` | §8.1、§8.3 |
-| generatorのフレーム | `GenStart` `Yield` | §5.7 |
+| generatorとeffectの本体のフレーム | `GenStart` `Yield` | §5.7、§5.8 |
 
 **コンパイラが名指しできる呼び先。** その文リストが1度だけ宣言する
 `let name = fn …`は、その関数リテラルに束縛されたままである:
@@ -1508,7 +1508,7 @@ receiverマスクはその名前・arityを解決するreceiverの集合と厳�
 
 namespace関数も1段上で同じ形を取る。直接の`Math.f(args)` — namespace
 識別子がshadowされておらず、keywordがなく、位置引数の個数を正準
-シグネチャが認める — は`NsGet` + `PropRaw` + `CallRecv` + `CallM`の
+シグネチャが認める — は`NsGet` + `PropRaw` + `CallM`の
 代わりに`nsfn_specs()`のidを持つ`NsCall`にコンパイルされ、両エンジンは
 namespace closureのadapterが届いたであろうhelperへ1つのdispatch
 （`culebra_runtime_ns_call`）で届く。helperのエラーには呼び出し自身の
@@ -1718,8 +1718,8 @@ payloadの参照も終わらせ）ており、handlerが読むのはキャリア
 到達する呼び出しだけが失敗する。コンパイラ自身の拒否は一握りの構造的な形 —
 slot上限を超えるフレーム、深すぎるスコープのネスト、ループの外の
 `break`／`continue`、前方参照のキャプチャ — である。さらに2つの形は
-そこに届かない: or-patternの中のbinding alternativeはパーサが、制御
-フローの条件式の中の`perform`はeffects変換が拒否するので、どのレーンも
+そこに届かない: or-patternの中のbinding alternativeはパーサが、effectの
+本体の`defer`の中の`perform`はeffects変換が拒否するので、どのレーンも
 同じように拒否する。
 
 ### 5.7 generatorはフレームを保持する
@@ -1728,8 +1728,7 @@ slot上限を超えるフレーム、深すぎるスコープのネスト、ル�
 メソッド）は書かれたままコンパイラに届き、そのchunkは
 generatorになる（`Chunk::is_generator`）: 呼び出しはプロローグを実行して
 イテレータを返し、本体は`yield`のたびにスタックを離れ、次のresumeで
-戻るフレームの中で走る。effectの本体はそうではなく、コンパイラの手前で
-変換される（§11）。
+戻るフレームの中で走る。
 
 これを運ぶopcodeは2つ。`GenStart`はプロローグ — パラメータの束縛、
 既定値の評価、型検査、`RecEnter` — の後に置かれるので、プロローグが
@@ -1756,8 +1755,11 @@ raiseするものは呼び出しがraiseする。`Yield a`はフレームを中�
 throwが起きたら解放されるものと同じである: そこで途中にある一時値、
 続いて`Cleanup`チェーンを上る各スコープの段が解放するもの（§5.5の表）。
 各slotはcellか値かのどちらかである（`chunk_gen_owned_slots`）。
-`Chunk::gen_owned`はこれを中断点ごとに持つ — 点の数、各点のrunの開始
-位置、run本体。エントリは`slot * 2 + is_cell` — 。組み立ては
+`Chunk::gen_owned`はこれを中断点ごとに持つ — 点の数、各点の記録の開始
+位置、記録（`JitGenPoint`）の並び。記録はフラグ、3つの個数、所有するslot
+（各`slot * 2 + is_cell`）、そこで開いている`for`のカーソル、リテラルを
+組み立てている途中のslotからなる。最後に、キャプチャを置くslotの一覧
+（`_jit_gen_captures`）が1つ付く。組み立ては
 `compile_unit`で、pcを動かしレジスタの所有者を決める除去パス
 （§5.2.1）の後に行う。コレクタは中断フレームをこの表を通して読む
 （`memory.md` §6.3）。
@@ -1780,6 +1782,47 @@ pc範囲で、resumeは同じpcからそこへ戻り、closeは`return`と同じ
 
 書かれたままコンパイルされた本体は、名前の束縛も文の実行も普通の
 `fn`と同じで、§10.7がそれを保つ。
+
+### 5.8 effectの本体もそのフレームである
+
+`effect fn`と`handle`の本体は、generatorと同じようにフレームを保持する。
+命令も、stack mapも、closeも同じである。effectの本体から呼ぶと
+*computation*、つまりまだ始まっていないフレームが返る。その呼び出しは
+レシーバに印（`kJitEffStart`）を持つ。印がなければ（普通のコードからの
+呼び出し）、`GenStart`はフレームを`culebra_runtime_eff_enter`へ渡し、
+これが呼び出しの位置で最後まで走らせる。だからeffect fnは、どこから
+呼ばれても1つのchunkであり1つの値である。
+
+**中断が求めるもの**は、yieldする値である。`perform`なら要求`[op, args,
+at]`、effect fnの呼び出しならそのcomputationになる。ドライバ
+（`rt/eff.inc.h`の`_jit_eff_drive`）は、入れ子に中断しているcomputationを
+Arrayに底から順に持ち、一番上を進める。computationがyieldされれば積み、
+フレームが返れば降ろして値を1つ下へ送り、要求は届く範囲の節へ渡す。
+
+**答えは、その位置に届く。** resumeは値かthrowを送る（`JitGenSent`）。
+命令の後半（`culebra_runtime_gen_answer`）が、値を`regs[a]`に置くか、その
+場所でthrowする。だから本体の`try`、`defer`、解放は、effect fnのthrowにも、
+節のthrowにも、ハンドラのない操作にも、普通の呼び出しと同じように働く。
+abortも同じthrowで、どの`catch`も受け取らないシグナル
+（`CulebraEffAbort`）を運ぶ。
+
+**2回resumeするとフレームを写す。** 継続は中断した時点のスタックを持ち、
+呼ばれるたびに写しを先へ進める（`JitEffFork`）。写しはそれ自身が1つの
+computationである。写すのは、stack mapが名指すレジスタと、computationの
+変数ごとの新しいcellで、cellはそこに届くclosureの写しが共有する。cellは
+自分がどのcomputationの変数かを番号で持つ（`JitCell::computation`）ので、
+effectの本体の中の`handle`は、その外側の変数を全forkのものとして残す。
+リテラルを組み立てている途中のArray・Tuple・Objectは、できている所までを
+写す。それらはstack mapが挙げる（`Chunk::gen_filling`）。キャプチャのcellを
+借りているレジスタは、フレームの参照には数えない。mapはそれをchunkに1度
+だけ挙げ、写しは自分のclosureから取り直す。computationの変数に届かない
+多重定義のfnは1つの値のままなので、中断の後で1つのforkが宣言した節は、
+全forkのものに加わる。`for`のイテレータは、フレームだけが持っていて、状態が
+すべてその値であるとき（`_iter_is_its_values`）に写す。それ以外は共有し、
+写しのカーソルの`kForDisposed`を立てるので、どのforkも閉じない。
+
+末尾resume節とabort節は継続をキャプチャせず、中断しているフレームの上で、
+nativeスタックの上を走る。
 
 ## 6. executor
 
@@ -1904,7 +1947,9 @@ rootを`run_root`の上に、それ以外のスレッドをculebraのコード�
 ライブラリが発生させるものは1種類になる。`check_error_kinds.sh`は、
 エラーをObjectとして投げるライブラリのソース（モジュール、組み込みtraitの
 既定メソッド、変換器が書くコード）と、Stringとして投げるもの（モジュール）
-を拒否する。`__raise_at`は位置も受け取る。フレームの出口では位置を決められないエラーのためのもので、2つある。1つはハンドラのない`perform`で、原因のコードがライブラリのフレームに入っていない。もう1つは`perform`なしで呼ばれた操作で、そのスタブがプログラム自身のソースに書き込まれているので、宣言の位置を報告する。
+を拒否する。`__raise_at`は位置も受け取る。すでに位置を持つエラーのためのもので、Kauaiは、
+曲が持ち込んだ音を作るときに起きたエラーを、文面の前にその音の名前を付けて、
+同じ位置で発生させ直す。
 
 ライブラリの中で起きたエラーは、ユーザーがそのライブラリを呼んだ位置を
 報告する。コンパイラはライブラリのソース（`<stdlib>`のpreamble、
@@ -2801,41 +2846,25 @@ assertレーン）はコレクタと一緒に`memory.md` §5〜6で説明され�
 ない読みが未定義名の`NameError`、関数が書かれた位置で外側の関数の
 変数である名前の宣言が`ShadowError`、`let`の後のその変数への裸の
 書き込みが`ImmutableError`になる。解決するのは書かれたままの
-モジュールで、effectの変換が本体を状態機械に置き換える前である
+モジュールで、effectの変換の前である
 （`lint::scope_diagnostics`。ローダーがパースと変換の間で呼ぶ）。
-だから変換される本体も、普通の本体と同じ3つの検査を受ける。
 節点の位置が許すものの検査（`RuleWalker`）は変換後のモジュールを読む。
-effectの変換は、パースし直した本体を書き換えるので、
-書き換える木そのものを解決し（`resolve::resolve_body`。本体を引数の
-下で、関数の周囲から見える名前を渡して解決する）、名前がどの変数かを
-その結果から読む。変数が状態インスタンス上に自分のslotを得るのは、
-それを持つスコープに状態機械が入るとき、つまりそのスコープの文が
-別々の状態に分かれるときである（`PromotedLocals`）。中断で割られない
-スコープは書かれたとおりに出力され、その変数は元のローカルのまま残る。
-宣言が走る前に読まれうる変数（closureが読むもの、式の中で宣言されるもの）のslotは、宣言が走るまで未束縛の印を持つ。これは普通の関数でlazyな束縛のcellが持つ印と同じで、状態機械がループのスコープに入るたびに付け直す。そうした読みは、まずslotに尋ねる。尋ねる先は組み込み関数で、コンパイラが変換の断片の中でだけコンパイルし、どのプログラムも宣言できない（`Compiler::compile_lowering_intrinsic`）。closureの読みは`NameError`を出し、本体自身のフレームでの読みは、宣言より上でその名前が指していたものを読む。
-
-その変数が拒む代入は、コンパイラに任せる。代入は、その名前が再びローカルになるブロック（slotの値で初期化した`let`）の中に出力されるので、どのローカルとも同じ`ImmutableError`を出す。
 スコープであるブロックはその節点の下に記録され
 （`Resolution::block_scope`）、関数のものでないスコープがすべてそこに
 あることを`resolve_test`が確かめる。
 
 ### 10.7 generatorとeffectの本体を普通の関数と突き合わせる
 
-effectの本体はソースからソースへ変換される（§11）ので、同じ文が
-普通の`fn`で持つ意味と一致することを、どのエンジンも保証しない。
-generatorの本体は書かれたままコンパイルされるが、`yield`をまたいで
-持つものは、スタックを離れたフレームの中にある（§5.7）。
+generatorの本体とeffectの本体は書かれたままコンパイルされるが、`yield`や
+`perform`をまたいで持つものは、スタックを離れたフレームの中にある
+（§5.7、§5.8）。
 `tools/checks/lowering_diff.py`は1つの文を、普通の関数、
 generatorの本体、effectの本体の同じ行と列に書き、それぞれが出力する
 ものと投げるもの（種類、文面、位置、ロード時か実行時か）を比べる。
 掃引するのは、文の形 × 条件 × 値を本体の途中・末尾・唯一の文として
 書いたもの、`for`が歩く対象、そして名前が書かれた位置で持つ意味
 （宣言か再代入か、届くか届かないか、可変か不変か、どのクロージャが
-捕獲するか）。異なると分かっている形は、そのケース数とともに
-`tools/checks/lowering_diff_allow.txt`に載せる。載っていない違い、
-載っているのにケース数が変わった形、もう一致する形のどれかで失敗する。
-載っている形はすべてeffectの変換のものである: generatorの本体が普通の
-関数と異なるケースは、その形が載っていてもいなくても失敗する。
+捕獲するか）。違いが1つでもあれば失敗する。
 その行`lowering diff`は`just test`とCIで走る。
 
 ### 10.8 generatorのプローブ
@@ -2865,17 +2894,12 @@ yieldする`tests/*.cul`のファイルは他と同じコーパスで、上の�
 - **バイトコードは内部専用。** シリアライズなし、バージョンなし、
   ディスクに書かれることもない。これが、ある構文が必要とするたびに
   形式を自由に変えられる理由である。
-- **effectsはAST→AST変換で、generatorはフレームを保持する。**
-  `effects_transform.h`は`effect fn` / `perform` / `handle`を`__Eff`
-  ランタイム上の普通のソースに書き換える。制御フローをflat-dispatchの
-  CPS状態機械を通じて書き換え、中断で割られるスコープの変数をstate
-  instance上に持つ。コンパイラは状態クラスに印（`@__lowered_storage`）を
-  付け、変換用の組み込み（`__lowered_frame`、`__bound`、`__unbound`）を
-  コンパイルし、ランタイムはメソッドdispatchでその印を読む。どちらも
-  レーンが共有するコードなので、構造的に一致する。generatorはフレームを
-  保持し（§5.7）、そのフレームはヒープとスタックの間を移る。effectの継続は
-  複数回resumeできるが、そのようなフレームはそれに応えられないので、
-  effectは変換のままである。
+- **generatorもeffectの本体もフレームを保持する。** どちらも以前は
+  コンパイラの手前で状態機械に書き換えていたので、スコープ、`defer`、ループの
+  意味をもう1度書き表すことになり、食い違いがそのまま不具合になっていた。
+  ヒープとスタックの間を移るフレーム（§5.7）は、本体を書かれたまま走らせる。
+  effectの継続は複数回resumeできるが、その代価はresumeごとのフレームの写し
+  （§5.8）であって、2つ目のコンパイルの模型ではない。
 - **組み込みメソッドはデータである。** `(name, argc)`ごとの
   テーブル行が、拒否の判断、executor、LLVM変換を1つの定義の上に
   保つ（§5.4）。

@@ -27,23 +27,46 @@ struct JitGenRegs {
   int64_t closing;      // this resume closes the generator
   int64_t defer_delta;  // how far the defer stack moved since the yield
   int64_t depth;        // the recursion depth this resume entered at
+  // What this resume answers an effect computation's suspension with; it sits
+  // in the driver's frame.
+  struct JitGenSent* sent;
+  int64_t computation;  // JitCell::computation of the variables it makes
 };
 using JitGenBody = void (*)(JitValue*, JitClosure*, int8_t, int64_t, int64_t,
                             JitValue*, JitGenRegs*);
 
+// An error the driver of a computation has for a `perform`, raised where that
+// stands so that its trace is the calls open there.
+struct JitEffRefusal {
+  std::string kind, message;
+  _JitPos at;
+  [[noreturn]] void raise() const {
+    throw culebra::CulebraError(kind, message, at.line, at.col);
+  }
+};
+
+// What a resume hands the suspension point: a value, or a throw to raise
+// there.
+struct JitGenSent {
+  JitValue value{TAG_NIL, 0};  // +1
+  std::exception_ptr error;
+  std::optional<JitEffRefusal> refusal;
+};
+
 struct JitGenFrame {
   JitGenRegs jit{};
   // Runs the body from where it is suspended to its next yield (true, the
-  // value in `out`) or to its end (false). `closing`: the body leaves from
-  // the suspension point as a `return` there would, and never yields.
+  // value in `out`) or to its end (false, its result there). `closing`: the
+  // body leaves from the suspension point as a `return` there would, and
+  // never yields.
   bool (*resume)(JitGenFrame&, JitValue& out, bool closing) = nullptr;
   JitGenBody body = nullptr;  // a lowered body's entry
   bool counts_frame = false;
-  // The stack map: for each suspension point the slots that own a reference
-  // there, each as `slot * 2 + is_cell`. Laid out as the number of points,
-  // where each point's run starts (and where the last ends), the runs. The
-  // compiler derives it from the unwind tables (vm.h chunk_gen_owned_table);
-  // a lowered body carries the same table as a constant.
+  // The stack map: what the compiler says of each suspension point
+  // (_jit_gen_point), derived from the unwind tables (vm.h
+  // chunk_gen_owned_table); a lowered body carries it as a constant. Laid out
+  // as the number of points, where each point's record starts and where the
+  // captures' (_jit_gen_captures), then those.
   const int32_t* owned = nullptr;
   // The object this hangs off (JitObject::gen_frame): the generator's
   // iterator, which is what the collector traces. Not owned.
@@ -70,21 +93,46 @@ struct JitGenFrame {
   const void* prog = nullptr;
   int32_t chunk = -1;
   size_t pc = 0;
+  // An effect computation (rt/eff.inc.h): an effect fn's or a handle's body,
+  // which a driver steps.
+  bool is_effect = false;
 };
 
-// The stack map's run for the point `g` is suspended at.
-inline std::span<const int32_t> _jit_gen_owned(const JitGenFrame& g) {
+// The stack map's record for the point `g` is suspended at: its flags, how
+// many of each list follow, then the lists.
+struct JitGenPoint {
+  // The suspension stands inside a `try` of its own frame.
+  static constexpr int32_t kInTry = 1;
+  // It waits for an effect fn it called, rather than for a `perform`.
+  static constexpr int32_t kAtCall = 2;
+  int32_t flags = 0;
+  // The slots that own a reference, each as `slot * 2 + is_cell`.
+  std::span<const int32_t> owned;
+  // The base slot of each for-in cursor that is open.
+  std::span<const int32_t> cursors;
+  // The owned slots whose Array, Tuple or Object is still being filled.
+  std::span<const int32_t> filling;
+};
+inline JitGenPoint _jit_gen_point(const JitGenFrame& g) {
   int64_t k = g.jit.state;
   if (!g.owned || k < 1 || k > g.owned[0]) return {};
-  return {g.owned + g.owned[k],
-          static_cast<size_t>(g.owned[k + 1] - g.owned[k])};
+  const int32_t* at = g.owned + g.owned[k];
+  const int32_t* owned = at + 4;
+  const int32_t* cursors = owned + at[1];
+  const int32_t* filling = cursors + at[2];
+  return {at[0], {owned, cursors}, {cursors, filling}, {filling, filling + at[3]}};
+}
+// The slots that borrow a cell of the frame's closure, by the capture's index.
+inline std::span<const int32_t> _jit_gen_captures(const JitGenFrame& g) {
+  const int32_t* at = g.owned + g.owned[g.owned[0] + 1];
+  return {at + 1, static_cast<size_t>(at[0])};
 }
 
 // Every reference a suspended frame owns: its registers' (the stack map),
 // its pending defers, the value has_next() pulled ahead, its closure.
 template <class V, class C>
 inline void _jit_gen_each_owned(const JitGenFrame& g, V&& value, C&& cell) {
-  for (int32_t e : _jit_gen_owned(g)) {
+  for (int32_t e : _jit_gen_point(g).owned) {
     const JitValue& r = g.regs[static_cast<size_t>(e >> 1)];
     if (e & 1) {
       if (r.data) cell(reinterpret_cast<JitCell*>(r.data));
@@ -95,6 +143,17 @@ inline void _jit_gen_each_owned(const JitGenFrame& g, V&& value, C&& cell) {
   for (const auto& v : g.defers) value(v);
   if (g.has_la) value(g.la);
   value(JitValue{TAG_FUNC, reinterpret_cast<int64_t>(g.cls)});
+}
+
+// What a computation was resumed with, its suspension's value: +1, or thrown.
+// Nothing when it is being closed.
+extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_gen_answer(
+    JitValue* out, JitGenRegs* g) {
+  if (g->closing) return;
+  JitGenSent& s = *std::exchange(g->sent, nullptr);
+  if (s.refusal) std::exchange(s.refusal, std::nullopt)->raise();
+  if (s.error) std::rethrow_exception(std::exchange(s.error, nullptr));
+  *out = std::exchange(s.value, JitValue{TAG_NIL, 0});
 }
 
 // The collector's view of a frame. Suspended, it is the exact set above, so
@@ -215,7 +274,7 @@ inline bool _jit_gen_resume_lowered(JitGenFrame& g, JitValue& out,
   JitValue rv{TAG_NIL, 0};
   g.body(&rv, g.cls, TAG_NO_SELF, 0, 0, nullptr, &g.jit);
   if (!g.jit.yielded) {
-    _culebra_value_release_impl(static_cast<int8_t>(rv.tag), rv.data);
+    out = rv;
     return false;
   }
   if (g.counts_frame) --t.depth;
@@ -233,8 +292,9 @@ inline void _jit_gen_close(JitGenFrame& g) {
     _culebra_value_release_impl(static_cast<int8_t>(g.la.tag), g.la.data);
   }
   if (g.state != JitGenFrame::Suspended) return;
-  JitValue none;
-  g.resume(g, none, /*closing=*/true);
+  JitValue rv{TAG_NIL, 0};
+  g.resume(g, rv, /*closing=*/true);
+  _culebra_value_release_impl(static_cast<int8_t>(rv.tag), rv.data);
 }
 
 // Pull a value ahead, as has_next() must: true when one is in hand.
@@ -243,8 +303,11 @@ inline bool _jit_gen_fill(JitGenFrame* g) {
   if (g->state == JitGenFrame::Done) return false;
   if (g->state == JitGenFrame::Running)
     throw culebra::CulebraError("ValueError", "generator already running");
-  JitValue v;
-  if (!g->resume(*g, v, /*closing=*/false)) return false;
+  JitValue v{TAG_NIL, 0};
+  if (!g->resume(*g, v, /*closing=*/false)) {
+    _culebra_value_release_impl(static_cast<int8_t>(v.tag), v.data);
+    return false;
+  }
   g->la = v;
   g->has_la = true;
   return true;
@@ -347,9 +410,26 @@ inline JitGenFrame* _jit_gen_frame_new(
 // the caller's count on it with it: from here its last reference going
 // closes the frame.
 inline JitValue _jit_gen_iterator(JitGenFrame* g) {
-  _jit_owned_bind_drop(g->self);
+  // A computation is closed by its driver, never by its last reference
+  // going: a continuation nobody resumes again leaves its defers unrun.
+  if (!g->is_effect) _jit_owned_bind_drop(g->self);
   return JitValue{TAG_OBJECT, reinterpret_cast<int64_t>(g->self)};
 }
+
+// A call of an effect fn hands its computation over unstarted where the
+// receiver says so; anywhere else it runs to its end there.
+inline constexpr int64_t kJitEffStart = 2;  // a TAG_NO_SELF receiver's data
+inline bool _jit_eff_starts(const JitValue& self) {
+  return self.tag == TAG_NO_SELF && self.data == kJitEffStart;
+}
+JitValue culebra_runtime_eff_enter(int8_t tag, int64_t data);
+
+// What culebra_runtime_gen_ramp is told of a body, added up.
+enum JitGenKind : int64_t {
+  kJitGenCounts = 1,      // it counts against the recursion limit
+  kJitGenEffect = 2,      // an effect computation
+  kJitGenEffectFn = 4,    // one whose call may be ordinary code's
+};
 
 // A lowered generator fn's entry (the JitFn its closure names calls this):
 // the frame is on the heap from the first instruction, the body runs its
@@ -357,10 +437,11 @@ inline JitValue _jit_gen_iterator(JitGenFrame* g) {
 extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_gen_ramp(
     JitValue* ret, JitClosure* cls, int8_t st, int64_t sd, int64_t n,
     JitValue* args, void* body, int64_t n_slots, int64_t n_marks,
-    int64_t n_scratch, int64_t counts_frame, const int32_t* owned) {
+    int64_t n_scratch, int64_t kind, const int32_t* owned) {
   JitGenFrame* g = _jit_gen_frame_new(cls, owned, &_jit_gen_resume_lowered);
   g->body = reinterpret_cast<JitGenBody>(body);
-  g->counts_frame = counts_frame != 0;
+  g->counts_frame = (kind & kJitGenCounts) != 0;
+  g->is_effect = (kind & kJitGenEffect) != 0;
   g->regs.assign(static_cast<size_t>(n_slots), JitValue{TAG_NIL, 0});
   g->marks.assign(static_cast<size_t>(n_marks), 0);
   g->scratch.assign(static_cast<size_t>(n_scratch), 0);
@@ -383,6 +464,8 @@ extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_gen_ramp(
   }
   fo_guard.consume();
   *ret = _jit_gen_iterator(g);
+  if ((kind & kJitGenEffectFn) && !_jit_eff_starts({st, sd}))
+    *ret = culebra_runtime_eff_enter(static_cast<int8_t>(ret->tag), ret->data);
 }
 
 // A library frame's entering call site is whoever resumes it now, as it is

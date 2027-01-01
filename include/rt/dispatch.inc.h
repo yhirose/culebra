@@ -1286,10 +1286,8 @@ inline void _jit_gc_enumerate_roots(std::vector<void*>& out) {
   auto& rt = culebra::current_runtime();
   if (rt.thrown_data)
     _gc_push_value(out, JitValue{rt.thrown_tag, rt.thrown_data});
-  // In-flight algebraic-effect abort payloads (rt_runtime.inc.h): each lives only
-  // inside its unwinding CulebraEffAbort exception object, off the scanned
-  // stack, so a collect mid-unwind would sweep it without this root.
-  for (auto& v : _eff_abort_inflight()) _gc_push_value(out, v);
+  for (auto* c : _jit_effects().carried) _gc_push_value(out, c->v);
+  _gc_push_value(out, _jit_effects().identity.borrow());
   // An error Object passed on waits in the Runtime, or in a snapshot while a
   // cleanup runs — off the scanned stack either way, its error pending or not.
   auto passed_root = [&](const _PassedError& p) {
@@ -1903,171 +1901,6 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitClosure* culebra_runtime_closure_new(
   return c;
 }
 
-// `frames` are a fork's: shallow copies, which share with the frames they were
-// copied from the boxes their variables live in and the closures reaching
-// those. A box is an instance of one of `box_classes`, a class each computation
-// declares for itself (nil for one without boxes). Each box the frames reach is
-// copied, whether a frame holds it or only a closure does (one of a scope the
-// frame has left, or of a scope that ran within one state). A closure that
-// reaches a copied box, through its cells or a closure in one, is copied onto
-// cells reaching the fork's boxes, and the copies are stored in the originals'
-// places. A cell that reaches no such box stays shared, as do arrays, objects
-// and the closures they hold: a fork owns the computation's own variables, not
-// the values they hold. An iterator this fork alone holds (bindings.h,
-// _iter_fork) is walked as a frame is: a callback in one is the computation's.
-// A named fn's dispatcher is copied with every body in its table.
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_eff_recapture(
-    JitArray* frames, JitArray* box_classes) {
-  std::unordered_set<const JitObject*> classes;
-  for (size_t i = 0; i < box_classes->size; i++)
-    if (const auto& c = box_classes->items[i]; c.tag == TAG_OBJECT)
-      classes.insert(reinterpret_cast<JitObject*>(c.data));
-  if (classes.empty()) return;
-  // No collect from here on, as the tables below are out of the collector's
-  // sight.
-  culebra::gc::Heap::CollectPause pause(_gc_heap());
-  std::unordered_map<int64_t, JitOwnedVal> box_copy;
-  auto closure_of = [](const JitValue& v) -> JitClosure* {
-    if (v.tag != TAG_FUNC) return nullptr;
-    auto* c = reinterpret_cast<JitClosure*>(v.data);
-    return c->flags & JIT_CLOSURE_NATIVE ? nullptr : c;
-  };
-  auto each_slot_of = [](const JitValue& v, auto&& f) {
-    if (v.tag == TAG_OBJECT)
-      for (auto& e : reinterpret_cast<JitObject*>(v.data)->slots) f(e.value);
-  };
-  auto each_held = [](JitValue& v, auto&& f, auto&& self) -> void {
-    f(v);
-    if (v.tag != TAG_OBJECT) return;
-    auto* obj = reinterpret_cast<JitObject*>(v.data);
-    auto* h = obj->handle_of();
-    if (h && h->kind == JitHandle::Kind::Iter && obj->refcount == 1)
-      _jit_handle_each_value(obj, [&](JitValue& w) { self(w, f, self); });
-  };
-  auto each_frame_slot = [&](auto&& f) {
-    for (size_t i = 0; i < frames->size; i++)
-      each_slot_of(frames->items[i],
-                   [&](JitValue& v) { each_held(v, f, each_held); });
-  };
-
-  // The closures the fork reaches, those reaching a copied box themselves,
-  // and the edges a move spreads along: a closure moves with one it
-  // captures, and a dispatcher with its bodies, both ways.
-  std::unordered_map<JitClosure*, std::vector<JitClosure*>> moves_with;
-  std::unordered_set<JitClosure*> seen, moving;
-  std::vector<JitClosure*> todo, moved;
-  auto reach = [&](JitClosure* c) {
-    if (c && seen.insert(c).second) todo.push_back(c);
-  };
-  auto move = [&](JitClosure* c) {
-    if (moving.insert(c).second) moved.push_back(c);
-  };
-  // Whether `v` is a box of these frames, copied by now.
-  auto is_copied_box = [&](const JitValue& v) {
-    if (v.tag != TAG_OBJECT) return false;
-    if (box_copy.contains(v.data)) return true;
-    auto* box = reinterpret_cast<JitObject*>(v.data);
-    if (!box->proto() || !classes.contains(box->built_by())) return false;
-    JitValue copy{TAG_OBJECT,
-                  reinterpret_cast<int64_t>(culebra_runtime_eff_copy(box))};
-    box_copy.emplace(v.data, copy);
-    each_slot_of(copy, [&](JitValue& held) { reach(closure_of(held)); });
-    return true;
-  };
-  each_frame_slot([&](JitValue& v) {
-    if (!is_copied_box(v)) reach(closure_of(v));
-  });
-  while (!todo.empty()) {
-    JitClosure* c = todo.back();
-    todo.pop_back();
-    if (_jit_is_multifn_dispatcher(c)) {
-      std::vector<void*> bodies;
-      _jit_multifn_push_bodies(c, bodies);
-      for (void* p : bodies) {
-        auto* b = static_cast<JitClosure*>(p);
-        moves_with[b].push_back(c);
-        moves_with[c].push_back(b);
-        reach(b);
-      }
-      continue;
-    }
-    for (size_t i = 0; i < c->n_captures; i++) {
-      if (!c->captures[i]) continue;
-      const JitValue& v = c->captures[i]->value;
-      if (is_copied_box(v)) {
-        move(c);
-      } else if (JitClosure* d = closure_of(v)) {
-        moves_with[d].push_back(c);
-        reach(d);
-      }
-    }
-  }
-  for (size_t i = 0; i < moved.size(); i++)
-    if (auto it = moves_with.find(moved[i]); it != moves_with.end())
-      for (JitClosure* u : it->second) move(u);
-  if (box_copy.empty()) return;
-
-  // The copies, each held here (+1) until the fork holds it: the plain ones
-  // first, which a dispatcher's copy takes as its bodies, then their cells,
-  // which may hold either.
-  struct Copies {
-    std::unordered_map<JitClosure*, JitClosure*> closures;
-    std::unordered_map<JitCell*, JitCell*> cells;
-    ~Copies() {
-      for (auto [c, n] : closures)
-        culebra_runtime_value_release(TAG_FUNC, reinterpret_cast<int64_t>(n));
-      for (auto [c, n] : cells) _culebra_cell_release(n);
-    }
-  } copies;
-  for (JitClosure* c : moved)
-    if (!_jit_is_multifn_dispatcher(c))
-      copies.closures.emplace(
-          c, culebra_runtime_closure_new(c->fn_ptr, c->n_captures, c->arity,
-                                         c->flags, c->meta));
-  for (JitClosure* c : moved)
-    if (_jit_is_multifn_dispatcher(c)) {
-      JitClosure* d = _jit_multifn_copy(c, copies.closures);
-      copies.closures.emplace(c, d);
-    }
-  // What `v` is in the fork, or nothing when the fork shares it.
-  auto in_fork = [&](const JitValue& v) -> std::optional<JitValue> {
-    if (v.tag == TAG_OBJECT) {
-      if (auto it = box_copy.find(v.data); it != box_copy.end())
-        return it->second.v;
-    } else if (v.tag == TAG_FUNC) {
-      if (auto it = copies.closures.find(reinterpret_cast<JitClosure*>(v.data));
-          it != copies.closures.end())
-        return JitValue{TAG_FUNC, reinterpret_cast<int64_t>(it->second)};
-    }
-    return std::nullopt;
-  };
-  for (auto [c, n] : copies.closures) {
-    if (_jit_is_multifn_dispatcher(c)) continue;
-    for (size_t i = 0; i < c->n_captures; i++) {
-      JitCell* cell = c->captures[i];
-      if (!cell) continue;
-      if (auto v = in_fork(cell->value)) {
-        auto [it, fresh] = copies.cells.try_emplace(cell, nullptr);
-        if (fresh) {
-          culebra_runtime_value_retain(v->tag, v->data);
-          it->second = culebra_runtime_cell_new(v->tag, v->data);
-        }
-        cell = it->second;
-      }
-      cell->refcount++;
-      n->captures[i] = cell;
-    }
-  }
-  auto to_fork = [&](JitValue& slot) {
-    if (auto v = in_fork(slot)) {
-      culebra_runtime_value_retain(v->tag, v->data);
-      _jit_replace_value(slot, v->tag, v->data);
-    }
-  };
-  each_frame_slot(to_fork);
-  for (const auto& [_, box] : box_copy) each_slot_of(box.v, to_fork);
-}
-
 // Trampoline for a bound method value (the JIT twin of interp's
 // _wrap_method_with_this). A method read as a VALUE — `let g = obj.m` — is
 // wrapped in a closure whose captures are [receiver, method]. A value call
@@ -2168,8 +2001,8 @@ extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_ufcs_takes(
 
 // Resolve a property read AS A VALUE (`obj.name`, not `obj.name(...)`). A
 // function there — own slot or proto method alike — is bound to the receiver
-// in a wrapper, so a later call sees the right receiver; a promoted body
-// local stays raw and a getter runs (culebra_runtime_bind_method_value).
+// in a wrapper, so a later call sees the right receiver, and a getter runs
+// (culebra_runtime_bind_method_value).
 // Returns a +1-owned value in every case (retaining the view, or the
 // receiver+method into the wrapper's cells); the caller releases the
 // receiver separately.
@@ -2209,41 +2042,10 @@ inline JitValue _jit_make_bound_method(int8_t recv_tag,
   return {TAG_FUNC, reinterpret_cast<int64_t>(bound)};
 }
 
-// The receiver a method call hands over — or none, when the callee is a
-// promoted body local. A lowering's state object carries its body's locals as
-// own slots, so `f()` in that body arrives here as `self.f()`; it is a bare
-// call and must not acquire a receiver on the way in, exactly as the value
-// read of the same slot does not acquire one (bind_method_value). Consumes the
-// +1 the call site was going to pass on. Twin of the interp's eval_property
-// branch, which reaches both spellings through one condition.
-CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_call_receiver(
-    int8_t recv_tag, int64_t recv_data, const char* key) {
-  if (recv_tag == TAG_OBJECT) {
-    auto* recv = reinterpret_cast<JitObject*>(recv_data);
-    if (recv->proto() && recv->proto()->is_lowered_state &&
-        recv->has_own(JitKeyName::source(key))) {
-      _culebra_value_release_impl(recv_tag, recv_data);
-      return {TAG_NO_SELF, 0};
-    }
-  }
-  return {recv_tag, recv_data};
-}
-
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_bind_method_value(
-    int8_t recv_tag, int64_t recv_data, int8_t view_tag, int64_t view_data,
-    const char* key) {
+    int8_t recv_tag, int64_t recv_data, int8_t view_tag, int64_t view_data) {
   if (view_tag == TAG_FUNC && recv_tag == TAG_OBJECT) {
     auto* method = reinterpret_cast<JitClosure*>(view_data);
-    // A promoted local's or a box's slot is storage, not a method — hand the raw function
-    // back unbound (culebra::is_lowered_state_class). Own slots only: the
-    // state class's own methods live on the proto and bind as usual. Twin of
-    // the interp's eval_property branch.
-    auto* recv = reinterpret_cast<JitObject*>(recv_data);
-    if (recv->proto() && recv->proto()->is_lowered_state &&
-        recv->has_own(JitKeyName::source(key))) {
-      culebra_runtime_value_retain(view_tag, view_data);
-      return {view_tag, view_data};
-    }
     // A getter read as a value auto-invokes 0-arg with `self`=receiver
     // (interp's eval_property getter branch). Reached only on the bare-read
     // path; `obj.name()` compiles as a method call and never lands here, so
@@ -2277,7 +2079,7 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitValue culebra_runtime_prop_value(
   if (view.tag == TAG_FUNC && recv_tag == TAG_OBJECT)
     culebra_runtime_set_op_pos(line, col);  // a getter's entry site
   return culebra_runtime_bind_method_value(
-      recv_tag, recv_data, static_cast<int8_t>(view.tag), view.data, key);
+      recv_tag, recv_data, static_cast<int8_t>(view.tag), view.data);
 }
 
 // Value-read of the `fn` recursion handle (see compile_identifier). With a

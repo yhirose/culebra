@@ -39,7 +39,7 @@ source text
   │    reads the AST as written, before any lowering
   │
   │  apply_transforms               effects_transform.h
-  │    check_generators_in -> transform_effects_in -> reject_*
+  │    check_generators_in -> EffectsLowerer::lower -> reject_*
   ▼
 the AST the compiler reads
   │  FnAnalysis                     fn_analysis.h, over resolve.h
@@ -57,7 +57,7 @@ vm::Compiler                        include/vm/vm.h
 | `parser.h` | パーサ、ASTの上の`view_*`アクセサ、パースの入口、脱糖、いくつかの構造的な拒否 |
 | `syntax_error.h` | peglibのエラーレポートをメッセージにする（§4） |
 | `module_loader.h`、`embed_paths.h` | プログラムをモジュールの列としてロードする（§5） |
-| `effects_transform.h`、`state_lowering.h`、`fragments.h`、`generator_rules.h` | コンパイラの前に走る書き換え（§6） |
+| `effects_transform.h`、`generator_rules.h` | コンパイラの前に走る書き換えと検査（§6） |
 | `resolve.h`、`scope_check.h`、`fn_analysis.h` | 名前、スコープ、キャプチャ（§7） |
 | `lint.h` | 静的検査。`resolve.h`と書き換えを共有する（§8） |
 
@@ -142,7 +142,7 @@ ASTの形についての知識は、ASTを読むコードの外に置かれて�
 子の位置が動く文法変更では、それを読むコードすべてではなく、viewだけを更新します。
 
 ASTを読むコードは、もうインタプリタとJITではありません。`vm::Compiler`、`resolve.h`、
-`lint.h`、`fn_analysis.h`、`state_lowering.h`、`effects_transform.h`、
+`lint.h`、`fn_analysis.h`、`effects_transform.h`、
 `generator_rules.h`、フォーマッタ、型推論器です。ノードを足したり形を変えたりする
 文法の編集は、これらをそれぞれ読み直すまで終わりません（§9）。
 
@@ -250,16 +250,14 @@ JITとAOTのレーンは、ビルド時にパースしてコンパイルしたpr
 
 ## 6. コンパイラの前に走る書き換え
 
-2つの機能は、書かれたままではコンパイルされません。プレーンなCulebraのソースに
-書き換えられ、もう一度パースされ、他のコードと同じようにコンパイルされます。
-だからどのレーンも書き換え後のプログラムをそのまま実行し、これらの機能専用の処理を持ちません。
+effectsは、コンパイラが見る前に木の上で書き換えられます。generatorはここでは
+検査されるだけで、書かれたままコンパイルされます（`vm.md` §5.7）。
 
 `apply_transforms`は、書かれたままパースされたモジュールに、この順で走ります:
 
 1. `check_generators_in`: `defer`ブロックの中の`yield`を拒否する。メッセージは、
-   `defer`はスコープを出るときに走り、generatorがそこでcloseされるときにも走るので、中断できない、と説明する。`try`と`catch`の本体はyieldしてよい。handleと
-   effectの本体は次の段に任せる。
-2. `transform_effects_in`: effectsの書き換え（下記）。
+   `defer`はスコープを出るときに走り、generatorがそこでcloseされるときにも走るので、中断できない、と説明する。`try`と`catch`の本体はyieldしてよい。
+2. `EffectsLowerer::lower`: effectsの書き換え（下記）。
 3. `reject_orphan_yield`: 関数やメソッドの本体の外（トップレベル、`|...|`ラムダ、
    `new`、`__drop__`）の`yield`を拒否する。
 4. `reject_sized_spread_mix`、`reject_brace_set`、`reject_or_pattern_binding`、
@@ -272,39 +270,32 @@ JITとAOTのレーンは、ビルド時にパースしてコンパイルしたpr
 
 ### effectsの書き換え
 
-`effect fn`、`perform`、`handle ... with`は`EffectsLowerer`が書き換えます。本体を
-持つ`effect fn`は、computationオブジェクトを返す普通の関数になります。これは、
-`_step()`が次の中断まで走るクラスで、状態番号で分岐します。シグネチャだけの
-`effect fn`は、throwするスタブになります。`handle`は、computation、操作名、
-アダプタを渡す`__Eff.handle`の呼び出しになり、ドライバ`__Eff.drive`は
-`src/preambles/effects.cul`にあるCulebraのコードです。resumeは一度きりです。
-ステップの結果には`DONE`か`SUSPEND`のタグが付きます。式の中に入れ子になった
-`perform`は、まずA正規化のパス（`anf_program`）で文のレベルに持ち上げられます。
-設計とコンパイラが提供するintrinsicは、vm.md §11にあります。
+`effect fn`、`perform`、`handle ... with`は`EffectsLowerer`が木から木へ
+書き換えます。ソースを書いてパースし直すことはないので、どのノードも利用者が
+書いた位置を持ち続けます。本体のすることは書かれたままです。書き換えるのは
+次の3つです:
 
-この書き換えを支える仕組みが3つあり、フロントエンドの中でほかに文書がない部分です:
+- **中断するもの。** 本体の中の`perform`と、effect fnの（名前または`fn`による）
+  呼び出しは`SUSPEND`ノードになり、コンパイラがそこに`Yield`を出力します
+  （vm.md §5.8）。普通のコードの`perform`は、組み込みの`__eff_perform`の
+  呼び出しです。
+- **関数の役割。** effect fn、`handle`の本体、節は関数になり、そのパラメータ
+  リストが役割（`EffectRole`、parser.h）を持ちます。コンパイラ、キャプチャの
+  解析、lintがそれを読みます。
+- **`handle`**は、本体、`return`節、各節の操作と種類と関数を渡す、組み込みの
+  `__eff_handle`の呼び出しになります。種類（末尾resume、abort、full-control）は、
+  節が継続をどこで使うかからここで決めます。
 
-- **`PromotedLocals`**（`state_lowering.h`）。中断によって複数のステップにまたがるローカルは、1回の呼び出しの中のローカルのままではいられません。computation
-  オブジェクトのフィールドに（クロージャが捕捉していればボックスに）なり、その
-  読み書きがすべて書き換えられます。これは`resolve::resolve_body`の上に作られて
-  いるので、どの名前がローカルかの判断は`resolve.h`のものです。束縛が走る前に
-  promoteされたローカルを読むことは、コンパイラの`__bound`／`__unbound`
-  intrinsicが守ります。
-- **fragment ledger**（`fragments.h`。書き換えで作ったソースの断片と、その元の
-  行の対応表）。書き換えが合成するソースの断片はすべて、パースの前に
-  `parse_registered_source`で登録されるので、書き換えられたコードの
-  エラーを、利用者が書いた行で報告できます。ledgerがバッファを持ち、合成されたテキストはアンカー（`/*@culebra:`）を含みます。`SourceResolver`はこのアンカーを手がかりに、中間のバッファをたどって利用者のファイルの1バイトまでさかのぼります。コピーされた
-  行は元の行を指す末尾の`#@culebra:`マーカーを持ちます。由来のない合成行は、
-  宣言の行にフォールバックします。
-- **プロセス全体の既定ledgerと、スコープ付きのledger。** 組み込みtraitsの
-  preambleは1回パースされてスレッド間で共有されるので、既定のledgerは
-  mutexで守られています。エディタやlintの実行は、`parse_with_transforms`の
-  `FragmentLedger&`オーバーロードで、スレッドローカルなledgerを選びます。
+本体のない`effect fn`は3つの名前を宣言します。直接の呼び出しを拒む操作そのもの、
+`perform`が渡すものを宣言のパラメータリストどおりに束縛する`__eff_args_op`、
+宣言に`-> T`があるときに再開の値を検査する`__eff_ret_op`です。エラーは、3つとも
+操作の名前で出します（`effect_operation_of`）。
 
-書き換えは、表現できないもの（短絡演算のオペランドの下、メソッドチェーンの後ろ、
-ループ条件の中の`perform`、制御フローに入れ子になった`defer`、`resume`
-パラメータのないhandlerの節など）に`SyntaxError`を、自分が合成したソースが
-パースできなかったときに`InternalError`を投げます。lintも`parse_with_transforms`を`try`の中で呼べば同じ拒否が得られるので、規則は1か所にしか書かれません。
+書き換えは、effectの本体に置けないものに`SyntaxError`を投げます。`defer`の中の
+`perform`とeffect fnの呼び出し、`handle`の本体から外へ抜ける`return`、`break`、
+`continue`、effect fnの中の`self`、継続のパラメータがない、または操作が渡す数と
+合わないhandlerの節です。lintも`parse_with_transforms`を`try`の中で呼べば同じ
+拒否が得られるので、規則は1か所にしか書かれません。
 
 ---
 
@@ -316,7 +307,6 @@ JITとAOTのレーンは、ビルド時にパースしてコンパイルしたpr
 
 ```text
 resolve_module(root, source, Options)   a whole module
-resolve_body(body, params, Options)     one function body (the effects lowering)
 ```
 
 `Resolution`は、`scopes`、`symbols`（宣言された回数と形つき）、`occurrences`、
@@ -435,10 +425,10 @@ scope検査のうちシャドーイングと予約された束縛の2つは、`F
 - **エラーメッセージは、パーサライブラリでなくここで作る。** peglibが最も遠い位置で
   失敗したもの全部の和集合を報告するようになったとき、`x = [1, 2`は空白から始まる
   38項目のリストになり、どのテストもそれに気づきませんでした。決定したのは、ライブラリの構造化レポートは残し、文言は`syntax_error.h`に書くことです。項目のまとまりは文法から導出するので、古くなりません。
-- **書き換えはもう1本の木でなく、ソースを作る。** effectsはプレーンな
-  Culebraのソースに書き換えてもう一度パースするので、どのレーンも書き換え済みの
-  プログラムを走らせ、effects専用に実装するものを持ちません（`effects_transform.h`
-  の冒頭がそう述べています）。その代価が§6の来歴の仕組み、つまりledgerとアンカーです。再パースしたテキストを、利用者が書いた行に結びつけ直す必要があるからです。
+- **effectsの書き換えは木を編集し、本体には手を付けない。** 以前は本体を状態機械の
+  ソースに書き換えてパースし直していたので、各行を利用者の行に結びつけ直す台帳が
+  必要で、どの文の意味ももう1度書き表すことになっていました。今の本体は中断できる
+  フレームで走る（vm.md §5.8）ので、書き換えるのは中断するものだけです。
 - **文法の保存データは、テストに見えない最適化である。** 古い保存データは遅い経路に
   フォールバックして正しいままです。だからパーサのテストに頼らず、専用の検査を
   持ちます。

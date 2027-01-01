@@ -1,7 +1,9 @@
 // The abort path of effects unwinds the stack.
-// `__eff_abort(v)` throws a native signal that user try/catch must NOT
-// observe, while defers still run on the way out; `__eff_catch_abort(fn)`
-// (the handle driver's catcher) is the only stop, returning [aborted, value].
+// A clause that never resumes ends its `handle` with its own value: what stands
+// between the `perform` and that `handle` is left, running its defers, and a
+// user try/catch on the way does not observe it.
+
+effect fn stop(v)
 
 // --- (1) the signal passes through a user try/catch; defer fires ---
 mut log = []
@@ -10,38 +12,40 @@ fn deep() {
     log.push("defer")
   }
   try {
-    __eff_abort(42)
+    perform stop(42)
     "unreached"
   } catch e {
     log.push("user-caught")
     "caught"
   }
 }
-let r1 = __eff_catch_abort(fn () {
-  deep()
-})
-assert_eq(r1, [true, 42])
+fn stopped(f) {
+  handle {
+    [false, f()]
+  } with stop(v, resume) {
+    [true, v]
+  }
+}
+assert_eq(stopped(deep), [true, 42])
 assert_eq(log, ["defer"])
 
 // --- (2) normal completion: no signal, result passes through ---
-let r2 = __eff_catch_abort(fn () {
+assert_eq(stopped(fn () {
   7
-})
-assert_eq(r2, [false, 7])
+}), [false, 7])
 
-// --- (3) nested catchers: the innermost stops it, outer sees normal ---
-let r3 = __eff_catch_abort(fn () {
-  __eff_catch_abort(fn () {
-    __eff_abort("x")
+// --- (3) nested handles: the innermost stops it, outer sees normal ---
+assert_eq(stopped(fn () {
+  stopped(fn () {
+    perform stop("x")
   })
-})
-assert_eq(r3, [false, [true, "x"]])
+}), [false, [true, "x"]])
 
 // --- (4) the signal crosses multiple plain-fn frames and a loop ---
 fn hop() {
   mut i = 0
   while i < 3 {
-    __eff_abort([i, "stop"]) if i == 1
+    perform stop([i, "stop"]) if i == 1
     i += 1
   }
   "unreached"
@@ -49,14 +53,11 @@ fn hop() {
 fn relay() {
   hop()
 }
-let r4 = __eff_catch_abort(fn () {
-  relay()
-})
-assert_eq(r4, [true, [1, "stop"]])
+assert_eq(stopped(relay), [true, [1, "stop"]])
 
-// --- (5) a user throw is untouched by the catcher ---
+// --- (5) a user throw is untouched by the handle ---
 let r5 = try {
-  __eff_catch_abort(fn () {
+  stopped(fn () {
     throw {kind: "MyError", message: "boom"}
   })
   "no-error"
@@ -64,5 +65,3 @@ let r5 = try {
   e.kind
 }
 assert_eq(r5, "MyError")
-
-print("abort spike ok")

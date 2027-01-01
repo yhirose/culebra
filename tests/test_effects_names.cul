@@ -1,15 +1,13 @@
-// Conformance: algebraic effects — the names a lowered body reads: a local
-// promoted onto the state object, a name read before a declaration of it has
-// run, and `self` in the two lowered bodies (an effect fn's and a handle's).
+// Conformance: algebraic effects — the names a body reads: a local that lives
+// across a suspension, a name read before a declaration of it has run, and
+// `self` in the two bodies (an effect fn's and a handle's).
 // Split from test_effects.cul, whose --jit compile had passed the per-file
 // budget on the Ubuntu runner.
 
-// --- promoted body locals stay values, not methods -------------------------
-// The effects lowering moves a body's locals to `self` (PromotedLocals,
-// rewrite_locals_to_self in state_lowering.h), so a local promoted onto an
-// _EffComp_ / _EffBody_ state object must read back unbound. Both backends
-// agreed while this was broken, so difftest cannot see it; these need value
-// asserts.
+// --- a body's locals stay values, not methods -------------------------------
+// A function held by a local is called unbound, however the local is kept
+// across a suspension. Every engine agreed while this was broken, so difftest
+// cannot see it; these need value asserts.
 fn pl_mk_plain() {
   return fn () {
     1
@@ -50,8 +48,8 @@ assert_eq(
 )
 
 // --- a name read before a declaration of it has run -------------------------
-// The state instance knows whether a declaration of a variable it holds has
-// run, as a plain fn's frame does: until one has, a closure's read is the
+// The body knows whether a declaration of a variable it holds has
+// run, as a plain fn does: until one has, a closure's read is the
 // NameError, and a read in the body means the variable the name meant above
 // the declaration. Each pass through a loop body starts its variables afresh.
 effect fn pd_ask()
@@ -88,7 +86,7 @@ assert_eq(
   perform pd_ask()
   try { pd_h } catch e { [e.kind, e.line, e.col] }
 } with pd_ask(resume) { resume(nil) },
-  ["NameError", 89, 9],
+  ["NameError", 87, 9],
 )
 
 // a compound assignment asks before it steps
@@ -120,7 +118,7 @@ let pd_typed_at = try {
 } catch e {
   [e.kind, e.line, e.col]
 }
-assert_eq(pd_typed_at, ["TypeError", 115, 3])
+assert_eq(pd_typed_at, ["TypeError", 113, 3])
 
 // a skipped declaration means what the name meant above it, not a variable
 // declared further down
@@ -212,12 +210,10 @@ effect fn pd_boxed_fn() {
 }
 assert_eq(handle { pd_boxed_fn() } with pd_ask(resume) { resume(0) }, [true, true, 1])
 
-// --- `self` and the two lowered bodies --------------------------------------
-// An effect fn is a named declaration that cannot be a class member, so its
-// lowering leaves no receiver and `self` in its body is refused at parse time
-// (jit_error_pos_test.sh). A handle body is the other case: it is spliced
-// where it was written, so the enclosing method's receiver survives and
-// reading `self` there is ordinary code.
+// --- `self` and the two bodies ----------------------------------------------
+// An effect fn is a named declaration that cannot be a class member, so `self`
+// in its body is refused at parse time (jit_error_pos_test.sh). A handle body
+// belongs to the method it is written in, whose receiver is its `self`.
 effect fn sf_ask()
 class SelfHolder {
   new(v) {

@@ -1,0 +1,213 @@
+// Conformance: algebraic effects — an effect body is the function it is written
+// as. Statement by statement that is tools/checks/lowering_diff.py's to check;
+// here is what a plain fn has no counterpart for (an abort, a `resume` called
+// twice) and what a whole program sees.
+
+effect fn fr_ask(v)
+effect fn fr_pick()
+
+// --- a default's closure writes the parameter the body reads -----------------
+effect fn fr_default(mut n, f = fn () {
+  n += 1
+  n
+}) {
+  perform fr_ask(n)
+  f() * 10 + n
+}
+assert_eq(handle { fr_default(3) } with fr_ask(v, k) { k(v) }, 44)
+// each fork has its own
+assert_eq(
+  handle { fr_default(3) } with fr_ask(v, k) { [k(v), k(v)] },
+  [44, 44],
+)
+
+// --- an error raised by a `perform` is caught where it stands ----------------
+mut fr_log = []
+fn fr_note(x) {
+  fr_log.push(x)
+  x
+}
+fn fr_logged(f) {
+  fr_log = []
+  let r = f()
+  [r, fr_log]
+}
+effect fn fr_boom() {
+  defer { fr_note("defer boom") }
+  perform fr_ask(1)
+  throw "boom"
+}
+effect fn fr_catches() {
+  let r = try {
+    defer { fr_note("defer try") }
+    fr_boom()
+  } catch e {
+    "caught {e}"
+  }
+  [r, perform fr_ask(2)]
+}
+assert_eq(
+  fr_logged(|| handle { fr_catches() } with fr_ask(v, k) { k(v) }),
+  [["caught boom", 2], ["defer boom", "defer try"]],
+)
+// a clause's own error, and an operation no handler takes
+effect fn fr_guarded() {
+  try { perform fr_ask(1) } catch e { ["in", e.message ?? e] }
+}
+assert_eq(
+  handle { fr_guarded() } with fr_ask(v, k) { throw "clause" },
+  ["in", "clause"],
+)
+assert_eq(
+  handle { fr_guarded() } with fr_pick(k) { k(1) },
+  ["in", "no handler for effect 'fr_ask'"],
+)
+
+// --- each fork goes through its own `try` ------------------------------------
+effect fn fr_try_twice() {
+  mut n = 0
+  let r = try {
+    let c = perform fr_pick()
+    n += c
+    throw "e{c}" if c < 3
+    "ok"
+  } catch e {
+    n += 10
+    "caught {e}"
+  }
+  [r, n]
+}
+assert_eq(
+  handle { fr_try_twice() } with fr_pick(k) { [k(1), k(2), k(3)] },
+  [["caught e1", 11], ["caught e2", 12], ["ok", 3]],
+)
+
+// --- a clause that does not resume leaves the body, through no `catch` -------
+effect fn fr_left() {
+  defer { fr_note("outer") }
+  let r = try {
+    defer { fr_note("inner") }
+    perform fr_ask(1)
+  } catch e {
+    fr_note("catch")
+  }
+  fr_note("after")
+}
+assert_eq(
+  fr_logged(|| handle { fr_left() } with fr_ask(v, k) { "gone" }),
+  ["gone", ["inner", "outer"]],
+)
+// out of a plain function in between, and a handler further out
+fn fr_plain_between() {
+  defer { fr_note("plain") }
+  fr_left()
+}
+assert_eq(
+  fr_logged(
+    || handle {
+      handle { [fr_plain_between()] } with fr_pick(k) { k(1) }
+    } with fr_ask(v, k) { "far" },
+  ),
+  ["far", ["inner", "outer", "plain"]],
+)
+// a continuation kept is a body not left: its defers wait for the resume
+fn fr_kept() {
+  let go = handle { fr_left() } with fr_ask(v, k) { k }
+  fr_note("kept")
+  go(5)
+}
+assert_eq(
+  fr_logged(fr_kept)[1],
+  ["kept", "inner", "after", "outer"],
+)
+
+// --- a defer of an inner scope runs as the scope is left ---------------------
+effect fn fr_inner_defer(n) {
+  for i in 0..n {
+    defer { fr_note("d{i}") }
+    continue if i == 1
+    fr_note(perform fr_ask(i))
+  }
+  fr_note("end")
+}
+assert_eq(
+  fr_logged(|| handle { fr_inner_defer(3) } with fr_ask(v, k) { k(v) })[1],
+  [0, "d0", "d1", 2, "d2", "end"],
+)
+
+// --- a `perform` stands where any expression does ----------------------------
+effect fn fr_places(o) {
+  let m = match perform fr_ask(1) {
+    1 => perform fr_ask("one"),
+    _ => "other",
+  }
+  let s = "{perform fr_ask(m)}/{o.pair(perform fr_ask(2), 3)}"
+  [s, [5, 6].map(|x| x + 1)[perform fr_ask(1)], 1 < 0 < perform fr_ask(9)]
+}
+class FrPair {
+  new() {}
+  pair(a, b) { a * b }
+}
+mut fr_asked = []
+assert_eq(
+  handle { fr_places(FrPair()) } with fr_ask(v, k) {
+    fr_asked.push(v)
+    k(v)
+  },
+  ["one/6", 7, false],
+)
+assert_eq(fr_asked, [1, "one", "one", 2, 1])
+
+// --- an effect fn declared further down --------------------------------------
+effect fn fr_first() { fr_second() + fn_plain_second() }
+fn fn_plain_second() { 10 }
+effect fn fr_second() { perform fr_ask(1) }
+assert_eq(handle { fr_first() } with fr_ask(v, k) { [k(v), k(5)] }, [11, 15])
+
+// --- it is one function: a value, a method, a callback -----------------------
+let fr_table = {f: fr_second}
+effect fn fr_through(g) { [g(), fr_table.f(), [1].map(|_| perform fr_ask(3))] }
+assert_eq(
+  handle { fr_through(fr_second) } with fr_ask(v, k) { k(v) },
+  [1, 1, [3]],
+)
+// called where nothing suspends, it runs to its end there
+assert_eq(handle { [fr_second].map(|g| g()) } with fr_ask(v, k) { k(v) }, [1])
+// and a suspended one is resumed after the handle returned, under another
+class FrStepper {
+  k: Any = nil
+  new() {}
+  start() {
+    handle { perform fr_ask(1) + perform fr_ask(2) } with fr_ask(v, k) {
+      self.k = k
+      v
+    }
+  }
+}
+let fr_stepper = FrStepper()
+assert_eq(fr_stepper.start(), 1)
+assert_eq(handle { fr_stepper.k(10) } with fr_ask(v, k) { k(v * 10) }, 30)
+
+// --- an iterator others hold is one iterator ---------------------------------
+effect fn fr_held(chain) {
+  let it = [1, 2, 3, 4].iter()
+  let seen = []
+  for x in chain(it) {
+    perform fr_pick()
+    seen.push(x)
+    break if x == 2
+  }
+  [seen, it.next()]
+}
+assert_eq(handle { fr_held(|it| it) } with fr_pick(k) { k(0) }, [[1, 2], 3])
+
+// --- frames nested deeper than the native stack would take -------------------
+effect fn fr_down(n) {
+  return perform fr_ask(0) if n == 0
+  fr_down(n - 1) + 1
+}
+assert_eq(handle { fr_down(500) } with fr_ask(v, k) { [k(v), k(1)] }, [500, 501])
+assert_eq(
+  try { handle { fr_down(100000) } with fr_ask(v, k) { k(v) } } catch e { e.kind },
+  "RecursionError",
+)

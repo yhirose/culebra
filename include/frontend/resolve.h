@@ -126,9 +126,9 @@ struct Scope {
   // whose decorators are all the compiler's own (decorators_all_compile_time),
   // as FnAnalysis has it below a session's top level — else kNone.
   size_t member_of = kNone;
-  // A method of a state class the effect lowering synthesized. It
-  // holds a body written in the function around the class, which is where
-  // its declarations were checked against the enclosing functions'.
+  // A `handle`'s body, lowered to a function: written in the function around
+  // it, which is where its declarations were checked against the enclosing
+  // functions'.
   bool lowered = false;
 };
 
@@ -473,27 +473,6 @@ class Resolver {
     return std::move(r_);
   }
 
-  // The root as a function's body, under parameters known by name: the
-  // session's names are those visible around the function.
-  Resolution run_body(std::span<const std::string_view> params) {
-    size_t around = push_scope(kNone, /*function=*/true, 0, src_.size());
-    for (const auto& name : opts_.session)
-      if (!implicit(name)) symbol_in(around, name, SymbolKind::Variable, nullptr);
-    cur_ = push_scope(around, /*function=*/true, root_.position, end_of(root_));
-    if (opts_.record_nodes) r_.body_scope[&root_] = cur_;
-    for (auto name : params) {
-      if (implicit(name)) continue;
-      auto& sym =
-          r_.symbols[symbol_in(cur_, name, SymbolKind::Parameter, nullptr)];
-      sym.declarations++;
-      sym.forms |= static_cast<uint16_t>(1u << static_cast<int>(Form::Parameter));
-    }
-    walk_body(root_);
-    drain_jobs();
-    finish();
-    return std::move(r_);
-  }
-
  private:
   // A function-like body, resolved once the body enclosing it is complete.
   struct Job {
@@ -502,7 +481,7 @@ class Resolver {
     size_t parent;
     size_t owner;  // the symbol the function is bound to, for keyword labels
     bool initializers = false;  // `body` is a CLASS_DECL with initializers
-    bool lowered = false;       // a method of a lowered state class
+    bool lowered = false;       // Scope::lowered
     size_t member_of = kNone;   // Scope::member_of
   };
   struct Label {
@@ -813,6 +792,7 @@ class Resolver {
     if (fn.tag == "FUNCTION"_) {
       auto fv = view_function(fn);
       enqueue_in(parent, fv.params, fv.body.get(), owner);
+      jobs_.back().lowered = effect_role(fv.params) == EffectRole::Body;
     } else {
       auto lv = view_lambda(fn);
       enqueue_in(parent, lv.params, lv.body.get(), owner);
@@ -1000,14 +980,12 @@ class Resolver {
         walk_decl_head(n, Form::Class, &sym);
         bool initializers = false;
         size_t head = first_non_decorator_index(n);
-        bool lowered = is_lowered_state_class(n);
         size_t member_of = decorators_all_compile_time(n) ? sym : kNone;
         for (size_t j = head + 1; j < n.nodes.size(); j++) {
           if (n.nodes[j]->tag != "METHOD"_) continue;
           auto mv = view_method(*n.nodes[j]);
           if (mv.body) {
             enqueue(mv.params, mv.body->get());
-            jobs_.back().lowered = lowered;
             jobs_.back().member_of = member_of;
           }
           initializers |= mv.value && mv.instance_field();
@@ -1204,15 +1182,6 @@ class Resolver {
 inline Resolution resolve_module(const peg::Ast& root, std::string_view source,
                                  Options opts = {}) {
   return _detail::Resolver(root, source, opts).run();
-}
-
-// Resolve a function's body on its own: `body` under parameters named
-// `params`, with Options::session the names visible around the function. A
-// lowering that rewrites a body resolves it so.
-inline Resolution resolve_body(const peg::Ast& body,
-                               std::span<const std::string_view> params,
-                               Options opts = {}) {
-  return _detail::Resolver(body, {}, opts).run_body(params);
 }
 
 // ---- outline ----------------------------------------------------------------

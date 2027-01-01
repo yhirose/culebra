@@ -1919,18 +1919,7 @@ inline const char* _culebra_type_of_name(int8_t tag, int64_t data) {
 culebra_runtime_method_not_callable(int64_t line, int64_t col,
                                     int8_t callee_tag, const char* name,
                                     int8_t recv_tag, int64_t recv_data) {
-  // A lowering's state object keeps its body's locals as own slots, so a bare
-  // `f()` there arrives as a method call on it (culebra_runtime_call_receiver,
-  // which has already answered when the receiver is TAG_NO_SELF): a plain
-  // call, with no member to name.
-  auto promoted_local = [&] {
-    if (recv_tag == TAG_NO_SELF) return true;
-    if (recv_tag != TAG_OBJECT) return false;
-    auto* o = reinterpret_cast<JitObject*>(recv_data);
-    return o->proto() && o->proto()->is_lowered_state &&
-           o->has_own(JitKeyName::source(name));
-  };
-  if (callee_tag != TAG_NIL || !name || promoted_local())
+  if (callee_tag != TAG_NIL || !name)
     culebra_runtime_type_error_typed(line, col, "Function", callee_tag);
   // A handle says what it is: every one of them is an Object to `type_of`.
   auto* handle = recv_tag == TAG_OBJECT
@@ -2008,8 +1997,7 @@ inline void _jit_fill_specials(JitObject* meta) {
 
 // The kClassMeta* flags a meta was made with, read back off it.
 inline int64_t _jit_class_meta_flags(const JitObject* meta) {
-  return (meta->is_lowered_state ? kClassMetaLoweredState : 0) |
-         (meta->names_class ? kClassMetaNamesClass : 0) |
+  return (meta->names_class ? kClassMetaNamesClass : 0) |
          (meta->is_value ? kClassMetaValue : 0) |
          (meta->specials && meta->specials->order_reversed
               ? kClassMetaOrderReversed
@@ -2057,7 +2045,6 @@ CULEBRA_RT_KEEP CULEBRA_RT_INLINE bool culebra_runtime_is_of_decl(
 inline void _jit_seal_class_meta(JitObject* meta, std::string_view name,
                                  std::string_view enum_name, int64_t flags,
                                  int8_t dir_kind, uint64_t class_decl) {
-  meta->is_lowered_state = (flags & kClassMetaLoweredState) != 0;
   meta->names_class = (flags & kClassMetaNamesClass) != 0;
   meta->is_value = (flags & kClassMetaValue) != 0;
   _jit_name_class_meta(meta, name, enum_name);
@@ -2081,10 +2068,6 @@ inline void _jit_seal_class_meta(JitObject* meta, std::string_view name,
 // retaining, and the meta's own destructor releases them. (A stray retain
 // here left the caller's original +1 unreleased — a class declared inside a
 // function leaked one closure per method on every call.)
-// `lowered_state` flags a class a lowering synthesized (an effects
-// state machine), so a value read of one of its instances' own slots stays
-// unbound — see culebra_runtime_bind_method_value and the interp setting
-// OrderedSymbolMap::lowered_state on the same object.
 // `decl_slot` is the declaration's id slot (culebra_runtime_class_decl_id).
 CULEBRA_RT_KEEP CULEBRA_RT_INLINE JitObject* culebra_runtime_build_class_meta(
     const char* class_name, const char* const* method_names,

@@ -25,7 +25,7 @@
 #   dispatch                             vm.h            a bytecode function's
 #   jit_deserialize                      sendable.h      a closure rebuilt over the
 #                                                        code it was sent with
-#   culebra_runtime_eff_recapture        dispatch.inc.h  a copy over its own code
+#   copy_variables                       eff.inc.h       a copy over its own code
 #
 # A native body that releases what it borrowed is not looked for here: C++ has
 # too many ways to spell a release for a text scan to close. The tests that
@@ -49,7 +49,7 @@ CONSTRUCTORS = [
     ('include/stdlib/bindings.h', '_jit_namespace_get_or_build'),
     ('include/vm/vm.h', 'dispatch'),
     ('include/conc/sendable.h', 'jit_deserialize'),
-    ('include/rt/dispatch.inc.h', 'culebra_runtime_eff_recapture'),
+    ('include/rt/eff.inc.h', 'copy_variables'),
 ]
 CONSTRUCT = re.compile(r'\bculebra_runtime_closure_new\s*\(')
 # Its own declarations and definition, which build nothing.

@@ -2473,15 +2473,6 @@ target_include_directories(source_newlines_test PRIVATE include
                            vendor/cpp-peglib)
 add_test(NAME source_newlines_test COMMAND source_newlines_test)
 
-# The fragment ledger's caller-owned form (include/frontend/fragments.h):
-# a lowering given its own ledger leaves the process ledger untouched and frees
-# its synthesized buffers with that ledger.
-add_executable(fragment_ledger_test test/fragment_ledger_test.cc)
-target_compile_features(fragment_ledger_test PRIVATE cxx_std_23)
-target_include_directories(fragment_ledger_test PRIVATE include
-                           vendor/cpp-peglib)
-add_test(NAME fragment_ledger_test COMMAND fragment_ledger_test)
-
 # Static name resolution (include/frontend/resolve.h): the compiler's scoping
 # rules case by case, then the resolver against the lint's undefined-variable
 # analysis over every tracked .cul file.
@@ -2853,7 +2844,7 @@ if(CULEBRA_ENABLE_JIT)
   set(_baked_names __Traits __EqTrait __ComparableTrait __DirTrait
                    Time Term Canvas Audio Kauai Synth MIDI Args Regex PEG FST Log Path Vector2
                    Vector3
-                   Deque PriorityQueue StateMachine Dir __Eff __Matchers
+                   Deque PriorityQueue StateMachine Dir __Matchers
                    __StringFns)
   if(CULEBRA_ENABLE_HTTP)
     list(APPEND _baked_names LLM)

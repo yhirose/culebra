@@ -35,7 +35,7 @@
 #include <string_view>
 #include <vector>
 
-#include "frontend/fragments.h"
+#include "frontend/source_excerpt.h"
 #include "frontend/parser.h"
 
 namespace culebra::fmt {

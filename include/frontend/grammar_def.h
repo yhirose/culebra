@@ -34,8 +34,7 @@ const auto grammar_ = R"(
   # Algebraic effects (thin slice). `effect fn op(...)` with no body
   # declares an effect operation that `perform op(...)` may invoke; with a
   # body it is an effectful function whose calls to other effect fns /
-  # `perform` are suspension points. Both shapes are lowered, at parse
-  # time, onto a state-class CPS lowering (see effects_transform.h).
+  # `perform` are suspension points (see effects_transform.h).
   EFFECT_FN_DECL           <-  effect _ fn _ CLASS_HEAD _ PARAMETERS (_ RETURN_TYPE)? (_ BLOCK)?
 
   CLASS_DECL               <-  (DECORATOR (_ DECORATOR)* _)? class _ CLASS_HEAD _ '{' _ (METHOD (_ METHOD)*)? _ '}'
@@ -453,11 +452,10 @@ const auto grammar_ = R"(
   # `perform op(args)` invokes an effect operation; it is an expression
   # whose value is what the handler resumes with. `handle { body } with
   # op(resume) { … }` runs `body` under a dynamically-scoped handler for
-  # `op`; `resume` is the one-shot continuation. One handle may carry several
+  # `op`; `resume` is the continuation. One handle may carry several
   # clauses, each introduced by its own `with` (`handle { … } with get(r) { … }
   # with put(v, r) { … }`) — the leading `with` keyword disambiguates a clause
-  # from a following statement. Both are lowered at parse time
-  # (effects_transform.h) — no backend-specific runtime.
+  # from a following statement (see effects_transform.h).
   # An optional `with return(v) { … }` clause maps the handled computation's
   # normal-completion value; a clause that aborts (never resumes) is not
   # wrapped by it.

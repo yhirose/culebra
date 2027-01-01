@@ -1,0 +1,280 @@
+// A continuation resumed more than once: each fork owns the computation's
+// variables, and nothing else of what it shares with the others.
+
+effect fn fk_pick()
+
+// --- a literal half built is each fork's own ---------------------------------
+effect fn fk_array() { [0, perform fk_pick()] }
+assert_eq(handle { fk_array() } with fk_pick(k) { [k(1), k(2)] }, [[0, 1], [0, 2]])
+effect fn fk_array2() { [perform fk_pick(), perform fk_pick()] }
+assert_eq(
+  handle { fk_array2() } with fk_pick(k) { [k(1), k(2)] },
+  [[[1, 1], [1, 2]], [[2, 1], [2, 2]]],
+)
+assert_eq(
+  handle { (perform fk_pick(), perform fk_pick()) } with fk_pick(k) { [k(1), k(2)] },
+  [[(1, 1), (1, 2)], [(2, 1), (2, 2)]],
+)
+assert_eq(
+  handle { {a: perform fk_pick(), b: perform fk_pick()} } with fk_pick(k) { [k(1), k(2)] },
+  [[{a: 1, b: 1}, {a: 1, b: 2}], [{a: 2, b: 1}, {a: 2, b: 2}]],
+)
+let fk_o = {x: 0}
+assert_eq(
+  handle { {...fk_o, y: perform fk_pick(), 3: perform fk_pick()} }
+  with fk_pick(k) { [k(1), k(2)] },
+  [
+    [{x: 0, y: 1, 3: 1}, {x: 0, y: 1, 3: 2}],
+    [{x: 0, y: 2, 3: 1}, {x: 0, y: 2, 3: 2}],
+  ],
+)
+assert_eq(
+  handle { [0, ...[perform fk_pick()], ...[perform fk_pick()]] }
+  with fk_pick(k) { [k(1), k(2)] },
+  [[[0, 1, 1], [0, 1, 2]], [[0, 2, 1], [0, 2, 2]]],
+)
+assert_eq(
+  handle { (0, ...[perform fk_pick()], perform fk_pick()) }
+  with fk_pick(k) { [k(1), k(2)] },
+  [[(0, 1, 1), (0, 1, 2)], [(0, 2, 1), (0, 2, 2)]],
+)
+fn fk_all(*xs) { xs }
+assert_eq(
+  handle { fk_all(0, *[perform fk_pick()], *[perform fk_pick()]) }
+  with fk_pick(k) { [k(1), k(2)] },
+  [[[0, 1, 1], [0, 1, 2]], [[0, 2, 1], [0, 2, 2]]],
+)
+// one inside another, and a closure in one reaches the fork's variables
+effect fn fk_nested() {
+  mut n = 0
+  let made = [|| { n += 1; n }, [7, (perform fk_pick(), perform fk_pick())]]
+  made[0]()
+  [n, made[1]]
+}
+assert_eq(
+  handle { fk_nested() } with fk_pick(k) { [k(1), k(2)] },
+  [
+    [[1, [7, (1, 1)]], [1, [7, (1, 2)]]],
+    [[1, [7, (2, 1)]], [1, [7, (2, 2)]]],
+  ],
+)
+
+// --- an effect fn in an effect fn, both suspended, share one fork's variable --
+effect fn fk_inner() {
+  mut x = 0
+  effect fn add() {
+    perform fk_pick()
+    x += 1
+    x
+  }
+  let r = add()
+  [r, x]
+}
+assert_eq(handle { fk_inner() } with fk_pick(k) { [k(1), k(2)] }, [[1, 1], [1, 1]])
+effect fn fk_recursive() {
+  mut x = 0
+  effect fn rec(n) {
+    perform fk_pick()
+    x += 1
+    fn(n - 1) if n > 0
+    x
+  }
+  [rec(1), x]
+}
+mut fk_first = true
+assert_eq(
+  handle { fk_recursive() } with fk_pick(k) {
+    if fk_first {
+      fk_first = false
+      [k(1), k(2)]
+    } else {
+      k(0)
+    }
+  },
+  [[2, 2], [2, 2]],
+)
+// each fork's own once the one it was copied from is gone
+mut fk_kept = nil
+effect fn fk_outlives() {
+  mut x = [7]
+  effect fn add() {
+    perform fk_pick()
+    perform fk_pick()
+    x += [1]
+    x
+  }
+  [add(), x]
+}
+fn fk_step(f) {
+  handle { f() } with fk_pick(k) {
+    fk_kept = k
+    nil
+  }
+}
+fn fk_take() {
+  let k = fk_kept
+  fk_kept = nil
+  k
+}
+fk_step(fn () { handle { fk_outlives() } with fk_pick(k) { fk_kept = k; nil } })
+fk_step(fn () { fk_take()(0) })
+let fk_junk = (0..50).map(|i| [i, || i + 1]).collect()
+assert_eq(fk_take()(0), [[7, 1], [7, 1]])
+assert_eq(fk_junk.size(), 50)
+
+// --- a variable of the code around the forked computation is no fork's -------
+effect fn fk_around() {
+  mut x = 0
+  let r = handle {
+    let g = || { x += 1; x }
+    perform fk_pick()
+    g()
+  } with fk_pick(k) { [k(1), k(2)] }
+  [r, x]
+}
+assert_eq(fk_around(), [[1, 2], 2])
+effect fn fk_calls(f) {
+  perform fk_pick()
+  f()
+}
+effect fn fk_passes() {
+  mut x = 0
+  let r = handle { fk_calls(|| { x += 1; x }) } with fk_pick(k) { [k(1), k(2)] }
+  [r, x]
+}
+assert_eq(fk_passes(), [[1, 2], 2])
+
+// --- a closure reaches a variable through whatever holds it ------------------
+fn fk_wrap(f) { || f() }
+effect fn fk_wrapped() {
+  mut x = 0
+  let g = fk_wrap(|| { x += 1; x })
+  perform fk_pick()
+  g()
+  x
+}
+assert_eq(handle { fk_wrapped() } with fk_pick(k) { [k(1), k(2)] }, [1, 1])
+effect fn fk_named() {
+  mut x = 0
+  fn make() {
+    fn add() { x += 1; x }
+    || add()
+  }
+  let g = make()
+  perform fk_pick()
+  g()
+  x
+}
+assert_eq(handle { fk_named() } with fk_pick(k) { [k(1), k(2)] }, [1, 1])
+effect fn fk_later() {
+  mut x = 0
+  fn make() {
+    mut inner = nil
+    let outer = fn () { inner() }
+    inner = fn () { x += 1; x }
+    outer
+  }
+  let g = make()
+  perform fk_pick()
+  g()
+  x
+}
+assert_eq(handle { fk_later() } with fk_pick(k) { [k(1), k(2)] }, [1, 1])
+fn fk_tapped(xs, f) { xs.iter().tap(|v| f(v)) }
+effect fn fk_walk() {
+  mut sum = 0
+  for x in fk_tapped([1, 2], |v| { sum += v }) { perform fk_pick() if x == 1 }
+  sum
+}
+assert_eq(handle { fk_walk() } with fk_pick(k) { [k(1), k(2)] }, [3, 3])
+
+// --- an overloaded fn of which one body reaches a variable -------------------
+effect fn fk_overloaded() {
+  mut s = 0
+  fn add(x: Long) { s += x }
+  fn add(x: String) { 0 }
+  perform fk_pick()
+  add(1)
+  s
+}
+assert_eq(handle { fk_overloaded() } with fk_pick(k) { [k(1), k(2)] }, [1, 1])
+
+// --- a closure of a parameter, and of an effect fn that has returned ---------
+effect fn fk_param(mut n, f = || { n += 1; n }) {
+  perform fk_pick()
+  f()
+  n
+}
+assert_eq(handle { fk_param(5) } with fk_pick(k) { [k(1), k(2)] }, [6, 6])
+effect fn fk_counter() {
+  perform fk_pick()
+  mut n = 0
+  || { n += 1; n }
+}
+effect fn fk_returned() {
+  let c = fk_counter()
+  perform fk_pick()
+  c()
+}
+assert_eq(
+  handle { fk_returned() } with fk_pick(k) { [k(1), k(2)] },
+  [[1, 1], [1, 1]],
+)
+
+// --- a literal half built keeps its `__drop__`, and its keys their places -----
+mut fk_log = []
+fn fk_drops() {
+  handle {
+    let o = {__drop__: fn () { fk_log.push(self.x) }, x: perform fk_pick()}
+    o.x
+  } with fk_pick(k) { [k(1), k(2)] }
+}
+assert_eq(fk_drops(), [1, 2])
+assert_eq(fk_log.filter(|x| x != nil), [1, 2])
+class FkKey {
+  new(@v) {}
+  hash() { 1 }
+  eq(o) { fk_log.push("eq"); self.v == o.v }
+}
+effect fn fk_keyed() {
+  mut n = 0
+  let o = {
+    (FkKey(1), 0): 7,
+    (FkKey(2), 0): || { n += 1; n },
+    5: 6,
+    z: perform fk_pick(),
+  }
+  let asked = fk_log.size()
+  o[(FkKey(2), 0)]()
+  [asked, n, o.z, o[5], o[(FkKey(1), 0)], o.keys().size()]
+}
+fn fk_fresh(k, v) {
+  fk_log = []
+  k(v)
+}
+// the copy asks no key's `eq`
+assert_eq(
+  handle { fk_keyed() } with fk_pick(k) { [fk_fresh(k, 1), fk_fresh(k, 2)] },
+  [[0, 1, 1, 6, 7, 4], [0, 1, 2, 6, 7, 4]],
+)
+let fk_wide = handle {
+  {
+    ...(0..80).map(|i| ("k{i}", i)).to_object(),
+    last: perform fk_pick(),
+    more: perform fk_pick(),
+  }
+} with fk_pick(k) { [k(1), k(2)] }
+assert_eq(
+  fk_wide.map(|a| a.map(|o| [o.size(), o.k79, o.last, o.more])),
+  [[[82, 79, 1, 1], [82, 79, 1, 2]], [[82, 79, 2, 1], [82, 79, 2, 2]]],
+)
+
+// --- a method read off an object is the closure it binds ---------------------
+effect fn fk_method() {
+  mut n = 0
+  let o = {bump: || { n += 1; n }}
+  let f = o.bump
+  perform fk_pick()
+  [f(), n]
+}
+assert_eq(handle { fk_method() } with fk_pick(k) { [k(1), k(2)] }, [[1, 1], [1, 1]])

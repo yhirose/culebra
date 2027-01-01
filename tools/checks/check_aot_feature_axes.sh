@@ -359,11 +359,11 @@ expect_absent none ' [A-Za-z] culebra::_ns_http_[a-z_]*[(]' "the Http adapters"
 # The bare builtins link the same way, each its own row (builtin_fn_symbol)
 # that only the program object's culebra_aot_builtin_fns[] refers to. (The
 # scan reads `IO.print`'s member name as a name, so print's row is here.)
-expect_absent none ' _?culebra_builtin_fn_(grid|range|assert_eq|eff_recapture_internal|for_iter_internal)$' "bare builtins it never names"
+expect_absent none ' _?culebra_builtin_fn_(grid|range|assert_eq|eff_handle_internal|eff_perform_internal)$' "bare builtins it never names"
 build builtins 'print(type_of(1))'
 expect_present builtins ' _?culebra_builtin_fn_print$' "print named, its row must be linked"
 expect_present builtins ' _?culebra_builtin_fn_type_of$' "type_of named, its row must be linked"
-expect_absent builtins ' _?culebra_builtin_fn_(grid|eff_recapture_internal)$' "builtins it never names"
+expect_absent builtins ' _?culebra_builtin_fn_(grid|eff_handle_internal)$' "builtins it never names"
 expect_output builtins "Long"
 
 # 2. Each on its own: the engine is what runs, and no other feature's code

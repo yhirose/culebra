@@ -75,7 +75,7 @@ class VmDebugEngine : public DebugEngine {
   int run(const std::string& program, const std::vector<std::string>& argv,
           const DebugStop& stop, const DebugDiag& diag) override {
     // `culebra dap` is dispatched before main's install_jit_stdlib(), so a
-    // compiled lane installs its own — without it `__Eff` / `SQLite` /
+    // compiled lane installs its own — without it `SQLite` /
     // `__Foreign` are unresolved (the doctest runner's lane learned this).
     culebra::install_jit_stdlib();
     std::ifstream ifs(program, std::ios::binary);

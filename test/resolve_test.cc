@@ -6,6 +6,7 @@
 //
 // Usage: resolve_test     (built and run by CTest)
 
+#include <frontend/effects_transform.h>
 #include <frontend/lint.h>
 #include <frontend/resolve.h>
 
@@ -611,63 +612,6 @@ void test_scope_levels() {
   }
 }
 
-// ---- a body on its own -------------------------------------------------------
-
-void test_body() {
-  std::string src =
-      "let a = p\n"         // the body's own `a`, from a parameter
-      "{ let a = 2 }\n"     // a block's `a`
-      "for i in [1] { let t = i }\n"
-      "if let c = 1; c > 0 { let u = 1 } else { let u = 2 }\n"
-      "out = a\n"           // a write to a name visible around the function
-      "fresh = a\n";        // a name nothing around declares: the body's own
-  std::vector<culebra::ParseFailure> failures;
-  auto ast = culebra::parse("(test)", src, failures);
-  if (!ast) return check(false, "body: parses");
-  std::vector<std::string> around{"out", "a"};
-  std::vector<std::string_view> params{"p"};
-  auto res = resolve_body(*ast, params, {.record_nodes = true, .session = around});
-
-  auto it = res.body_scope.find(ast.get());
-  if (it == res.body_scope.end()) return check(false, "body: its scope is recorded");
-  size_t body = it->second;
-  check(res.scopes[body].function && res.scopes[body].parent == 0,
-        "body: a function scope under the one around it");
-  auto in = [&](size_t scope, std::string_view name) {
-    auto f = res.scopes[scope].names.find(name);
-    return f == res.scopes[scope].names.end() ? kNone : f->second;
-  };
-  size_t p = in(body, "p");
-  check(p != kNone && res.symbols[p].declared_as(Form::Parameter),
-        "body: a parameter known by name is the body's");
-  size_t a = in(body, "a");
-  check(a != kNone && a != in(0, "a"),
-        "body: its `let` of a name visible around it is its own variable");
-  check(in(body, "out") == kNone && res.symbols[in(0, "out")].declarations == 0,
-        "body: a bare write to a name around it declares nothing");
-  check(in(body, "fresh") != kNone,
-        "body: a bare write to a name nothing declares is the body's");
-
-  // Every block that is a scope is recorded under its node, and holds what
-  // is declared on its level.
-  std::map<std::string, size_t, std::less<>> holder;  // name -> block scope
-  for (const auto& [node, scope] : res.block_scope)
-    for (const auto& [name, symbol] : res.scopes[scope].names)
-      holder[name] = scope;
-  check(holder.contains("t") && holder["t"] == holder["i"],
-        "body: a loop's variable and its body's are one recorded scope");
-  check(holder.contains("c") && holder.contains("u") &&
-            res.scopes[holder["u"]].parent == holder["c"],
-        "body: an init clause's scope is recorded, around the arms'");
-  size_t blocks_a = 0;
-  for (const auto& [node, scope] : res.block_scope)
-    blocks_a += res.scopes[scope].names.contains("a");
-  check(blocks_a == 1, "body: the block's `a` is in the block's scope");
-  for (const auto& [node, scope] : res.block_scope)
-    check(res.function_of(scope) == body,
-          "body: a block's scope is in the body's frame");
-}
-
 // ---- the load-time lint ------------------------------------------------------
 
 // The `kind` errors the lint reports for `src`, as `name@line`, in the order
@@ -820,29 +764,23 @@ void test_lint_shadow() {
 }
 
 // `x = v` after a `let x` of that variable.
-// A state class a lowering synthesized holds, in its methods, a body written
-// in the function around the class: what it declares there was held to the
-// shadow rule as written, and is no declaration of the method's own. Such a
-// class is the one the lowering marks `@__lowered_storage`
-// (is_lowered_state_class), whatever it is called.
-void test_lint_lowered_class() {
-  auto shadows_in = [](const char* head) {
-    std::string src = std::format(
-        "fn g(z) {{\n  {} {{\n    step() {{ let z = 9 }}\n  }}\n}}\n", head);
+// A `handle`'s body is a function once it is lowered. What it declares was held
+// to the shadow rule as written, where it is a block of the function around it.
+void test_lint_lowered_body() {
+  auto shadows_in = [](std::string src) {
     std::vector<culebra::ParseFailure> failures;
-    auto ast = culebra::parse("<gen#0>", src, failures);
+    auto ast = culebra::parse("(test)", src, failures);
     if (!ast) return size_t{99};
+    ast = culebra::apply_transforms(ast);
     auto res = resolve_module(*ast, src, {.record_nodes = true});
     std::vector<culebra::lint::Diagnostic> diags;
     culebra::lint::_detail::shadows(res, diags);
     return diags.size();
   };
-  check(shadows_in("class K") == 1,
-        "ShadowError [a method over the enclosing function's parameter]");
-  check(shadows_in("@__lowered_storage\n  class _EffBody_g_1_1") == 0,
-        "ShadowError [a lowered state class's method holds the body's own]");
-  check(shadows_in("class _EffBody_g_1_1") == 1,
-        "ShadowError [a class named as the lowering's, without its mark, is not one]");
+  check(shadows_in("fn g(z) {\n  handle { let z = 9 } with return(v) { v }\n}\n") == 0,
+        "ShadowError [a lowered `handle` body's own declaration]");
+  check(shadows_in("fn g(z) {\n  handle { fn () { let z = 9 } } with return(v) { v }\n}\n") == 1,
+        "ShadowError [a function's in such a body, over the one around it]");
 }
 
 void test_lint_let() {
@@ -873,7 +811,6 @@ void test_lint_let() {
 }  // namespace
 
 int main() {
-  test_body();
   test_scopes();
   test_order();
   test_declarations();
@@ -886,7 +823,7 @@ int main() {
   test_node_records();
   test_declaration_forms();
   test_scope_levels();
-  test_lint_lowered_class();
+  test_lint_lowered_body();
   test_lint_undefined();
   test_lint_shadow();
   test_lint_let();

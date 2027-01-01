@@ -994,7 +994,6 @@ inline constexpr auto prop_get            = "culebra_runtime_prop_get";
 inline constexpr auto member_set_reject   = "culebra_runtime_member_set_reject";
 inline constexpr auto bind_method_value   = "culebra_runtime_bind_method_value";
 inline constexpr auto prop_value          = "culebra_runtime_prop_value";
-inline constexpr auto call_receiver       = "culebra_runtime_call_receiver";
 inline constexpr auto class_call_method_checked =
     "culebra_runtime_class_call_method_checked";
 inline constexpr auto call_held           = "culebra_runtime_call_held";
@@ -1002,6 +1001,7 @@ inline constexpr auto class_new_method    = "culebra_runtime_class_new_method";
 inline constexpr auto mark_class          = "culebra_runtime_mark_class";
 inline constexpr auto explicit_drop       = "culebra_runtime_explicit_drop";
 inline constexpr auto gen_ramp            = "culebra_runtime_gen_ramp";
+inline constexpr auto gen_answer          = "culebra_runtime_gen_answer";
 inline constexpr auto gen_resnap_site     = "culebra_runtime_gen_resnap_site";
 inline constexpr auto takes_drop_guard    = "culebra_runtime_takes_drop_guard";
 inline constexpr auto ufcs_takes          = "culebra_runtime_ufcs_takes";

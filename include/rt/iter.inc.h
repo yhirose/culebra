@@ -118,6 +118,8 @@ struct JitIter final : JitHandle {
   const uint32_t n_ups;
   const uint32_t n;
   JitIterState state = JitIterState::Empty;
+  // A step rt does not know (rt/eff.inc.h, _iter_is_its_values) says so here.
+  bool is_its_values = false;
   JitValue ahead{TAG_NIL, 0};
   JitValue* const v;
 
@@ -499,7 +501,7 @@ inline JitObject* _iter_new(JitIterFastFn step, void (*close)(JitIter*),
 }
 
 // An iterator of its own at the place `v` is at (+1), one whose values are all
-// it is (bindings.h, _iter_forks), as are those it pulls from.
+// it is (rt/eff.inc.h, _iter_is_its_values), as are those it pulls from.
 inline JitValue _iter_fork(JitValue v) {
   auto* src = _jit_iter_of(v);
   assert(src->state != JitIterState::Running && !src->close);
@@ -516,6 +518,7 @@ inline JitValue _iter_fork(JitValue v) {
   }
   copy(it->ahead, src->ahead);
   it->state = src->state;
+  it->is_its_values = src->is_its_values;
   return fork;
 }
 

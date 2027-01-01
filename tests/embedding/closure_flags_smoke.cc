@@ -55,7 +55,7 @@ inline int run() {
     JitValue view{TAG_FUNC, reinterpret_cast<int64_t>(m)};
     JitValue got = culebra_runtime_bind_method_value(
         static_cast<int8_t>(self.tag), self.data,
-        static_cast<int8_t>(view.tag), view.data, "x");
+        static_cast<int8_t>(view.tag), view.data);
     _culebra_value_release_impl(view.tag, view.data);
     return got;
   };

@@ -1,9 +1,9 @@
 // Conformance: runtime errors inside effect bodies (and generators) report the
-// ORIGINAL source line and column, not a transform-fragment position. Each
-// copy of user source the transforms make carries an anchor naming where it
-// came from, and the final fragment parse rebuilds the AST with the positions
-// it leads back to (`#@culebra:N` line markers cover the machinery around
-// them). Both backends read the same repositioned AST: symmetry is structural.
+// ORIGINAL source line and column. A generator is compiled as written, and the
+// effects lowering builds its nodes at the positions of what they stand for, so
+// a statement that suspends reports where it is written like any other.
+// Both backends read the same AST: symmetry is structural.
+//
 //
 // NOTE: the expected values below are POSITIONS IN THIS FILE — editing the
 // file shifts them. Keep additions at the bottom.

@@ -958,11 +958,6 @@ struct JitObject {
   // reuse its padding (JitObject stays <= 128 bytes); set via the
   // culebra_runtime_mark_class helper, never GEP'd by codegen.
   bool is_class = false;
-  // Set on a CLASS META (never an instance) whose class a lowering
-  // synthesized — see culebra::is_lowered_state_class. An instance reaches it
-  // through `proto`, which is how bind_method_value knows its own slots are
-  // compiler storage. Passed to build_class_meta, never GEP'd by codegen.
-  bool is_lowered_state = false;
   // Set on a CLASS META whose methods name their class (FuncInfo::own_name
   // read through the receiver): the send path ships the class object with
   // such an instance, and leaves it behind otherwise. Never GEP'd.
@@ -1397,12 +1392,11 @@ inline void _jit_handle_each_value(JitObject* obj, F&& f) {
 }
 
 // culebra_runtime_build_class_meta's flag bits (Chunk::name_table_flags).
-inline constexpr int64_t kClassMetaLoweredState = 1;
-inline constexpr int64_t kClassMetaNamesClass = 2;
-inline constexpr int64_t kClassMetaValue = 4;
+inline constexpr int64_t kClassMetaNamesClass = 1;
+inline constexpr int64_t kClassMetaValue = 2;
 // Never compiled: what a message or a Shared tree carries for the `desc`
 // meta's JitSpecialTable::order_reversed, so a rebuilt `desc` is one.
-inline constexpr int64_t kClassMetaOrderReversed = 8;
+inline constexpr int64_t kClassMetaOrderReversed = 4;
 
 // One inline-cache entry is one word: a Shape* in the low 48 bits, the slot
 // recorded with it in the 15 above, and in the top bit whether a write site
@@ -1551,6 +1545,9 @@ struct JitPropSetIC {
 struct JitCell {
   int64_t refcount;
   JitValue value;
+  // The effect computation it is a variable of, whose forks have a copy each
+  // (rt/eff.inc.h), or 0.
+  int64_t computation = 0;
 
   static void* operator new(size_t n) { return _slab().alloc(n); }
   static void operator delete(void* p, size_t n) { _slab().free(p, n); }

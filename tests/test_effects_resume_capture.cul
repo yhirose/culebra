@@ -108,9 +108,9 @@ effect fn cm_body() {
 }
 assert_eq(handle { cm_body() } with cm_ask(k) { k(10) }, 11)
 
-// an effectful `effect fn` called outside a driver raises EffectError instead
-// of returning an un-driven computation object — both in ordinary code and in a
-// handler clause (neither is a `_step`, so `__Eff.stepping()` is false there).
+// an effectful `effect fn` called from ordinary code runs there, and raises
+// EffectError where no handler takes its `perform` — at the top level and in a
+// handler clause alike.
 effect fn cl_g()
 effect fn cl_f() { let v = perform cl_g(); v * 2 }
 let cl_bare = try {

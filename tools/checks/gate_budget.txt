@@ -319,7 +319,13 @@
 # 400 since test_effects_resume_for.cul (a `for` whose body performs, resumed
 # twice, goes on in each fork from where it was; 0.06 s under --vm, 1.8 s
 # under --jit).
-tests.cul 400
+# 401 since test_effects_frames.cul (an effect body as the function it is: a
+# `perform` in a `try`, a `match` or a header, what an abort and a second
+# `resume` leave of it).
+# 402 since test_effects_forks.cul (what each `resume` of one continuation has of
+# its own: variables, closures, literals half built; 0.04 s under --vm, 1.4 s
+# under --jit).
+tests.cul 402
 
 # tests/isolate/*.cul — run on both engines, plus the over-cap modes.
 # 21 since test_xml_isolate.cul (an XML element keeps its methods across an
@@ -363,7 +369,7 @@ tests.gen_frames 7
 # error_catch_passes.cul (what no clause takes is uncaught where it was
 # raised) and error_catch_passes_held.cul (what a guard hung on a runtime
 # error it declined is dropped where the error leaves the program).
-# 191 since error_effect_static_field_perform.cul (a static field's value is
+# 191 since effect_static_field_perform.cul (a static field's value is
 # part of the effect body its class is declared in).
 # 192 since error_trace.cul (an uncaught error prints the calls that led to
 # it, across modules and through a callback the library calls).
@@ -423,7 +429,9 @@ vm_cases 192
 # a program ends on, on each engine and AOT, which a .cul sweep cannot see).
 # 58 since aot_parts_test (a program `culebra build` writes as several objects
 # runs as the one built whole; 2.2 s, skipped without the runtime archives).
-ctest.entries 58
+# 57 since fragment_ledger_test went with what it tested (the effect lowering
+# writes no source to map back to the user's).
+ctest.entries 57
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.

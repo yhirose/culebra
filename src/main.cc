@@ -1748,8 +1748,8 @@ bool run_source(const Options& options, const string& path,
                 const char* site = "running a script") {
   // Walk the dependency graph via ModuleLoader, splicing in the stdlib
   // preamble: it is where the lazy stdlib's builders are declared and
-  // registered, and a lane that never compiles it cannot resolve `Time`,
-  // `assert_eq` or `__Eff` at all. --ast never reaches an engine: the
+  // registered, and a lane that never compiles it cannot resolve `Time` or
+  // `assert_eq` at all. --ast never reaches an engine: the
   // splice would make the dump name programs the user never wrote, and the
   // checks a run makes first would make it depend on the names this build
   // has (one without a window has no `Scene`).

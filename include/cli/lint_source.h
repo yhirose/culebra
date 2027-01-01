@@ -23,7 +23,7 @@ struct SourceLint {
   std::vector<lint::Diagnostic> diagnostics;
   // Where the parse of the source as written stopped, for a caller that
   // places it in the text. `messages` carries the same failures formatted the
-  // way the CLI prints them, plus any the lowering's own re-parse reported.
+  // way the CLI prints them.
   std::vector<ParseFailure> syntax_errors;
   std::vector<std::string> messages;
   // The source as written, parsed. It views `src`, so it lives no longer.
@@ -48,16 +48,13 @@ inline SourceLint lint_source(const std::string& path, std::string& src,
     out.messages.push_back(format_parse_failure(path, f));
   if (!out.authored) return out;
 
-  // The lowered AST views fragments this ledger owns, and neither leaves this
-  // function, so the ledger is declared first and dropped last.
-  FragmentLedger fragments;
   std::shared_ptr<peg::Ast> lowered;
   // The lowering itself rejects malformed effects (two `return` clauses, a
   // duplicate handler clause, …) by throwing. Report those as ordinary error
   // diagnostics — a linter must never abort on the input it was asked to
   // inspect.
   try {
-    lowered = parse_with_transforms(path, src, out.messages, fragments);
+    lowered = parse_with_transforms(path, src, out.messages);
   } catch (const CulebraError& e) {
     out.parsed = true;
     out.diagnostics.push_back(

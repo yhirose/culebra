@@ -2652,25 +2652,21 @@ inline constexpr CanonParam kCanonParams_Bare_hash[] = {
   {"v", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
 
-inline constexpr CanonParam kCanonParams_Bare___eff_copy[] = {
-  {"v", false, false, false, false, false, "", CanonDefault::None, 0, {}},
+inline constexpr CanonParam kCanonParams_Bare___eff_handle[] = {
+  {"args", false, false, false, true, false, "", CanonDefault::None, 0, {}},
 };
 
-inline constexpr CanonParam kCanonParams_Bare___eff_recapture[] = {
-  {"frames", false, false, false, false, false, "Array", CanonDefault::None, 0, {}},
-  {"box_classes", false, false, false, false, false, "Array", CanonDefault::None, 0, {}},
+inline constexpr CanonParam kCanonParams_Bare___eff_perform[] = {
+  {"op", false, false, false, false, false, "", CanonDefault::None, 0, {}},
+  {"args", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
 
 inline constexpr CanonParam kCanonParams_Bare___eff_abort[] = {
   {"v", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
 
-inline constexpr CanonParam kCanonParams_Bare___eff_catch_abort[] = {
-  {"fn", false, false, false, false, false, "Function", CanonDefault::None, 0, {}},
-};
-
-inline constexpr CanonParam kCanonParams_Bare___for_iter[] = {
-  {"v", false, false, false, false, false, "", CanonDefault::None, 0, {}},
+inline constexpr CanonParam kCanonParams_Bare___eff_refuse[] = {
+  {"op", false, false, false, false, false, "", CanonDefault::None, 0, {}},
 };
 
 inline constexpr CanonParam kCanonParams_Bare___raise[] = {
@@ -2771,11 +2767,10 @@ inline constexpr CanonSig kCanonSigs_Bare[] = {
   {"", "", "to_float", kCanonParams_Bare_to_float, "Float"},
   {"", "", "to_string", kCanonParams_Bare_to_string, "String"},
   {"", "", "hash", kCanonParams_Bare_hash, "Long"},
-  {"", "", "__eff_copy", kCanonParams_Bare___eff_copy, "Object"},
-  {"", "", "__eff_recapture", kCanonParams_Bare___eff_recapture, ""},
+  {"", "", "__eff_handle", kCanonParams_Bare___eff_handle, ""},
+  {"", "", "__eff_perform", kCanonParams_Bare___eff_perform, ""},
   {"", "", "__eff_abort", kCanonParams_Bare___eff_abort, ""},
-  {"", "", "__eff_catch_abort", kCanonParams_Bare___eff_catch_abort, "Array"},
-  {"", "", "__for_iter", kCanonParams_Bare___for_iter, "Object"},
+  {"", "", "__eff_refuse", kCanonParams_Bare___eff_refuse, ""},
   {"", "", "__raise", kCanonParams_Bare___raise, ""},
   {"", "", "__raise_at", kCanonParams_Bare___raise_at, ""},
   {"", "", "range", kCanonParams_Bare_range, ""},

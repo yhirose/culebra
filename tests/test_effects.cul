@@ -1,11 +1,9 @@
 // Conformance: algebraic effects (thin slice).
-// `effect fn` / `perform` / `handle … with` lower, at parse time, onto
-// synthesized computation classes + the `__Eff` runtime (dynamically-scoped
-// handler stack + multi-shot resume). All three backends run the lowered code,
-// so behaviour is symmetric by construction. This slice covers straight-line
-// bodies, statement-level performs, one-shot and multi-shot resume, dynamic
-// scope (perform inside a called effect fn), A-normalization, control-flow
-// bodies (if / while / for with break / continue / return), nested handles,
+// `effect fn` / `perform` / `handle … with`: a dynamically-scoped handler
+// stack and multi-shot resume. This slice covers straight-line bodies,
+// statement-level performs, one-shot and multi-shot resume, dynamic scope
+// (perform inside a called effect fn), a `perform` nested in an expression,
+// control-flow bodies (if / while / for with break / continue / return), nested handles,
 // and multiple handler clauses.
 
 // --- dynamic scope: perform inside a called effect fn ---

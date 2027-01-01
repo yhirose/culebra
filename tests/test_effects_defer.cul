@@ -1,17 +1,12 @@
-// Conformance: algebraic effects × `defer`. Split from test_effects.cul:
-// every `handle` / `effect fn` body synthesizes a computation class, and
-// this file alone lowers to hundreds of functions — keeping it separate
-// bounds per-file JIT compile time and lets the suite run it in parallel.
+// Conformance: algebraic effects × `defer`.
 //
 // Run with:  ./build/culebra tests/test_effects_defer.cul
 //            ./build/culebra --jit tests/test_effects_defer.cul
 
 // --- top-level `defer` in an effect / handle body ---
-// A `defer` at the body's statement level registers into the computation's
-// defer list (rewritten to `self.`) and runs, LIFO, when the body completes or
-// throws — not when the `_step` invocation returns at a suspension. Block-scope
-// semantics (a defer nested in if / while / for) and a `perform` inside a defer
-// are rejected symmetrically.
+// A `defer` at the body's statement level runs, LIFO, when the body completes
+// or throws, not at a suspension. A nested one runs as its block is left
+// (test_effects_frames.cul); a `perform` inside a defer is refused.
 
 // a defer registered before a suspension still runs at body completion, not
 // early at the perform (the bug this fixes)

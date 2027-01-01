@@ -137,7 +137,7 @@ inline std::shared_ptr<peg::Ast> parse_to_run(
 inline std::shared_ptr<peg::Ast> read_program(
     const std::string& path, const std::shared_ptr<std::string>& source) {
   return naming_error_file(path, [&] {
-    return apply_transforms(parse_to_run(path, source), path, *source);
+    return apply_transforms(parse_to_run(path, source));
   });
 }
 
@@ -294,7 +294,7 @@ inline void ModuleLoader::load_recursive(
     ast = parse_to_run(key, src_buf);
     // The scope checks read the module as written, so before the lowerings.
     scope = lint::scope_diagnostics(*ast);
-    ast = culebra::apply_transforms(ast, key, *src_buf);
+    ast = culebra::apply_transforms(ast);
     validate_module(*ast);
   });
   // A module's `Dir.embedded` names the directory next to it, as its imports

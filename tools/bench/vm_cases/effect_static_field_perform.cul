@@ -1,0 +1,10 @@
+# A static field's value runs where its class is declared: in an effect fn's
+# body, as part of that body, so a `perform` in it suspends the body there.
+effect fn ask()
+effect fn sf(k) {
+  class C {
+    static x = perform ask()
+  }
+  C.x
+}
+print(handle { sf(1) } with ask(resume) { resume(41) + 1 })
