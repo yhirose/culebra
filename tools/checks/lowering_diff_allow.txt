@@ -7,8 +7,7 @@
 # generator body keeps its frame and agrees with the plain fn on every form
 # (lowering_diff.py fails a case where it does not).
 #
-# - a variable of a scope that spans states is let go of when the body ends,
-#   not its scope, and the iterator a `for` walks is one: a `break` closes a
-#   generator late.
-exit 2 for x in walked() { EMIT(x); if C { break } }; log.push("after"); log
-exit 2 outer: for w in [1] { for x in walked() { if C { break outer } }; EMIT(w) }; log.push("after"); log
+# - a `for` left early closes the generator it walks, and in an effect body only
+#   lets go of it: a continuation resumed again walks the same generator on. It
+#   shows where the body holds the generator by a name of its own.
+leave 1 let it = walked(); for x in it { EMIT(x); if C { break } }; log.push("after {it.has_next()}")

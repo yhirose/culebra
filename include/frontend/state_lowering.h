@@ -33,6 +33,7 @@
 #include <mutex>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -420,7 +421,9 @@ inline EditSite child_site(const peg::Ast& n, size_t i, EditSite site) {
 // a local too) — a reference cycle for a body that never wrote one. A closure
 // is any function scope of the resolution, a `defer` among them though these
 // transforms inline one they run themselves: an extra box costs one object, a
-// missing one restores the cycle. A box is an instance of a class the lowering
+// missing one restores the cycle. A nested `handle`'s body is one here too: it
+// runs as a computation of its own, which a kept `resume` may run again after
+// the scope the variable is in is left. A box is an instance of a class the lowering
 // declares (box_class_decl), marked like the state class, so its `v` is
 // storage too (culebra::is_lowered_state_class): a function read out of it is
 // that function, not one bound to the box.
@@ -428,7 +431,7 @@ inline EditSite child_site(const peg::Ast& n, size_t i, EditSite site) {
 // A slotted variable that may be read before a declaration of it has run
 // holds the unbound sentinel until one has, as a plain fn's lazy binding does
 // (vm.h, Compiler::Binding::lazy), and is given it again whenever its scope is
-// entered. Such a read asks the slot whether a declaration ran, through the
+// left. Such a read asks the slot whether a declaration ran, through the
 // compiler's lowering intrinsics (Compiler::compile_lowering_intrinsic). One
 // an expression declares is a conditional binding there, and the body's own
 // frame names it by what it is (`variable`), so the compiler reads and writes
@@ -467,9 +470,10 @@ class PromotedLocals {
         mut_param_(res_.symbols.size()),
         in_expression_(res_.symbols.size()),
         lazy_(res_.symbols.size()) {
+    find_handle_bodies(body);
     for (const auto& [node, use] : res_.uses)
       if (use.symbol != resolve::kNone && res_.frame_of(use.symbol) == body_ &&
-          res_.function_of(use.scope) != body_ && !own_name(use))
+          outlives_scope(use) && !own_name(use))
         captured_[use.symbol] = true;
     using resolve::Form;
     for (const auto& m : res_.method_calls)
@@ -515,7 +519,8 @@ class PromotedLocals {
   // machinery's own names (`_g_*`, `_eff_*`, like the `_eff_outer` a nested
   // handle is handed) are read back by their spelling and keep it.
   void promote(size_t scope) {
-    for (const auto& [name, sym] : res_.scopes[scope].names) {
+    for (size_t sym : variables(scope)) {
+      const auto& name = res_.symbols[sym].name;
       Slot& s = slots_[sym];
       if (!s.field.empty()) continue;
       int k = spelled_[name]++;
@@ -654,15 +659,23 @@ class PromotedLocals {
     return sym != resolve::kNone && res_.frame_of(sym) == body_;
   }
 
-  // Source giving the variables of `scope` a fresh start, for a scope entered
-  // again: each boxed one a fresh box, so a closure made on an earlier pass
-  // keeps that pass's variable, and each one that may be read ahead of its
-  // declaration the unbound sentinel, so a declaration skipped on this pass
-  // is not taken for one an earlier pass ran. Empty when neither applies.
-  std::string fresh_slots(size_t scope) const {
+  // Source for leaving `scope`: each of its variables let go of, the last
+  // declared first, by giving its slot back what `new` gave it. So a scope
+  // entered again starts afresh: a closure made on an earlier pass keeps that
+  // pass's box, and a declaration skipped on this pass is not taken for one
+  // an earlier pass ran.
+  std::string leave(size_t scope) const {
     std::string out;
-    for (const auto& [name, sym] : res_.scopes[scope].names)
-      if (!slots_[sym].box.empty() || lazy_[sym])
+    for (size_t sym : variables(scope) | std::views::reverse)
+      out += set_slot(sym, initial(sym)) + set_immutable(sym);
+    return out;
+  }
+
+  // The same for every scope inside the body's own, the innermost first.
+  std::string leave_inner() const {
+    std::string out;
+    for (size_t sym : order_ | std::views::reverse)
+      if (res_.symbols[sym].scope != body_)
         out += set_slot(sym, initial(sym)) + set_immutable(sym);
     return out;
   }
@@ -677,7 +690,7 @@ class PromotedLocals {
     std::string out;
     for (size_t sym : order_) {
       const Slot& s = slots_[sym];
-      if (s.box.empty() || body.find(s.box) == std::string_view::npos) continue;
+      if (s.box.empty() || !names(body, s.box)) continue;
       out += std::format("      let {} = self.{}\n", s.box, s.field);
     }
     return out;
@@ -699,7 +712,8 @@ class PromotedLocals {
   // every slot the body got: a parameter's from its `_pN`, any other its
   // `initial`. A boxed slot holds the box, made once here; every later store
   // goes into its `v` field, so the box the closures captured stays the live
-  // one.
+  // one. The slots are made last variable first: an instance drops its fields
+  // in the order they were made, and a frame its variables from the last.
   void emit_ctor(std::span<const std::string_view> params,
                  std::string& ctor_params, std::string& ctor_call_args,
                  std::string& ctor_inits) const {
@@ -717,7 +731,7 @@ class PromotedLocals {
       if (auto it = names.find(params[j]); it != names.end())
         value[it->second] = arg;
     }
-    for (size_t sym : order_)
+    for (size_t sym : order_ | std::views::reverse)
       ctor_inits += set_slot(sym, value[sym]) + set_immutable(sym);
   }
 
@@ -760,6 +774,47 @@ class PromotedLocals {
   }
 
  private:
+  // Fill handle_bodies_ with those under `n`, in its own frame.
+  void find_handle_bodies(const peg::Ast& n) {
+    using namespace peg::udl;
+    if (is_fn_boundary(n.tag)) return;
+    if (n.tag == "HANDLE"_ && !n.nodes.empty())
+      if (auto s = scope_of(*n.nodes[0])) handle_bodies_.insert(*s);
+    for (const auto& c : n.nodes) find_handle_bodies(*c);
+  }
+
+  // Whether the code `use` is in may run after its variable's scope is left:
+  // a closure's, or a `handle` body's the variable is outside of.
+  bool outlives_scope(const resolve::Use& use) const {
+    for (size_t s = use.scope;
+         s != resolve::kNone && s != res_.symbols[use.symbol].scope;
+         s = res_.scopes[s].parent)
+      if (res_.scopes[s].function || handle_bodies_.contains(s)) return true;
+    return false;
+  }
+
+  // Whether `code` names `local`, rather than a name that holds it.
+  static bool names(std::string_view code, std::string_view local) {
+    auto in_name = [&](size_t i) {
+      if (i >= code.size()) return false;
+      auto c = static_cast<unsigned char>(code[i]);
+      return std::isalnum(c) || c == '_' || c >= 0x80;
+    };
+    for (size_t at = code.find(local); at != std::string_view::npos;
+         at = code.find(local, at + 1))
+      if (!(at > 0 && in_name(at - 1)) && !in_name(at + local.size()))
+        return true;
+    return false;
+  }
+
+  // The variables of `scope`, in the order they are declared.
+  std::vector<size_t> variables(size_t scope) const {
+    std::vector<size_t> out;
+    for (const auto& [name, sym] : res_.scopes[scope].names) out.push_back(sym);
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+
   // The machinery's own names, which a lowering declares before any use.
   static bool is_machinery(std::string_view name) {
     return name.starts_with("_g_") || name.starts_with("_eff_");
@@ -804,7 +859,7 @@ class PromotedLocals {
   // own frame names a conditional variable by what it is.
   enum class Check { None, Raise, Shadowed };
   Check read_check(const resolve::Use& use) const {
-    bool in_body = res_.function_of(use.scope) == body_;
+    bool in_body = !outlives_scope(use);
     if (in_body && conditional(use.symbol)) return Check::Shadowed;
     if (!in_body && lazy_[use.symbol]) return Check::Raise;
     return Check::None;
@@ -918,7 +973,8 @@ class PromotedLocals {
   resolve::Resolution res_;
   size_t body_ = resolve::kNone;
   std::vector<Slot> slots_;     // by symbol
-  std::vector<char> captured_;  // by symbol: some closure names it
+  std::set<size_t> handle_bodies_;  // the scopes of the body's `handle`s' own
+  std::vector<char> captured_;  // by symbol: outlives_scope of some use
   // By symbol, its declarations in the order they are written: where,
   // whether one leaves the variable reassignable, and whether it is a `let`
   // or a `mut` (rather than a bare write). A parameter's is its list.
@@ -1532,11 +1588,12 @@ inline bool has_escaping_loop_ctrl(const peg::Ast& node) {
   return first_escaping_loop_ctrl(node) != nullptr;
 }
 
-// One enclosing CPS-managed loop: its header and exit states, plus the label
-// it carries (empty when unlabelled).
+// One enclosing CPS-managed loop: its header and exit states, how many scopes
+// are open at both, and the label it carries (empty when unlabelled).
 struct CpsLoop {
   int header;
   int exit;
+  size_t scopes;
   std::string label;
 };
 

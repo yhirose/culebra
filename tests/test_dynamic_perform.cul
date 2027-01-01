@@ -267,7 +267,7 @@ assert_eq(both, [7, "H"])
 
 // --- (18) a user global fn whose name matches a lazy-ns preamble method
 // (`_step`, `f`, …) must not be captured by the __Eff builder. The builder
-// is spliced at entry-module top level; its call-form `comp._step(rv)` is a
+// is spliced at entry-module top level; its call-form `comp._step()` is a
 // UFCS candidate that, before the scope barrier, captured the same-named
 // user global and broke the captureless-builder invariant (JIT-only crash) ---
 fn _step(x) {

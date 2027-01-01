@@ -302,7 +302,7 @@ generator.
 
 `effect fn`, `perform` and `handle ... with` are lowered by
 `EffectsLowerer`. A body-bearing `effect fn` becomes an ordinary
-function that returns a computation object: a class whose `_step(rv)`
+function that returns a computation object: a class whose `_step()`
 runs until the next suspension, dispatching on a state number. A
 signature-only `effect fn` becomes a stub that throws. `handle` becomes
 a call to `__Eff.handle` with the computation, the operation name and an

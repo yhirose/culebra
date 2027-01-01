@@ -11,7 +11,8 @@
 # calling the maker (static routing — no dynamic "am I inside a _step"
 # flag); everything else calls `f` and gets direct dispatch.
 #
-# A computation object exposes `_step(rv)` returning a tag:
+# A computation object exposes `_step()`, which finds the value it is resumed
+# with in `_eff_rv` and returns a tag:
 #   0 = DONE     — `_eff_val` holds the result
 #   1 = SUSPEND  — `_eff_op` / `_eff_args` describe a `perform`
 #   2 = DELEGATE — `_eff_delegate` is a sub-computation to run first
@@ -135,8 +136,12 @@ let _eff_module = fn () {
   # loop with no per-call abort guard — the guard belongs on the non-recursive
   # `_handle` frame that owns the stack (see `_handle`). A driven abort clause is
   # still finalized inline here, since it returns rather than unwinding.
+  #
+  # What a frame is handed (`_eff_rv`) and what it hands over (`_eff_args`,
+  # `_eff_delegate`) moves through its fields, so neither side is left holding a
+  # value the body is done with.
   fn _drive(stack, rv, ret) {
-    let mut resume_val = rv
+    stack[stack.size() - 1]._eff_rv = rv
     while true {
       let comp = stack[stack.size() - 1]
       # A regular `throw` out of `_step` abandons every frame currently on
@@ -147,7 +152,7 @@ let _eff_module = fn () {
       # that, and only that call skips the finalize so an exception there
       # can't spuriously finalize a continuation that might be resumed again).
       let tag = try {
-        comp._step(resume_val)
+        comp._step()
       } catch e {
         _finalize_stack(stack)
         throw e
@@ -161,7 +166,7 @@ let _eff_module = fn () {
         }
         # A delegated call finished; feed its value to the enclosing frame.
         stack.pop()
-        resume_val = done_val
+        stack[stack.size() - 1]._eff_rv = done_val
         continue
       }
       if tag == 1 {
@@ -181,6 +186,8 @@ let _eff_module = fn () {
           throw e
         }
         let hf = h.f
+        let args = comp._eff_args
+        comp._eff_args = nil  # no fork needs them
         # Tail clause: a lone trailing `resume(v)`, so no continuation needs
         # capturing — run it with the identity resume (as direct dispatch
         # already does) and feed its value straight back into this loop. No
@@ -190,8 +197,8 @@ let _eff_module = fn () {
           # A "t" clause provably cannot save `resume` (its one appearance is
           # the trailing call), so a throw out of it abandons the suspended
           # frames for good — run their defers on the way out.
-          resume_val = try {
-            hf(comp._eff_args, _id_resume)
+          comp._eff_rv = try {
+            hf(args, _id_resume)
           } catch e {
             _finalize_stack(stack)
             throw e
@@ -210,7 +217,7 @@ let _eff_module = fn () {
         # inherit `_eff_finalized`); a kept continuation runs its defers when
         # its fork completes.
         let result = try {
-          hf(comp._eff_args, resume)
+          hf(args, resume)
         } catch e {
           _finalize_stack(stack) if h.t != "f"
           throw e
@@ -221,7 +228,7 @@ let _eff_module = fn () {
       }
       # DELEGATE: push the sub-computation as a new frame and run it next.
       stack.push(comp._eff_delegate)
-      resume_val = nil
+      comp._eff_delegate = nil
     }
   }
 
@@ -274,14 +281,13 @@ let _eff_module = fn () {
   fn _run_comp(comp) {
     let stack = [comp]
     _guard_stack(stack, nil, fn () {
-      let mut resume_val = nil
       while true {
         let c = stack[stack.size() - 1]
         # Same reasoning as `_drive`: a regular throw out of `_step` abandons
         # every frame on `stack`, not just `c` (which already finalized
         # itself).
         let tag = try {
-          c._step(resume_val)
+          c._step()
         } catch e {
           _finalize_stack(stack)
           throw e
@@ -289,7 +295,7 @@ let _eff_module = fn () {
         if tag == 0 {
           return c._eff_val if stack.size() == 1
           stack.pop()
-          resume_val = c._eff_val
+          stack[stack.size() - 1]._eff_rv = c._eff_val
           continue
         }
         if tag == 1 {
@@ -297,16 +303,17 @@ let _eff_module = fn () {
           # clause raises before invoking anything), so a regular throw out of
           # it always abandons the frames — finalize. An abort *signal* is not
           # observable by `catch` and unwinds to `_guard_stack` instead.
-          resume_val = try {
+          c._eff_rv = try {
             _perform_direct(c._eff_op, c._eff_args, c._eff_at)
           } catch e {
             _finalize_stack(stack)
             throw e
           }
+          c._eff_args = nil
           continue
         }
         stack.push(c._eff_delegate)
-        resume_val = nil
+        c._eff_delegate = nil
       }
     })
   }

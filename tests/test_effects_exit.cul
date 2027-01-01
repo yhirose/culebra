@@ -1,7 +1,8 @@
 // Conformance: control leaving the loops of an effect fn's body. A `return`, or
 // a `break` / `continue` to a loop further out, does there what it does in a
 // plain fn, whether or not the loop it leaves performs anything. And a block
-// whose only statement is an effect-fn call.
+// whose only statement is an effect-fn call, and when what a scope held is
+// released.
 // What an effect body refuses (an exit out of a `try`, a `match` or an
 // expression) is in jit_error_pos_test.sh.
 
@@ -120,3 +121,219 @@ effect fn ex_each(xs) {
 assert_eq(ex_run(|| ex_branch(3)), (6, [3]))
 assert_eq(ex_run(|| ex_branch(0)), (0, [0]))
 assert_eq(ex_run(|| ex_each([1, 2])), ('done', [1, 2, 2]))
+
+# --- leaving a scope releases what it held ------------------------------------
+mut ex_log = []
+class ExHeld {
+  new(@name) {}
+  __drop__() {
+    ex_log.push("drop {@name}")
+  }
+}
+fn ex_walked() {
+  defer {
+    ex_log.push('closed')
+  }
+  yield 1
+  yield 2
+  yield 3
+}
+effect fn ex_open(name)
+fn ex_released(f) {
+  ex_log = []
+  handle {
+    f()
+  } with ex_tick(v, resume) {
+    resume(v)
+  } with ex_open(name, resume) {
+    resume(ExHeld(name))
+  }
+  ex_log
+}
+
+// the last declared first, at the scope's end and then at the body's
+effect fn ex_scopes() {
+  let z = ExHeld('z')
+  let a = ExHeld('a')
+  if true {
+    let y = ExHeld('y')
+    let b = perform ex_open('b')
+    let name = || b.name
+    perform ex_tick(1)
+    ex_log.push("inside {name()}")
+  }
+  ex_log.push('after')
+}
+assert_eq(
+  ex_released(|| ex_scopes()),
+  ['inside b', 'drop b', 'drop y', 'after', 'drop a', 'drop z'],
+)
+
+// ahead of the next statement, whichever way the loop is left
+effect fn ex_rounds(how) {
+  for x in ex_walked() {
+    let held = ExHeld(x)
+    perform ex_tick(x)
+    continue if x == 1
+    break if how == 'break'
+    return if how == 'return'
+  }
+  ex_log.push('after')
+}
+assert_eq(
+  ex_released(|| ex_rounds('end')),
+  ['drop 1', 'drop 2', 'drop 3', 'closed', 'after'],
+)
+assert_eq(
+  ex_released(|| ex_rounds('break')),
+  ['drop 1', 'drop 2', 'closed', 'after'],
+)
+assert_eq(ex_released(|| ex_rounds('return')), ['drop 1', 'drop 2', 'closed'])
+
+// and ahead of the body's defers
+effect fn ex_deferred(how) {
+  defer {
+    ex_log.push('deferred')
+  }
+  if true {
+    let held = ExHeld('held')
+    perform ex_tick(1)
+    return if how == 'return'
+    throw 'out'
+  }
+}
+assert_eq(ex_released(|| ex_deferred('return')), ['drop held', 'deferred'])
+assert_eq(ex_released(fn () {
+  try {
+    ex_deferred('throw')
+  } catch _ {
+  }
+}), ['drop held', 'deferred'])
+
+// what a `perform` passes and is given, and a finished call, are not kept
+effect fn ex_leaf() {
+  let held = ExHeld('leaf')
+  perform ex_tick(held.name)
+}
+effect fn ex_passing() {
+  perform ex_tick(ExHeld('passed'))
+  ex_log.push('one')
+  perform ex_open('given')
+  ex_log.push('two')
+  ex_leaf()
+  ex_log.push('three')
+}
+assert_eq(
+  ex_released(|| ex_passing()),
+  ['drop passed', 'one', 'drop given', 'two', 'drop leaf', 'three'],
+)
+
+// a resumption that leaves the loop leaves the generator to the next one
+effect fn ex_flip()
+effect fn ex_shared() {
+  mut seen = ''
+  for x in ex_walked() {
+    let stop = perform ex_flip()
+    seen += "{x}{stop ? '!' : ''} "
+    break if stop
+  }
+  seen
+}
+ex_log = []
+assert_eq(
+  handle {
+    ex_shared()
+  } with ex_flip(resume) {
+    let first = resume(true)
+    let second = resume(false)
+    "{first}| {second}"
+  },
+  '1! | 1 2! | 1 2 3! | 1 2 3 ',
+)
+assert_eq(ex_log, ['closed'])
+
+// a `handle` body's own, ahead of the `return` clause
+ex_log = []
+handle {
+  let held = ExHeld('body')
+  perform ex_tick(1)
+} with ex_tick(v, resume) {
+  resume(v)
+} with return(v) {
+  ex_log.push('return')
+  v
+}
+assert_eq(ex_log, ['drop body', 'return'])
+
+// --- what outlives the scope it was declared in -------------------------------
+// a nested `handle` run again once the scope of what it reads is left
+effect fn ex_inner()
+effect fn ex_kept() {
+  let kept = []
+  for i in [1, 2, 3] {
+    kept.push(
+      handle {
+        let r = perform ex_inner()
+        i + r
+      } with ex_inner(resume) {
+        resume
+      },
+    )
+    perform ex_tick(i)
+  }
+  kept.map(|k| k(10))
+}
+assert_eq(
+  handle { ex_kept() } with ex_tick(v, resume) { resume(v) },
+  [11, 12, 13],
+)
+
+// ... and writing a variable an expression declares
+effect fn ex_kept_mut() {
+  let kept = []
+  for i in [1, 2] {
+    i > 0 && (mut n = i)
+    kept.push(
+      handle {
+        let r = perform ex_inner()
+        n += r
+        n
+      } with ex_inner(resume) {
+        resume
+      },
+    )
+    perform ex_tick(i)
+  }
+  kept.map(|k| k(5))
+}
+assert_eq(
+  handle { ex_kept_mut() } with ex_tick(v, resume) { resume(v) },
+  [6, 7],
+)
+
+// a closure over a scope left before the fork: each fork's reads its own copy
+effect fn ex_counter(rounds) {
+  mut count = nil
+  for i in 1..=rounds {
+    mut n = i * 10
+    let step = fn () {
+      n += 1
+      n
+    }
+    count = || step()
+    perform ex_tick(i)
+  }
+  perform ex_flip()
+  count()
+}
+fn ex_forked(rounds) {
+  handle {
+    ex_counter(rounds)
+  } with ex_tick(v, resume) {
+    resume(v)
+  } with ex_flip(resume) {
+    [resume(1), resume(2)]
+  }
+}
+assert_eq(ex_forked(1), [11, 11])
+assert_eq(ex_forked(2), [21, 21])

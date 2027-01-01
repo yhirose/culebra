@@ -5654,6 +5654,14 @@ inspect(doubled().collect())  # => [20, 7]
   leave after it. So is one that would leave a `for` that destructures
   (`for k, v in …`), which takes no `perform` inside either: iterate a single
   value there.
+* The variables of an effect body are released where a plain fn's are, as
+  their scope is left and the last declared first (§17). An error or an abort
+  that leaves several effect fns at once runs the defers of them all first,
+  and releases their variables then. A full-control clause
+  holds the suspended body's variables as they were when it suspended, for
+  another `resume`, so what they hold is released only after the clause ends. A
+  `for` left early releases the generator it walks and does not close it, since
+  another resumption may be walking the same one.
 * A **named fn** declared in an effect body must sit at the body's statement
   level (one buried in nested control flow is rejected at parse time); it may
   be a generator and may reference the body's locals.

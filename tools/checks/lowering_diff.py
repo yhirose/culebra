@@ -17,6 +17,8 @@ The sweeps:
   exit     control leaving a loop, by `return` or to a loop further out, where
            the loop emits and where it does not (plain, effect: a generator's
            `return` takes no value)
+  leave    when what a scope held is let go of: a `__drop__`, a generator's
+           close and a `defer`, in the order they come (plain, effect)
   binding  what a name means where it is written: declared or reassigned, in
            reach or not, mutable or not, captured by which closure
   binding-defer
@@ -395,6 +397,45 @@ EXIT_FORMS = [
     'for x in walked() { EMIT(x); if C { break } }; log.push("after"); log',
     'outer: for w in [1] { for x in walked() { if C { break outer } }; EMIT(w) }; log.push("after"); log',
 ]
+# `log` is what the scopes left on the way out, and after the body's end.
+LEAVE = {ctx: t + 'print(log)\n' for ctx, t in without(SOLE, 'gen').items()}
+LEAVE_PRELUDE = """mut log = []
+class D {
+  new(@n) {}
+  __drop__() { log.push("drop {self.n}") }
+}
+fn walked(n = "g") { defer { log.push("closed {n}") }; yield 1; yield 2 }
+fn one(a, b) { 1 }
+"""
+LEAVE_FORMS = [
+    'let a = D("a"); let b = D("b"); EMIT(0); log.push("last")',
+    'defer { log.push("deferred") }; let b = D("b"); let a = D("a"); EMIT(0); nil',
+    'if true { let b = D("b"); let a = D("a"); EMIT(0) }; log.push("after")',
+    'if true { let a = D("a"); { let b = D("b"); EMIT(0) }; log.push("mid") }; log.push("after")',
+    'if C { 1 } else { let a = D("a"); EMIT(0) }; log.push("after")',
+    'if let a = D("a"); C { EMIT(0) }; log.push("after")',
+    'while let a = D("a"); C { EMIT(0); break }; log.push("after")',
+    'if true { let (b, a) = (D("b"), D("a")); EMIT(0) }; log.push("after")',
+    'if true { one(D("a"), EMIT(0)) }; log.push("after")',
+    'let x = D("x"); if true { let a = D("a"); EMIT(0); if C { return 5 } }; log.push("after")',
+    'if true { let a = D("a"); EMIT(0); if C { return a } }; log.push("after")',
+    'if true { let a = D("a"); EMIT(0); if C { throw "x" } }; log.push("after")',
+    'defer { log.push("deferred") }; if true { let a = D("a"); EMIT(0); if C { return 5 } }; log.push("after")',
+    'defer { log.push("deferred") }; if true { let a = D("a"); EMIT(0); if C { throw "x" } }; log.push("after")',
+    'for i in [1, 2, 3] { let a = D("a{i}"); EMIT(i); if C && i == 2 { break } }; log.push("after")',
+    'for i in [1, 2, 3] { let a = D("a{i}"); EMIT(i); if C && i == 2 { continue }; log.push("end {i}") }; log.push("after")',
+    'outer: for i in [1, 2] { let a = D("a{i}"); for j in [1, 2] { let b = D("b{j}"); EMIT(j); if C { continue outer } } }; log.push("after")',
+    'outer: for w in walked("o") { let a = D("a"); for x in walked("i") { let b = D("b"); EMIT(x); if C { break outer } } }; log.push("after")',
+    'for x in walked() { EMIT(x); if C { break } }; log.push("after")',
+    'defer { log.push("deferred") }; for x in walked() { EMIT(x); if C { return 5 } }; log.push("after")',
+    'let it = walked(); for x in it { EMIT(x); if C { break } }; log.push("after {it.has_next()}")',
+    'if true { mut a = D("a"); let f = fn () { a = D("b") }; EMIT(0); f() }; log.push("after")',
+    'if true { let a = D("a"); let b = D("b"); let f = || b.n; EMIT(0); log.push(b.n) }; log.push("after")',
+    'for i in [1, 2] { let a = D("a{i}"); let b = D("b{i}"); let f = || a.n; EMIT(0); log.push(f()) }; log.push("after")',
+    'if true { let ab = D("ab"); let f = || ab.n; if true { let a = D("a"); let g = || a.n; EMIT(0); log.push(g()) }; log.push(f()) }',
+    'mut f = nil; if true { let a = D("a"); f = || a.n; EMIT(0) }; log.push("after {f()}")',
+    'let fs = []; for i in [1, 2] { let a = D("a{i}"); fs.push(|| a.n); EMIT(i) }; log.push("after {fs.map(|f| f())}")',
+]
 CONDS = ['z', '(z)', '((z))', '!z', 'z == 1']
 VALUES = ['true', 'false', 'nil', '1', '"s"']
 
@@ -439,6 +480,7 @@ SWEEPS = [  # name, templates, statement forms, conditions, values of z, prelude
     ('iter', BODY, ['for x in z { EMIT(x) }'], CONDS, ITER_VALUES, ITER_PRELUDE),
     ('sole', SOLE, BODY_FORMS, CONDS, VALUES, ''),
     ('exit', without(SOLE, 'gen'), EXIT_FORMS, ['z'], VALUES, EXIT_PRELUDE),
+    ('leave', LEAVE, LEAVE_FORMS, ['z'], ['true', 'false'], LEAVE_PRELUDE),
     ('binding', SOLE, BINDING_FORMS, ['z'], VALUES, BINDING_PRELUDE),
     ('binding-defer', without(SOLE, 'eff'), BINDING_DEFER_FORMS, ['z'], VALUES,
      BINDING_PRELUDE),

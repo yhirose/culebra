@@ -274,7 +274,7 @@ JITとAOTのレーンは、ビルド時にパースしてコンパイルしたpr
 
 `effect fn`、`perform`、`handle ... with`は`EffectsLowerer`が書き換えます。本体を
 持つ`effect fn`は、computationオブジェクトを返す普通の関数になります。これは、
-`_step(rv)`が次の中断まで走るクラスで、状態番号で分岐します。シグネチャだけの
+`_step()`が次の中断まで走るクラスで、状態番号で分岐します。シグネチャだけの
 `effect fn`は、throwするスタブになります。`handle`は、computation、操作名、
 アダプタを渡す`__Eff.handle`の呼び出しになり、ドライバ`__Eff.drive`は
 `src/preambles/effects.cul`にあるCulebraのコードです。resumeは一度きりです。

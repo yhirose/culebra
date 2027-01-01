@@ -9,7 +9,7 @@
 // Design (dynamic scope, one-shot resume):
 //   * An `effect fn f(...) { BODY }` (with body) lowers to a normal fn that
 //     RETURNS a *computation object* — a flat-dispatch state machine whose
-//     `_step(rv)` runs the body until the next suspension point, then hands
+//     `_step()` runs the body until the next suspension point, then hands
 //     control back to the driver. A signature-only `effect fn op(...)`
 //     declares an operation and lowers to a throwing stub.
 //   * A suspension point is a statement-level `perform op(args)` (SUSPEND) or
@@ -27,9 +27,7 @@
 //     driver (`__Eff.drive`, in src/preambles/effects.cul) walks the
 //     dynamically-scoped handler stack; `resume` is the one-shot continuation
 //     (an ordinary RC value, so leak-safety is inherited from ordinary RC).
-//     Handles may
-//     nest; each computation's `_step` resume parameter is uniquely named so an
-//     inner computation doesn't shadow an enclosing one.
+//     Handles may nest.
 //
 // Built from the source-slice / local-rewrite helpers of state_lowering.h:
 // everything here is "splice verbatim source between suspension points,
@@ -1094,19 +1092,25 @@ class EffectsLowerer {
   // `while true` dispatch loop, and the variables of every scope a suspension
   // splits live on the instance (PromotedLocals, so no liveness analysis).
   // The transition primitives: a `perform` returns SUSPEND (and
-  // on resume binds `_rv` to its target), an effect-fn call returns DELEGATE,
+  // on resume binds `_eff_rv` to its target), an effect-fn call returns DELEGATE,
   // and the body's tail expression / a `return` assign `self._eff_val`. A
   // statement-level suspension is all the CPS layer sees; expression-nested
   // performs are hoisted to statement level by the ANF pre-pass first, and
-  // `for`-in is desugared to `while` upstream. `_rv` is the per-class resume
-  // parameter name (unique so a nested computation doesn't shadow an enclosing
-  // one — culebra forbids shadowing an enclosing-fn variable).
+  // `for`-in is desugared to `while` upstream.
   struct CpsState {
     std::vector<std::string> states;
     std::vector<CpsLoop> loop_stack;  // innermost last (state_lowering.h)
+    // The scopes inside the body's own that the code being compiled is in,
+    // innermost last. Whatever takes control out of one leaves it (cps_leave).
+    std::vector<size_t> scopes;
+    // The states that only leave scopes (cps_leave): one is written where
+    // control goes on to it (cps_then), and is a state for what names it.
+    std::set<int> leaves, named;
+    // The states a suspension resumes at with a value nothing takes, which
+    // drop it first.
+    std::set<int> dropping;
     std::vector<std::string> defer_bodies;        // reverse source order (LIFO)
     int terminal = -1;                            // state that returns EFF_DONE
-    std::string rv;                               // resume parameter name
     // The statements a braced block collapsed onto: each keeps the block's
     // range, braces and all, so its own source is what lies inside them.
     std::set<const peg::Ast*> braced;
@@ -1253,39 +1257,63 @@ class EffectsLowerer {
     return spans_states(s) || unwrap_stmt(&s)->tag == "DEFER"_;
   }
 
-  int cps_jump(CpsState& st, int target) const {
-    int e = st.fresh();
-    st.states[e] =
-        std::format("      self._eff_state = {}\n      continue\n", target);
-    return e;
+  // The number of state `s`, for code that stores it.
+  int cps_name(CpsState& st, int s) const {
+    st.named.insert(s);
+    return s;
   }
 
-  // A suspension state (+ resume state when it binds a result, is in tail
-  // position or checks the result). On resume the driver re-enters `_step` at
-  // the resume state, where `_rv` holds the resumed value.
+  // `code`, then going on at state `cont`. A state that only leaves scopes is
+  // written out here, unless `code` names a box: the state binds it until its
+  // end (build_dispatch), past the leave that is to let go of it.
+  int cps_then(CpsState& st, std::string code, int cont,
+               const PromotedLocals& rw) const {
+    if (st.leaves.contains(cont) && rw.box_prologue(code).empty())
+      code += st.states[cont];
+    else
+      code += std::format("      self._eff_state = {}\n      continue\n",
+                          cps_name(st, cont));
+    int s = st.fresh();
+    st.states[s] = std::move(code);
+    return s;
+  }
+
+  // Leave the scopes open beyond the first `keep`, innermost first, and go on
+  // at `cont`. A `return` and a throw end the body instead: what they leave is
+  // let go of with the instance, or ahead of the body's defers
+  // (build_dispatch).
+  int cps_leave(CpsState& st, size_t keep, int cont,
+                const PromotedLocals& rw) const {
+    std::string code;
+    for (size_t i = st.scopes.size(); i-- > keep;)
+      code += rw.leave(st.scopes[i]);
+    if (code.empty()) return cont;
+    int s = cps_then(st, std::move(code), cont, rw);
+    st.leaves.insert(s);
+    return s;
+  }
+
+  // A suspension state (+ resume state when the resumed value is bound, is in
+  // tail position or is checked). The driver re-enters `_step` at the state
+  // stored here, with the value in `_eff_rv`, which that state empties: the
+  // instance does not keep it.
   int cps_emit_suspension(CpsState& st, const EffSuspension& su, int cont,
                           bool tail, PromotedLocals& rw) const {
+    // `let _ = …` binds nothing: the resumed value is dropped.
+    const auto* slot = su.binds ? rw.slot(*su.target) : nullptr;
     int after = cont;
-    if (su.binds || tail || !su.check.empty()) {
-      int resume = st.fresh();
-      std::string b;
-      std::string rv = st.rv;
-      if (!su.check.empty()) {
-        b += std::format("      let _eff_rv = {}({})\n", su.check, rv);
-        rv = "_eff_rv";
-      }
-      // `let _ = …` binds nothing: the resumed value is dropped.
-      const auto* slot = su.binds ? rw.slot(*su.target) : nullptr;
-      if (slot)
-        b += std::format("      {} = {}\n", rw.reference(*su.target), rv);
-      if (tail) {
-        std::string v = slot ? slot->place() : rv;
-        b += std::format("      self._eff_val = {}\n", v);
-      }
-      b += std::format("      self._eff_state = {}\n      continue\n", cont);
-      st.states[resume] = b;
-      after = resume;
+    if (slot || tail || !su.check.empty()) {
+      auto into = slot   ? rw.reference(*su.target) + " = "
+                  : tail ? "self._eff_val = "
+                         : "";
+      auto b = std::format("      {}{}(self._eff_rv)\n", into, su.check);
+      if (slot && tail)
+        b += std::format("      self._eff_val = {}\n", slot->place());
+      after = cps_then(st, b + "      self._eff_rv = nil\n", cont, rw);
+    } else {
+      st.dropping.insert(cont);
     }
+    cps_name(st, after);
     int susp = st.fresh();
     if (su.kind == EffSuspension::Perform) {
       st.states[susp] = std::format(
@@ -1306,12 +1334,10 @@ class EffectsLowerer {
                  PromotedLocals& rw) const {
     const peg::Ast* e = u->nodes.empty() ? nullptr : u->nodes[0].get();
     if (e && has_suspension(*e)) reject_hidden(*u);  // ANF hoists; defensive
-    int s = st.fresh();
     std::string v = e ? cps_rw(*e, rw) : "nil";
-    st.states[s] = std::format(
-        "      self._eff_val = ({}){}\n      self._eff_state = {}\n      continue\n",
-        v, e ? mk(*e) : "", st.terminal);
-    return s;
+    return cps_then(
+        st, std::format("      self._eff_val = ({}){}\n", v, e ? mk(*e) : ""),
+        st.terminal, rw);
   }
 
   // A `throw` is a terminal statement: it never yields a value and never falls
@@ -1347,12 +1373,8 @@ class EffectsLowerer {
     auto body_src = rewrite_block_inner(block, src_, rw);
     reattach_marker(body_src, block);  // single-line body: keep provenance
     st.defer_bodies.push_back(anchored(body_src));
-    int s = st.fresh();
-    st.states[s] = std::format(
-        "      self._eff_defer_{} = true\n      self._eff_state = {}\n"
-        "      continue\n",
-        k, cont);
-    return s;
+    return cps_then(
+        st, std::format("      self._eff_defer_{} = true\n", k), cont, rw);
   }
 
   // A verbatim statement in tail (value) position: a bare expression IS the
@@ -1362,7 +1384,6 @@ class EffectsLowerer {
   int cps_tail_value(CpsState& st, const peg::Ast* u,
                      PromotedLocals& rw) const {
     using namespace peg::udl;
-    int s = st.fresh();
     std::string body;
     if (u->tag == "MULTIFN_DECL"_ || u->tag == "CLASS_DECL"_ ||
         u->tag == "ENUM_DECL"_ || u->tag == "TRAIT_DECL"_) {
@@ -1397,9 +1418,7 @@ class EffectsLowerer {
       body = std::format("      self._eff_val = ({}){}\n", stmt_src(st, *u, rw),
                          mk(*u));
     }
-    body += std::format("      self._eff_state = {}\n      continue\n", st.terminal);
-    st.states[s] = body;
-    return s;
+    return cps_then(st, std::move(body), st.terminal, rw);
   }
 
   // Compile a control-flow block's statements. A single-statement block
@@ -1412,27 +1431,24 @@ class EffectsLowerer {
     if (stmts.size() == 1 && stmts[0] == &block &&
         block_inner_span(block, src_).first != block.position)
       st.braced.insert(&block);
-    // A block that is a scope of its own: its variables are on the instance
-    // from here on.
     auto scope = rw.scope_of(block);
-    if (scope) rw.promote(*scope);
-    int entry = cps_seq(st, stmts, cont, tail, rw);
-    if (st.failed || !scope) return entry;
-    return cps_fresh_slots(st, *scope, entry, rw);
+    if (!scope) return cps_seq(st, stmts, cont, tail, rw);
+    return cps_in_scope(st, *scope, cont, rw, [&](int leave) {
+      return cps_seq(st, stmts, leave, tail, rw);
+    });
   }
 
-  // Entering `scope` again starts its variables afresh first
-  // (PromotedLocals::fresh_slots). Only a loop enters one again: the first
-  // entry finds what the state class's `new` gave every slot.
-  int cps_fresh_slots(CpsState& st, size_t scope, int entry,
-                      PromotedLocals& rw) const {
-    if (st.loop_stack.empty()) return entry;
-    auto fresh = rw.fresh_slots(scope);
-    if (fresh.empty()) return entry;
-    int r = st.fresh();
-    st.states[r] = fresh + std::format(
-        "      self._eff_state = {}\n      continue\n", entry);
-    return r;
+  // What `compile` makes of code in a scope of its own: the variables are on
+  // the instance from here on, and the code goes on at the state it is given,
+  // which leaves the scope for `cont`.
+  template <class Compile>
+  int cps_in_scope(CpsState& st, size_t scope, int cont, PromotedLocals& rw,
+                   Compile compile) const {
+    rw.promote(scope);
+    st.scopes.push_back(scope);
+    int entry = compile(cps_leave(st, st.scopes.size() - 1, cont, rw));
+    st.scopes.pop_back();
+    return entry;
   }
 
   // An init clause's (suspension-free) bindings, run once ahead of `cont`:
@@ -1444,9 +1460,7 @@ class EffectsLowerer {
       if (has_suspension(*b)) reject_control_expr(*b);
       init_stmts.push_back(b.get());
     }
-    int entry = cps_seq(st, init_stmts, cont, /*tail=*/false, rw);
-    if (st.failed) return -1;
-    return cps_fresh_slots(st, *rw.scope_of(init), entry, rw);
+    return cps_seq(st, init_stmts, cont, /*tail=*/false, rw);
   }
 
   int cps_while(CpsState& st, const peg::Ast* w, int cont,
@@ -1454,8 +1468,17 @@ class EffectsLowerer {
     if (w->nodes.size() < 2) { st.failed = true; return -1; }
     auto wv = culebra::view_while(*w);
     if (has_suspension(*wv.cond)) reject_control_expr(*wv.cond);
+    if (!wv.init) return cps_loop(st, wv, cont, rw);
     // What the init clause binds is in reach of the condition and the body.
-    if (wv.init) rw.promote(*rw.scope_of(*wv.init));
+    return cps_in_scope(st, *rw.scope_of(*wv.init), cont, rw, [&](int leave) {
+      int h = cps_loop(st, wv, leave, rw);
+      // It runs its bindings once, then enters the condition state.
+      return st.failed ? -1 : cps_init(st, *wv.init, h, rw);
+    });
+  }
+
+  int cps_loop(CpsState& st, const culebra::WhileView& wv, int cont,
+               PromotedLocals& rw) const {
     int h = st.fresh();
     // break exits to `cont` (skipping nobreak); a condition-false exit runs the
     // nobreak block first, so normal_exit is the loop's fall-through state.
@@ -1464,16 +1487,17 @@ class EffectsLowerer {
       normal_exit = cps_block_seq(st, *wv.nobreak, cont, /*tail=*/false, rw);
       if (st.failed) return -1;
     }
-    st.loop_stack.push_back({h, cont, loop_label_name(wv.label)});
+    st.loop_stack.push_back(
+        {h, cont, st.scopes.size(), loop_label_name(wv.label)});
     int body_entry = cps_block_seq(st, *wv.body, h, /*tail=*/false, rw);
     st.loop_stack.pop_back();
     if (st.failed) return -1;
     st.states[h] = std::format(
         "      if {} {{ self._eff_state = {} }} else {{ self._eff_state = {} }}{}\n"
         "      continue\n",
-        cps_rw(*wv.cond, rw), body_entry, normal_exit, mk(*wv.cond));
-    // The init clause runs its bindings once, then enters the condition state.
-    return wv.init ? cps_init(st, *wv.init, h, rw) : h;
+        cps_rw(*wv.cond, rw), cps_name(st, body_entry),
+        cps_name(st, normal_exit), mk(*wv.cond));
+    return h;
   }
 
   // if / else-if / else. IF nodes are [(INIT_CLAUSE)?, cond, block, …,
@@ -1482,8 +1506,17 @@ class EffectsLowerer {
   int cps_if(CpsState& st, const peg::Ast* ifn, int cont, bool tail,
              PromotedLocals& rw) const {
     auto iv = culebra::view_if(*ifn);
+    if (!iv.init) return cps_arms(st, ifn, iv, cont, tail, rw);
     // What the init clause binds is in reach of every test and arm.
-    if (iv.init) rw.promote(*rw.scope_of(*iv.init));
+    return cps_in_scope(st, *rw.scope_of(*iv.init), cont, rw, [&](int leave) {
+      int chain = cps_arms(st, ifn, iv, leave, tail, rw);
+      // It runs its bindings once, then enters the if-chain.
+      return st.failed ? -1 : cps_init(st, *iv.init, chain, rw);
+    });
+  }
+
+  int cps_arms(CpsState& st, const peg::Ast* ifn, const culebra::IfView& iv,
+               int cont, bool tail, PromotedLocals& rw) const {
     const auto& nodes = ifn->nodes;
     size_t off = iv.arm_off;
     size_t arm_n = nodes.size() - off;
@@ -1508,11 +1541,11 @@ class EffectsLowerer {
       st.states[s] = std::format(
           "      if {} {{ self._eff_state = {} }} else {{ self._eff_state = {} }}{}\n"
           "      continue\n",
-          cps_rw(*condn, rw), block_entry, chain, mk(*condn));
+          cps_rw(*condn, rw), cps_name(st, block_entry), cps_name(st, chain),
+          mk(*condn));
       chain = s;
     }
-    // The init clause runs its bindings once, then enters the if-chain.
-    return iv.init ? cps_init(st, *iv.init, chain, rw) : chain;
+    return chain;
   }
 
   int cps_stmt(CpsState& st, const peg::Ast* s, int cont, bool tail,
@@ -1527,7 +1560,8 @@ class EffectsLowerer {
     if (u->tag == "BREAK"_ || u->tag == "CONTINUE"_) {
       const CpsLoop* target = culebra::target_loop(st.loop_stack, *u);
       if (!target) { st.failed = true; return -1; }
-      return cps_jump(st, u->tag == "BREAK"_ ? target->exit : target->header);
+      return cps_leave(st, target->scopes,
+                       u->tag == "BREAK"_ ? target->exit : target->header, rw);
     }
     if (u->tag == "LEXICAL_SCOPE"_)
       return cps_block_seq(st, *u->nodes[0], cont, tail, rw);
@@ -1559,11 +1593,8 @@ class EffectsLowerer {
       // just runs verbatim. Either way a loop yields no value (nil, as in
       // culebra), so tail position adds nothing.
       if (cps_needs_split(*u)) return cps_stmt(st, s, cont, /*tail=*/false, rw);
-      int e = st.fresh();
-      st.states[e] = "      " + stmt_src(st, *u, rw) + mk(*u) +
-                     std::format("\n      self._eff_state = {}\n      continue\n",
-                                 cont);
-      return e;
+      return cps_then(st, "      " + stmt_src(st, *u, rw) + mk(*u) + "\n",
+                      cont, rw);
     }
     if (u->tag == "STATEMENTS"_) return cps_stmt(st, u, cont, /*tail=*/true, rw);
     if (has_suspension(*u)) {
@@ -1583,11 +1614,7 @@ class EffectsLowerer {
     std::string pending;
     auto flush = [&]() {
       if (pending.empty()) return;
-      int s = st.fresh();
-      st.states[s] = pending +
-                     std::format("      self._eff_state = {}\n      continue\n", k);
-      k = s;
-      pending.clear();
+      k = cps_then(st, std::exchange(pending, {}), k, rw);
     };
     for (size_t idx = stmts.size(); idx-- > 0;) {
       const peg::Ast* s = stmts[idx];
@@ -1626,14 +1653,13 @@ class EffectsLowerer {
   // Lower a body into the `_step` dispatch source and its entry state index.
   // `rewrite` = params + body locals, moved onto the instance so they persist
   // across states (the ones a closure reads through their box). Throws
-  // SyntaxError for a construct the CPS engine can't lower.
+  // SyntaxError for a construct the CPS engine can't lower. A `handle`'s body
+  // is a block: its variables go as it ends, ahead of the `return` clause.
   DispatchOut build_dispatch(const peg::Ast& body, PromotedLocals& rewrite,
-                             const std::string& rv_name) const {
+                             bool of_handle) const {
     reject_nested_defers(body);
     CpsState st;
-    st.rv = rv_name;
     st.terminal = st.fresh();
-    st.states[st.terminal] = std::format("      return {}\n", EFF_DONE);
     int entry = cps_seq(st, body_stmts(body), st.terminal, /*tail=*/true,
                         rewrite);
     if (st.failed || entry < 0) {
@@ -1643,6 +1669,7 @@ class EffectsLowerer {
           "through a construct the effects transform can't lower).",
           err_pos(body).line, err_pos(body).col);
     }
+    cps_name(st, entry);
     int n_defers = static_cast<int>(st.defer_bodies.size());
 
     // `_eff_finalize()` runs the registered defers LIFO, exactly once. It fires
@@ -1653,26 +1680,31 @@ class EffectsLowerer {
     // is in reverse source order (statements compile back-to-front), so forward
     // iteration IS the LIFO order; each defer is gated on its reach flag and the
     // whole run on `_eff_finalized` (exactly-once across all three paths).
+    // Whatever scope the body ended in is left first, as a frame unwinds.
     std::string finalize_body;
     if (n_defers > 0) {
       finalize_body = "      if !self._eff_finalized {\n"
-                      "        self._eff_finalized = true\n";
+                      "        self._eff_finalized = true\n" +
+                      rewrite.leave_inner();
       for (int k = 0; k < n_defers; k++)
         finalize_body += std::format(
             "        if self._eff_defer_{} {{\n{}\n        }}\n", k,
             st.defer_bodies[k]);
       finalize_body += "      }\n";
-      st.states[st.terminal] = "      self._eff_finalize()\n" +
-                               std::format("      return {}\n", EFF_DONE);
+      st.states[st.terminal] = "      self._eff_finalize()\n";
     }
+    if (of_handle) st.states[st.terminal] += rewrite.leave(rewrite.body_scope());
+    st.states[st.terminal] += std::format("      return {}\n", EFF_DONE);
 
     // Each state binds the boxes it names on entry, not `_step` once: a scope
-    // entered again swaps its boxes (cps_fresh_slots), and a closure made in
+    // left swaps its boxes (PromotedLocals::leave), and a closure made in
     // a state keeps the box of the pass that made it.
     std::string dispatch = "      while true {\n";
-    for (size_t i = 0; i < st.states.size(); i++) {
+    for (int i = 0; i < static_cast<int>(st.states.size()); i++) {
+      if (st.leaves.contains(i) && !st.named.contains(i)) continue;
       dispatch += std::format(
-          "        if self._eff_state == {} {{\n{}{}        }}\n", i,
+          "        if self._eff_state == {} {{\n{}{}{}        }}\n", i,
+          st.dropping.contains(i) ? "      self._eff_rv = nil\n" : "",
           rewrite.box_prologue(st.states[i]), st.states[i]);
     }
     dispatch += "      }\n";
@@ -1747,7 +1779,7 @@ class EffectsLowerer {
 
   // --- for-in desugar (to `while` + iterator) ----------------------------
   // The CPS engine works over `while`, so a `for x in e { … }` that spans
-  // states is rewritten to `let _it = __for_iter(e); while _it.has_next() {
+  // states is rewritten to `while let _it = __for_iter(e); _it.has_next() {
   // let x = _it.next(); … }`; any other runs as written, one inside a loop that
   // does too included. Only a single loop variable is supported; a
   // destructuring `for k, v in …` that spans states is rejected. Stops at fn /
@@ -1797,17 +1829,15 @@ class EffectsLowerer {
       if (const peg::Ast* nc = culebra::nobreak_clause_of(*f)) {
         nobreak_suffix = " " + source_of(*nc);
       }
-      // A label belongs to the loop, not to the iterator binding: it moves
-      // onto the desugared `while`, after the `let` that opens the iterator.
       MappedSource replacement =
-          std::format("let {} = ", iter_var) +
+          std::format("{}while let {} = ", loop_label_prefix(fv.label),
+                      iter_var) +
           standing_at("__for_iter(", expr_node, src_) + source_of(expr_node) +
-          std::format("){1}\n"
-                      "{3}while {0}.has_next() {{{1}\n"
+          std::format(");{1}\n"
+                      "  {0}.has_next() {{{1}\n"
                       "  let {2} = {0}.next(){1}\n"
                       "  ",
-                      iter_var, prov, std::string(var_node.token),
-                      loop_label_prefix(fv.label)) +
+                      iter_var, prov, std::string(var_node.token)) +
           body_text + "\n}" + nobreak_suffix;
       auto begin = written_at(*f, src_);
       edits.push_back({begin, written_end(*f) - begin, std::move(replacement)});
@@ -1815,9 +1845,8 @@ class EffectsLowerer {
     return rewrite_edits(body, src_, std::move(edits));
   }
 
-  // True when the handle reads the instance it sits in: the enclosing
-  // computation, whose locals the outer rewrite spells `self.x`, or the
-  // receiver of the method it is written in. Each of the body's own `self`
+  // True when the handle reads the instance it sits in, the receiver of the
+  // method it is written in. Each of the body's own `self`
   // references (for_each_self_ref) is one. The AST is walked, not the text,
   // so `self` in a string or a comment is none, and an interpolation's
   // `"{self.x}"` is one.
@@ -1855,20 +1884,19 @@ class EffectsLowerer {
 
   // Build the whole computation class source (ctor + _step), after its box
   // class when the body boxes a variable, for a body node.
-  // `param_names` are the enclosing fn's params (empty for a handle body);
-  // `rv_name` is the per-class resume parameter (unique so a nested computation
-  // doesn't shadow an enclosing one). Two source pre-passes run first over the
+  // `param_names` are the enclosing fn's params (empty for a handle body).
+  // Two source pre-passes run first over the
   // re-parsed body: `for`-in desugar (to a fixpoint for nested loops), then
   // A-normalization (hoisting expression-nested performs to statement level),
   // so the CPS builder only ever sees statement-level suspensions over
   // if/while. Each pre-pass re-parses into a clean buffer whose slices resolve.
   // `capture_outer` redirects enclosing-instance reads (`self.x`) through the
-  // `_eff_outer` ctor param — set when a nested handle captures an outer binding.
+  // `_eff_outer` ctor param — set when a handle reads the receiver around it.
   // `around` are the names visible around the body.
   std::string build_computation_class(
       const std::string& class_name, const peg::Ast& body_node,
       const std::vector<std::string_view>& param_names,
-      const std::string& rv_name, const std::vector<std::string>& around,
+      const std::vector<std::string>& around,
       bool capture_outer = false,
       const std::vector<std::string_view>& mut_params = {}) const {
     // A bare yield would make the effect body itself a generator, which it is
@@ -1927,10 +1955,10 @@ class EffectsLowerer {
             "effects A-normalization produced unparseable source", 0, 0);
       }
       return sub_lowerer(*src2).build_class_from_program(
-          class_name, *prog2, param_names, rv_name, around, mut_params);
+          class_name, *prog2, param_names, around, mut_params);
     }
     return sub_lowerer(*src).build_class_from_program(
-        class_name, *prog, param_names, rv_name, around, mut_params);
+        class_name, *prog, param_names, around, mut_params);
   }
 
   // The named fn decls of the body (statement level or nested control flow),
@@ -1965,13 +1993,14 @@ class EffectsLowerer {
   std::string build_class_from_program(
       const std::string& class_name, const peg::Ast& program,
       const std::vector<std::string_view>& param_names,
-      const std::string& rv_name, const std::vector<std::string>& around,
+      const std::vector<std::string>& around,
       const std::vector<std::string_view>& mut_params) const {
     reject_named_fn_clauses(program);
     PromotedLocals rewrite(program, param_names, around, mut_params,
                            class_name + "_box");
 
-    auto disp = build_dispatch(program, rewrite, rv_name);
+    auto disp = build_dispatch(
+        program, rewrite, class_name.starts_with(culebra::kEffectBodyClassPrefix));
 
     std::string ctor_params, ctor_call_args;
     std::string ctor_inits = std::format(
@@ -1980,7 +2009,8 @@ class EffectsLowerer {
         "      self._eff_op = nil\n"
         "      self._eff_args = nil\n"
         "      self._eff_at = nil\n"
-        "      self._eff_delegate = nil\n",
+        "      self._eff_delegate = nil\n"
+        "      self._eff_rv = nil\n",
         disp.entry);
     if (disp.n_defers > 0) {
       ctor_inits += "      self._eff_finalized = false\n";
@@ -2014,11 +2044,11 @@ class EffectsLowerer {
         "  @__lowered_storage\n"
         "  class {0} {{\n"
         "    new({1}) {{\n{2}    }}\n"
-        "    _step({3}) {{\n{4}    }}\n"
-        "    _eff_finalize() {{\n{5}    }}\n"
-        "    _eff_refork(old_boxes, new_boxes) {{\n{6}    }}\n"
+        "    _step() {{\n{3}    }}\n"
+        "    _eff_finalize() {{\n{4}    }}\n"
+        "    _eff_refork(old_boxes, new_boxes) {{\n{5}    }}\n"
         "  }}\n",
-        class_name, ctor_params, ctor_inits, rv_name, step_body,
+        class_name, ctor_params, ctor_inits, step_body,
         finalize_body, refork_body);
   }
 
@@ -2072,11 +2102,10 @@ class EffectsLowerer {
     // mark build_computation_class writes (culebra::is_lowered_state_class).
     auto class_name =
         culebra::effect_computation_class_name(name, ast->line, ast->column);
-    auto rv_name = std::format("_rv_{}_{}", ast->line, ast->column);
     std::string cls;
     {
       InEffectFn in(*this, name);
-      cls = build_computation_class(class_name, body, param_names, rv_name,
+      cls = build_computation_class(class_name, body, param_names,
                                     around, /*capture_outer=*/false,
                                     collect_mut_param_names(params_ast));
     }
@@ -2168,18 +2197,13 @@ class EffectsLowerer {
     const auto& body = *ast->nodes[0];
     auto around = names_.visible();
 
-    // A nested `handle` whose body / clauses read an enclosing computation's
-    // binding through the instance (a `self.` access, from the outer locals
-    // rewrite) is lowered to reach it through the enclosing instance: the body
+    // A `handle` whose body / clauses read the instance it sits in (a `self.`
+    // access) is lowered to reach it through that instance: the body
     // class takes it as an `_eff_outer` ctor arg, the handler closures capture
     // it as a plain `_eff_self` local, so nothing leans on lexical `self`
-    // capture. A binding some closure in the outer body also reads is BOXED
-    // instead, and a box is an ordinary local both the handler closures and
-    // the body class capture lexically — so it never reaches this path, and
-    // which mechanism carries a given name depends on whether a closure
-    // elsewhere in the body happens to read it. Folding this path into the
-    // box (hand the nested computation the boxes it names) would leave one
-    // mechanism; it has not been done.
+    // capture. Only the receiver of the method the handle is written in is
+    // reached so: a variable of the body itself is boxed (PromotedLocals), and
+    // both the handler closures and the body class capture its box lexically.
     bool captures = captures_outer(*ast);
     // Named for the handle's place in the user's source, not in the fragment
     // it was re-parsed from: a fragment can put a nested handle exactly where
@@ -2190,7 +2214,6 @@ class EffectsLowerer {
     };
     auto self_name = named("_eff_self_");
     auto class_name = named(culebra::kEffectBodyClassPrefix);
-    auto rv_name = named("_rv_");
     auto args_name = named("_eh_args_");
     auto resume_param = named("_eh_resume_");
     auto val_name = named("_eh_val_");
@@ -2198,7 +2221,7 @@ class EffectsLowerer {
     if (captures) body_params.push_back("_eff_outer");
     reject_escape_from_handle_body(body);
     std::string cls =
-        build_computation_class(class_name, body, body_params, rv_name, around,
+        build_computation_class(class_name, body, body_params, around,
                                 captures);
 
     // Build the handler frame `{ op: adapter, … }` over every op `with` clause,

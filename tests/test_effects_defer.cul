@@ -447,10 +447,9 @@ effect fn cf_branch_anf(n) {
 assert_eq(handle { cf_branch_anf(4) } with cf_val(resume) { resume(5) }, 12)
 
 // === nested handles =====================================================
-// A `handle` may nest inside another (the per-class resume parameter is unique,
-// so an inner computation no longer shadows an enclosing one). `perform`
-// resolves up the dynamically-scoped handler stack, so an inner body can
-// delegate an effect to an outer handler.
+// A `handle` may nest inside another. `perform` resolves up the
+// dynamically-scoped handler stack, so an inner body can delegate an effect to
+// an outer handler.
 
 // inner handled locally; a separate outer effect delegates up the stack
 effect fn nh_inner()
