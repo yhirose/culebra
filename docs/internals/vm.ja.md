@@ -2097,8 +2097,16 @@ object cache（`JIT::FileObjectCache`）はコンパイルしたものを残す�
 メモリをOSに返す（`os_release_free_heap`）。終わった分割が解放した
 メモリも、スレッドと同じ数の分割が終わるごとに返す。スレッドは
 それぞれ自分のarenaから割り当てるので、ほかのarenaの空きページは
-最大使用量を増やすだけになる。AOT、`--emit-llvm`、`--jit-faststart`はモジュールを
+最大使用量を増やすだけになる。`--emit-llvm`と`--jit-faststart`はモジュールを
 まとめてコンパイルする。
+
+`culebra build`も、どの`-O`でも同じ規則でプログラムを分け、分割ごとに
+1つのobjectを書き、システムのリンカがつなぐ（`JIT::ObjectLink::linked`、
+次の段落）。M1 Proでは、18,000行のプログラムのビルドが109秒から36秒に
+なり、メモリの最大使用量は半分で、できたバイナリの速さは変わらない。
+`--error-trace`では1つのobjectのままにする。その表は1つのobjectの行番号
+表から読むからである。埋め込み側が呼ぶ`JIT::build_object`も、渡された
+1つのファイルに書く。
 
 焼き込み済みのプリアンブルも、CMakeLists.txtがモジュールの分割数を
 宣言したもの（`_baked_parts_<Name>`）は同じように分け、分割ごとに1つの

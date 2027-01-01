@@ -54,6 +54,7 @@
 #include "llvm/TargetParser/Host.h"
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/ADT/DepthFirstIterator.h"  // arith_versions
+#include "llvm/Transforms/IPO/GlobalDCE.h"  // drop_unused_globals
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"  // settle_pad_release_tests
 #include "llvm/Transforms/Utils/Local.h"  // settle_pad_release_tests
 #include "llvm/Transforms/Utils/Cloning.h"  // snapshot_for_reoptimizing
@@ -1825,7 +1826,7 @@ struct JIT {
     // Loaded side by side by ORC (--jit).
     loaded,
     // Linked by the system linker into the image that carries them (the baked
-    // preamble): a symbol stays inside it.
+    // preamble, `culebra build`): a symbol stays inside it.
     linked,
   };
 
@@ -6861,8 +6862,9 @@ struct JIT {
     parts.count = count;
     parts.link = link;
     nameUnamedGlobals(mod);
-    // Nothing calls the top level: a linked one keeps its own visibility.
-    assert(link == ObjectLink::loaded || !entry || entry->use_empty());
+    // The top level is exported as it is: a linked one keeps its own name and
+    // visibility, whether or not a part refers to it (`culebra build`'s main).
+    assert(!entry || !entry->hasLocalLinkage());
     for (auto& gv : mod.global_values()) {
       assert(!gv.hasAppendingLinkage() && !gv.isThreadLocal());
       if (gv.isDeclaration() || address_means_nothing(gv)) continue;
@@ -6910,8 +6912,8 @@ struct JIT {
     }
     if (auto err = (*mod)->materializeAll()) return std::move(err);
     for (auto& g : (*mod)->globals()) {
-      // A local one is used by its own part alone, and dropped by the others'
-      // pipelines.
+      // A local one is used by its own part alone, and dropped from the others
+      // before their backends run (optimize_parts).
       if (g.isDeclaration() || g.hasLocalLinkage() ||
           parts.owner.lookup(g.getName()) == i)
         continue;
@@ -6925,6 +6927,23 @@ struct JIT {
       refer_to_other_object(g, /*defines=*/true, coff, parts.link);
     }
     return mod;
+  }
+
+  // What the pipeline does for a part at -O1 and up: the other parts' locals
+  // go, rather than into every part's object.
+  static void drop_unused_globals(llvm::Module& mod) {
+    using namespace llvm;
+    PassBuilder PB;
+    LoopAnalysisManager LAM;
+    FunctionAnalysisManager FAM;
+    CGSCCAnalysisManager CGAM;
+    ModuleAnalysisManager MAM;
+    PB.registerModuleAnalyses(MAM);
+    PB.registerCGSCCAnalyses(CGAM);
+    PB.registerFunctionAnalyses(FAM);
+    PB.registerLoopAnalyses(LAM);
+    PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
+    GlobalDCEPass().run(mod, MAM);
   }
 
   // Reads each part, optimizes it and hands it to `emit(i, module)`, which
@@ -6943,7 +6962,10 @@ struct JIT {
         errors[i] = toString(mod.takeError());
         return;
       }
-      if (opt_level > 0) optimize_module(**mod, opt_level);
+      if (opt_level > 0)
+        optimize_module(**mod, opt_level);
+      else
+        drop_unused_globals(**mod);
       errors[i] = emit(i, **mod);
     };
     // LLVM's pass timers are one per process, so a timed run takes turns.

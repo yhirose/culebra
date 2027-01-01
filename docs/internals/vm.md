@@ -2244,8 +2244,16 @@ skip the backend. The lowered module is freed before the parts are
 compiled. Its memory goes back to the OS then (`os_release_free_heap`),
 and what finished parts freed goes back each time another `threads` of
 them are done: a thread allocates from an arena of its own, so the pages
-free in another would only add to the peak. AOT, `--emit-llvm` and
+free in another would only add to the peak. `--emit-llvm` and
 `--jit-faststart` compile the module whole.
+
+`culebra build` splits a program by the same rule at every `-O` level, one
+object per part, and the system linker joins them (`JIT::ObjectLink::linked`,
+below). On an M1 Pro a 18,000-line program builds in 36 s instead of 109 and
+at half the peak memory, and the binary runs at the same speed. It stays one
+object under `--error-trace`, whose table is read off one object's line
+table, and for an embedder's `JIT::build_object`, which writes the one file it
+is given.
 
 The baked preamble splits the same way where CMakeLists.txt declares a
 module's part count (`_baked_parts_<Name>`), one object per part, since

@@ -1145,7 +1145,6 @@ int run_build(const BuildOptions& opts) {
   bool verbose = std::getenv("CULEBRA_VERBOSE") != nullptr;
   if (verbose) std::println(stderr, "culebra build: object -> {}", obj);
   ScratchFiles scratch(verbose);
-  scratch.add(obj);
 
   // Every name the program reaches, walked once; each axis is a lookup.
   auto names = culebra::aot_collect_program_names(modules);
@@ -1199,9 +1198,11 @@ int run_build(const BuildOptions& opts) {
                     .string();
     scratch.add(trace_obj);
   }
+  std::vector<std::string> objs;  // a large program is several
   int rc = culebra::vm::build_object_from_modules(
       modules, obj, opts.opt_level, opts.emit_llvm, opts.target,
-      /*preamble_from_source=*/!host_build, trace_obj);
+      /*preamble_from_source=*/!host_build, trace_obj, &objs);
+  for (const auto& o : objs) scratch.add(o);
   if (rc != 0) return rc;
 
   // --- Embedded assets: bake each `Dir.embedded("...")` directory into an object
@@ -1449,7 +1450,7 @@ int run_build(const BuildOptions& opts) {
   // external path quotes them once at the join below, and the in-process one
   // hands them over as they are, where a quote would be part of a filename.
   std::vector<std::string> args;
-  args.push_back(obj);
+  args.insert(args.end(), objs.begin(), objs.end());
   if (!trace_obj.empty()) args.push_back(trace_obj);
   if (!assets_obj.empty()) args.push_back(assets_obj);
   if (!resources.empty()) args.push_back(resources);

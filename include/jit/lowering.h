@@ -227,6 +227,26 @@ struct Lowering {
     return 0;
   }
 
+  // Optimizes the parts of a program side by side and writes each to its path.
+  // Free the module they were split from first (JIT::optimize_parts).
+  static int emit_part_objects(const VmProgram& p, const JIT::Parts& parts,
+                               int opt_level, bool pic,
+                               const std::vector<std::string>& out_paths,
+                               const char* who) {
+    auto error = JIT::optimize_parts(
+        parts, opt_level, [&](size_t i, llvm::Module& part) -> std::string {
+          std::string e;
+          auto tm = JIT::apply_target(part, part.getTargetTriple(), &e, pic);
+          if (!tm) return e;
+          if (emit_object_file(p, *tm, part, out_paths[i], who) != 0)
+            return "cannot write " + out_paths[i];
+          return {};
+        });
+    if (error.empty()) return 0;
+    std::fprintf(stderr, "%s: %s\n", who, error.c_str());
+    return 1;
+  }
+
   // A stdlib preamble module as an object of its own (culebra_preamble_cc):
   // the lowering of its program with the top level under `entry` — one name
   // per module, so every module's object links into one binary — and no C
@@ -267,20 +287,8 @@ struct Lowering {
     }
     mod.reset();
     ctx.reset();
-    auto error = JIT::optimize_parts(
-        *parts, opt_level, [&](size_t i, Module& part) -> std::string {
-          std::string e;
-          auto part_tm = JIT::apply_target(part, triple, &e, /*pic=*/true);
-          if (!part_tm) return e;
-          if (emit_object_file(p, *part_tm, part, out_paths[i], kWho) != 0)
-            return "cannot write " + out_paths[i];
-          return {};
-        });
-    if (!error.empty()) {
-      std::fprintf(stderr, "%s: %s\n", kWho, error.c_str());
-      return 1;
-    }
-    return 0;
+    return emit_part_objects(p, *parts, opt_level, /*pic=*/true, out_paths,
+                             kWho);
   }
 
   // AOT: the same lowering, to a TargetMachine object file instead of ORC,
@@ -295,13 +303,18 @@ struct Lowering {
   // where the table an error's trace reads the program by goes: an object of
   // its own (build_trace_object), linked beside the program's. Without it the
   // object has no line table and the binary's errors name no calls.
+  // `objects`, when given, lets a large program be written as several objects
+  // (JIT::split_into_parts) and receives the path of each: `out_path`, then
+  // `<out_path>.<n>.o`. A trace table and --emit-llvm read one whole module.
   static int build_object(const VmProgram& p, const std::string& out_path,
                           int opt_level, bool emit_llvm,
                           const std::string& target_triple,
                           const AotNames& names,
                           std::span<const BakedPreamble* const> baked = {},
-                          const std::string& trace_path = {}) {
+                          const std::string& trace_path = {},
+                          std::vector<std::string>* objects = nullptr) {
     using namespace llvm;
+    if (objects) *objects = {out_path};
     if (target_triple.empty()) {
       JIT::ensure_native_target_init();
     } else {
@@ -384,6 +397,19 @@ struct Lowering {
                                                 builder.getInt8Ty()));
       emit_index("culebra_aot_builtin_fns", "culebra_aot_builtin_fn_count",
                  ptrTy, rows);
+    }
+
+    if (objects && trace_path.empty() && !emit_llvm) {
+      if (auto parts = JIT::split_into_parts(*mod, JIT::part_count(*mod),
+                                             JIT::ObjectLink::linked,
+                                             mainFn->getName())) {
+        for (size_t i = 1; i < parts->count; ++i)
+          objects->push_back(std::format("{}.{}.o", out_path, i));
+        mod.reset();
+        ctx.reset();
+        return emit_part_objects(p, *parts, opt_level, /*pic=*/false,
+                                 *objects, "culebra build");
+      }
     }
 
     if (opt_level > 0) JIT::optimize_module(*mod, opt_level);
@@ -6469,7 +6495,8 @@ inline int build_object_from_modules(
     const std::vector<LoadedModule>& modules, const std::string& out_path,
     int opt_level = 2, bool emit_llvm = false,
     const std::string& target_triple = "", bool preamble_from_source = false,
-    const std::string& trace_path = "") {
+    const std::string& trace_path = "",
+    std::vector<std::string>* objects = nullptr) {
   if (modules.empty()) {
     std::fprintf(stderr, "culebra build: empty module list\n");
     return 1;
@@ -6497,7 +6524,7 @@ inline int build_object_from_modules(
   return Lowering::build_object(prog, out_path, opt_level, emit_llvm,
                                 target_triple,
                                 aot_collect_program_names(spliced),
-                                entries.all, trace_path);
+                                entries.all, trace_path, objects);
 }
 
 }  // namespace culebra::vm

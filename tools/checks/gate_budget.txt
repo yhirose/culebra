@@ -418,7 +418,9 @@ vm_cases 192
 # load; POSIX only; under 0.1 s).
 # 57 since on_uncaught_test (Sys.on_uncaught's function is told of the error
 # a program ends on, on each engine and AOT, which a .cul sweep cannot see).
-ctest.entries 57
+# 58 since aot_parts_test (a program `culebra build` writes as several objects
+# runs as the one built whole; 2.2 s, skipped without the runtime archives).
+ctest.entries 58
 
 # ```culebra blocks under docs/ — `just doctest` runs the runnable ones on both
 # engines, and the JIT lane costs one LLVM module per block.

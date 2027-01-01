@@ -2427,6 +2427,10 @@ jobs:
       # reaches the link line.
       - name: Smoke — AOT link carries no build-machine path
         run: tools/checks/check_aot_link_portability.sh build-win-aot
+      # A program written as several objects: strings, unwinding and calls
+      # across them through a COFF link.
+      - name: Test — AOT, a program built in parts
+        run: timeout 300 bash tests/aot_parts_test.sh ./build-win-aot/culebra.exe
       # Long is 64-bit here too. This is the platform where it was not — `long`
       # is 32 bits under LLP64, and the interpreter carried the payload in one —
       # so the shared test runs on the one runner that can tell, across all
