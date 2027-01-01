@@ -1287,7 +1287,8 @@ struct JIT {
   // those allocas into pad phis (measured: 26-47 of them on the tests that
   // used to crash). Hence `--jit-faststart` pins the IR pipeline to O0
   // too; main.cc rejects an explicit conflicting -O rather than silently
-  // reinstating the broken combination.
+  // reinstating the broken combination. `culebra build` takes it for a part
+  // that holds one function `optnone` keeps at IR-O0 (compiles_fast).
   static void apply_fast_codegen(llvm::orc::JITTargetMachineBuilder& jtmb) {
     jtmb.setCodeGenOptLevel(llvm::CodeGenOptLevel::None);
   }
@@ -1455,7 +1456,8 @@ struct JIT {
   // arg-slab would break.
   static inline std::unique_ptr<llvm::TargetMachine> apply_target(
       llvm::Module& mod, const llvm::Triple& triple,
-      std::string* err = nullptr, bool pic = false) {
+      std::string* err = nullptr, bool pic = false,
+      llvm::CodeGenOptLevel codegen = llvm::CodeGenOptLevel::Default) {
     std::string lookup_err;
     auto* target = llvm::TargetRegistry::lookupTarget(triple, lookup_err);
     if (!target) {
@@ -1467,7 +1469,8 @@ struct JIT {
     std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(
         triple, "", "", {},
         pic ? std::optional<llvm::Reloc::Model>(llvm::Reloc::PIC_)
-            : std::nullopt));
+            : std::nullopt,
+        std::nullopt, codegen));
     if (!tm) {
       if (err) *err = "target machine creation failed";
       return nullptr;
@@ -1757,6 +1760,7 @@ struct JIT {
   // A function past the cut the program calls often is optimized again while
   // it runs (Reoptimizer), up to this size: past it the compile would take a
   // core for tens of seconds, and an exit would wait for its backend.
+  // `culebra build` cuts a top level past it (cut_big_top_level).
   static constexpr size_t kMaxReoptimizedBlocks = 4 * kMaxOptimizedBlocks;
 
   // Marks each function past the cut -O0 and, when it may be optimized again,
@@ -1768,29 +1772,20 @@ struct JIT {
     struct Cut {
       llvm::Function* f;
       ArithVersions versions;
-      size_t unversioned;
     };
     std::vector<Cut> cuts;
     llvm::SmallPtrSet<const llvm::Function*, 8> past_cut;
-    for (auto& f : mod) {
-      if (f.isDeclaration() || f.size() <= kMaxOptimizedBlocks) continue;
-      // The cut counts the code that can run: the blocks nothing reaches (code
-      // the lowering emits after a `return`) go first, so every guard is live.
-      llvm::EliminateUnreachableBlocks(f);
-      // The function is counted without its Float copies, and keeps them under
-      // the cut. Past it they go: only a pipeline folds them.
-      auto versions = arith_versions(f);
-      const size_t unversioned = versions.unversioned_size(f);
-      if (unversioned <= kMaxOptimizedBlocks) continue;
-      cuts.push_back({&f, std::move(versions), unversioned});
-      past_cut.insert(&f);
-    }
+    for (auto& f : mod)
+      if (auto versions = versions_past(f, kMaxOptimizedBlocks)) {
+        cuts.push_back({&f, std::move(*versions)});
+        past_cut.insert(&f);
+      }
     // Every entry is in place before the first snapshot, so a snapshot names
     // another function past the cut by its entry, as the program does.
     std::vector<llvm::Function*> reopt;
     for (auto& c : cuts)
       if (c.f->getMetadata(kReoptimizable) &&
-          c.unversioned <= kMaxReoptimizedBlocks) {
+          c.versions.unversioned_size(*c.f) <= kMaxReoptimizedBlocks) {
         reach_through_code_pointer(*c.f);
         reopt.push_back(c.f);
       }
@@ -1801,14 +1796,7 @@ struct JIT {
       snapshots.push_back({f->getName().str(),
                            snapshot_for_reoptimizing(mod, *f, past_cut),
                            opt_level});
-    for (auto& c : cuts) {
-      drop_float_copies(*c.f, c.versions);
-      assert(c.f->size() == c.unversioned);
-      c.f->removeFnAttr(llvm::Attribute::AlwaysInline);
-      c.f->addFnAttr(llvm::Attribute::OptimizeNone);
-      c.f->addFnAttr(llvm::Attribute::NoInline);
-      settle_pad_release_tests(*c.f, /*keep_test=*/false);
-    }
+    for (auto& c : cuts) leave_unoptimized(*c.f, c.versions);
     for (size_t id = 0; id < reopt.size(); ++id)
       count_calls(*reopt[id], static_cast<int64_t>(id));
     return snapshots;
@@ -2107,6 +2095,50 @@ struct JIT {
       llvm::MergeBlockIntoPredecessor(plain);
     }
     for (auto* join : v.joins) llvm::MergeBlockIntoPredecessor(join);
+  }
+
+  // `f`'s arith runs when it is past the cut of `limit` blocks, or none.
+  static std::optional<ArithVersions> versions_past(llvm::Function& f,
+                                                    size_t limit) {
+    if (f.size() <= limit) return std::nullopt;
+    // The cut counts the code that can run: the blocks nothing reaches (code
+    // the lowering emits after a `return`) go first, so every guard is live.
+    llvm::EliminateUnreachableBlocks(f);
+    // The function is counted without its Float copies, and keeps them under
+    // the cut. Past it they go: only a pipeline folds them.
+    auto versions = arith_versions(f);
+    if (versions.unversioned_size(f) <= limit) return std::nullopt;
+    return versions;
+  }
+
+  // `f`, past a cut, goes through the pipeline as -O0 would take it.
+  static void leave_unoptimized(llvm::Function& f,
+                                const ArithVersions& versions) {
+    [[maybe_unused]] const size_t unversioned = versions.unversioned_size(f);
+    drop_float_copies(f, versions);
+    assert(f.size() == unversioned);
+    f.removeFnAttr(llvm::Attribute::AlwaysInline);
+    f.addFnAttr(llvm::Attribute::OptimizeNone);
+    f.addFnAttr(llvm::Attribute::NoInline);
+    settle_pad_release_tests(f, /*keep_test=*/false);
+  }
+
+  // `culebra build` optimizes every function, however long, but a top level
+  // past kMaxReoptimizedBlocks: it runs once, holds every module's variables,
+  // and SROA walks its blocks again for each of them (docs/internals/vm.md §7).
+  static void cut_big_top_level(llvm::Function& top) {
+    if (auto versions = versions_past(top, kMaxReoptimizedBlocks))
+      leave_unoptimized(top, *versions);
+  }
+
+  // Whether the fast backend compiles `entry`, a linked top level, in a part of
+  // its own (split_into_parts): cut_big_top_level left it at IR-O0. `optnone`
+  // leaves the register allocator to the module, and the greedy one grows
+  // faster than the function does. The top level alone: the fast one makes a
+  // frame many times larger, and a function that recurses would fill the stack
+  // before the recursion limit.
+  static bool compiles_fast(const llvm::Function* entry) {
+    return entry && entry->hasFnAttribute(llvm::Attribute::OptimizeNone);
   }
 
   // `cancel`, once set, skips every pass that is not required, so a run that
@@ -6797,21 +6829,25 @@ struct JIT {
     std::string bitcode;
     llvm::StringMap<size_t> owner;
     size_t count = 0;
+    // Part 0 is the top level's alone, for the fast backend (compiles_fast).
+    bool entry_fast = false;
     ObjectLink link = ObjectLink::loaded;
   };
 
-  // `mod` in up to `count` parts, or none when it is to be compiled whole. A
-  // function and its small direct callees go into one part; the calls of
-  // `entry`, the top level, are left out, which would join much of the
-  // program. A global is defined in the one part that uses it, or else in
+  // `mod` in up to `count` parts, or none when it is to be compiled whole; a
+  // linked top level that compiles_fast has one more, which holds no other
+  // function. A function and its small direct callees go into one part; the
+  // calls of `entry`, the top level, are left out, which would join much of
+  // the program. A global is defined in the one part that uses it, or else in
   // part 0. Only what another part uses is exported, and a linked one under
   // `<entry>.<name>`, so two modules' parts cannot collide in one image.
   static std::optional<Parts> split_into_parts(llvm::Module& mod, size_t count,
                                                ObjectLink link,
                                                llvm::StringRef entry_name) {
     using namespace llvm;
-    if (count < 2) return std::nullopt;
     const Function* entry = mod.getFunction(entry_name);
+    const bool entry_fast = link == ObjectLink::linked && compiles_fast(entry);
+    if (count < 2 && !entry_fast) return std::nullopt;
     // Counted once: getInstructionCount walks the whole function.
     DenseMap<const Function*, unsigned> size_of;
     for (auto& f : mod)
@@ -6832,10 +6868,10 @@ struct JIT {
     // the same program splits the same way every run.
     MapVector<const Function*, size_t> sizes;
     for (auto& f : mod)
-      if (!f.isDeclaration())
+      if (!f.isDeclaration() && !(entry_fast && &f == entry))
         sizes[classes.getLeaderValue(&f)] += size_of.lookup(&f);
-    count = std::min(count, sizes.size());
-    if (count < 2) return std::nullopt;
+    count = std::min(std::max<size_t>(count, 1), sizes.size());
+    if (count < 2 && !entry_fast) return std::nullopt;
     std::vector<std::pair<const Function*, size_t>> order(sizes.begin(),
                                                           sizes.end());
     std::stable_sort(order.begin(), order.end(), [](auto& x, auto& y) {
@@ -6843,10 +6879,11 @@ struct JIT {
     });
     std::vector<size_t> weight(count, 0);
     DenseMap<const Function*, size_t> part_of;
+    if (entry_fast) part_of[entry] = 0;  // a class of its own
     for (auto& [leader, n] : order) {
       auto i = std::min_element(weight.begin(), weight.end()) - weight.begin();
       weight[i] += n;
-      part_of[leader] = static_cast<size_t>(i);
+      part_of[leader] = entry_fast + static_cast<size_t>(i);
     }
     auto part_of_fn = [&](const Function* f) {
       return part_of.lookup(classes.getLeaderValue(f));
@@ -6870,7 +6907,8 @@ struct JIT {
       return true;
     };
     Parts parts;
-    parts.count = count;
+    parts.count = entry_fast + count;
+    parts.entry_fast = entry_fast;
     parts.link = link;
     nameUnamedGlobals(mod);
     // The top level is exported as it is: a linked one keeps its own name and

@@ -714,8 +714,8 @@ generatorの本体）や、`kMaxReoptimizedBlocks`（16,384）を超える関数
 にである。再び最適化されたあとは0、`CULEBRA_JIT_REOPTIMIZE=off`
 ならずっと32である。そういう読み出しが8個（1,941ブロック）なら上限の
 内側で0、`--jit -O0`では8である。直接の呼び出しを32個持つ関数は上限を
-超えても0である。AOTビルドに上限はない: `culebra build`は大きさに
-よらずすべての関数を最適化する。
+超えても0である。`culebra build`は、`kMaxReoptimizedBlocks`を超えるトップレベルだけを
+最適化せず、ほかの関数は大きさによらずすべて最適化する。
 
 検討したが行っていないこと: Boehmの`GC_clear_stack`、JavaScriptCoreの
 `sanitizeStackForVM`、Appleのlibautoのように、スタックの死んだ部分を

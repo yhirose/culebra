@@ -769,8 +769,9 @@ in the slot its lowering joins each read's two arms through
 (`vbm.get`), and 0 once it has been optimized again, or 32 for good
 with `CULEBRA_JIT_REOPTIMIZE=off`; with 8 such reads (1,941 blocks) it
 is under the cut and keeps 0, and 8 under `--jit -O0`; one with 32
-direct calls keeps 0 past the cut. AOT builds have no cut:
-`culebra build` optimizes every function, whatever its size.
+direct calls keeps 0 past the cut. `culebra build` cuts the top level alone,
+past `kMaxReoptimizedBlocks`, and optimizes every other function, whatever its
+size.
 
 Considered and not done: clearing the dead part of the stack, as
 Boehm's `GC_clear_stack`, JavaScriptCore's `sanitizeStackForVM` and

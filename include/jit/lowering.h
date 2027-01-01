@@ -267,7 +267,10 @@ struct Lowering {
         parts, opt_level, [&](size_t i, llvm::Module& part) -> std::string {
           if (traced) (*traced)[i] = {out_paths[i], emit_trace_fns(part, i)};
           std::string e;
-          auto tm = JIT::apply_target(part, part.getTargetTriple(), &e, pic);
+          auto tm = JIT::apply_target(part, part.getTargetTriple(), &e, pic,
+                                      parts.entry_fast && i == 0
+                                          ? llvm::CodeGenOptLevel::None
+                                          : llvm::CodeGenOptLevel::Default);
           if (!tm) return e;
           if (emit_object_file(p, *tm, part, out_paths[i], who) != 0)
             return "cannot write " + out_paths[i];
@@ -334,9 +337,10 @@ struct Lowering {
   // where the table an error's trace reads the program by goes: an object of
   // its own (build_trace_object), linked beside the program's. Without it the
   // object has no line table and the binary's errors name no calls.
-  // `objects`, when given, lets a large program be written as several objects
-  // (JIT::split_into_parts) and receives the path of each: `out_path`, then
-  // `<out_path>.<n>.o`. --emit-llvm prints one whole module.
+  // `objects`, when given, lets a large program, or one whose top level
+  // compiles_fast, be written as several objects (JIT::split_into_parts) and
+  // receives the path of each: `out_path`, then `<out_path>.<n>.o`.
+  // --emit-llvm prints one whole module.
   static int build_object(const VmProgram& p, const std::string& out_path,
                           int opt_level, bool emit_llvm,
                           const std::string& target_triple,
@@ -368,6 +372,7 @@ struct Lowering {
     JIT jit(ctx.get(), mod.get(), builder);
     auto* mainFn = lower_program(jit, p, opt_level > 0, "__culebra_main", baked,
                                  /*trace_lines=*/!trace_path.empty());
+    if (opt_level > 0) JIT::cut_big_top_level(*mainFn);
 
     auto i32 = builder.getInt32Ty();
     auto ptrTy = PointerType::get(*ctx, 0);

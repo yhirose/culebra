@@ -2351,11 +2351,24 @@ in 2.5 s and runs about 40% slower than at `-O2`. Float arithmetic loses
 more, as past the cut it also goes without the arith runs' copies (below):
 the flight model's contact routine, 5,379 blocks, takes 4.6 µs a call
 against 1.4 µs optimized. `DropSettledRefcounts`
-is a required pass, so it still runs there. The baked preamble and
-`culebra build` keep the whole pipeline for every function: they pay the
-compile once, at build, and the stdlib holds functions past the cut
-(kauai's parser, synth's `lower`). `tests/jit_big_function_test.sh`
-reads the cut off the IR.
+is a required pass, so it still runs there. The baked preamble keeps the
+whole pipeline for every function: it pays the compile once, at build, and
+the stdlib holds functions past the cut (kauai's parser, synth's `lower`).
+`tests/jit_big_function_test.sh` reads the cut off the IR.
+
+`culebra build` does too, but for a top level past `kMaxReoptimizedBlocks`
+(16,384 blocks, `JIT::cut_big_top_level`). One function holds every module's
+top level, and SROA walks its blocks again for each variable: that of a 3D
+game, 14,000 variables in 256,000 blocks, spent 15 of the build's 20 minutes
+there. It stays at -O0, in a part of its own in a program of any size, which
+the fast backend compiles (`JIT::compiles_fast`), as the greedy register
+allocator took 4 minutes more; the build takes 90 to 114 s (M1 Pro). A loop
+written straight in such a top level runs slower, and its frame is larger (1.1 MB in the game,
+of a main thread's 8) and keeps more of what it dropped (`memory.md` §6.2).
+That frame is why no other function takes the fast backend: one that recurses
+would run out of stack before the recursion limit. The part holds nothing
+else because the fast allocator is unsound for a pad the optimizer has run on
+(`apply_fast_codegen` says why).
 
 Size cannot tell a function the program calls every step from one it
 runs once (a constructor, the top level), so a function past the cut is
