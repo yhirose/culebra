@@ -94,7 +94,7 @@ CRLFのcheckoutはLFのものと完全に同じに振る舞います。三重引
 
 識別子は大文字小文字を区別します。
 
-`__unbound`、`__bound`、`__bound_in`、`__var`、`__let`、`__declare`の6つの名前は
+`__unbound`、`__bound`、`__bound_in`、`__var`、`__let`、`__declare`、`__take`の7つの名前は
 処理系が使います。effect本体から作るコードの中に処理系が書く名前です（§16）。
 これらを宣言すると`SyntaxError`になります。
 

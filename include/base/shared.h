@@ -3602,7 +3602,8 @@ inline bool is_lowering_fragment(std::string_view parse_path) {
 // reserved: no program declares one (lint::scope_diagnostics).
 inline constexpr std::string_view kLoweringIntrinsics[] = {
     "__unbound", "__bound",   "__bound_in",     "__var",
-    "__let",     "__declare", "__lowered_frame", "__lowered_storage"};
+    "__let",     "__declare", "__take",         "__lowered_frame",
+    "__lowered_storage"};
 inline bool is_lowering_intrinsic(std::string_view name) {
   for (auto n : kLoweringIntrinsics)
     if (n == name) return true;

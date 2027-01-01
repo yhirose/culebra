@@ -465,6 +465,13 @@ class PromotedLocals {
     std::string place() const { return holder() + "." + member(); }
   };
 
+  // An operand an effect body's lowering evaluates ahead of a suspension
+  // (EffectsLowerer::anf) is named so and read at most once, by the expression
+  // it is an operand of. That read takes it: the value goes when the expression
+  // is done with it, as a plain fn's temporary does. One a chained comparison
+  // stops short of is never read, and goes as its scope is left.
+  static constexpr std::string_view kOperandPrefix = "_eff_anf_";
+
   PromotedLocals() = default;  // of no body: nothing has a slot
   // `body` under parameters named `params` (`mut_params` those declared
   // `mut`), where `around` are the names visible around the function, its
@@ -1068,6 +1075,7 @@ class PromotedLocals {
     std::string place = slots_[use.symbol].place();
     switch (read_check(use)) {
       case Check::None:
+        if (name.starts_with(kOperandPrefix)) return "__take(" + place + ")";
         break;
       case Check::Raise:
         return std::format("(__bound({}, \"{}\"))", place, name);

@@ -16019,6 +16019,7 @@ class Compiler {
   //   __unbound()           the sentinel
   //   __bound(p, "x")       p, or the NameError for `x` while p is the sentinel
   //   __bound_in(r, p, "x") r, once __bound(p, "x") has passed
+  //   __take(p)             p, which is left nil
   //   __var(…), __let(…)    the variable they name (LoweredTarget)
   // Only a lowering's fragment compiles them, and no program can declare
   // their names (culebra::kLoweringIntrinsics), so none holds the sentinel.
@@ -16050,6 +16051,13 @@ class Compiler {
       auto holder = compile_expr(*args[0]);
       emit(Op::UnboundErr, compile_expr(*args[1]).slot, name(2));
       return holder;
+    }
+    if (op == "__take" && args.size() == 1) {
+      auto v = compile_expr(*args[0]);
+      int32_t none = alloc_temp(ast);
+      emit(Op::LoadConst, none, kconst({TAG_NIL, 0}));
+      compile_place_target(*args[0], none);
+      return v;
     }
     if (auto v = lowered_target(head, *ast.nodes[1]);
         v && v->kind != LoweredTarget::Declare)

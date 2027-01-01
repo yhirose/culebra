@@ -98,10 +98,10 @@ which one changes what the program means.
 
 Identifiers are case-sensitive.
 
-Six names belong to the implementation, which writes them into the
+Seven names belong to the implementation, which writes them into the
 code it makes of an effect body (§16): `__unbound`, `__bound`,
-`__bound_in`, `__var`, `__let` and `__declare`. Declaring one is a
-`SyntaxError`.
+`__bound_in`, `__var`, `__let`, `__declare` and `__take`. Declaring one
+is a `SyntaxError`.
 
 ### Keywords
 

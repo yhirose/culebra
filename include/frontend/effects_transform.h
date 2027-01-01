@@ -639,7 +639,7 @@ class EffectsLowerer {
   // ANF (administrative-normal form) — so the splitter then handles it with
   // no changes. This is a source pre-pass over the (already re-parsed) body:
   // every `perform` / effect-fn call in an expression position is bound to a
-  // fresh `_anf_N` temp, in left-to-right evaluation order, and operands to
+  // fresh `_eff_anf_N` temp, in left-to-right evaluation order, and operands to
   // the left of a suspension are frozen into temps so their evaluation order
   // (and side effects) are preserved across the suspension.
   //
@@ -700,7 +700,7 @@ class EffectsLowerer {
   }
 
   std::string fresh_temp(int& ctr) const {
-    return std::format("_anf_{}", ctr++);
+    return std::format("{}{}", PromotedLocals::kOperandPrefix, ctr++);
   }
 
   // The source inside the enclosing `[ … ]` of a (pos/len-polluted)
@@ -999,7 +999,7 @@ class EffectsLowerer {
 
   // ANF a control-flow statement's block bodies in place. `ctr` threads through
   // so hoist temps stay unique across nesting levels (a per-block reset would
-  // alias `_anf_0` across blocks, and every temp becomes a shared `self.` field).
+  // alias `_eff_anf_0` across blocks, and every temp becomes a shared `self.` field).
   std::optional<MappedSource> anf_control_flow(const peg::Ast* s,
                                                int& ctr) const {
     using namespace peg::udl;
