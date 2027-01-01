@@ -2716,9 +2716,10 @@ at depth 4. A frame-pointer walk where the ABI guarantees the chain
 
 A generator chunk (§5.7) is two LLVM functions. `__vm_fn_N`, the JitFn
 its closure names, is a ramp: one call to `culebra_runtime_gen_ramp`,
-which allocates the frame with its registers nil, runs the body's
-prologue into it and returns the iterator when the body leaves at
-`GenStart`. `__vm_gen_N` is the chunk through the same `lower_chunk`,
+which runs the body's prologue in registers on the ramp's own stack and,
+when the body leaves at `GenStart`, moves them to a new frame and returns
+the iterator. So the arguments are taken before anything is allocated, as
+the executor takes them. `__vm_gen_N` is the chunk through the same `lower_chunk`,
 with a seventh parameter that points at the frame's `JitGenRegs`. It
 differs from a plain chunk in five places:
 

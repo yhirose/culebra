@@ -431,38 +431,40 @@ enum JitGenKind : int64_t {
   kJitGenEffectFn = 4,    // one whose call may be ordinary code's
 };
 
-// A lowered generator fn's entry (the JitFn its closure names calls this):
-// the frame is on the heap from the first instruction, the body runs its
-// prologue into it and leaves at GenStart.
+// A lowered generator fn's entry (the JitFn its closure names calls this).
+// The body takes its arguments and runs its prologue as any function does, in
+// registers on the machine stack; at GenStart they move to a frame, as the
+// executor's do. Nothing is allocated while the arguments are still the
+// caller's, which may hold them where no collection looks
+// (culebra_runtime_call_with_kwargs).
 extern "C" CULEBRA_RT_KEEP CULEBRA_RT_INLINE void culebra_runtime_gen_ramp(
     JitValue* ret, JitClosure* cls, int8_t st, int64_t sd, int64_t n,
     JitValue* args, void* body, int64_t n_slots, int64_t n_marks,
     int64_t n_scratch, int64_t kind, const int32_t* owned) {
-  JitGenFrame* g = _jit_gen_frame_new(cls, owned, &_jit_gen_resume_lowered);
-  g->body = reinterpret_cast<JitGenBody>(body);
-  g->counts_frame = (kind & kJitGenCounts) != 0;
-  g->is_effect = (kind & kJitGenEffect) != 0;
-  g->regs.assign(static_cast<size_t>(n_slots), JitValue{TAG_NIL, 0});
-  g->marks.assign(static_cast<size_t>(n_marks), 0);
-  g->scratch.assign(static_cast<size_t>(n_scratch), 0);
-  g->jit.regs = g->regs.data();
-  g->jit.marks = g->marks.data();
-  g->jit.scratch = g->scratch.data();
-  g->jit.depth = -1;
-  // The frame object's one count is this function's until the caller has
-  // it: a throw out of the prologue leaves none, and the frame (Done, its
-  // registers released by the body's own pads) goes with its object.
-  JitOwnedVal fo_guard(
-      JitValue{TAG_OBJECT, reinterpret_cast<int64_t>(g->self)});
+  JitGenFrame* g;
   {
-    // The prologue works in the frame's registers: marked through, never
-    // counted, until it leaves at GenStart.
-    JitGenActive active(*g);
-    g->body(ret, cls, st, sd, n, args, &g->jit);
+    JitValue regs[n_slots > 0 ? n_slots : 1];
+    int64_t marks[n_marks > 0 ? n_marks : 1];
+    std::fill_n(regs, n_slots, JitValue{TAG_NIL, 0});
+    std::fill_n(marks, n_marks, 0);
+    // A default may run a `for`.
+    std::vector<int64_t> scratch(static_cast<size_t>(n_scratch));
+    JitGenRegs jit{.regs = regs, .marks = marks, .scratch = scratch.data()};
+    const auto run = reinterpret_cast<JitGenBody>(body);
+    run(ret, cls, st, sd, n, args, &jit);
+    g = _jit_gen_frame_new(cls, owned, &_jit_gen_resume_lowered);
+    g->body = run;
+    g->counts_frame = (kind & kJitGenCounts) != 0;
+    g->is_effect = (kind & kJitGenEffect) != 0;
+    g->regs.assign(regs, regs + n_slots);
+    g->marks.assign(marks, marks + n_marks);
+    g->scratch = std::move(scratch);
     g->defer_base = culebra_runtime_defer_mark();
-    active.leave(JitGenFrame::Suspended);
+    g->jit = jit;
+    g->jit.regs = g->regs.data();
+    g->jit.marks = g->marks.data();
+    g->jit.scratch = g->scratch.data();
   }
-  fo_guard.consume();
   *ret = _jit_gen_iterator(g);
   if ((kind & kJitGenEffectFn) && !_jit_eff_starts({st, sd}))
     *ret = culebra_runtime_eff_enter(static_cast<int8_t>(ret->tag), ret->data);

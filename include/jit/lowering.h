@@ -812,8 +812,8 @@ struct Lowering {
     std::vector<llvm::Constant*> metas(p.chunks.size(), nullptr);
     TraceDebugInfo di(j, p, trace_lines);
     // A generator chunk is two functions. The JitFn its closure names is a
-    // ramp into the runtime (culebra_runtime_gen_ramp), which puts the frame
-    // on the heap and calls the body; the body is the chunk, its registers
+    // ramp into the runtime (culebra_runtime_gen_ramp), which runs the body's
+    // prologue and then makes the frame; the body is the chunk, its registers
     // in that frame, entered again at each resume.
     for (size_t i = 0; i < p.chunks.size(); ++i) {
       const Chunk& ch = p.chunks[i];
@@ -1124,8 +1124,8 @@ struct Lowering {
     j.current_thread_state_ = nullptr;
     j.current_owned_hot_ = nullptr;
     // A generator body's frame (JitGenRegs), read by offset: its registers
-    // and owned marks are the frame's own memory, not allocas, so nothing is
-    // copied at a suspension.
+    // and owned marks are the frame's own memory (the ramp's, until
+    // GenStart), not allocas, so nothing is copied at a suspension.
     llvm::Value* genArg = gen ? fn->getArg(6) : nullptr;
     auto gen_field = [&](size_t off) {
       return b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), genArg, off);
@@ -1180,7 +1180,7 @@ struct Lowering {
       const std::string label =
           culebra::is_field_init_slot_name(c.slot_names[s]) ? "finit"
                                                             : c.slot_names[s];
-      if (gen) {  // the frame's own, nil from gen_ramp
+      if (gen) {  // memory of the frame's or the ramp's, nil at first
         slots[s] = b.CreateConstInBoundsGEP1_64(j.valueType_, genRegs, s,
                                                 label);
         continue;

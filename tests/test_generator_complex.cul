@@ -2,6 +2,8 @@
 //   - post-loop yield   (chunk / group_by tail flush)
 //   - code after yield within a branch (chunk's `yield buf; buf = []`)
 //   - multiple yields per loop iteration (intersperse)
+// And what a call does before the body starts: a `**rest` parameter, whose
+// Object reaches the body alive, and a default that runs a loop.
 
 // --- chunk: fixed-size groups + remainder flush after the loop ---
 fn chunk(arr, n) {
@@ -48,5 +50,25 @@ fn intersperse(arr, sep) {
 }
 let s = intersperse([1, 2, 3], 0).collect()
 assert_eq(s, [1, 0, 2, 0, 3])
+
+// --- `**rest`: nothing but the call's arguments holds its Object until the
+// body takes them ---
+fn with_rest(a, **opts) {
+  yield a
+  yield opts
+}
+assert_eq(with_rest(1, z: [2]).collect(), [1, {z: [2]}])
+assert_eq(with_rest(1, **{z: [2]}).collect(), [1, {z: [2]}])
+
+// --- a default that runs a `for` ---
+fn with_sum(xs, total = if true {
+  mut t = 0
+  for x in xs { t += x }
+  t
+} else { 0 }) {
+  yield total
+  for x in xs { yield x }
+}
+assert_eq(with_sum([1, 2, 3]).collect(), [6, 1, 2, 3])
 
 IO.inspect('test_generator_complex OK')

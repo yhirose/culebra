@@ -50,6 +50,18 @@ churn both '[0]' 200_000 "$string; $array"
 churn few '[0]' 40 "n += 'x'.repeat(1000000).size()"
 churn few_beside_big '(0..1_000_000).to_array()' 40 "n += 'x'.repeat(1000000).size()"
 
+# Frames in cycles, and nothing else allocated.
+cat > "$TMP/frames.cul" <<'EOF'
+fn gen(a) { yield a }
+fn run() {
+  for i in 0..200_000 {
+    let g = gen(i)
+    g.me = g
+  }
+}
+run()
+EOF
+
 # The line's shape, fields in their order (the docs quote it).
 LINE='^\[gc-trace\] heap=[0-9]+ n=[0-9]+ t=[0-9.]+s trigger=(count|bytes|explicit) roots=(conservative|refcounts|precise) pause=[0-9.]+ms mark=[0-9.]+ms objects=[0-9]+->[0-9]+ bytes=[0-9]+->[0-9]+$'
 
@@ -93,6 +105,8 @@ for lane in --vm --jit; do
   # Arrays alone set one off too: a cycle may hold what no trigger sees grow.
   count_trips $lane arrays
   [ "$trips" -ge 1 ] || fail_with "no collection while only Arrays are dropped"
+  count_trips $lane frames
+  [ "$trips" -ge 1 ] || fail_with "no collection while only generators are dropped"
   # A big Array alive makes each collection dear, so there are fewer.
   count_trips $lane few
   few=$trips
