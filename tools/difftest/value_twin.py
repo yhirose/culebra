@@ -8,8 +8,8 @@ generates programs around one such class (members that end in a scalar and
 in an instance, some with a declared return type, a constructor that steps
 its fields, operators, `let` / `let mut` bindings, some annotated, writes,
 compound steps, loops, branches, closures, calls that take an instance, a
-class declared inside a function), runs each beside its twin, and keeps the
-ones that differ.
+class declared inside a function), runs each beside its twin, and shrinks
+the ones that differ (fuzz_core.py).
 
 The twin has the `@value` line replaced by a comment, so every position in
 an error message is the same on both sides.  The twin's instances print
@@ -20,20 +20,19 @@ Not a gate: nothing runs this on its own.  It is for the cycle that changes
 the unboxing, before and after.
 
 Usage: value_twin.py <culebra> <out-dir> [--programs N] [--seed S]
-                     [--jit-every K] [--jobs J]
+                     [--jit-every K] [--jobs J] ...
 
 A program is its seed: this runs those of seeds S .. S+N-1 (N 200, S 1), J
 at a time (4), and the ones K divides (5; 0: none) under --jit as well.
-Each differing program is left in <out-dir> as p<seed>.cul with p<seed>.diff
-beside it, and `--seed <seed> --programs 1` runs that one again.
+One program of each kind of difference (the 8 most frequent; the rest are
+listed by seed) is left in <out-dir>, shrunk, as
+p<seed>.cul with p<seed>.diff beside it, and `--seed <seed> --programs 1`
+runs that one again.
 """
-import argparse
-import os
-import random
-import subprocess
 import sys
-import tempfile
-from concurrent.futures import ThreadPoolExecutor
+
+import fuzz_core
+from fuzz_core import Arm
 
 # The members a class draws from: name -> (argument, source). The argument is
 # 0 for none, "s" for a Float, "r" for an instance. One table for the members
@@ -282,77 +281,27 @@ class Gen:
             src += "fn outer() {\n" + inner + "}\nouter()\n"
         else:
             src += body
-        src += "for b in bag { println(b.x + b.y) }\n"
+        src += "for b in bag { println(b.x + b.y) }\nprintln('end')\n"
         return src
 
 
-def write(path, text):
-    with open(path, "w") as f:
-        f.write(text)
+class Twins:
+    def __init__(self, a):
+        self.a = a
 
+    def generate(self, choices):
+        return Gen(choices).program()
 
-def output_of(binary, path, jit):
-    cmd = [binary] + (["--jit"] if jit else []) + [path]
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
-        out = p.stdout + p.stderr + f"[exit {p.returncode}]"
-    except subprocess.TimeoutExpired:
-        out = "[timeout]"
-    return out.replace(path, "FILE")
-
-
-def differ(binary, work, seed, jit):
-    """The program of `seed` beside its twin: None when every lane agrees,
-    else (source, lane, want, got) for the first lane that does not."""
-    src = Gen(random.Random(seed)).program()
-    twin = os.path.join(work, f"{seed}.twin.cul")
-    value = os.path.join(work, f"{seed}.value.cul")
-    write(twin, src.replace("@value\n", "#\n", 1))
-    write(value, src)
-    want = output_of(binary, twin, False).replace("{mut ", "{").replace(", mut ", ", ")
-    for lane in ["exec"] + (["jit"] if jit else []):
-        got = output_of(binary, value, lane == "jit")
-        if got != want:
-            return src, lane, want, got
-    return None
-
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("binary")
-    ap.add_argument("outdir")
-    ap.add_argument("--programs", type=int, default=200)
-    ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--jit-every", type=int, default=5)
-    ap.add_argument("--jobs", type=int, default=4)
-    a = ap.parse_args()
-    os.makedirs(a.outdir, exist_ok=True)
-    seeds = range(a.seed, a.seed + a.programs)
-    bad = 0
-    # The real path, which is how a SyntaxError names a file. Each program has
-    # its own pair of files and map() hands the results back in order, so what
-    # is reported does not depend on --jobs.
-    with tempfile.TemporaryDirectory(dir=os.path.realpath(a.outdir)) as work:
-        pool = ThreadPoolExecutor(a.jobs)
-        try:
-            found = pool.map(
-                lambda s: differ(a.binary, work, s, a.jit_every and s % a.jit_every == 0), seeds)
-            for seed, hit in zip(seeds, found):
-                if hit is None:
-                    continue
-                src, lane, want, got = hit
-                bad += 1
-                base = os.path.join(a.outdir, f"p{seed}")
-                write(base + ".cul", src)
-                write(base + ".diff", f"lane: {lane}\n--- want\n{want}\n--- got\n{got}\n")
-                first = next((g for w, g in zip(want.split("\n"), got.split("\n")) if w != g), got[-80:])
-                print(f"DIFF seed={seed} {lane}: {first[:100]}")
-        finally:
-            # an interrupt drops what is queued instead of running it out
-            pool.shutdown(cancel_futures=True)
-    print(f"{bad} of {a.programs} differ")
-    return 1 if bad else 0
+    def arms(self, text, seed):
+        as_value = lambda out: out.replace("{mut ", "{").replace(", mut ", ", ")
+        yield Arm("twin", text.replace("@value\n", "#\n", 1), seen=as_value)
+        yield Arm("exec", text)
+        if self.a.jit_every and seed % self.a.jit_every == 0:
+            yield Arm("jit", text, ["--jit"])
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    ap = fuzz_core.arguments(__doc__, programs=200)
+    ap.add_argument("--jit-every", type=int, default=5)
+    args = ap.parse_args()
+    sys.exit(fuzz_core.main(Twins(args), args))
