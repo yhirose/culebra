@@ -3939,7 +3939,9 @@ class View {
     if (!depth_test) rlEnableDepthTest();
     if (!culling) rlEnableBackfaceCulling();
     if (depth_bias.x != 0 || depth_bias.y != 0) set_depth_bias(Vector2{0, 0});
-    if (blending) { rlSetBlendMode(RL_BLEND_ALPHA); rlDisableColorBlend(); }
+    if (blending) rlDisableColorBlend();
+    // whatever was drawn last: the post pass and every 2D draw blend by these
+    if (blend_set) rlSetBlendMode(RL_BLEND_ALPHA);
   }
   // One surface's uniforms and draw. A texture from a closed View samples as
   // white, the way a stale mesh draws nothing (see Texture).

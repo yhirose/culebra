@@ -1796,10 +1796,10 @@ let under = view.add_material().rgb(200, 160, 120).unlit().fog(false)
 view.add_box(30.0, 30.0, 0.2).material(under)
 fn flat(blend) { view.add_material().rgb(100, 200, 40).unlit().blend(blend) }
 let plates = [flat("over"), flat("add"), flat("multiply"), flat("screen")]
-for i, m in plates.enumerate() {
+let shown = plates.enumerate().map(fn ((i, m)) {
   view.add_box(1.6, 1.6, 0.2).move(-3.0 + 2.0 * i, 0.0, 2.0).material(m)
-}
-view.add_lines(9.0).material(flat("multiply")).segment(-4.0, -2.5, 2.0, 4.0, -2.5, 2.0).build()
+}).to_array()
+shown.push(view.add_lines(9.0).material(flat("multiply")).segment(-4.0, -2.5, 2.0, 4.0, -2.5, 2.0).build())
 Canvas.init(160, 120)
 fn shot() {
   view.render_3d()
@@ -1853,6 +1853,30 @@ view.fog(1.0e8, 2.0e8, 0, 0, 0)
 plates[0].emissive(255, 255, 255, 4.0).opacity(128)
 shot()
 check("brighter than 1, over", 31, 60, [228, 208, 188])
+# A plate drawn before the ground, the last thing drawn opaque: how it blends ends
+# with the 3D pass, so away from it the picture, drawn through the post pass and
+# onto the window, and a half-clear rectangle over it are as with no plate at all.
+view.post_process(true)
+let node = view.add_box(1.0, 1.0, 0.2).move(3.0, 3.0, 2.0).order(-1).hide()
+fn apart() {
+  view.render_3d()
+  view.alpha(128)
+  view.rect(0.0, 90.0, 40.0, 30.0, 100, 200, 40)
+  view.alpha(255)
+  view.screenshot("blend.png")
+  view.present()
+  Canvas.clear(Canvas.rgba(0, 0, 0))
+  Canvas.Sprite.from_png(FS.read("blend.png")).draw(0, 0)
+  [Canvas.get_pixel(10, 20), Canvas.get_pixel(20, 105)]
+}
+shown.for_each(|n| n.hide())
+let bare = apart()
+let ground = Canvas.get_pixel(128, 12)   # where the plate is to be
+println("a picture with no plate: {bare.all(|v| (v & 0xffffff) != 0)}")
+for blend in ["over", "add", "multiply", "screen"] {
+  node.material(flat(blend).opacity(128)).show()
+  println("{blend}, then an opaque surface: {apart() == bare && Canvas.get_pixel(128, 12) != ground}")
+}
 EOF
 
 # Scene.Image needs no window, so this program opens none: the one part of Scene
@@ -3383,8 +3407,10 @@ for state in "coverage 0" "coverage half" "coverage 1" "fogged" "fogged, coverag
 done
 run_pair blend "${blend_want[@]}" "a multiply line: true" "a fogged multiply line: true" \
   "a multiply line's edges: part way true, one share true" \
-  "brighter than 1, over: true"
-echo "OK: a blend meets what is behind it by its coverage, and fog carries it to that blend's identity"
+  "brighter than 1, over: true" "a picture with no plate: true" \
+  "over, then an opaque surface: true" "add, then an opaque surface: true" \
+  "multiply, then an opaque surface: true" "screen, then an opaque surface: true"
+echo "OK: a blend meets what is behind it by its coverage, fog carries it to that blend's identity, and it ends with the 3D pass"
 run_pair vcolor "uncoloured stays white: true" "corners take their colour: true" \
   "centre is the blend: true" "lit, white then blue: true"
 echo "OK: vertex colours blend across a face, and an uncoloured mesh stays white"
