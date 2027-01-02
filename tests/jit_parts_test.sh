@@ -3,7 +3,9 @@
 # (JIT::split_into_parts). CULEBRA_JIT_PART_SIZE=1 makes a small program such
 # a one, and the run has to be the one the whole module gives: stdout, stderr
 # and exit status — cold, from the object cache by either key, and with a
-# function past the block cut optimized again.
+# function past the block cut optimized again. A top level past the second
+# line (JIT::kMaxReoptimizedBlocks) makes any program one of several: it has
+# a part of its own, which the fast backend compiles (JIT::compiles_fast).
 #
 # Usage: jit_parts_test.sh <path-to-culebra>
 set -u
@@ -120,15 +122,67 @@ EOF
   echo 'println(total)'
 } > "$TMP/long.cul"
 
+# A top level past 16384 blocks, whose values, cells, defers and drops cross
+# throws: a caught one, one through a function of another part, and the last,
+# which ends the program with its place and trace.
+{
+  echo 'class Noisy {'
+  echo '  new(@n) {}'
+  echo '  __drop__() { println("dropped {@n}") }'
+  echo '}'
+  echo 'fn check(n) {'
+  echo '  let held = Noisy(n)'
+  echo '  throw "bad {n}" if n % 100 == 0'
+  echo '  n'
+  echo '}'
+  echo 'let mut s = 0'
+  echo 'let mut seen = []'
+  echo 'defer { println("leaving {s} {seen.size()}") }'
+  for i in $(seq 1 180); do
+    echo "if s > $i { s -= 1 } else { s += 2 }"
+    (( i % 10 )) && continue
+    echo "let a$i = [\"item {s}\", $i.5]"
+    echo "let f$i = fn () { a$i[1] + s }"
+    echo "try { let t = Noisy(-$i); seen.push(check($i) + f$i()) } catch e {"
+    echo "  println(\"caught {e} {a$i[0]}\")"
+    echo '}'
+  done
+  echo 'let mut sum = 0.0'
+  echo 'for i in range(1000) { sum = sum * 0.5 + seen[i % seen.size()] }'
+  echo 'println(sum)'
+  echo 'println(seen)'
+  echo 'check(700)'
+} > "$TMP/huge.cul"
+
+# A function past the same line, as deep as the recursion limit lets it go:
+# its frame has to stay small enough for the stack to hold that many.
+{
+  echo 'fn deep(d) {'
+  echo '  let mut s = d'
+  for i in $(seq 1 350); do
+    echo "  if s > $i { s -= 1 } else { s += 2 }"
+  done
+  echo '  return 0 if d == 0'
+  echo '  1 + deep(d - 1)'
+  echo '}'
+  echo 'println(deep(900))'
+  echo 'try { deep(5000) } catch e { println(e.kind) }'
+} > "$TMP/deep.cul"
+
 fail=0
 bad() { echo "FAIL: $1" >&2; fail=1; }
 
+# capture <name> <command...>: its stdout, stderr and exit status
+capture() {
+  local name="$1"; shift
+  "$@" > "$TMP/$name.out" 2> "$TMP/$name.err"
+  echo "$?" > "$TMP/$name.rc"
+}
 # run <name> <part size> <cache> <file> [env...]
 run() {
   local name="$1" size="$2" cache="$3" file="$4"; shift 4
-  env CULEBRA_JIT_PART_SIZE="$size" CULEBRA_JIT_CACHE="$cache" "$@" \
-    "$CULEBRA" --jit "$file" > "$TMP/$name.out" 2> "$TMP/$name.err"
-  echo "$?" > "$TMP/$name.rc"
+  capture "$name" env CULEBRA_JIT_PART_SIZE="$size" \
+    CULEBRA_JIT_CACHE="$cache" "$@" "$CULEBRA" --jit "$file"
 }
 # In bash alone: the Windows job's shell has no cmp.
 equal() { [ "$(< "$1")" = "$(< "$2")" ]; }
@@ -162,40 +216,57 @@ agrees() {
 
 HUGE=1000000000
 for p in a long; do
-  run "$p.whole" $HUGE off "$TMP/$p.cul"
+  run "$p.want" $HUGE off "$TMP/$p.cul"
   run "$p.parts" 1 off "$TMP/$p.cul"
-  same "$p.whole" "$p.parts"
+  same "$p.want" "$p.parts"
   run "$p.wait" 1 off "$TMP/$p.cul" CULEBRA_JIT_REOPTIMIZE=wait
-  same "$p.whole" "$p.wait"
+  same "$p.want" "$p.wait"
 done
 run reopt 1 off "$TMP/long.cul" CULEBRA_JIT_REOPTIMIZE=wait \
   CULEBRA_JIT_TIME_PASSES=1
 grep -q '^\[jit-time\] reopt ' "$TMP/reopt.err" ||
   bad "long was not optimized again"
 
+# The huge top level: the run is the executor's, here with the rest of the
+# program in one part and below, from the cache's runs, in several. LLVM's own
+# report names the allocators: the fast one is for the top level alone.
+capture huge.want "$CULEBRA" --vm "$TMP/huge.cul"
+run huge.alone $HUGE off "$TMP/huge.cul" CULEBRA_JIT_TIME_PASSES=1
+agrees huge.want huge.alone
+for a in Fast Greedy; do
+  grep -q "$a Register Allocator" "$TMP/huge.alone.err" ||
+    bad "huge.cul: no $a Register Allocator among its passes"
+done
+capture deep.want "$CULEBRA" --vm "$TMP/deep.cul"
+run deep 1 off "$TMP/deep.cul"
+same deep.want deep
+grep -q 'Fast Register Allocator' "$TMP/reopt.err" &&
+  bad "long, a function, went to the fast backend"
+
 # The parts are really parts: the timings name the split.
 run split 1 off "$TMP/a.cul" CULEBRA_JIT_TIME_PASSES=1
 grep -q '^\[jit-time\] split ' "$TMP/split.err" || bad "a.cul was not split"
 
 # The cache: cold, then the source key (no pipeline), then the object keys
-# alone (the .ref entries removed), and a part evicted.
-for p in a long; do
+# alone (the .ref entries removed), and a part evicted (a, long).
+for p in a long huge; do
   cache="$TMP/cache-$p"
   run "$p.cold" 1 "$cache" "$TMP/$p.cul"
-  same "$p.whole" "$p.cold"
+  same "$p.want" "$p.cold"
   run "$p.source" 1 "$cache" "$TMP/$p.cul" CULEBRA_JIT_TIME_PASSES=1 \
     CULEBRA_JIT_REOPTIMIZE=wait
-  agrees "$p.whole" "$p.source"
+  agrees "$p.want" "$p.source"
   grep -q '^\[jit-time\] split ' "$TMP/$p.source.err" &&
     bad "$p: the source key did not answer"
   rm -f "$cache"/*.ref
   run "$p.object" 1 "$cache" "$TMP/$p.cul" CULEBRA_JIT_TIME_PASSES=1
-  agrees "$p.whole" "$p.object"
+  agrees "$p.want" "$p.object"
   grep -q '^\[jit-time\] cached ' "$TMP/$p.object.err" ||
     bad "$p: the object keys did not answer"
+  [ "$p" = huge ] && continue
   rm -f "$(ls "$cache"/*.o | head -1)"
   run "$p.evicted" 1 "$cache" "$TMP/$p.cul"
-  same "$p.whole" "$p.evicted"
+  same "$p.want" "$p.evicted"
 done
 
 [ "$fail" = 0 ] && echo "jit parts: ok"

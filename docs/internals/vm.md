@@ -2289,7 +2289,9 @@ skip the backend. The lowered module is freed before the parts are
 compiled. Its memory goes back to the OS then (`os_release_free_heap`),
 and what finished parts freed goes back each time another `threads` of
 them are done: a thread allocates from an arena of its own, so the pages
-free in another would only add to the peak. `--emit-llvm` and
+free in another would only add to the peak. A top level past
+`kMaxReoptimizedBlocks` has a part of its own beside these, in a program
+of any size (below). `--emit-llvm` and
 `--jit-faststart` compile the module whole.
 
 `culebra build` splits a program by the same rule at every `-O` level, one
@@ -2378,42 +2380,44 @@ folding the sentinel tags under `& 31` in `emit_tag_is_refcounted` would
 save two instructions per site and give a 5% smaller module, but takes
 the same file's coalescer from 1.2 s to 9.2 s, so the range test stays.
 
-A long function is the other way a start-up goes. Every statement lowers
-to dozens of blocks (its unwind and release paths), and several passes on
-both sides of the pipeline — CorrelatedValuePropagation, InstCombine, the
+A long function is the other way a start-up goes. Every statement lowers to
+dozens of blocks (its unwind and release paths), and several passes on both
+sides of the pipeline — CorrelatedValuePropagation, InstCombine, the
 coalescer, the greedy allocator, the control-flow optimizer — grow faster
-than the function does: a 277-line function of 13,500 blocks took 13 s,
-and one of 48,000 blocks 74 s. So before the pipeline, `run_program`
-has `JIT::cut_big_functions` mark a function past
-`kMaxOptimizedBlocks` (4096) `optnone` + `noinline`, clang's own
-per-function `-O0`: the IR passes skip it through
-`OptNoneInstrumentation`, which `optimize_module` registers for that
-reason, and the backend gives it FastISel and the fast allocator. The
-rest of the module is optimized as before. The count is of the blocks
-that can run: those nothing reaches, such as code the lowering emits
-after a `return`, are removed first. The 277-line function starts
-in 2.5 s and runs about 40% slower than at `-O2`. Float arithmetic loses
-more, as past the cut it also goes without the arith runs' copies (below):
-the flight model's contact routine, 5,379 blocks, takes 4.6 µs a call
-against 1.4 µs optimized. `DropSettledRefcounts`
-is a required pass, so it still runs there. The baked preamble keeps the
-whole pipeline for every function: it pays the compile once, at build, and
-the stdlib holds functions past the cut (kauai's parser, synth's `lower`).
-`tests/jit_big_function_test.sh` reads the cut off the IR.
+than the function does: a 277-line function of 13,500 blocks took 13 s, and
+one of 48,000 blocks 74 s. So before the pipeline, `run_program` has
+`JIT::cut_big_functions` mark a function past `kMaxOptimizedBlocks` (4096)
+`optnone` + `noinline`, clang's own per-function `-O0`: the IR passes skip
+it through `OptNoneInstrumentation`, which `optimize_module` registers for
+that reason, and the backend selects its instructions with FastISel, though
+the register allocator is the module's, the greedy one. The rest of the
+module is optimized as before. The count is of the blocks that can run:
+those nothing reaches, such as code the lowering emits after a `return`, are
+removed first. The 277-line function starts in 2.5 s and runs about 40%
+slower than at `-O2`. Float arithmetic loses more, as past the cut it also
+goes without the arith runs' copies (below): the flight model's contact
+routine, 5,379 blocks, takes 4.6 µs a call against 1.4 µs optimized.
+`DropSettledRefcounts` is a required pass, so it still runs there. The baked
+preamble keeps the whole pipeline for every function: it pays the compile
+once, at build, and the stdlib holds functions past the cut (kauai's parser,
+synth's `lower`). `tests/jit_big_function_test.sh` reads the cut off the IR.
 
-`culebra build` does too, but for a top level past `kMaxReoptimizedBlocks`
-(16,384 blocks, `JIT::cut_big_top_level`). One function holds every module's
-top level, and SROA walks its blocks again for each variable: that of a 3D
-game, 14,000 variables in 256,000 blocks, spent 15 of the build's 20 minutes
-there. It stays at -O0, in a part of its own in a program of any size, which
-the fast backend compiles (`JIT::compiles_fast`), as the greedy register
-allocator took 4 minutes more; the build takes 90 to 114 s (M1 Pro). A loop
-written straight in such a top level runs slower, and its frame is larger (1.1 MB in the game,
-of a main thread's 8) and keeps more of what it dropped (`memory.md` §6.2).
-That frame is why no other function takes the fast backend: one that recurses
-would run out of stack before the recursion limit. The part holds nothing
-else because the fast allocator is unsound for a pad the optimizer has run on
-(`apply_fast_codegen` says why).
+`culebra build` keeps it for every function too, but for a top level past
+`kMaxReoptimizedBlocks` (16,384 blocks), which `JIT::cut_big_top_level`
+leaves at -O0 there and under `--jit` alike. One function holds every
+module's top level, and SROA walks its blocks again for each variable: that
+of a 3D game, 14,000 variables in 256,000 blocks, spent 15 of the build's 20
+minutes there. It goes to the fast backend, in a part of its own in a program
+of any size (`JIT::compiles_fast`), because the greedy register allocator
+grows faster than the function does: it took 4 minutes of that build, which
+now takes 90 to 114 s, and some 80 s of a `--jit` start-up, against 12 s with
+the fast one (M1 Pro). A loop written straight in such a top level takes about
+twice as long, and its frame is larger (1.1 MB in the game, of a main thread's
+8) and keeps more of what it dropped (`memory.md` §6.2). That frame is why no
+other function takes the fast backend: one that recurses would run out of
+stack before the recursion limit. The part holds nothing else because the fast
+allocator is unsound for a pad the optimizer has run on (`apply_fast_codegen`
+says why).
 
 Size cannot tell a function the program calls every step from one it
 runs once (a constructor, the top level), so a function past the cut is

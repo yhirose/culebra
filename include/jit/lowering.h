@@ -93,7 +93,8 @@ struct Lowering {
     IRBuilder<> builder(*ctx);
     JIT jit(ctx.get(), mod.get(), builder);
     auto phase_t = std::chrono::steady_clock::now();
-    lower_program(jit, p, opt_level > 0, "__culebra_main", baked);
+    auto* mainFn =
+        lower_program(jit, p, opt_level > 0, "__culebra_main", baked);
     JIT::time_phase("lower", phase_t);
     // The object cache's two keys (JIT::FileObjectCache), in the order they
     // can answer: the source key before the IR pipeline, which a hit skips
@@ -121,15 +122,17 @@ struct Lowering {
     } else {
       std::optional<JIT::Parts> parts;
       if (opt_level > 0) {
+        JIT::cut_big_top_level(*mainFn);
         // Here alone: the baked preamble and `culebra build` pay their
         // compile once, at build, and run many times.
         reoptimizable = JIT::cut_big_functions(*mod, opt_level);
         JIT::time_phase("cut", phase_t);
-        // A large program is compiled in parts, each optimized on its own.
+        // A large program, or one whose top level compiles_fast, is compiled in
+        // parts, each optimized on its own.
         if (!emit_llvm)
           parts = JIT::split_into_parts(*mod, JIT::part_count(*mod),
                                         JIT::ObjectLink::loaded,
-                                        "__culebra_main");
+                                        mainFn->getName());
       }
       if (parts) {
         mod.reset();
@@ -268,7 +271,7 @@ struct Lowering {
           if (traced) (*traced)[i] = {out_paths[i], emit_trace_fns(part, i)};
           std::string e;
           auto tm = JIT::apply_target(part, part.getTargetTriple(), &e, pic,
-                                      parts.entry_fast && i == 0
+                                      parts.fast(i)
                                           ? llvm::CodeGenOptLevel::None
                                           : llvm::CodeGenOptLevel::Default);
           if (!tm) return e;

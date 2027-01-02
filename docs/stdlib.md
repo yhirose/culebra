@@ -1704,9 +1704,10 @@ under `--jit-faststart` or `-O0`, and under `--jit` a long function (one past
 a size limit on compiled code, which a few dozen statements that make calls
 can reach), which runs unoptimized until it has been called often, so that
 one entered once, such as the top level or a main loop, keeps them until it
-returns. `culebra build` optimizes every function, whatever its size. The
-executor does not keep the Strings a function hands to calls; its strays are
-the few above. A String held in a local variable can stay reachable, under
+returns. `culebra build` optimizes every function, whatever its size, but a
+very long top level, which keeps them until the program ends. The executor
+does not keep the Strings a function hands to calls; its strays are the few
+above. A String held in a local variable can stay reachable, under
 every engine, after the variable's last use and after its block has ended,
 until the function returns; under `--jit` and in a built program it can also
 go sooner, once the variable is no longer used.

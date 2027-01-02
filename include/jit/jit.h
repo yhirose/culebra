@@ -1265,8 +1265,8 @@ struct JIT {
                       std::to_string(llvm::xxh3_64bits(bitcode)));
   }
 
-  // Backend configuration for `--jit-faststart`, in one place because both
-  // LLJIT construction paths below need it.
+  // Backend configuration for `--jit-faststart`, and for a part that
+  // compiles_fast.
   //
   // `CodeGenOptLevel::None` selects FastISel plus RegAllocFast, and
   // RegAllocFast is the half of the warmup win that lives in the backend —
@@ -1287,8 +1287,8 @@ struct JIT {
   // those allocas into pad phis (measured: 26-47 of them on the tests that
   // used to crash). Hence `--jit-faststart` pins the IR pipeline to O0
   // too; main.cc rejects an explicit conflicting -O rather than silently
-  // reinstating the broken combination. `culebra build` takes it for a part
-  // that holds one function `optnone` keeps at IR-O0 (compiles_fast).
+  // reinstating the broken combination. A part that holds one function
+  // `optnone` keeps at IR-O0 takes it too (compiles_fast).
   static void apply_fast_codegen(llvm::orc::JITTargetMachineBuilder& jtmb) {
     jtmb.setCodeGenOptLevel(llvm::CodeGenOptLevel::None);
   }
@@ -1760,7 +1760,7 @@ struct JIT {
   // A function past the cut the program calls often is optimized again while
   // it runs (Reoptimizer), up to this size: past it the compile would take a
   // core for tens of seconds, and an exit would wait for its backend.
-  // `culebra build` cuts a top level past it (cut_big_top_level).
+  // A top level past it goes to the fast backend (cut_big_top_level).
   static constexpr size_t kMaxReoptimizedBlocks = 4 * kMaxOptimizedBlocks;
 
   // Marks each function past the cut -O0 and, when it may be optimized again,
@@ -2123,22 +2123,26 @@ struct JIT {
     settle_pad_release_tests(f, /*keep_test=*/false);
   }
 
-  // `culebra build` optimizes every function, however long, but a top level
-  // past kMaxReoptimizedBlocks: it runs once, holds every module's variables,
-  // and SROA walks its blocks again for each of them (docs/internals/vm.md §7).
+  // Leaves a top level past kMaxReoptimizedBlocks at IR-O0 and marks it for the
+  // fast backend: it runs once, holds every module's variables, and SROA walks
+  // its blocks again for each of them (docs/internals/vm.md §7). The one cut
+  // `culebra build` makes: it optimizes every other function, however long.
   static void cut_big_top_level(llvm::Function& top) {
-    if (auto versions = versions_past(top, kMaxReoptimizedBlocks))
+    if (auto versions = versions_past(top, kMaxReoptimizedBlocks)) {
       leave_unoptimized(top, *versions);
+      top.addFnAttr(kFastBackend);
+    }
   }
+  static constexpr const char* kFastBackend = "culebra.fast-backend";
 
-  // Whether the fast backend compiles `entry`, a linked top level, in a part of
-  // its own (split_into_parts): cut_big_top_level left it at IR-O0. `optnone`
-  // leaves the register allocator to the module, and the greedy one grows
-  // faster than the function does. The top level alone: the fast one makes a
-  // frame many times larger, and a function that recurses would fill the stack
-  // before the recursion limit.
+  // Whether the fast backend compiles `entry`, the top level, in a part of its
+  // own (split_into_parts): cut_big_top_level marked it. `optnone` leaves the
+  // register allocator to the module, and the greedy one grows faster than the
+  // function does. The top level alone: the fast one makes a frame many times
+  // larger, and a function that recurses would fill the stack before the
+  // recursion limit.
   static bool compiles_fast(const llvm::Function* entry) {
-    return entry && entry->hasFnAttribute(llvm::Attribute::OptimizeNone);
+    return entry && entry->hasFnAttribute(kFastBackend);
   }
 
   // `cancel`, once set, skips every pass that is not required, so a run that
@@ -6796,11 +6800,12 @@ struct JIT {
     std::once_flag joined_;
   };
 
-  // A large program is compiled as several objects side by side, each from its
-  // own copy of the module in its own context (docs/internals/vm.md §7). How
-  // many depends on the program alone, never on the machine, so the objects
-  // and their cache keys are the same everywhere. CULEBRA_JIT_PART_SIZE, the
-  // instructions a part is given, is for tests.
+  // A large program, or one whose top level compiles_fast, is compiled as
+  // several objects side by side, each from its own copy of the module in its
+  // own context (docs/internals/vm.md §7). How many depends on the program
+  // alone, never on the machine, so the objects and their cache keys are the
+  // same everywhere. CULEBRA_JIT_PART_SIZE, the instructions a part is given,
+  // is for tests.
   static constexpr size_t kPartInstructions = 100'000;
   static constexpr size_t kMaxParts = 32;
   static size_t part_instructions() {
@@ -6831,14 +6836,15 @@ struct JIT {
     size_t count = 0;
     // Part 0 is the top level's alone, for the fast backend (compiles_fast).
     bool entry_fast = false;
+    bool fast(size_t i) const { return entry_fast && i == 0; }
     ObjectLink link = ObjectLink::loaded;
   };
 
   // `mod` in up to `count` parts, or none when it is to be compiled whole; a
-  // linked top level that compiles_fast has one more, which holds no other
-  // function. A function and its small direct callees go into one part; the
-  // calls of `entry`, the top level, are left out, which would join much of
-  // the program. A global is defined in the one part that uses it, or else in
+  // top level that compiles_fast has one more, which holds no other function. A
+  // function and its small direct callees go into one part; the calls of
+  // `entry`, the top level, are left out, which would join much of the
+  // program. A global is defined in the one part that uses it, or else in
   // part 0. Only what another part uses is exported, and a linked one under
   // `<entry>.<name>`, so two modules' parts cannot collide in one image.
   static std::optional<Parts> split_into_parts(llvm::Module& mod, size_t count,
@@ -6846,7 +6852,7 @@ struct JIT {
                                                llvm::StringRef entry_name) {
     using namespace llvm;
     const Function* entry = mod.getFunction(entry_name);
-    const bool entry_fast = link == ObjectLink::linked && compiles_fast(entry);
+    const bool entry_fast = compiles_fast(entry);
     if (count < 2 && !entry_fast) return std::nullopt;
     // Counted once: getInstructionCount walks the whole function.
     DenseMap<const Function*, unsigned> size_of;
@@ -7068,12 +7074,14 @@ struct JIT {
     auto error = optimize_parts(
         parts, opt_level, [&](size_t i, Module& mod) -> std::string {
           Part& out = done[i];
+          const bool fast = parts.fast(i);
           if (cache) {
-            out.key = object_key_for(mod, /*fast_codegen=*/false);
+            out.key = object_key_for(mod, fast);
             out.object = cache->object(out.key);
             if (out.object) return {};
           }
           auto builder = *target;
+          if (fast) apply_fast_codegen(builder);
           auto tm = builder.createTargetMachine();
           if (!tm) return toString(tm.takeError());
           auto object = orc::SimpleCompiler(**tm)(mod);

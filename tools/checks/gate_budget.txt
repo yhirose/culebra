@@ -397,7 +397,8 @@ vm_cases 192
 # 44 since sys_exit_test (Sys.exit from nine threads at once ends the process
 # once, and an open file and TL_PROFILE's table survive it; 1.4 s).
 # 45 since jit_parts_test (a program --jit compiles in parts, side by side,
-# is the run the whole module gives, cold and from the cache; 5 s).
+# is the run the whole module gives, cold and from the cache, and a top level
+# past 16384 blocks goes to the fast backend; 12 s).
 # 46 since gc_trace_test (CULEBRA_GC_TRACE's line per collection, on both
 # lanes, and silence without it; 0.8 s).
 # 47 since proc_exec_test (Proc.exec replaces the process, on each engine and
